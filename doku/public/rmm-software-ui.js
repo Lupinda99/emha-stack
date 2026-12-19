@@ -114,7 +114,7 @@ function renderSoftwareTool(panel, agent) {
     panel.querySelector("[data-catalog]")?.addEventListener("click", installFromCatalog);
     panel.querySelectorAll("[data-upgrade]").forEach((b) => b.addEventListener("click", () => runPackage("WINGET_UPGRADE", b.dataset.upgrade, b.dataset.upgrade === "--all" ? "alle Programme" : b.dataset.upgrade)));
     panel.querySelectorAll("[data-uninstall]").forEach((b) => b.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`„${b.dataset.name}" von diesem Gerät entfernen?`)) return;
+      if (!await stackDialog.confirm(`„${b.dataset.name}“ von diesem Gerät entfernen?`)) return;
       runPackage("WINGET_UNINSTALL", b.dataset.uninstall, b.dataset.name);
     }));
   }
@@ -161,7 +161,7 @@ function renderSoftwareTool(panel, agent) {
         ${items.length ? `<div class="field"><label for="swcat-select">Paket</label><select id="swcat-select">
           ${items.map((k) => `<option value="${k.id}">${escapeHtml(k.name)} — ${escapeHtml(k.winget_id)}${k.version ? ` ${escapeHtml(k.version)}` : ""}${k.customer_name ? ` (nur ${escapeHtml(k.customer_name)})` : ""}</option>`).join("")}
         </select></div>
-        <p class="m-0 hint">WinGet installiert still für alle Benutzer. Die Geräterichtlinie muss „Software installieren/entfernen" erlauben.</p>`
+        <p class="m-0 hint">WinGet installiert still für alle Benutzer. Die Geräterichtlinie muss „Software installieren/entfernen“ erlauben.</p>`
         : `<p>Der Katalog ist leer.${can("rmm.software.catalog") ? ` <a href="#/rmm/software">Pakete aufnehmen</a>` : ""}</p>`}
         <div class="cluster">${items.length ? `<button type="submit" class="btn btn-primary">Installieren</button>` : ""}<button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "swcat-form", (form) => Number(form.querySelector("#swcat-select")?.value) || null);
@@ -310,7 +310,7 @@ async function renderRmmSoftwareCatalog() {
     <section class="card stack">
       <p class="m-0">Welche Programme sich mit einem Klick auf Geräte verteilen lassen (über WinGet). Nur was hier steht, kann installiert werden;
         Aktualisieren und Entfernen gehen für alles, was WinGet auf dem Gerät kennt. Zusätzlich muss die <a href="#/rmm/richtlinien">Richtlinie</a>
-        „Software installieren/entfernen" für das Gerät erlauben. Paket-IDs findet man mit <span class="mono">winget search</span> oder auf winget.run.</p>
+        „Software installieren/entfernen“ für das Gerät erlauben. Paket-IDs findet man mit <span class="mono">winget search</span> oder auf winget.run.</p>
     </section>
     ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch leer</h2><p>Typische erste Pakete: Mozilla.Firefox, Google.Chrome, 7zip.7zip, Adobe.Acrobat.Reader.64-bit, Notepad++.Notepad++.</p>${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button>` : ""}</div>` : `
     <section class="mt-4 card"><div class="table-scroll">
@@ -364,7 +364,7 @@ async function renderRmmSoftwareCatalog() {
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => edit(data.items.find((k) => k.id === Number(b.dataset.edit)))));
   view.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));
-    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`, { title: "Aus dem Katalog nehmen", confirmLabel: "Aus Katalog nehmen", danger: true })) return;
+    if (!await stackDialog.confirm(`„${k.name}“ aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`, { title: "Aus dem Katalog nehmen", confirmLabel: "Aus Katalog nehmen", danger: true })) return;
     try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmSoftware();
   }));
@@ -408,7 +408,7 @@ async function renderRmmReport(customerId) {
         </tr>`).join("")}</tbody>
       </table></div>
     </section>
-    <p class="hint">Konform heißt: kein Kriterium verletzt. „Keine Daten" zählt nicht als Verstoß — der Agent hat den Wert noch nicht gemeldet (Messwerte kommen nur von Geräten, die mit der Doku verknüpft sind).</p>`}`;
+    <p class="hint">Konform heißt: kein Kriterium verletzt. „Keine Daten“ zählt nicht als Verstoß — der Agent hat den Wert noch nicht gemeldet (Messwerte kommen nur von Geräten, die mit der Doku verknüpft sind).</p>`}`;
   view.querySelector("[data-print]")?.addEventListener("click", () => window.print());
   // Monatsbericht (rmm-monthly-report-ui.js): Monat wählen, PDF herunterladen.
   view.querySelector("#rmm-monthly-report-btn")?.addEventListener("click", () => openMonthlyReportDialog(r.customer.id, r.customer.name));

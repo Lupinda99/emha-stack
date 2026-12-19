@@ -168,7 +168,7 @@ function renderScriptsTool(panel, agent) {
       if (!selected) return;
       const err = panel.querySelector("#run-error");
       stackDialog.clearFieldError(errorScope(err));
-      if (!await stackDialog.confirm(`„${selected.name}" v${selected.version} auf diesem Gerät ausführen?`)) return;
+      if (!await stackDialog.confirm(`„${selected.name}“ v${selected.version} auf diesem Gerät ausführen?`)) return;
       go.disabled = true;
       go.textContent = "Läuft …";
       try {
@@ -294,7 +294,7 @@ async function renderRmmScripts(id) {
     </section>
     ${catOptions ? `<div class="list-toolbar mt-4" role="search"><div class="list-toolbar-filters">
       <label class="sr-only" for="scr-cat">Kategorie</label><select id="scr-cat">${catOptions}</select></div></div>` : ""}
-    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren“ oder „Windows-Update-Cache zurücksetzen“.</p>
       <div class="cluster"><a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Bibliothek durchsuchen</a>
       ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Eigenes Skript anlegen</a>` : ""}</div></div>` : byCat.map(([cat, items]) => `
       <section class="mt-4 card" data-cat="${escapeHtml(cat)}">
@@ -386,7 +386,7 @@ async function renderScriptDetail(view, id) {
   }));
   view.querySelector("[data-archive]")?.addEventListener("click", async () => {
     const archiving = !s.archived_at;
-    if (archiving && !await stackDialog.confirm(`Skript „${s.name}" archivieren? Archivierte Skripte lassen sich nicht mehr ausführen; wiederherstellen kannst du sie jederzeit.`, { title: "Skript archivieren", confirmLabel: "Archivieren" })) return;
+    if (archiving && !await stackDialog.confirm(`Skript „${s.name}“ archivieren? Archivierte Skripte lassen sich nicht mehr ausführen; wiederherstellen kannst du sie jederzeit.`, { title: "Skript archivieren", confirmLabel: "Archivieren" })) return;
     try {
       await api(`/api/rmm/scripts/${s.id}`, { method: "PATCH", body: JSON.stringify({ archived: !s.archived_at }) });
       renderRmmScripts(String(s.id));
@@ -401,7 +401,7 @@ async function renderScriptDetail(view, id) {
       if (entry.version > s.library_version) {
         hint.innerHTML = `<section class="card st-warn mt-4">
           <div class="justify-between cluster">
-            <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}" ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
+            <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}“ ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
             <a class="btn btn-ghost btn-sm" href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">Unterschied ansehen</a>
           </div></section>`;
       }
@@ -605,7 +605,7 @@ function stepParamsHtml(type, params, i, scripts) {
         : `<p class="hint">Der Softwarekatalog ist leer — erst unter RMM → Softwarekatalog Pakete aufnehmen.</p>`;
     case "WINGET_UPGRADE":
       return `<div class="field"><label for="st-pkg-${i}">WinGet-Paket-ID</label><input id="st-pkg-${i}" class="mono" data-p="packageId" value="${escapeHtml(p.packageId || "--all")}">
-        <p class="hint">„--all" aktualisiert alles, was WinGet auf dem Gerät kennt — als geplanter Job das Drittanbieter-Patching.</p></div>`;
+        <p class="hint">„--all“ aktualisiert alles, was WinGet auf dem Gerät kennt — als geplanter Job das Drittanbieter-Patching.</p></div>`;
     case "WINGET_UNINSTALL":
       return `<div class="field"><label for="st-pkg-${i}">WinGet-Paket-ID</label><input id="st-pkg-${i}" class="mono" data-p="packageId" value="${escapeHtml(p.packageId || "")}" placeholder="z. B. 7zip.7zip"></div>`;
     case "RUN_POWERSHELL": case "RUN_CMD":
@@ -813,7 +813,7 @@ async function renderJobEditor(view, id) {
   });
   view.querySelector("[data-run]")?.addEventListener("click", async () => {
     const answer = await rmmDialog(`
-      <h2>„${escapeHtml(job.name)}" jetzt ausführen</h2>
+      <h2>„${escapeHtml(job.name)}“ jetzt ausführen</h2>
       <form id="jr-form" class="stack">
         <p class="m-0">Der Job läuft auf allen Zielgeräten — oder erst auf einer Testgruppe.</p>
         ${rolloutFieldsHtml("jr")}
@@ -827,7 +827,7 @@ async function renderJobEditor(view, id) {
     } catch (ex) { stackDialog.error(ex.message); }
   });
   view.querySelector("[data-delete]")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Job „${job.name}" löschen? Bisherige Läufe bleiben sichtbar.`)) return;
+    if (!await stackDialog.confirm(`Job „${job.name}“ löschen? Bisherige Läufe bleiben sichtbar.`)) return;
     try { await api(`/api/rmm/jobs/${job.id}`, { method: "DELETE" }); location.hash = "#/rmm/jobs"; }
     catch (ex) { stackDialog.error(ex.message); }
   });
@@ -968,7 +968,7 @@ async function openMassAction(catalog, preset = null) {
       extra.delayMinutes = Number(form.querySelector("#ma-delay").value || 0);
     }
     const body = { type, params, target, rollout: readRolloutFields(form, "ma"), ...extra, ...(preset && preset.customerId ? { customerId: preset.customerId } : {}) };
-    if (preset && !isPower && !(await stackDialog.confirm(`„${form.querySelector("#ma-type").selectedOptions[0].textContent}" auf ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräten"} ausführen?`, { title: "Massenaktion", confirmLabel: "Ausführen" }))) return undefined;
+    if (preset && !isPower && !(await stackDialog.confirm(`„${form.querySelector("#ma-type").selectedOptions[0].textContent}“ auf ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräten"} ausführen?`, { title: "Massenaktion", confirmLabel: "Ausführen" }))) return undefined;
     const send = (confirmFlag, more = {}) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ ...body, confirm: confirmFlag, ...more }) });
     try {
       return await send(false);

@@ -79,7 +79,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
     el.innerHTML = `${head}
       <p class="ip-plan-unavailable"><span class="st-text st-warn"><span aria-hidden="true">!</span> nicht berechenbar</span>
         — ${escapeHtml(plan.reason || "Kein gültiges Netz hinterlegt.")}</p>
-      <p class="muted doku-subsection-hint">Der IP-Bereich steht in der Netzwerkübersicht dieses Standorts (Feld „IP-Adressbereich", z.&nbsp;B. <code>10.30.0.0/24</code>).</p>`;
+      <p class="muted doku-subsection-hint">Der IP-Bereich steht in der Netzwerkübersicht dieses Standorts (Feld „IP-Adressbereich“, z.&nbsp;B. <code>10.30.0.0/24</code>).</p>`;
     return;
   }
 
@@ -108,7 +108,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
       }
     </p>
     <p class="muted doku-subsection-hint">
-      „frei" zählt nur Adressen außerhalb des DHCP-Bereichs — das sind die, die für ein festes Gerät noch zu vergeben sind.
+      „frei“ zählt nur Adressen außerhalb des DHCP-Bereichs — das sind die, die für ein festes Gerät noch zu vergeben sind.
       ${data.includesUnassignedDevices ? "Geräte ohne Standort zählen mit, weil dieser Kunde nur einen Standort hat." : ""}
     </p>
 
@@ -127,9 +127,9 @@ async function mountIpPlan(el, locationId, opts = {}) {
              ${dhcpRanges.map((r) => `<code>${escapeHtml(ipPlanRangeText(r))}</code>`).join(", ")}</p>`
     }
 
-    <!-- „Einträge", nicht „Vergebene Adressen": die Tabelle hat eine Zeile je gefundener Adresse,
+    <!-- „Einträge“, nicht „Vergebene Adressen“: die Tabelle hat eine Zeile je gefundener Adresse,
          doppelte also zweimal und außerhalb liegende obendrein — die Zahl hier ist daher größer
-         als das „belegt" in der Zusammenfassung, das nur verschiedene Adressen im Netz zählt. -->
+         als das „belegt“ in der Zusammenfassung, das nur verschiedene Adressen im Netz zählt. -->
     <h3 class="ip-plan-h3">Einträge <span class="muted">(${entries.length})</span></h3>
     ${
       entries.length === 0
@@ -149,7 +149,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
                 .join("")}
             </tbody>
           </table></div>
-          <p class="muted ip-plan-legende">Zeichen in der Spalte „Hinweis": <strong>!</strong> doppelt vergeben
+          <p class="muted ip-plan-legende">Zeichen in der Spalte „Hinweis“: <strong>!</strong> doppelt vergeben
             · <strong>↗</strong> außerhalb des Netzes · <strong>Gateway</strong>/<strong>DNS</strong> aus der
             Netzwerkübersicht · <strong>DHCP</strong> im DHCP-Bereich.</p>`
     }

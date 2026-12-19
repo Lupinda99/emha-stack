@@ -472,7 +472,7 @@ function openTemplateEditDialog(template) {
 
   document.getElementById("tpl-cancel").addEventListener("click", () => openDocumentTemplatesDialog());
   document.getElementById("tpl-delete")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Vorlage „${template.name}" wirklich löschen? Bestehende Dokumente bleiben unverändert.`)) return;
+    if (!await stackDialog.confirm(`Vorlage „${template.name}“ wirklich löschen? Bestehende Dokumente bleiben unverändert.`)) return;
     await api(`/api/document-templates/${template.id}`, { method: "DELETE" });
     openDocumentTemplatesDialog();
   });
@@ -586,7 +586,7 @@ function drawDocumentActions(doc, versionCount) {
   });
   document.getElementById("doc-meta-btn")?.addEventListener("click", () => openDocumentMetaDialog(doc));
   document.getElementById("doc-delete-btn")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Dokument „${doc.title}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
+    if (!await stackDialog.confirm(`Dokument „${doc.title}“ in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
     await api(`/api/documents/${doc.id}`, { method: "DELETE" });
     window.location.hash = `/kunden/${doc.customer_id}/it-doku?tab=dokumente`;
   });

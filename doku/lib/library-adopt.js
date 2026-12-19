@@ -26,9 +26,9 @@ function lockKey(id) {
 async function ensureLibraryVersion(pool, libraryId, { actor = "system", logAudit = null } = {}) {
   let entry;
   try { entry = library.get(String(libraryId)); } catch (err) { return { error: `Skriptbibliothek nicht lesbar: ${err.message}` }; }
-  if (!entry) return { error: `Bibliothekseintrag „${libraryId}" fehlt.` };
+  if (!entry) return { error: `Bibliothekseintrag „${libraryId}“ fehlt.` };
   const v = scripts.validateVersionInput({ language: entry.language, body: entry.body, parameters: entry.parameters, timeoutSeconds: entry.timeoutSeconds });
-  if (v.error) return { error: `Bibliothekseintrag „${libraryId}" ungültig: ${v.error}` };
+  if (v.error) return { error: `Bibliothekseintrag „${libraryId}“ ungültig: ${v.error}` };
 
   const client = await pool.connect();
   let out;
@@ -43,7 +43,7 @@ async function ensureLibraryVersion(pool, libraryId, { actor = "system", logAudi
         `INSERT INTO rmm_scripts (customer_id, name, description, language, category, created_by, library_id, library_version)
          VALUES (NULL, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
         [entry.name.slice(0, 120), entry.description.slice(0, 2000), entry.language, entry.category.slice(0, 60), actor, entry.id, entry.version])).rows[0];
-      audit = { entityName: entry.name, action: "adopted-from-library", detail: `Automatisch übernommen: Bibliothek „${entry.id}"@${entry.version}` };
+      audit = { entityName: entry.name, action: "adopted-from-library", detail: `Automatisch übernommen: Bibliothek „${entry.id}“@${entry.version}` };
     }
     let last = (await client.query(
       `SELECT id, version, sha256, parameters, timeout_seconds FROM rmm_script_versions WHERE script_id = $1 ORDER BY version DESC LIMIT 1`, [s.id])).rows[0];
@@ -53,15 +53,15 @@ async function ensureLibraryVersion(pool, libraryId, { actor = "system", logAudi
         `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
          VALUES ($1, (SELECT COALESCE(max(version), 0) + 1 FROM rmm_script_versions WHERE script_id = $1), $2, $3, $4, $5, $6, $7)
          RETURNING id, version, sha256, parameters, timeout_seconds`,
-        [s.id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, `Aus Bibliothek „${entry.name}" (${entry.id}@${entry.version})`, actor])).rows[0];
-      if (!audit) audit = { entityName: s.name, action: "library-version-adopted", detail: `Automatisch: Bibliothek „${entry.id}"@${entry.version} → Version ${last.version}` };
+        [s.id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, `Aus Bibliothek „${entry.name}“ (${entry.id}@${entry.version})`, actor])).rows[0];
+      if (!audit) audit = { entityName: s.name, action: "library-version-adopted", detail: `Automatisch: Bibliothek „${entry.id}“@${entry.version} → Version ${last.version}` };
     }
     if (s.library_version !== entry.version) await client.query(`UPDATE rmm_scripts SET library_version = $2 WHERE id = $1`, [s.id, entry.version]);
     await client.query("COMMIT");
     out = { scriptId: s.id, versionId: last.id, sha256: last.sha256, version: last.version, parameters: last.parameters || v.parameters, name: s.name };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    return { error: `Bibliotheksskript „${libraryId}" nicht bereitgestellt: ${err.message}` };
+    return { error: `Bibliotheksskript „${libraryId}“ nicht bereitgestellt: ${err.message}` };
   } finally {
     client.release();
   }

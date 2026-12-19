@@ -535,7 +535,7 @@ async function enqueueCommand(db, { rule, run, ctx, agent, type, params, secrets
   const out = await dep("commandQueue").enqueue(db, {
     agent, type, params, secrets, createdBy: createdBy(rule), source: "automation",
     scriptVersionId, logAudit: deps.logAudit || null, automationRunId: run.id, automationStep: stepKey,
-    auditDetail: clip(`${detail} (Automatik „${rule.name}", Lauf #${run.id})`, 500),
+    auditDetail: clip(`${detail} (Automatik „${rule.name}“, Lauf #${run.id})`, 500),
   });
   if (out.error) return { status: "failed", error: clip(out.error) };
   return { status: "running", commandId: out.id, ...(out.held ? { note: "Bedenkzeit" } : {}) };
@@ -612,7 +612,7 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
           id: null, kind: "", customer_id: run.customer_id, customer_central_id: ctx.customer.centralId,
           general_device_id: ctx.device ? ctx.device.id : null, device_name: deviceName(ctx),
           title, severity: p.severity || "warning",
-          detail: clip(`Automatik „${rule.name}" (Lauf #${run.id}) nach „${R.triggerLabel(run.event_type)}"${ctx.alert ? `: ${ctx.alert.title}` : ""}.`, 1000),
+          detail: clip(`Automatik „${rule.name}“ (Lauf #${run.id}) nach „${R.triggerLabel(run.event_type)}“${ctx.alert ? `: ${ctx.alert.title}` : ""}.`, 1000),
           ticket_external_id: `automation:${rule.id}:${ctx.device ? `device:${ctx.device.id}` : ctx.agent ? `agent:${ctx.agent.id}` : `customer:${run.customer_id}`}`,
         };
         const out = await at.report(db, pseudo, "firing");
@@ -697,14 +697,14 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
         }
         await audit(db, {
           customerId: run.customer_id, entityType: "general_devices", entityName: ctx.device.name, action: action.kind === "add_tag" ? "tag-added" : "tag-removed",
-          deviceId: ctx.device.id, actor: createdBy(rule), detail: `Tag „${tag}" (Automatik, Lauf #${run.id})`,
+          deviceId: ctx.device.id, actor: createdBy(rule), detail: `Tag „${tag}“ (Automatik, Lauf #${run.id})`,
         });
         return { status: "success" };
       }
       case "set_maintenance": {
         // Über die vorhandene Prüfung (lib/maintenance.js validateWindow), Zeile wie POST /api/rmm/maintenance.
         const m = dep("maintenance");
-        const v = m.validateWindow({ scope: "device", deviceId: ctx.device.id, hours: Number(p.minutes) / 60, reason: p.reason || `Automatik „${rule.name}"` });
+        const v = m.validateWindow({ scope: "device", deviceId: ctx.device.id, hours: Number(p.minutes) / 60, reason: p.reason || `Automatik „${rule.name}“` });
         if (v.error) return { status: "failed", error: v.error };
         const w = v.value;
         const row = (await db.query(

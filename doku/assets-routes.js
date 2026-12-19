@@ -436,11 +436,11 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
   async function checkRefs(refs, customerId) {
     for (const ref of refs) {
       const sql = OWNER_SQL[ref.kind];
-      if (!sql) return `„${ref.label}" zeigt auf eine unbekannte Art von Ziel.`;
+      if (!sql) return `„${ref.label}“ zeigt auf eine unbekannte Art von Ziel.`;
       const { rows } = await pool.query(sql, [ref.id]);
-      if (rows.length === 0) return `Das Ziel von „${ref.label}" gibt es nicht (mehr).`;
+      if (rows.length === 0) return `Das Ziel von „${ref.label}“ gibt es nicht (mehr).`;
       if (Number(rows[0].customer_id) !== Number(customerId)) {
-        return `Das Ziel von „${ref.label}" gehört zu einem anderen Kunden.`;
+        return `Das Ziel von „${ref.label}“ gehört zu einem anderen Kunden.`;
       }
     }
     return null;

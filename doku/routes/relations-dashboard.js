@@ -62,7 +62,7 @@ module.exports = function register(app, deps) {
       entityType: "general_device",
       entityName: self.name,
       action: "updated",
-      detail: `Verknüpfung: ${label || "verbunden mit"} „${other.name}"`,
+      detail: `Verknüpfung: ${label || "verbunden mit"} „${other.name}“`,
       actor: currentUser(req),
     });
     res.status(201).json({ id: ins.rows[0].id });
@@ -83,7 +83,7 @@ module.exports = function register(app, deps) {
       entityType: "general_device",
       entityName: rows[0].device_name,
       action: "updated",
-      detail: `Verknüpfung entfernt: ${rows[0].label || "verbunden mit"} „${rows[0].other_name}"`,
+      detail: `Verknüpfung entfernt: ${rows[0].label || "verbunden mit"} „${rows[0].other_name}“`,
       actor: currentUser(req),
     });
     res.status(204).end();
@@ -138,7 +138,7 @@ module.exports = function register(app, deps) {
          (SELECT count(*)::int FROM documents WHERE customer_id = $1 AND deleted_at IS NULL) AS documents,
          (SELECT count(*)::int FROM assets WHERE customer_id = $1 AND deleted_at IS NULL) AS assets,
          (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations,
-         -- Kachel „MFA x/y" (M365-Import, Migration 037): aktive Mitgliedskonten verbundener Tenants.
+         -- Kachel „MFA x/y“ (M365-Import, Migration 037): aktive Mitgliedskonten verbundener Tenants.
          (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
            WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member') AS m365_members,
          (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id

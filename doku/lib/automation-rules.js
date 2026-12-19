@@ -260,7 +260,7 @@ function validateAction(raw, i, { trigger, existingSecret = null, ssrf = {} } = 
   if (!def) return { error: `${n}: unbekannte Art.` };
   if (def.device && trigger && !trigger.device) return { error: `${n}: ${def.label} braucht ein Gerät — der Auslöser liefert keins.` };
   const onlyIf = a.onlyIf === undefined || a.onlyIf === "" ? "always" : a.onlyIf;
-  if (!ONLY_IF.includes(onlyIf)) return { error: `${n}: ungültige Bedingung „nur wenn …".` };
+  if (!ONLY_IF.includes(onlyIf)) return { error: `${n}: ungültige Bedingung „nur wenn …“.` };
   if (i === 0 && onlyIf !== "always") return { error: `${n}: die erste Aktion hat keine vorige.` };
   const p = a.params && typeof a.params === "object" && !Array.isArray(a.params) ? a.params : {};
   const s = a.secrets && typeof a.secrets === "object" && !Array.isArray(a.secrets) ? a.secrets : {};

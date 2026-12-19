@@ -105,7 +105,7 @@ module.exports = function register(app, deps) {
         action: decision === "ignore" ? "suggestion-ignored" : "suggestion-accepted",
         deviceId: sgt.general_device_id,
         agentId: sgt.agent_id || undefined,
-        detail: `${sgt.field_name}: „${sgt.documented_value}" → „${sgt.detected_value}"${
+        detail: `${sgt.field_name}: „${sgt.documented_value}“ → „${sgt.detected_value}“${
         decision === "accept_always" ? " (künftig automatisch)" : ""
       }`,
         actor,

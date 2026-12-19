@@ -120,7 +120,7 @@ function validatePref(key, value) {
           if ((g !== "fav" && g !== "rec") || typeof value.groups[g] !== "boolean") return { ok: false, error: "Seitenleiste: groups.fav und groups.rec sind true/false." };
           out.groups[g] = value.groups[g];
         }
-      } else return { ok: false, error: `Seitenleiste: unbekannte Angabe „${String(k).slice(0, 30)}".` };
+      } else return { ok: false, error: `Seitenleiste: unbekannte Angabe „${String(k).slice(0, 30)}“.` };
     }
     return { ok: true, value: out };
   }

@@ -106,7 +106,7 @@ function reenrollScript({ token, expiresAt, label = "" }) {
   const until = new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   return [
     `# Wiederanlauf${label ? ` ${label}` : ""}: Agent neu registrieren (Einmal-Token nur für die gewählten Agenten, gültig bis ${until})`,
-    "# In MeshCentral als PowerShell ausführen (Terminal des Geräts oder „Befehle ausführen\" für mehrere).",
+    "# In MeshCentral als PowerShell ausführen (Terminal des Geräts oder „Befehle ausführen“ für mehrere).",
     "$ErrorActionPreference = 'Stop'",
     "$exe  = Join-Path $env:ProgramFiles 'EMHA\\Collector\\EmhaCollector.exe'",
     "$cred = Join-Path $env:ProgramData 'EMHA\\Collector\\credential.bin'",

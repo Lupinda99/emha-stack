@@ -37,7 +37,7 @@ async function renderScriptLibraryList(view) {
     ${rmmAdminHead("skripte", { title: "Bibliothek", tail: ["Bibliothek"]})}
     <section class="card stack">
       <p class="m-0">Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses. Direkt ausführen geht von hier
-        nicht — erst „Als eigenes Skript übernehmen" legt ein eigenes, veröffentlichtes Skript an (dieselbe Prüfung und Versionierung
+        nicht — erst „Als eigenes Skript übernehmen“ legt ein eigenes, veröffentlichtes Skript an (dieselbe Prüfung und Versionierung
         wie bei jedem selbst geschriebenen Skript).</p>
       <div class="field-row">
         <div class="field"><label for="lib-q">Suche</label><input id="lib-q" type="search" placeholder="Name oder Beschreibung …"></div>
@@ -163,7 +163,7 @@ async function toggleLibraryDiff(view, entry, scriptId) {
         <div class="doc-diff" role="table" aria-label="Unterschiede zur Bibliotheksfassung">${rows.map(docDiffRowHtml).join("")}</div>
         <div class="cluster"><button type="button" class="btn btn-primary btn-sm" data-adopt-version="${scriptId}">Als neue Version übernehmen</button></div>`;
       out.querySelector("[data-adopt-version]").addEventListener("click", async (e) => {
-        if (!await stackDialog.confirm(`Die neue Bibliotheksfassung (Version ${entry.version}) als neue Version von „${escapeHtml(script.name)}" veröffentlichen?`, { confirmLabel: "Übernehmen" })) return;
+        if (!await stackDialog.confirm(`Die neue Bibliotheksfassung (Version ${entry.version}) als neue Version von „${escapeHtml(script.name)}“ veröffentlichen?`, { confirmLabel: "Übernehmen" })) return;
         const button = e.currentTarget;
         button.disabled = true;
         try {

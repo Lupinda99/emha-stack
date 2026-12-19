@@ -22,7 +22,7 @@
 
 const SPACING_MS = 60 * 1000;
 const JITTER_S = 60;          // so viel darf ein Paket über dem Minimum liegen, ohne etwas zu bedeuten
-const CONFIRM_S = 120;        // zwei Kandidaten gelten als „dieselbe" Abweichung
+const CONFIRM_S = 120;        // zwei Kandidaten gelten als „dieselbe“ Abweichung
 const PERSIST_DELTA_S = 30;   // erst ab dieser Änderung in die Datenbank
 const MAX_ENTRIES = 20000;
 const store = new Map();      // agentId → { offset, lastRecv, lastCollected, candidate }

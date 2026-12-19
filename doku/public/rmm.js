@@ -182,7 +182,7 @@ function wireAgentCard(customerId, locations, reload) {
   }
   view.querySelectorAll(".token-revoke-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`Zugang „${b.dataset.name}" widerrufen?
+      if (!await stackDialog.confirm(`Zugang „${b.dataset.name}“ widerrufen?
 
 Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Zugang werden abgelehnt. Beim nächsten Download entsteht ein neuer.`)) return;
       await api(`/api/enrollment-profiles/${b.dataset.id}/revoke`, { method: "POST" });
@@ -194,8 +194,8 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
     b.addEventListener("click", async () => {
       const toAuto = b.dataset.auto !== "1";
       const text = toAuto
-        ? `Neue Agenten von „${b.dataset.name}" ab jetzt sofort aktivieren?\n\nDann bekommt jedes Gerät, das den Token hat, sofort Befehle, Onboarding-Jobs und deren geheime Parameter. Nur für einen laufenden, geplanten Rollout.`
-        : `Neue Agenten von „${b.dataset.name}" ab jetzt erst nach Freigabe aktivieren?`;
+        ? `Neue Agenten von „${b.dataset.name}“ ab jetzt sofort aktivieren?\n\nDann bekommt jedes Gerät, das den Token hat, sofort Befehle, Onboarding-Jobs und deren geheime Parameter. Nur für einen laufenden, geplanten Rollout.`
+        : `Neue Agenten von „${b.dataset.name}“ ab jetzt erst nach Freigabe aktivieren?`;
       if (!await stackDialog.confirm(text, { title: "Freigabe", confirmLabel: toAuto ? "Sofort aktivieren" : "Freigabe verlangen" })) return;
       try {
         await api(`/api/enrollment-profiles/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ autoApprove: toAuto }) });
@@ -208,7 +208,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
   // Geräte lassen sich danach einzeln oder gesammelt wieder freigeben.
   view.querySelectorAll(".token-leaked-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      const since = await stackDialog.prompt(`Seit wann ist der Token von „${b.dataset.name}" vermutlich abgeflossen?\n\nDatum und Uhrzeit (TT.MM.JJJJ HH:MM) — leer = seit dem Anlegen des Zugangs.`,
+      const since = await stackDialog.prompt(`Seit wann ist der Token von „${b.dataset.name}“ vermutlich abgeflossen?\n\nDatum und Uhrzeit (TT.MM.JJJJ HH:MM) — leer = seit dem Anlegen des Zugangs.`,
         { title: "Token geleakt", value: "", confirmLabel: "Weiter", required: false });
       if (since === null) return;
       let iso = "";
@@ -220,7 +220,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       try {
         const preview = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify(iso ? { since: iso } : {}) });
         const names = preview.hostnames.length ? `\n\n${preview.hostnames.join(", ")}${preview.agents > preview.hostnames.length ? " …" : ""}` : "";
-        const ok = await stackDialog.confirm(`Zugang „${b.dataset.name}" sperren und ${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} (registriert seit ${window.stackFormat.dateTime(preview.since)}) zurück in die Freigabe setzen? Wartende Befehle dieser Agenten werden zurückgezogen.${names}`,
+        const ok = await stackDialog.confirm(`Zugang „${b.dataset.name}“ sperren und ${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} (registriert seit ${window.stackFormat.dateTime(preview.since)}) zurück in die Freigabe setzen? Wartende Befehle dieser Agenten werden zurückgezogen.${names}`,
           { title: "Token geleakt", confirmLabel: "Sperren und in Freigabe", danger: true });
         if (!ok) return;
         const out = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify({ confirm: true, ...(iso ? { since: iso } : {}) }) });
@@ -246,7 +246,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
         <h2>Agenten dieses Zugangs sperren</h2>
         <p class="text-sm measure muted">
           <strong>${preview.agents} ${preview.agents === 1 ? "Agent ist" : "Agenten sind"} betroffen</strong>
-          (Zugang „${escapeHtml(preview.profile.name)}"). Gesperrt heißt: der Agent-Schlüssel ist sofort
+          (Zugang „${escapeHtml(preview.profile.name)}“). Gesperrt heißt: der Agent-Schlüssel ist sofort
           ungültig, wartende Befehle werden abgebrochen. Entsperren ist nicht vorgesehen — ein
           gesperrtes Gerät muss neu registriert werden.
         </p>
@@ -496,7 +496,7 @@ function intakeBannerHtml(intake) {
   if (!intake.gap && sites.length) {
     parts.push(`<div class="mb-4 callout callout-warn" role="status">
       <p><span aria-hidden="true">!</span> <strong>${sites.length} ${sites.length === 1 ? "Standort ist" : "Standorte sind"} still</strong>
-      (mehr als 60 % der Agenten gleichzeitig ohne Lebenszeichen). Statt Einzelalarmen gibt es je Standort einen Sammelalarm „Standort offline". <a href="#/rmm/alarme">Alarme öffnen</a></p>
+      (mehr als 60 % der Agenten gleichzeitig ohne Lebenszeichen). Statt Einzelalarmen gibt es je Standort einen Sammelalarm „Standort offline“. <a href="#/rmm/alarme">Alarme öffnen</a></p>
     </div>`);
   }
   return parts.join("");
@@ -666,7 +666,7 @@ async function renderRmmGroups(groupId) {
     });
   }
   view.querySelectorAll(".group-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Gruppe „${b.dataset.name}" löschen?`)) return;
+    if (!await stackDialog.confirm(`Gruppe „${b.dataset.name}“ löschen?`)) return;
     try { await api(`/api/rmm/groups/${b.dataset.id}`, { method: "DELETE" }); window.location.hash = "/rmm/gruppen"; await renderRmmGroups(null); }
     catch (err) { stackDialog.error(err.message); }
   }));
@@ -988,7 +988,7 @@ function wireAgentsView(customerId, reload, root = view) {
 
   root.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDer Agent-Schlüssel wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
+      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}“ sperren?\n\nDer Agent-Schlüssel wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
       try {
         rmmHoldNotice(await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" }));
       } catch (err) {
@@ -1005,7 +1005,7 @@ function wireAgentsView(customerId, reload, root = view) {
       const type = btn.dataset.type;
       const params = {};
       if (type === "RESTART_SERVICE") {
-        const name = await stackDialog.prompt(`Welcher Dienst auf „${btn.dataset.name}" soll neu gestartet werden? (Dienstname, z. B. Spooler)`, { title: "Dienst neu starten", confirmLabel: "Neu starten" });
+        const name = await stackDialog.prompt(`Welcher Dienst auf „${btn.dataset.name}“ soll neu gestartet werden? (Dienstname, z. B. Spooler)`, { title: "Dienst neu starten", confirmLabel: "Neu starten" });
         if (!name) return;
         params.service = name.trim();
       }
@@ -1044,7 +1044,7 @@ function wireAgentsView(customerId, reload, root = view) {
   root.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const on = btn.dataset.on === "1";
-      if (on && !await stackDialog.confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
+      if (on && !await stackDialog.confirm(`„${btn.dataset.name}“ in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
       try {
         await api(`/api/agents/${btn.dataset.agentId}/quarantine`, { method: "POST", body: JSON.stringify({ quarantined: on }) });
         await reload();
@@ -1088,7 +1088,7 @@ function wireAgentsView(customerId, reload, root = view) {
 
   root.querySelectorAll(".upload-discard-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
+      if (!await stackDialog.confirm(`Eingegangenes Inventar von „${btn.dataset.name}“ verwerfen?`)) return;
       try {
         await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
           method: "POST",

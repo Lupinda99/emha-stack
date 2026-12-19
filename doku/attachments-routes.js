@@ -88,7 +88,7 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
       entityType,
       entityName: (owner && owner.name) || entityLabel || "",
       action,
-      detail: filename ? `Datei „${filename}"` : "",
+      detail: filename ? `Datei „${filename}“` : "",
       actor,
     });
   }

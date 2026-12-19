@@ -148,7 +148,7 @@ function renderFilesTool(panel, agent) {
     if (!file) return;
     if (file.size > 512 * 1024 * 1024) { stackDialog.warn("Höchstens 512 MB."); return; }
     const target = `${current.replace(/\\$/, "")}\\${file.name}`;
-    const overwrite = await stackDialog.confirm(`„${file.name}" nach ${current} hochladen?\n\nEine vorhandene Datei gleichen Namens wird ersetzt.`, { title: "Datei hochladen", confirmLabel: "Hochladen und ersetzen" });
+    const overwrite = await stackDialog.confirm(`„${file.name}“ nach ${current} hochladen?\n\nEine vorhandene Datei gleichen Namens wird ersetzt.`, { title: "Datei hochladen", confirmLabel: "Hochladen und ersetzen" });
     if (!overwrite) return;
     status.textContent = `Lädt ${file.name} auf den Server …`;
     try {
@@ -365,7 +365,7 @@ function renderRegistryTool(panel, agent) {
       editValue(v.name, v.type, m && (v.type === "REG_DWORD" || v.type === "REG_QWORD") ? m[1] : v.data);
     }));
     panel.querySelectorAll("[data-delval]").forEach((b) => b.addEventListener("click", async () => {
-      await write("REG_DELETE_VALUE", { path: r.path, name: b.dataset.delval }, `Wert „${b.dataset.delval || "(Standard)"}" löschen?`);
+      await write("REG_DELETE_VALUE", { path: r.path, name: b.dataset.delval }, `Wert „${b.dataset.delval || "(Standard)"}“ löschen?`);
       open(hive, r.path);
     }));
   }

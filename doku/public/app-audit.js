@@ -101,7 +101,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
       const keepId = Number(document.querySelector(`input[name="dup-keep-${gi}"]:checked`).value);
       const dropIds = group.rows.map((r) => r.id).filter((id) => id !== keepId);
       const keeper = group.rows.find((r) => r.id === keepId);
-      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen liegen danach 30 Tage im Papierkorb.`))
+      if (!await stackDialog.confirm(`„${keeper.name}“ behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen liegen danach 30 Tage im Papierkorb.`))
         return;
       btn.disabled = true;
       try {

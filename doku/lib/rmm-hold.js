@@ -347,7 +347,7 @@ async function cancelHold(db, id, { user, reason = "", logAudit = state.logAudit
 // Ein gehaltener Befehl → queued, nach erneuter Prüfung (Agentenzustand, Flag, Richtlinie,
 // Neustart-Bremse). Den Notaus prüft der Zustellpfad (deliverableSql) bei jedem Abruf ohnehin.
 async function releaseCommandRow(db, cmd) {
-  if (!cmd || cmd.status !== "held") return { error: `Befehl steht nicht mehr auf „gehalten" (${cmd ? cmd.status : "gelöscht"}).` };
+  if (!cmd || cmd.status !== "held") return { error: `Befehl steht nicht mehr auf „gehalten“ (${cmd ? cmd.status : "gelöscht"}).` };
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
   const why = await require("../rmm/command-queue").refusal(db, agent, cmd.type, { source: cmd.source, params: cmd.params || {} });
   if (why) {

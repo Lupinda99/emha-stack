@@ -594,7 +594,7 @@ function renderRackView(rack, devices, connections, templates) {
           label: "Gerät löschen",
           danger: true,
           onClick: async () => {
-            if (!await stackDialog.confirm(`„${device.name}" samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
+            if (!await stackDialog.confirm(`„${device.name}“ samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
             try {
               await api(`/api/devices/${device.id}`, { method: "DELETE" });
               showTrashToast();
@@ -622,7 +622,7 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Schrank „${rack.name}" samt Geräten und Verbindungen in den Papierkorb legen? Er lässt sich 30 Tage lang wiederherstellen.`)) return;
+    if (!await stackDialog.confirm(`Schrank „${rack.name}“ samt Geräten und Verbindungen in den Papierkorb legen? Er lässt sich 30 Tage lang wiederherstellen.`)) return;
     try {
       await api(`/api/racks/${rack.id}`, { method: "DELETE" });
       showTrashToast();

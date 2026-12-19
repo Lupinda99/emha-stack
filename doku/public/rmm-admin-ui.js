@@ -632,7 +632,7 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   // entfernen (der Server verlangt dafür „Notaus lösen", rmm.notaus.loesen). Immer mit Rückfrage.
   view.querySelectorAll("[data-flag-trigger]").forEach((btn) => btn.addEventListener("click", async () => {
     const def = RMM_KILL_SWITCH_LABELS[btn.dataset.flagTrigger] || { label: btn.dataset.flagTrigger, help: "" };
-    if (!await stackDialog.confirm(`${def.label} für „${customer.name}" auslösen?\n\n${def.help}`, { title: "Notaus des Kunden", confirmLabel: "Auslösen", danger: true })) return;
+    if (!await stackDialog.confirm(`${def.label} für „${customer.name}“ auslösen?\n\n${def.help}`, { title: "Notaus des Kunden", confirmLabel: "Auslösen", danger: true })) return;
     btn.disabled = true;
     try {
       await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: btn.dataset.flagTrigger, scope: "customer", scope_id: cid, enabled: false }) });
@@ -641,7 +641,7 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   }));
   view.querySelectorAll("[data-flag-release]").forEach((btn) => btn.addEventListener("click", async () => {
     const def = RMM_KILL_SWITCH_LABELS[btn.dataset.flagRelease] || { label: btn.dataset.flagRelease };
-    if (!await stackDialog.confirm(`${def.label} bei „${customer.name}" lösen?\n\nDanach gilt wieder, was global bzw. je Standort/Gerät eingestellt ist.`, { title: "Notaus des Kunden", confirmLabel: "Lösen" })) return;
+    if (!await stackDialog.confirm(`${def.label} bei „${customer.name}“ lösen?\n\nDanach gilt wieder, was global bzw. je Standort/Gerät eingestellt ist.`, { title: "Notaus des Kunden", confirmLabel: "Lösen" })) return;
     btn.disabled = true;
     try {
       await api(`/api/rmm/flags/${encodeURIComponent(btn.dataset.flagId)}`, { method: "DELETE" });

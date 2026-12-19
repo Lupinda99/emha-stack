@@ -235,7 +235,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
       // Off-/Onboarding-Checkliste benutzt.
       created = await docs.createDocument(client, {
         customerId, title, folder, tags, bodyMd: body, actor, pinned: !!req.body.pinned,
-        versionSummary: template ? `Angelegt aus Vorlage „${template.name}"` : "Angelegt",
+        versionSummary: template ? `Angelegt aus Vorlage „${template.name}“` : "Angelegt",
       });
       await client.query("COMMIT");
     } catch (err) {
@@ -245,7 +245,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
       client.release();
     }
 
-    await auditDoc(customerId, title, "created", via(req, template ? `aus Vorlage „${template.name}"` : ""), actor);
+    await auditDoc(customerId, title, "created", via(req, template ? `aus Vorlage „${template.name}“` : ""), actor);
     res.status(201).json({ document: created });
   });
 

@@ -141,11 +141,11 @@ function mountAttachments(el, options) {
         const name = btn.dataset.name || "";
         // Dieselbe Rückfrage wie bei jedem anderen Löschen in doku (Schrank, Gerät, WLAN, Vorlage):
         // ein Anhang landet in KEINEM Papierkorb — die Datei ist danach wirklich weg.
-        if (!await stackDialog.confirm(`Anhang „${name}" wirklich löschen? Die Datei lässt sich nicht wiederherstellen.`)) return;
+        if (!await stackDialog.confirm(`Anhang „${name}“ wirklich löschen? Die Datei lässt sich nicht wiederherstellen.`)) return;
         setBusy(true);
         try {
           await api(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });
-          setStatus(`„${name}" gelöscht.`, false);
+          setStatus(`„${name}“ gelöscht.`, false);
           await reload();
         } catch (err) {
           setStatus(err.message || "Löschen fehlgeschlagen.", true);
@@ -166,13 +166,13 @@ function mountAttachments(el, options) {
       fileInput.value = "";
       if (!file) return;
       setBusy(true);
-      setStatus(`„${file.name}" wird hochgeladen …`, false);
+      setStatus(`„${file.name}“ wird hochgeladen …`, false);
       try {
         const fd = new FormData();
         fd.append("file", file);
         const res = await fetchRaw(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
         if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
-        setStatus(`„${file.name}" hinzugefügt.`, false);
+        setStatus(`„${file.name}“ hinzugefügt.`, false);
         await reload();
       } catch (err) {
         setStatus(err.message || "Hochladen fehlgeschlagen.", true);

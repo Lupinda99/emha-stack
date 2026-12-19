@@ -635,7 +635,7 @@ async function renderRmmMaintenance(query) {
   const may = can("rmm.alerts.ack");
   const ctx = { may, fmt: { dateTime: wlDateTime }, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
   view.innerHTML = `
-    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, actions: may ? `<button type="button" class="btn btn-primary" id="mw-new-head">${RMM_ICON_PLUS}Wartung anlegen</button>` : "", })}
+    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte“.`, actions: may ? `<button type="button" class="btn btn-primary" id="mw-new-head">${RMM_ICON_PLUS}Wartung anlegen</button>` : "", })}
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
       ${kunde ? `<span class="muted">Nur die Fenster dieses Kunden · <a href="#/rmm/wartung${all ? "?alle=1" : ""}">alle Kunden anzeigen</a></span>` : ""}
@@ -961,7 +961,7 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
           <tbody>${rows}</tbody></table></div>`
         : `<p class="m-0 muted">✓ Alle Agenten, die vor dem Stichtag da waren, haben sich wieder gemeldet.</p>`}
       <h3 class="mt-4 mb-1 mx-0">Abgewiesene Zugänge (24 h)</h3>
-      <p class="mt-0 mb-2 mx-0 text-sm measure muted">Vorgelegte, aber unbekannte Agent-Schlüssel — gezeigt wird nur der Anfang ihres Hashwerts. „Vermutlich" nennt die Kunden, deren Agenten von derselben Adresse aus erfolgreich melden.${rec.failureTotal > rec.failures.length ? ` Gezeigt: ${rec.failures.length} von ${rec.failureTotal}.` : ""}</p>
+      <p class="mt-0 mb-2 mx-0 text-sm measure muted">Vorgelegte, aber unbekannte Agent-Schlüssel — gezeigt wird nur der Anfang ihres Hashwerts. „Vermutlich“ nennt die Kunden, deren Agenten von derselben Adresse aus erfolgreich melden.${rec.failureTotal > rec.failures.length ? ` Gezeigt: ${rec.failures.length} von ${rec.failureTotal}.` : ""}</p>
       ${fails ? `<div class="table-scroll"><table class="data-table is-cards is-compact">
         <caption class="sr-only">Abgewiesene Agent-Schlüssel</caption>
         <thead><tr><th scope="col">Agent-Schlüssel</th><th scope="col">Herkunft</th><th scope="col">Vermutlich</th><th scope="col" class="num">Versuche</th><th scope="col">Zuletzt</th></tr></thead>
@@ -975,7 +975,7 @@ function lcShowRecoveryScripts(out) {
       <h2>Neu registrieren über MeshCentral</h2>
       <p class="text-sm measure muted">Je Kunde ein Einmal-Token, gültig 4 Stunden, nur für die gewählten Agenten. Er wird
         <strong>nicht noch einmal angezeigt</strong>. Skript in MeshCentral als PowerShell ausführen — im Terminal des Geräts
-        oder über „Befehle ausführen" für mehrere Geräte. Der Token geht nicht über die Kommandozeile; der bisherige Agent-Schlüssel wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
+        oder über „Befehle ausführen“ für mehrere Geräte. Der Token geht nicht über die Kommandozeile; der bisherige Agent-Schlüssel wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
       ${out.groups.map((g, i) => `
         <h3 class="enroll-step">${escapeHtml(g.customerName)} · ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"}</h3>
         <p class="mt-0 mb-1 mx-0 text-sm muted">${escapeHtml(g.agents.map((a) => a.hostname + (a.meshReady ? "" : " (ohne MeshCentral)")).join(", "))}</p>

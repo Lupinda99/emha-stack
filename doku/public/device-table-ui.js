@@ -925,7 +925,7 @@ async function dtBulk(action, btn) {
       const answer = await rmmDialog(`
         <h2>Richtlinie zuweisen: ${escapeHtml(label)}</h2>
         <form id="dt-role-form" class="stack">
-          <p class="m-0">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch" leitet sie wieder aus dem Inventar ab.</p>
+          <p class="m-0">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch“ leitet sie wieder aus dem Inventar ab.</p>
           <div class="field"><label for="dt-role">Geräterolle</label><select id="dt-role"><option value="">automatisch ableiten</option>${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
           <div class="cluster"><button type="submit" class="btn btn-primary">Zuweisen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
         </form>`, "dt-role-form", (form) => ({ role: form.querySelector("#dt-role").value }));

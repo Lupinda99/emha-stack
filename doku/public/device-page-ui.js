@@ -819,7 +819,7 @@ function dpWireNotices(ctx) {
     }
   }));
   root.querySelectorAll(".agent-create-btn").forEach((btn) => btn.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
+    if (!await stackDialog.confirm(`„${btn.dataset.name}“ als neues Gerät in der Dokumentation anlegen?`)) return;
     btn.disabled = true;
     try {
       const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
@@ -1470,7 +1470,7 @@ async function dpRenderVulns(ctx, el) {
   }
   const items = r.items || [];
   box.innerHTML = `
-    <p class="mt-0 text-sm muted">Namens- und Versionsabgleich der installierten Programme, kein Scan — „möglich" heißt: prüfen und aktualisieren.${r.last_check ? ` Zuletzt geprüft ${escapeHtml(window.stackFormat.dateTime(r.last_check))}.` : ""}</p>
+    <p class="mt-0 text-sm muted">Namens- und Versionsabgleich der installierten Programme, kein Scan — „möglich“ heißt: prüfen und aktualisieren.${r.last_check ? ` Zuletzt geprüft ${escapeHtml(window.stackFormat.dateTime(r.last_check))}.` : ""}</p>
     ${items.length ? `<div class="table-wrap"><table class="data-table is-compact is-cards">
       <thead><tr><th scope="col">CVE</th><th scope="col">Programm</th><th scope="col" class="num">CVSS</th><th scope="col">Lage</th></tr></thead>
       <tbody>${items.map((v) => `<tr>

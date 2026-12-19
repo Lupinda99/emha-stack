@@ -495,7 +495,7 @@ const UNKNOWN_FIELD_CHANGED = "Angabe geändert";
 const isSecretField = (name) => SECRET_FIELD_RE.test(String(name).toLowerCase());
 
 // „<feld>: „alt" → „neu"( (künftig automatisch))" – Vorschlag übernommen/ignoriert und automatisch abgeglichen.
-const FIELD_CHANGE_RE = /^([a-z][a-z0-9_]*): „[\s\S]*" → „[\s\S]*"(?: \([^()]*\))?$/;
+const FIELD_CHANGE_RE = /^([a-z][a-z0-9_]*): „[\s\S]*["“] → „[\s\S]*["“](?: \([^()]*\))?$/;
 const FIELD_CHANGE_ACTIONS = new Set(["suggestion-accepted", "suggestion-ignored", "auto-sync"]);
 function relabelFieldChange(detail) {
   const m = FIELD_CHANGE_RE.exec(detail);

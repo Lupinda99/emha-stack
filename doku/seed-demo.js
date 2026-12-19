@@ -1183,7 +1183,7 @@ Aufruf:
 Verhalten:
   * Ein Kunde, den es unter demselben Namen schon gibt, wird vollständig übersprungen.
   * Die RMM-Daten bekommt ein Demo-Kunde genau einmal, und nur, wenn seed-demo.js ihn selbst
-    angelegt hat (Marke im Prüfprotokoll). Zweiter Lauf: „RMM-Daten bereits vorhanden".
+    angelegt hat (Marke im Prüfprotokoll). Zweiter Lauf: „RMM-Daten bereits vorhanden“.
   * Erfundene RMM-Daten bekommen nur Agenten, die der Seed selbst angelegt hat — ein echter Rechner,
     der in einen Demo-Kunden eingeschrieben ist, bleibt unberührt.
   * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten. Ausnahmen:
@@ -1425,7 +1425,7 @@ async function insertCustomer(client, c) {
     for (const link of d.links || []) {
       const entityId =
         link.art === "general_device" ? generalDeviceIds.get(link.name) : link.art === "location" ? locationIds.get(link.name) : null;
-      if (!entityId) throw new Error(`Demo-Dokument „${d.titel}" verweist auf ein unbekanntes Ziel: ${link.art} ${link.name}`);
+      if (!entityId) throw new Error(`Demo-Dokument „${d.titel}“ verweist auf ein unbekanntes Ziel: ${link.art} ${link.name}`);
       await client.query(
         `INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, $2, $3)`,
         [documentId, link.art, entityId]
@@ -1444,26 +1444,26 @@ async function insertCustomer(client, c) {
 
     for (const a of c.assets) {
       const type = typesByName.get(a.typ);
-      if (!type) throw new Error(`Demo-Asset „${a.name}" verlangt den Asset-Typ „${a.typ}", den es nicht gibt.`);
+      if (!type) throw new Error(`Demo-Asset „${a.name}“ verlangt den Asset-Typ „${a.typ}“, den es nicht gibt.`);
 
       // Verweisfelder erst jetzt auflösen: vorher gibt es die Ziel-IDs noch nicht.
       const werte = { ...a.werte };
       for (const [feld, ziel] of Object.entries(a.refs || {})) {
         if (ziel.art === "general_device") {
           const id = generalDeviceIds.get(ziel.name);
-          if (!id) throw new Error(`Demo-Asset „${a.name}" verweist auf ein unbekanntes Gerät: ${ziel.name}`);
+          if (!id) throw new Error(`Demo-Asset „${a.name}“ verweist auf ein unbekanntes Gerät: ${ziel.name}`);
           werte[feld] = `general_device:${id}`;
         } else if (ziel.art === "document") {
           const id = documentIds.get(ziel.name);
-          if (!id) throw new Error(`Demo-Asset „${a.name}" verweist auf ein unbekanntes Dokument: ${ziel.name}`);
+          if (!id) throw new Error(`Demo-Asset „${a.name}“ verweist auf ein unbekanntes Dokument: ${ziel.name}`);
           werte[feld] = id;
         } else {
-          throw new Error(`Demo-Asset „${a.name}": unbekannte Verweisart ${ziel.art}`);
+          throw new Error(`Demo-Asset „${a.name}“: unbekannte Verweisart ${ziel.art}`);
         }
       }
 
       const checked = assetsLib.validateValues(type.fields_json, werte);
-      if (!checked.ok) throw new Error(`Demo-Asset „${a.name}" ist ungültig: ${checked.error}`);
+      if (!checked.ok) throw new Error(`Demo-Asset „${a.name}“ ist ungültig: ${checked.error}`);
 
       const res = await client.query(
         `INSERT INTO assets (customer_id, type_id, name, values_json, tags_json, notes, created_by, updated_by)

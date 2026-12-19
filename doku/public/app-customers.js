@@ -276,7 +276,7 @@ async function renderCustomerList() {
 
   async function runKundenSearch(q) {
     searchResultsEl.classList.remove("hidden");
-    searchResultsEl.innerHTML = `<p class="muted" role="status">Sucht „${escapeHtml(q)}" …</p>`;
+    searchResultsEl.innerHTML = `<p class="muted" role="status">Sucht „${escapeHtml(q)}“ …</p>`;
     const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
     if (searchInput.value.trim() !== q) return; // a newer keystroke already superseded this request
     if (results.length === 0) {
@@ -489,7 +489,7 @@ async function openTakeoverDialog(sourceId, targetId) {
     return;
   }
   openDialog(`
-    <h2>Datensätze von „${escapeHtml(data.source.name)}" nach „${escapeHtml(data.target.name)}" übernehmen</h2>
+    <h2>Datensätze von „${escapeHtml(data.source.name)}“ nach „${escapeHtml(data.target.name)}“ übernehmen</h2>
     <p class="text-sm measure muted">
       <strong>${data.total} ${data.total === 1 ? "Datensatz ist" : "Datensätze sind"} betroffen.</strong>
       Sie wechseln dauerhaft zum Zielkunden. Der Quellkunde bleibt als inaktive Zeile stehen, damit

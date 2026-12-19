@@ -37,15 +37,15 @@ function normalizeDate(raw) {
   if (m) {
     const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
     if (isRealDate(y, mo, d)) return { ok: true, value: iso(y, mo, d) };
-    return { ok: false, error: `„${text}" ist kein gültiges Datum.` };
+    return { ok: false, error: `„${text}“ ist kein gültiges Datum.` };
   }
   m = DE_RE.exec(text);
   if (m) {
     const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
     if (isRealDate(y, mo, d)) return { ok: true, value: iso(y, mo, d) };
-    return { ok: false, error: `„${text}" ist kein gültiges Datum.` };
+    return { ok: false, error: `„${text}“ ist kein gültiges Datum.` };
   }
-  return { ok: false, error: `„${text}" ist kein Datum. Erlaubt sind JJJJ-MM-TT oder TT.MM.JJJJ.` };
+  return { ok: false, error: `„${text}“ ist kein Datum. Erlaubt sind JJJJ-MM-TT oder TT.MM.JJJJ.` };
 }
 
 // SQL-Ausdruck, der eine TEXT-Spalte nur dann als DATE liefert, wenn sie ein echtes ISO-Datum
@@ -91,9 +91,9 @@ function normalizeIpList(raw, { single = false } = {}) {
   if (!text) return { ok: true, value: "" };
   if (/^dhcp$/i.test(text)) return { ok: true, value: "DHCP" };
   const parts = splitList(text);
-  if (single && parts.length > 1) return { ok: false, error: `„${text}" enthält mehrere Adressen — hier ist genau eine erlaubt.` };
+  if (single && parts.length > 1) return { ok: false, error: `„${text}“ enthält mehrere Adressen — hier ist genau eine erlaubt.` };
   const bad = parts.filter((p) => !isIp(p));
-  if (bad.length) return { ok: false, error: `„${bad[0]}" ist keine gültige IP-Adresse (IPv4 oder IPv6).` };
+  if (bad.length) return { ok: false, error: `„${bad[0]}“ ist keine gültige IP-Adresse (IPv4 oder IPv6).` };
   return { ok: true, value: parts.map(normIp).join(", ") };
 }
 
@@ -150,10 +150,10 @@ function normalizeCidrList(raw) {
   const out = [];
   for (const p of splitList(text)) {
     const c = parseCidr(p);
-    if (!c) return { ok: false, error: `„${p}" ist kein Netz in CIDR-Schreibweise (z. B. 192.168.10.0/24).` };
+    if (!c) return { ok: false, error: `„${p}“ ist kein Netz in CIDR-Schreibweise (z. B. 192.168.10.0/24).` };
     if (hostBitsSet(c)) {
       const hint = c.family === 4 ? ` Gemeint ist wohl ${ipv4NetworkOf(c)}/${c.prefix}.` : "";
-      return { ok: false, error: `„${p}": Die Adresse ist nicht die Netzadresse dieses Präfixes.${hint}` };
+      return { ok: false, error: `„${p}“: Die Adresse ist nicht die Netzadresse dieses Präfixes.${hint}` };
     }
     out.push(`${normIp(c.addr)}/${c.prefix}`);
   }
@@ -181,7 +181,7 @@ function normalizeMacList(raw) {
   const out = [];
   for (const p of splitList(text)) {
     const mac = normalizeMac(p);
-    if (!mac) return { ok: false, error: `„${p}" ist keine gültige MAC-Adresse (z. B. AA:BB:CC:DD:EE:FF).` };
+    if (!mac) return { ok: false, error: `„${p}“ ist keine gültige MAC-Adresse (z. B. AA:BB:CC:DD:EE:FF).` };
     out.push(mac);
   }
   return { ok: true, value: [...new Set(out)].join(", ") };
@@ -191,7 +191,7 @@ function normalizeMacList(raw) {
 function normalizeVlanId(raw) {
   const text = String(raw ?? "").trim();
   if (!text) return { ok: false, error: "Die VLAN-ID fehlt." };
-  if (!/^\d{1,4}$/.test(text)) return { ok: false, error: `„${text}" ist keine VLAN-ID (ganze Zahl von 1 bis 4094).` };
+  if (!/^\d{1,4}$/.test(text)) return { ok: false, error: `„${text}“ ist keine VLAN-ID (ganze Zahl von 1 bis 4094).` };
   const n = Number(text);
   if (n < 1 || n > 4094) return { ok: false, error: `VLAN-ID ${n} liegt außerhalb von 1 bis 4094.` };
   return { ok: true, value: String(n) };
@@ -204,7 +204,7 @@ function normalizeHostList(raw) {
   if (!text) return { ok: true, value: "" };
   const parts = splitList(text);
   const bad = parts.filter((p) => !isIp(p) && !(HOSTNAME_RE.test(p) && !/^[\d.]+$/.test(p)));
-  if (bad.length) return { ok: false, error: `„${bad[0]}" ist weder eine IP-Adresse noch ein Hostname.` };
+  if (bad.length) return { ok: false, error: `„${bad[0]}“ ist weder eine IP-Adresse noch ein Hostname.` };
   return { ok: true, value: parts.map((p) => (isIp(p) ? normIp(p) : p)).join(", ") };
 }
 

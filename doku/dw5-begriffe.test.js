@@ -47,3 +47,21 @@ test("TX-06: eine Checkliste im Kundenstamm, ein Wort „Agent installieren“, 
   assert.doesNotMatch(starter + fs.readFileSync(path.join(PUBLIC, "starter-fields.js"), "utf8"), /RMM-Installationspaket/);
   assert.match(fs.readFileSync(path.join(PUBLIC, "customer-overview-ui.js"), "utf8"), /Der Reifegrad misst nur, wie gut die Dokumentation gepflegt ist/);
 });
+
+test("Anführungszeichen: ein deutsches Paar „…“ endet nie mit einem geraden Zeichen (sichtbare Texte)", () => {
+  const dirs = ["public", "routes", "lib", "."].map((d) => path.join(__dirname, d));
+  const hits = [];
+  const seen = new Set();
+  for (const d of dirs) for (const f of fs.readdirSync(d)) {
+    if (!f.endsWith(".js") || f.endsWith(".test.js")) continue;
+    const p = path.join(d, f);
+    if (seen.has(p)) continue;
+    seen.add(p);
+    fs.readFileSync(p, "utf8").split("\n").forEach((l, i) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(l)) return;
+      // ${…}-Ausdrücke gelten als ein Zeichen; ein Textstück „…" mit geradem Schluss ist der Fehler.
+      if (/„(?:[^“”"\n$\\]|\$\{[^}\n]*\})*"/.test(l) && !/FIELD_CHANGE_RE|join\("“, „"\)/.test(l)) hits.push(`${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(hits, []);
+});

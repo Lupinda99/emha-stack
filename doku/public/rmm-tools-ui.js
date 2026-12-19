@@ -228,7 +228,7 @@ function renderServicesTool(panel, agent) {
       params.startup = choice;
     } else {
       type = { start: "SERVICE_START", stop: "SERVICE_STOP", restart: "RESTART_SERVICE" }[action];
-      question = { stop: `Dienst „${name}" anhalten?`, restart: `Dienst „${name}" neu starten?` }[action];
+      question = { stop: `Dienst „${name}“ anhalten?`, restart: `Dienst „${name}“ neu starten?` }[action];
       if (question && !await stackDialog.confirm(question)) return;
     }
     btn.disabled = true;
@@ -511,7 +511,7 @@ function rmmConfirmKill(name, pid) {
   return rmmDialog(`
     <h2>Prozess beenden</h2>
     <form id="kill-form" class="stack">
-      <p>„${escapeHtml(name)}" (PID ${pid}) wird sofort beendet. Nicht gespeicherte Daten in diesem Programm gehen verloren.</p>
+      <p>„${escapeHtml(name)}“ (PID ${pid}) wird sofort beendet. Nicht gespeicherte Daten in diesem Programm gehen verloren.</p>
       <label class="check"><input type="checkbox" id="kill-tree"> Untergeordnete Prozesse ebenfalls beenden</label>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Beenden</button>

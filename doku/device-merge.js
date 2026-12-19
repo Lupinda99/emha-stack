@@ -300,7 +300,7 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   for (const loser of losers) {
     await trash.moveToTrash(client, {
       table: "general_devices", id: loser.id, customerId, taggable: "general_device", entityType: "general_device",
-      actor, displayName: `${loser.name || "Gerät"} (zusammengeführt mit „${keeper.name || "Gerät"}")`,
+      actor, displayName: `${loser.name || "Gerät"} (zusammengeführt mit „${keeper.name || "Gerät"}“)`,
     });
   }
 

@@ -627,7 +627,7 @@ async function trashRecordsBulk(rt, ids, items) {
     const parts = failed.slice(0, 3).map(({ r, id }) => {
       const it = byId.get(String(id));
       const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
-      return `„${name}": ${friendlyFetchError(r.reason)}`;
+      return `„${name}“: ${friendlyFetchError(r.reason)}`;
     });
     if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
     stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
@@ -1111,7 +1111,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // beim nächsten Zeichnen wird sie mit den neuen Daten ersetzt.
   async function trashRecord(item) {
     const label = item[rt.nameField] || rt.entityLabel;
-    if (!(await stackDialog.confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`))) return;
+    if (!(await stackDialog.confirm(`„${label}“ in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`))) return;
     await api(`/api/${rt.key}/${item.id}`, { method: "DELETE" });
     showTrashToast();
     renderRecordListSection(container, customerId, rt);

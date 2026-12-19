@@ -48,9 +48,9 @@ function register(app, { pool, requirePermission }) {
     const sc = scopeOf(req);
     const { rows } = await pool.query(
       `SELECT
-         -- Kunden: dieselbe Menge wie die Tabelle „Kunden" (Kunden mit irgendeinem Agenten, /api/rmm/overview)
+         -- Kunden: dieselbe Menge wie die Tabelle „Kunden“ (Kunden mit irgendeinem Agenten, /api/rmm/overview)
          (SELECT count(*)::int FROM customers c WHERE c.deleted_at IS NULL AND ${sc.sql("c.id")} AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id)) AS customers,
-         -- Geräte: alles, was die Tabelle „Geräte" zeigt (Doku-Geräte und Schrankgeräte ohne Doku-Datensatz)
+         -- Geräte: alles, was die Tabelle „Geräte“ zeigt (Doku-Geräte und Schrankgeräte ohne Doku-Datensatz)
          (SELECT count(*)::int FROM (${allDevicesBaseSql(false)}) b WHERE ${sc.sql("b.customer_id")}) AS devices,
          -- Alarme: offen und bestätigt, wie die Zahl in der Seitenleiste
          (SELECT count(*)::int FROM rmm_alerts WHERE status IN ('open', 'acknowledged') AND ${alive("customer_id", sc)}) AS alerts`);

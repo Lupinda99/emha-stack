@@ -140,7 +140,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
       entityType: kind.entityType,
       entityName: rec.name || kind.entityLabel,
       action: p.action,
-      detail: `${FIELD_LABELS[kind.field] || kind.field} (${kind.table}.${kind.field}) von ${kind.entityLabel} „${rec.name || rec.recordId}" ${p.verb}${extra ? ` · ${extra}` : ""}`,
+      detail: `${FIELD_LABELS[kind.field] || kind.field} (${kind.table}.${kind.field}) von ${kind.entityLabel} „${rec.name || rec.recordId}“ ${p.verb}${extra ? ` · ${extra}` : ""}`,
       actor: currentUser(req),
       deviceId: rec.deviceId,
       locationId: rec.locationId,

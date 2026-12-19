@@ -74,7 +74,7 @@ function allowHosts(env, extra = "") {
   const list = [hostOf(base), env.REMOTE_HOST || "", ...String(env.INCIDENT_ALLOW_HOSTS || "").split(/[\s,;]+/)]
     .map((h) => String(h).trim().toLowerCase()).filter(Boolean);
   for (const raw of String(extra || "").split(/[\s,;]+/).map((h) => h.trim().toLowerCase()).filter(Boolean)) {
-    if (!HOST_RE.test(raw) && !IPV4_RE.test(raw)) return { error: `„${raw.slice(0, 60)}" ist kein Hostname und keine IPv4-Adresse.` };
+    if (!HOST_RE.test(raw) && !IPV4_RE.test(raw)) return { error: `„${raw.slice(0, 60)}“ ist kein Hostname und keine IPv4-Adresse.` };
     list.push(raw);
   }
   const hosts = [...new Set(list.filter((h) => HOST_RE.test(h) || IPV4_RE.test(h)))];

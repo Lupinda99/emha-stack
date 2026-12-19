@@ -119,10 +119,10 @@ function tooOld(version) {
 function gateReason({ mode, required, kind, agentVersion, versionSigned = false, versionReason = "" }) {
   if (!required || mode !== "enforce") return null;
   if (tooOld(agentVersion)) {
-    return `Agent zu alt für signierte Befehle (${agentVersion || "unbekannt"}, nötig ${commandState.SIGNED_MIN_AGENT}) — im Modus „Signierte Befehle: erzwingen" bekommt er keine signaturpflichtigen Befehle.`;
+    return `Agent zu alt für signierte Befehle (${agentVersion || "unbekannt"}, nötig ${commandState.SIGNED_MIN_AGENT}) — im Modus „Signierte Befehle: erzwingen“ bekommt er keine signaturpflichtigen Befehle.`;
   }
   if (kind === "script" && !versionSigned) {
-    return `Skriptversion nicht signiert${versionReason ? ` (${versionReason})` : ""} — im Modus „Signierte Befehle: erzwingen" führt das Gerät sie nicht aus. Version signieren: RMM › RMM-Einstellungen › Automatisierung › Skriptbibliothek.`;
+    return `Skriptversion nicht signiert${versionReason ? ` (${versionReason})` : ""} — im Modus „Signierte Befehle: erzwingen“ führt das Gerät sie nicht aus. Version signieren: RMM › RMM-Einstellungen › Automatisierung › Skriptbibliothek.`;
   }
   return null;
 }
@@ -555,7 +555,7 @@ async function acceptCommandSignature(db, { commandId, user, signature, logAudit
     await logAudit(db, {
       customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname, action: "command-signed",
       agentId: agent.id, deviceId: agent.general_device_id || undefined,
-      detail: `${cmd.type} (${String(cmd.id).slice(0, 8)}) signiert mit Schlüssel „${key.name}" (${verify.shortKid(key.kid)}…)${risk ? " — Bedenkzeit läuft" : ""}`,
+      detail: `${cmd.type} (${String(cmd.id).slice(0, 8)}) signiert mit Schlüssel „${key.name}“ (${verify.shortKid(key.kid)}…)${risk ? " — Bedenkzeit läuft" : ""}`,
       actor: user,
     });
   }
@@ -573,7 +573,7 @@ async function releaseUnsigned(db, { commandId, user, logAudit = null }) {
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
   if (!agent) return { status: 404, error: "Agent nicht gefunden." };
   const mode = await effectiveMode(db, await require("../rmm/policy-store").effectiveForAgent(db, agent));
-  if (mode !== "warn") return { status: 409, error: `Ohne Signatur geht es nur im Modus „warnen" — hier gilt „${MODE_WORDS[mode]}".` };
+  if (mode !== "warn") return { status: 409, error: `Ohne Signatur geht es nur im Modus „warnen“ — hier gilt „${MODE_WORDS[mode]}“.` };
   const rmmHold = require("./rmm-hold");
   const risk = await rmmHold.decideCommand(db, { agent, type: cmd.type, params: cmd.params || {}, source: cmd.source || "manual" });
   const own = typeof db.connect === "function" && typeof db.release !== "function";
@@ -605,7 +605,7 @@ async function releaseUnsigned(db, { commandId, user, logAudit = null }) {
     await logAudit(db, {
       customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname, action: "command-unsigned",
       agentId: agent.id, deviceId: agent.general_device_id || undefined,
-      detail: `${cmd.type} (${String(cmd.id).slice(0, 8)}) ohne Signatur freigegeben (Richtlinie „Signierte Befehle: warnen")`, actor: user,
+      detail: `${cmd.type} (${String(cmd.id).slice(0, 8)}) ohne Signatur freigegeben (Richtlinie „Signierte Befehle: warnen“)`, actor: user,
     });
   }
   if (!risk) require("./command-bus").notifyAgent(agent.id);
@@ -684,7 +684,7 @@ async function acceptVersionSignature(db, { scriptId, version, user, signature, 
   if (logAudit) {
     await logAudit(db, {
       customerId: v.script_customer_id || undefined, entityType: "rmm_scripts", entityName: v.script_name, action: "version-signed",
-      detail: `Version ${v.version} (${v.sha256.slice(0, 12)}…) signiert mit Schlüssel „${key.name}" (${verify.shortKid(key.kid)}…)${v.signature ? " — vorherige Signatur ersetzt" : ""}`,
+      detail: `Version ${v.version} (${v.sha256.slice(0, 12)}…) signiert mit Schlüssel „${key.name}“ (${verify.shortKid(key.kid)}…)${v.signature ? " — vorherige Signatur ersetzt" : ""}`,
       actor: user,
     });
   }
@@ -764,7 +764,7 @@ async function finishRegistration(db, { user, name, clientDataJSON, attestationO
   if (logAudit) {
     await logAudit(db, {
       entityType: "rmm_signing_keys", entityName: n.name, action: "signing-key-added",
-      detail: `Signierschlüssel „${n.name}" (${verify.shortKid(r.kid)}…, ${r.fmt}) für ${user} registriert — gilt für Agenten erst mit der nächsten signierten Vertrauensliste.`,
+      detail: `Signierschlüssel „${n.name}“ (${verify.shortKid(r.kid)}…, ${r.fmt}) für ${user} registriert — gilt für Agenten erst mit der nächsten signierten Vertrauensliste.`,
       actor: user,
     });
   }
@@ -785,7 +785,7 @@ async function revokeKey(db, { id, user, admin = false, reason = "", logAudit = 
   if (logAudit) {
     await logAudit(db, {
       entityType: "rmm_signing_keys", entityName: key.name, action: "signing-key-revoked",
-      detail: `Signierschlüssel „${key.name}" (${verify.shortKid(key.kid)}…) von ${key.username} widerrufen: ${why}. Im Server sofort ungültig; Agenten erst nach dem Hochladen einer neu signierten Vertrauensliste.`,
+      detail: `Signierschlüssel „${key.name}“ (${verify.shortKid(key.kid)}…) von ${key.username} widerrufen: ${why}. Im Server sofort ungültig; Agenten erst nach dem Hochladen einer neu signierten Vertrauensliste.`,
       actor: user,
     });
   }

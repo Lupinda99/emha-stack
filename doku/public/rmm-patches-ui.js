@@ -283,7 +283,7 @@ async function renderRmmUpdates() {
     </div>` : ""}
     <section class="mt-4 card stack">
       <p class="m-0">Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
-        Installiert wird im Wartungsfenster aus der <a href="#/rmm/richtlinien">Richtlinie</a> — bei „automatisch nach Regel" auch ohne ausdrückliche Freigabe, je nach Einstellung.
+        Installiert wird im Wartungsfenster aus der <a href="#/rmm/richtlinien">Richtlinie</a> — bei „automatisch nach Regel“ auch ohne ausdrückliche Freigabe, je nach Einstellung.
         Gehen nach einer Installation auffällig viele Geräte offline, scheitern oder bekommen einen Fehler-Alarm, hält das Gesundheits-Tor das Update überall an.</p>
     </section>
     ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Nichts ausstehend</h2><p>Kein Gerät meldet fehlende Updates — oder es hat noch keines gesucht.</p></div>` : `
@@ -461,7 +461,7 @@ async function openPatchDevices(u) {
     const agentIds = [...document.querySelectorAll(".pd-select:checked")].map((cb) => Number(cb.dataset.agent));
     if (!agentIds.length) { stackDialog.warn("Keine Geräte ausgewählt."); return; }
     const reboot = document.getElementById("pd-reboot").checked;
-    if (!(await stackDialog.confirm(`„${u.title}" jetzt auf ${agentIds.length} ${agentIds.length === 1 ? "Gerät" : "Geräten"} installieren?`, { title: "Jetzt installieren", confirmLabel: "Installieren" }))) return;
+    if (!(await stackDialog.confirm(`„${u.title}“ jetzt auf ${agentIds.length} ${agentIds.length === 1 ? "Gerät" : "Geräten"} installieren?`, { title: "Jetzt installieren", confirmLabel: "Installieren" }))) return;
     const body = { agentIds, reboot: reboot ? "now" : "", includeServers: document.getElementById("pd-servers").checked };
     const send = (more = {}) => api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ ...body, ...more }) });
     try {

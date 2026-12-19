@@ -18,7 +18,7 @@ const PACKAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/;
 // vorne (9NBLGGH4NNS1) oder 14 mit XP vorne (XP89DCGQ3K6VLD). Solche Pakete verwaltet diese
 // Richtlinie nicht (nur Quelle „winget").
 const MSSTORE_ID_RE = /^(?:9[A-Z0-9]{11}|XP[A-Z0-9]{12})$/;
-const TRUNC = "…"; // „…" — WinGet kürzt zu breite Spalten damit
+const TRUNC = "…"; // „…“ — WinGet kürzt zu breite Spalten damit
 
 function validPackageId(id) {
   return typeof id === "string" && PACKAGE_ID_RE.test(id);

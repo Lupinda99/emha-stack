@@ -424,7 +424,7 @@ module.exports = function register(app, deps) {
       entityType: "general_device",
       entityName: result.keeperName || "Gerät",
       action: "updated",
-      detail: `Zusammengeführt mit ${result.losers.map((l) => `„${l.name}"`).join(", ")} (in den Papierkorb)${
+      detail: `Zusammengeführt mit ${result.losers.map((l) => `„${l.name}“`).join(", ")} (in den Papierkorb)${
       result.filled.length > 0 ? ` · übernommen: ${result.filled.join(", ")}` : ""
     }${moved ? ` · umgehängt: ${moved}` : ""}`,
       actor: currentUser(req),

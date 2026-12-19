@@ -253,7 +253,7 @@ function register(app, deps) {
     (SELECT count(*) FROM documents          x WHERE x.customer_id = c.id AND x.deleted_at IS NULL)::int     AS documents,
     (SELECT count(*) FROM racks              x WHERE x.customer_id = c.id)::int                              AS racks,
     coalesce(btrim(c.notes), '') <> ''                                                                       AS has_notes,
-    -- "Ansprechpartner" wird als Dokument „Kontakte" erkannt (Titel oder Schlagwort), nicht
+    -- "Ansprechpartner" wird als Dokument „Kontakte“ erkannt (Titel oder Schlagwort), nicht
     -- über eine eigene Tabelle: die gibt es nicht, und genau so beschreibt es Spec §6.2.
     (SELECT count(*) FROM documents x
       WHERE x.customer_id = c.id AND x.deleted_at IS NULL
@@ -539,7 +539,7 @@ table.liste thead th { background: var(--head); }
   ${customer.notes.trim() ? `<p class="notiz">${escapeHtml(customer.notes)}</p>` : ""}
   <p class="hinweis">${withPasswords
     ? "Diese Fassung enthält Passwörter im Klartext. Ausdruck verschlossen aufbewahren und nach Gebrauch vernichten."
-    : `Passwörter sind ausgeblendet (${escapeHtml(MASK)}). Eine Fassung mit Passwörtern gibt es nur für Berechtigte über „Notfallblatt mit Passwörtern".`}</p>
+    : `Passwörter sind ausgeblendet (${escapeHtml(MASK)}). Eine Fassung mit Passwörtern gibt es nur für Berechtigte über „Notfallblatt mit Passwörtern“.`}</p>
   ${emergencyUrl ? `<p class="hinweis">Ausführlicher Notfallplan (Anrufliste, Wiederanlaufplan, Szenarien, druckfertiges PDF) im ${escapeHtml(appName("emergency"))}: <a href="${escapeHtml(emergencyUrl)}">Notfallplan im ${escapeHtml(appName("emergency"))} öffnen</a></p>` : ""}
 
   <h2>Standorte und Netzwerk</h2>

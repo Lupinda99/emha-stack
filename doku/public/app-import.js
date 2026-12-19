@@ -1019,7 +1019,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       skippedCount === 0
         ? ""
-        : `<p class="muted">${skippedCount} Gerät(e) mit DHCP-Adresse stehen nicht in der Rechnerliste des Skripts und sind auf „Ignorieren" vorausgewählt — sie stehen unten mit Begründung und können einzeln übernommen werden.</p>`
+        : `<p class="muted">${skippedCount} Gerät(e) mit DHCP-Adresse stehen nicht in der Rechnerliste des Skripts und sind auf „Ignorieren“ vorausgewählt — sie stehen unten mit Begründung und können einzeln übernommen werden.</p>`
     }
     ${
       devices.length === 0
@@ -1048,7 +1048,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
               <input type="text" class="ci-device-name" value="${escapeHtml(d.name)}">
               ${
                 d.match
-                  ? `<div class="hint">↔ „${escapeHtml(d.match.name)}" · ${escapeHtml(
+                  ? `<div class="hint">↔ „${escapeHtml(d.match.name)}“ · ${escapeHtml(
                       MATCH_REASON_LABELS[d.match.reason] || d.match.reason
                     )}</div>`
                   : ""

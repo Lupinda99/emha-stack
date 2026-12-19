@@ -197,7 +197,7 @@ function drawItDoku(customerId, locations) {
       // trotzdem da, sonst wäre der Reiter hier komplett leer.
       const vlanOpenNoStandort = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", true) : true;
       contentEl.innerHTML = `
-        <p class="muted">Noch kein Standort angelegt — unter „Standorte &amp; Schränke" einen anlegen.</p>
+        <p class="muted">Noch kein Standort angelegt — unter „Standorte &amp; Schränke“ einen anlegen.</p>
         <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", vlanOpenNoStandort)}</div>`;
       renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
       wireNetzFoldPersistence(contentEl);
@@ -455,7 +455,7 @@ async function renderRacksSection(container, customerId) {
       if (p && p.racks) stay.push(`${p.racks} ${p.racks === 1 ? "Schrank" : "Schränke"}`);
       if (p && p.devices) stay.push(`${p.devices} ${p.devices === 1 ? "Gerät" : "Geräte"}`);
       const text =
-        `Standort „${loc.name}" in den Papierkorb legen?` +
+        `Standort „${loc.name}“ in den Papierkorb legen?` +
         (along.length ? ` Mit ihm gehen: ${along.join(", ")}.` : "") +
         (stay.length ? ` ${stay.join(" und ")} bleiben ohne Standort erhalten.` : "") +
         " Alles lässt sich 30 Tage lang wiederherstellen.";
@@ -657,7 +657,7 @@ async function renderWlanSection(container, locationId) {
   container.querySelectorAll(".wlan-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const w = items.find((x) => String(x.id) === btn.dataset.id);
-      if (!await stackDialog.confirm(`WLAN „${w.ssid}" in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
+      if (!await stackDialog.confirm(`WLAN „${w.ssid}“ in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
       try {
         await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
       } catch (err) {

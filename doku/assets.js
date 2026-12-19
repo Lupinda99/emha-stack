@@ -110,8 +110,8 @@ function parseFields(input) {
     // Der Schlüssel darf mitgegeben werden (damit ein Umbenennen der Beschriftung die gespeicherten
     // Werte nicht verwaist) und wird sonst aus der Beschriftung abgeleitet.
     const key = normalizeFieldKey(raw.key || label);
-    if (!key) return { ok: false, error: `Aus „${label}" lässt sich kein Feldschlüssel bilden.` };
-    if (seen.has(key)) return { ok: false, error: `Das Feld „${key}" kommt zweimal vor.` };
+    if (!key) return { ok: false, error: `Aus „${label}“ lässt sich kein Feldschlüssel bilden.` };
+    if (seen.has(key)) return { ok: false, error: `Das Feld „${key}“ kommt zweimal vor.` };
     seen.add(key);
 
     const type = String(raw.type || "text");
@@ -135,14 +135,14 @@ function parseFields(input) {
         list.push(opt);
         if (list.length >= MAX_OPTIONS) break;
       }
-      if (list.length === 0) return { ok: false, error: `Das Auswahlfeld „${label}" braucht mindestens eine Option.` };
+      if (list.length === 0) return { ok: false, error: `Das Auswahlfeld „${label}“ braucht mindestens eine Option.` };
       field.options = list;
     }
 
     // "expires" heißt: dieses Feld landet im Ablauf-Dashboard. Das ergibt nur bei einem Datum einen
     // Sinn — ein Ablauf aus einer Zahl oder einem Freitext wäre geraten, nicht gerechnet.
     if (field.expires && type !== "date") {
-      return { ok: false, error: `Nur Datumsfelder können ablaufen — „${label}" ist ${type}.` };
+      return { ok: false, error: `Nur Datumsfelder können ablaufen — „${label}“ ist ${type}.` };
     }
 
     fields.push(field);
@@ -243,7 +243,7 @@ function validateValues(fields, input, options) {
       // Beim PATCH ohne diesen Schlüssel bleibt ein bestehender Wert erhalten; ausdrücklich auf ""
       // gesetzt heißt dagegen "leeren", und das darf ein Pflichtfeld nicht.
       if (field.required && (!partial || given || !isEmptyValue(existing[field.key]))) {
-        return { ok: false, error: `„${field.label}" ist ein Pflichtfeld.` };
+        return { ok: false, error: `„${field.label}“ ist ein Pflichtfeld.` };
       }
       continue; // leere Felder stehen gar nicht erst in values_json
     }
@@ -257,52 +257,52 @@ function validateValues(fields, input, options) {
         break;
       case "number": {
         const n = parseNumber(raw);
-        if (n === null) return { ok: false, error: `„${field.label}" muss eine Zahl sein.` };
+        if (n === null) return { ok: false, error: `„${field.label}“ muss eine Zahl sein.` };
         values[field.key] = n;
         break;
       }
       case "date": {
         const text = String(raw).trim();
-        if (!isIsoDate(text)) return { ok: false, error: `„${field.label}" muss ein Datum im Format JJJJ-MM-TT sein.` };
+        if (!isIsoDate(text)) return { ok: false, error: `„${field.label}“ muss ein Datum im Format JJJJ-MM-TT sein.` };
         values[field.key] = text;
         break;
       }
       case "checkbox": {
         const b = parseCheckbox(raw);
-        if (b === null) return { ok: false, error: `„${field.label}" muss ja oder nein sein.` };
+        if (b === null) return { ok: false, error: `„${field.label}“ muss ja oder nein sein.` };
         values[field.key] = b;
         break;
       }
       case "select": {
         const text = String(raw).replace(/\s+/g, " ").trim();
         if (!(field.options || []).includes(text)) {
-          return { ok: false, error: `„${text}" ist keine Auswahl von „${field.label}".` };
+          return { ok: false, error: `„${text}“ ist keine Auswahl von „${field.label}“.` };
         }
         values[field.key] = text;
         break;
       }
       case "url": {
         const url = parseUrl(raw);
-        if (!url) return { ok: false, error: `„${field.label}" muss eine Adresse mit http:// oder https:// sein.` };
+        if (!url) return { ok: false, error: `„${field.label}“ muss eine Adresse mit http:// oder https:// sein.` };
         values[field.key] = url;
         break;
       }
       case "email": {
         const mail = parseEmail(raw);
-        if (!mail) return { ok: false, error: `„${field.label}" muss eine E-Mail-Adresse sein.` };
+        if (!mail) return { ok: false, error: `„${field.label}“ muss eine E-Mail-Adresse sein.` };
         values[field.key] = mail;
         break;
       }
       case "device_ref": {
         const ref = parseDeviceRef(raw);
-        if (!ref) return { ok: false, error: `„${field.label}" muss auf ein Gerät zeigen.` };
+        if (!ref) return { ok: false, error: `„${field.label}“ muss auf ein Gerät zeigen.` };
         values[field.key] = ref.token;
         refs.push({ key: field.key, label: field.label, type: "device_ref", kind: ref.kind, id: ref.id });
         break;
       }
       case "document_ref": {
         const id = parseDocumentRef(raw);
-        if (!id) return { ok: false, error: `„${field.label}" muss auf ein Dokument zeigen.` };
+        if (!id) return { ok: false, error: `„${field.label}“ muss auf ein Dokument zeigen.` };
         values[field.key] = id;
         refs.push({ key: field.key, label: field.label, type: "document_ref", kind: "document", id });
         break;
