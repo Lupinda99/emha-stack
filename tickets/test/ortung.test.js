@@ -53,7 +53,14 @@ const basic = (user, pass) => ({ ...CADDY, Authorization: `Basic ${Buffer.from(`
 const ot = (msg, user = "a.schmidt", pass = token) => call("POST", "/api/public/ortung/owntracks", { body: msg, headers: basic(user, pass) });
 const sec = (ms) => Math.floor(ms / 1000);
 let placeA, placeB, office;
-const T0 = Date.now() - 6 * 3600000; // heute vor 6 h, sicher innerhalb der 7-Tage-Grenze
+// Vor 6 h, sicher innerhalb der 7-Tage-Grenze. Die Besuche des Tests reichen bis etwa T0 + 4 h und müssen
+// in Berlin am selben Kalendertag liegen (Von–Bis gibt es nur ohne Tageswechsel) — läuft die Suite in der
+// Nacht, rückt T0 deshalb weitere 6 h zurück.
+const berlinHour = (ms) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));
+const T0 = (() => {
+  const t = Date.now() - 6 * 3600000;
+  return berlinHour(t) >= 19 ? t - 6 * 3600000 : t;
+})();
 const min = (n) => T0 + n * 60000;
 const trans = (event, place, atMs, extra = {}) => ot({ _type: "transition", event, rid: O.ridOf(place.id), desc: place.label, tst: sec(atMs), lat: place.lat, lon: place.lon, acc: 20, tid: "AS", t: "c", ...extra });
 
