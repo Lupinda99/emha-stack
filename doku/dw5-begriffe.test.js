@@ -49,7 +49,7 @@ test("TX-06: eine Checkliste im Kundenstamm, ein Wort „Agent installieren“, 
 });
 
 test("Anführungszeichen: ein deutsches Paar „…“ endet nie mit einem geraden Zeichen (sichtbare Texte)", () => {
-  const dirs = ["public", "routes", "lib", "."].map((d) => path.join(__dirname, d));
+  const dirs = ["public", "routes", "lib", "rmm", "."].map((d) => path.join(__dirname, d));
   const hits = [];
   const seen = new Set();
   for (const d of dirs) for (const f of fs.readdirSync(d)) {

@@ -235,7 +235,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const out = await commandQueue.enqueue(pool, {
       agent, type: "RUN_SCRIPT", params, secrets: a.secrets, createdBy: currentUser(req),
       scriptVersionId: v.id, logAudit, source: commandSource(req),
-      auditDetail: `RUN_SCRIPT „${v.name}" v${v.version}${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
+      auditDetail: `RUN_SCRIPT „${v.name}“ v${v.version}${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
     });
     if (out.error) return res.status(409).json({ error: out.error });
     // Bedenkzeit (lib/rmm-hold.js): nicht warten, der Befehl geht frühestens nach Ablauf raus.

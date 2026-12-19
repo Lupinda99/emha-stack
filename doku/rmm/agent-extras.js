@@ -186,7 +186,7 @@ function register(app, { pool, express, requireAgent, logAudit }) {
     const text = str(req.body?.text, 500);
     const device = (await pool.query(`SELECT name FROM general_devices WHERE id = $1`, [agent.general_device_id])).rows[0];
     const title = `Hilfe angefordert von ${user}`;
-    const detail = `${text ? `„${text}" — ` : ""}über das Taskleistensymbol, ${new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`;
+    const detail = `${text ? `„${text}“ — ` : ""}über das Taskleistensymbol, ${new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`;
     const open = (await pool.query(
       `SELECT id FROM rmm_alerts WHERE general_device_id = $1 AND check_id IS NULL AND title LIKE 'Hilfe angefordert%' AND status IN ('open', 'acknowledged')`,
       [agent.general_device_id])).rows[0];

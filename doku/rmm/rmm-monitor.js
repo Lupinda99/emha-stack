@@ -654,7 +654,7 @@ async function runActions(db, actions, { logAudit, now }) {
           agent, type: step.type, params: step.params || {},
           scriptVersionId: step.type === "RUN_SCRIPT" ? step.params.versionId : null,
           createdBy: `Automatik: ${a.check.name}`, source: "automation", logAudit,
-          auditDetail: `${step.type} als Behebung für „${a.check.name}"`,
+          auditDetail: `${step.type} als Behebung für „${a.check.name}“`,
         });
         await db.query(
           `UPDATE rmm_alerts SET remediation_command_id = $2, detail = detail || $3 WHERE id = $1`,

@@ -718,7 +718,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         await logAudit(pool, {
           customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
           action: "enroll-denied", agentId: prev ? prev.id : undefined, result: "denied",
-          detail: `Wiederanlauf-Token „${profile.name}" für eine nicht ausgewählte Identität abgelehnt`,
+          detail: `Wiederanlauf-Token „${profile.name}“ für eine nicht ausgewählte Identität abgelehnt`,
           actor: "agent",
         });
         return res.status(403).json({ error: "Dieser Wiederanlauf-Token gilt nur für die ausgewählten Agenten." });
@@ -935,7 +935,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       entityName: hostname,
       action: "enrolled",
       agentId: agent.id,
-      detail: `Agent registriert über Profil „${profile.name}"${needsApproval ? ` — wartet auf Freigabe (Herkunft ${sourceIp || "unbekannt"})` : ""}`,
+      detail: `Agent registriert über Profil „${profile.name}“${needsApproval ? ` — wartet auf Freigabe (Herkunft ${sourceIp || "unbekannt"})` : ""}`,
       actor: "agent",
     });
 
@@ -1154,7 +1154,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
               await logAudit(pool, {
                 customerId: agent.customer_id, entityType: "general_device", entityName: row.name,
                 action: "auto-sync", deviceId: row.id, agentId: agent.id,
-                detail: `${sgt.field_name}: „${sgt.documented_value}" → „${sgt.detected_value}" (Feldregel)`,
+                detail: `${sgt.field_name}: „${sgt.documented_value}“ → „${sgt.detected_value}“ (Feldregel)`,
                 actor: "agent",
               });
               continue;

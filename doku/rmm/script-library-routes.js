@@ -125,7 +125,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
            VALUES ($1, (SELECT COALESCE(max(version), 0) + 1 FROM rmm_script_versions WHERE script_id = $1), $2, $3, $4, $5, $6, $7)
            RETURNING id, version, sha256`,
           [targetId, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds,
-           `Aus Bibliothek „${entry.name}" (${entry.id}@${entry.version})`, currentUser(req)]
+           `Aus Bibliothek „${entry.name}“ (${entry.id}@${entry.version})`, currentUser(req)]
         )).rows[0];
         await client.query(`UPDATE rmm_scripts SET library_version = $2 WHERE id = $1`, [targetId, entry.version]);
         await client.query("COMMIT");
@@ -138,7 +138,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       await logAudit(pool, {
         customerId: target.customer_id || undefined, entityType: "rmm_scripts", entityName: target.name,
         action: "library-version-adopted",
-        detail: `Bibliothek „${entry.id}"@${entry.version} → Version ${ver.version}`, actor: currentUser(req),
+        detail: `Bibliothek „${entry.id}“@${entry.version} → Version ${ver.version}`, actor: currentUser(req),
       });
       return res.json({ id: targetId, version: ver, libraryId: entry.id, libraryVersion: entry.version });
     }
@@ -166,7 +166,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
          VALUES ($1, 1, $2, $3, $4, $5, $6, $7) RETURNING id, version, sha256`,
         [s.id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds,
-         `Aus Bibliothek „${entry.name}" (${entry.id}@${entry.version})`, currentUser(req)]
+         `Aus Bibliothek „${entry.name}“ (${entry.id}@${entry.version})`, currentUser(req)]
       )).rows[0];
       await client.query("COMMIT");
     } catch (err) {
@@ -177,7 +177,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     await logAudit(pool, {
       customerId: customerId || undefined, entityType: "rmm_scripts", entityName: name, action: "adopted-from-library",
-      detail: `Aus Bibliothek „${entry.id}"@${entry.version} (${scripts.LANGUAGES[entry.language]})`, actor: currentUser(req),
+      detail: `Aus Bibliothek „${entry.id}“@${entry.version} (${scripts.LANGUAGES[entry.language]})`, actor: currentUser(req),
     });
     res.json({ id: s.id, version: ver, libraryId: entry.id, libraryVersion: entry.version });
   });

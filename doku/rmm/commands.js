@@ -43,7 +43,7 @@ module.exports = function register(app, deps) {
     }
     if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
       return res.status(409).json({
-        error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) kennt „${def.label}" noch nicht — nötig ist ${def.minAgent} oder neuer.`,
+        error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) kennt „${def.label}“ noch nicht — nötig ist ${def.minAgent} oder neuer.`,
       });
     }
     // Feature Flag (Kap. 154): der Neustart ist standardmäßig aus und wird je Kunde, Standort oder

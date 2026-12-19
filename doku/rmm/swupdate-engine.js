@@ -106,7 +106,7 @@ async function raiseAlert(db, agent, row, reason, { logAudit = null } = {}) {
 // cmd: die rmm_commands-Zeile mit dem neuen Status ({ ...cur, status: next, output, exit_code }).
 async function ingestResult(db, agent, cmd, { logAudit = null } = {}) {
   const packageId = String((cmd.params && cmd.params.packageId) || "");
-  if (!winget.validPackageId(packageId)) return null; // „--all" klärt der nächste Suchlauf
+  if (!winget.validPackageId(packageId)) return null; // „--all“ klärt der nächste Suchlauf
   const res = winget.classifyResult(cmd);
   const row = (await db.query(
     `SELECT * FROM rmm_swupdate_state WHERE agent_id = $1 AND lower(package_id) = lower($2)`, [agent.id, packageId])).rows[0];

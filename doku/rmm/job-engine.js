@@ -114,7 +114,7 @@ async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secret
         // der Bremse für den ganzen Lauf.
         notBefore: stepIndex === 0 && run.not_before ? run.not_before : null,
         powerOverride: run.power_override === true,
-        auditDetail: `${step.type} (Job „${run.job_name}", Schritt ${stepIndex + 1}/${run.steps.length})`,
+        auditDetail: `${step.type} (Job „${run.job_name}“, Schritt ${stepIndex + 1}/${run.steps.length})`,
       })
     : { error: "Agent nicht mehr vorhanden." };
   if (res.error) {

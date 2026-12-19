@@ -213,7 +213,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     }
     await logAudit(pool, {
       customerId: agent.customer_id, entityType: "rmm_backup_jobs", entityName: job.name, action: "updated",
-      agentId: agent.id, deviceId: agent.general_device_id || undefined, detail: `Datensicherung „${job.name}" (${agent.hostname}): ${changes.join(", ")}`,
+      agentId: agent.id, deviceId: agent.general_device_id || undefined, detail: `Datensicherung „${job.name}“ (${agent.hostname}): ${changes.join(", ")}`,
       actor: currentUser(req),
     });
     const { jobs } = await loadJobs(pool, [agent]);

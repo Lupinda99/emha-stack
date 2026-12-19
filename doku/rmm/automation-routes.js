@@ -64,12 +64,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     for (let i = 0; i < (actions || []).length; i++) {
       const a = actions[i];
       const perm = permOf(a);
-      if (perm && !hasPermission(req, perm)) return `Aktion ${i + 1}: für „${(R.ACTION_KINDS[a.kind] || {}).label || a.kind}" fehlt das Recht (${perm}).`;
+      if (perm && !hasPermission(req, perm)) return `Aktion ${i + 1}: für „${(R.ACTION_KINDS[a.kind] || {}).label || a.kind}“ fehlt das Recht (${perm}).`;
       if (a.kind === "run_job" && a.params && a.params.jobId) {
         const job = (await pool.query(`SELECT steps FROM rmm_jobs WHERE id = $1`, [a.params.jobId])).rows[0];
         for (const s of (job && Array.isArray(job.steps) ? job.steps : [])) {
           const def = commandState.commandDef(s && s.type);
-          if (!def || !hasPermission(req, def.permission)) return `Aktion ${i + 1}: für den Job-Schritt „${def ? def.label : (s && s.type)}" fehlt das Recht${def ? ` (${def.permission})` : ""}.`;
+          if (!def || !hasPermission(req, def.permission)) return `Aktion ${i + 1}: für den Job-Schritt „${def ? def.label : (s && s.type)}“ fehlt das Recht${def ? ` (${def.permission})` : ""}.`;
         }
       }
     }

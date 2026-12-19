@@ -183,7 +183,7 @@ module.exports = function register(app, deps) {
           const replaceId = Number(req.body?.replaceAgentId);
           if (req.body?.replace !== true || replaceId !== other.id) {
             return res.status(409).json({
-              error: `Am Gerät „${devRes.rows[0].name}" hängt schon der aktive Agent „${other.hostname}". Ersetzen nimmt ihn außer Betrieb.`,
+              error: `Am Gerät „${devRes.rows[0].name}“ hängt schon der aktive Agent „${other.hostname}“. Ersetzen nimmt ihn außer Betrieb.`,
               conflict: {
                 deviceId, deviceName: devRes.rows[0].name,
                 agent: { id: other.id, hostname: other.hostname, status: other.status, lastSeenAt: other.last_heartbeat_at || other.last_seen_at, version: other.agent_version },
@@ -276,12 +276,12 @@ module.exports = function register(app, deps) {
       await logAudit(client, {
         customerId: agent.customer_id, entityType: "rmm_agents", entityName: old.hostname, action: "retired",
         agentId: old.id, deviceId: device.id, actor,
-        detail: `Durch Agent „${agent.hostname}" ersetzt (Papierkorb, 30 Tage wiederherstellbar) — Credential ungültig, offene Befehle abgebrochen`,
+        detail: `Durch Agent „${agent.hostname}“ ersetzt (Papierkorb, 30 Tage wiederherstellbar) — Credential ungültig, offene Befehle abgebrochen`,
       });
       await logAudit(client, {
         customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname, action: "linked",
         agentId: agent.id, deviceId: device.id, actor,
-        detail: `Agent dem Gerät „${device.name}" zugeordnet und ersetzt „${old.hostname}"; Identitätsfelder des Geräts vom neuen Agenten übernommen`,
+        detail: `Agent dem Gerät „${device.name}“ zugeordnet und ersetzt „${old.hostname}“; Identitätsfelder des Geräts vom neuen Agenten übernommen`,
       });
       await client.query("COMMIT");
     } catch (err) {
@@ -339,7 +339,7 @@ module.exports = function register(app, deps) {
     );
     if (hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason)) {
       return res.status(409).json({
-        error: `Dieses Gerät gibt es schon: „${hit.row.name}". Bitte dorthin zuordnen statt neu anzulegen.`,
+        error: `Dieses Gerät gibt es schon: „${hit.row.name}“. Bitte dorthin zuordnen statt neu anzulegen.`,
         existingDeviceId: hit.row.id,
       });
     }

@@ -65,7 +65,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     let jobId;
     const { hold } = await rmmHold.createHold(pool, {
       kind: "job", customerId: j.customerId, riskClass: "job", requestedBy: currentUser(req),
-      summary: `Job „${j.name}" (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass },
+      summary: `Job „${j.name}“ (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass },
     }, { logAudit, attach: async (h) => { jobId = await write(h.id); return { jobId }; } });
     return { jobId, hold };
   }
@@ -145,7 +145,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (prepared.error) return { error: prepared.error };
     for (const s of prepared.steps) {
       const def = commandState.commandDef(s.type);
-      if (!hasPermission(req, def.permission)) return { error: `Für den Schritt „${def.label}" fehlt das Recht (${def.permission}).`, status: 403 };
+      if (!hasPermission(req, def.permission)) return { error: `Für den Schritt „${def.label}“ fehlt das Recht (${def.permission}).`, status: 403 };
       if (s.type === "RUN_SCRIPT") {
         const v = await versionLookup(s.params.versionId);
         if (v.archived_at) return { error: "Ein Schritt nutzt ein archiviertes Skript." };
@@ -316,7 +316,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!job) return res.status(404).json({ error: "Job nicht gefunden." });
     for (const s of job.steps) {
       const def = commandState.commandDef(s.type);
-      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}“ fehlt das Recht.` });
     }
     const ro = readRollout(req.body?.rollout);
     if (ro.error) return res.status(400).json({ error: ro.error });
@@ -476,7 +476,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!run) return res.status(404).json({ error: "Lauf nicht gefunden." });
     for (const s of run.steps) {
       const def = commandState.commandDef(s.type);
-      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}“ fehlt das Recht.` });
     }
     const out = await jobEngine.releaseHeld(pool, id, { logAudit, actor: currentUser(req) });
     if (out.error) return res.status(409).json({ error: out.error });
@@ -498,7 +498,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (recent) return res.status(409).json({ error: `Dieser Lauf wurde gerade erst wiederholt (Lauf #${recent.id}).`, runId: recent.id });
     for (const s of run.steps) {
       const def = commandState.commandDef(s.type);
-      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}“ fehlt das Recht.` });
     }
     const agentIds = (await pool.query(
       `SELECT agent_id FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('failed', 'expired')`, [id])).rows.map((r) => r.agent_id);

@@ -101,11 +101,11 @@ function sameHost(a, b) {
 async function requestUninstall(db, { agent, confirm, user, logAudit }) {
   if (!agent) return ok(404, { error: "Agent nicht gefunden." });
   if (!sameHost(confirm, agent.hostname)) {
-    return ok(400, { error: `Zur Bestätigung den Rechnernamen „${agent.hostname}" eingeben.` });
+    return ok(400, { error: `Zur Bestätigung den Rechnernamen „${agent.hostname}“ eingeben.` });
   }
   if (!commandState.agentKnows(agent.agent_version, "UNINSTALL_AGENT")) {
     return ok(409, {
-      error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) lässt sich erst ab 2.7.0 per Befehl deinstallieren. Besser zuerst auf 2.7.1 aktualisieren; sonst vor Ort als Administrator „EmhaCollector.exe --uninstall" und danach „msiexec /x {Produktcode} /qn UPGRADINGPRODUCTCODE={Produktcode}" — ein einfaches msiexec /x bricht bei Paketen bis 2.7.0 mit 1603 ab.`,
+      error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) lässt sich erst ab 2.7.0 per Befehl deinstallieren. Besser zuerst auf 2.7.1 aktualisieren; sonst vor Ort als Administrator „EmhaCollector.exe --uninstall“ und danach „msiexec /x {Produktcode} /qn UPGRADINGPRODUCTCODE={Produktcode}“ — ein einfaches msiexec /x bricht bei Paketen bis 2.7.0 mit 1603 ab.`,
     });
   }
   const pending = (await db.query(

@@ -316,7 +316,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     if (!writable(scopeOf(req), rule)) return res.status(403).json({ error: GLOBAL_LOCKED });
     const fake = {
       id: 0, customer_id: rule.customer_id || 0, customer_name: "Testkunde", device_name: "TEST-PC", title: "Testnachricht der Alarmregel",
-      detail: `Regel „${rule.name}" von ${currentUser(req)}`, severity: rule.min_severity, status: "open", opened_at: new Date().toISOString(),
+      detail: `Regel „${rule.name}“ von ${currentUser(req)}`, severity: rule.min_severity, status: "open", opened_at: new Date().toISOString(),
     };
     const msg = notifier.messageFor("test", fake, (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, ""));
     msg.dedupe = `rmm-test-${rule.id}-${Date.now()}`;

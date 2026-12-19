@@ -49,23 +49,23 @@ function validateParamSpec(list) {
   for (const raw of list) {
     if (!raw || typeof raw !== "object") return { error: "Ungültiger Parameter." };
     const name = String(raw.name || "");
-    if (!PARAM_NAME.test(name)) return { error: `Parametername „${name.slice(0, 40)}": nur Buchstaben, Ziffern und _ (mit Buchstabe am Anfang).` };
-    if (RESERVED.has(name.toUpperCase())) return { error: `Parametername „${name}" ist reserviert.` };
-    if (seen.has(name.toUpperCase())) return { error: `Parameter „${name}" doppelt.` };
+    if (!PARAM_NAME.test(name)) return { error: `Parametername „${name.slice(0, 40)}“: nur Buchstaben, Ziffern und _ (mit Buchstabe am Anfang).` };
+    if (RESERVED.has(name.toUpperCase())) return { error: `Parametername „${name}“ ist reserviert.` };
+    if (seen.has(name.toUpperCase())) return { error: `Parameter „${name}“ doppelt.` };
     seen.add(name.toUpperCase());
     const type = String(raw.type || "string");
-    if (!PARAM_TYPES[type]) return { error: `Parameter „${name}": unbekannter Typ.` };
+    if (!PARAM_TYPES[type]) return { error: `Parameter „${name}“: unbekannter Typ.` };
     const p = { name, label: String(raw.label || name).slice(0, 80), type, required: raw.required === true };
     if (type === "choice") {
       const choices = Array.isArray(raw.choices) ? raw.choices.map((c) => String(c).slice(0, 100)).filter(Boolean) : [];
-      if (choices.length === 0 || choices.length > 50) return { error: `Parameter „${name}": 1 bis 50 Auswahlwerte.` };
+      if (choices.length === 0 || choices.length > 50) return { error: `Parameter „${name}“: 1 bis 50 Auswahlwerte.` };
       p.choices = choices;
     }
     // Ein Vorgabewert für ein Geheimnis wäre ein Geheimnis im Skriptobjekt — genau das soll es
     // nicht geben (Kap. 88: "Keine Secrets hart in Scripts speichern").
     if (raw.default !== undefined && raw.default !== null && raw.default !== "" && type !== "secret") {
       const check = coerce(p, raw.default);
-      if (check.error) return { error: `Vorgabe für „${name}": ${check.error}` };
+      if (check.error) return { error: `Vorgabe für „${name}“: ${check.error}` };
       p.default = check.value;
     }
     out.push(p);
@@ -116,7 +116,7 @@ function validateArgs(parameters, args, { presentSecrets = new Set() } = {}) {
     let v = input[p.name];
     if (v === undefined || v === null || v === "") {
       if (p.default !== undefined) v = p.default;
-      else if (p.required && !(p.type === "secret" && presentSecrets.has(p.name))) return { error: `Parameter „${p.label}" fehlt.` };
+      else if (p.required && !(p.type === "secret" && presentSecrets.has(p.name))) return { error: `Parameter „${p.label}“ fehlt.` };
       else continue;
     }
     const c = coerce(p, v);

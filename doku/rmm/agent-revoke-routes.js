@@ -80,7 +80,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, revokeR
     if (await rmmHold.isEnabled(pool, prof[0].customer_id)) {
       const { hold } = await rmmHold.createHold(pool, {
         kind: "profile_revoke", customerId: prof[0].customer_id, profileId, riskClass: "profile-revoke",
-        requestedBy: currentUser(req), summary: `Alle Agenten des Profils „${prof[0].name}" sperren`, detail: { reason: grund },
+        requestedBy: currentUser(req), summary: `Alle Agenten des Profils „${prof[0].name}“ sperren`, detail: { reason: grund },
       }, { logAudit });
       return res.status(202).json(rmmHold.heldResponse(hold));
     }

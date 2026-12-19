@@ -424,7 +424,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   function probePermError(req, type) {
     const perm = PROBE_PERMS[type];
     if (!perm || hasPermission(req, perm)) return null;
-    return { status: 403, error: `Für die Prüfung „${(checks.CHECK_TYPES[type] || {}).label || type}" fehlt das Recht (${perm}).` };
+    return { status: 403, error: `Für die Prüfung „${(checks.CHECK_TYPES[type] || {}).label || type}“ fehlt das Recht (${perm}).` };
   }
 
   // Checks für ALLE Kunden (customer_id NULL) laufen auf jedem Gerät jedes Kunden — anlegen und
@@ -447,7 +447,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (Object.keys(prepared.secrets).length) return { error: "Behebung: geheime Parameter sind hier nicht möglich." };
     const step = prepared.steps[0];
     const def = commandState.commandDef(step.type);
-    if (!hasPermission(req, def.permission)) return { error: `Für die Behebung „${def.label}" fehlt das Recht.`, status: 403 };
+    if (!hasPermission(req, def.permission)) return { error: `Für die Behebung „${def.label}“ fehlt das Recht.`, status: 403 };
     if (step.type === "RUN_SCRIPT") {
       const v = await versionLookup(step.params.versionId);
       if (v.script_customer_id && v.script_customer_id !== customerId) return { error: "Behebung: kundeneigenes Skript passt nicht zum Check." };
@@ -498,7 +498,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   async function holdCheck(req, customerId, name, write) {
     let result;
     const { hold } = await rmmHold.createHold(pool, {
-      kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check „${name}"`,
+      kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check „${name}“`,
     }, { logAudit, attach: async (h) => { result = await write(h.id); } });
     return { result, hold };
   }
@@ -563,7 +563,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (reachChanged && cur.remediation && !remInBody) {
       const def = commandState.commandDef(cur.remediation.type);
       if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht „Automatisierung bearbeiten“." });
-      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für die Behebung „${def ? def.label : cur.remediation.type}" fehlt das Recht.` });
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für die Behebung „${def ? def.label : cur.remediation.type}“ fehlt das Recht.` });
     }
     const probe = reachChanged ? probePermError(req, c.type) : null;
     if (probe) return res.status(probe.status).json({ error: probe.error });
@@ -740,7 +740,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const risk = todo.some(({ t }) => t.library) ? await checkRisk(customerId, [...libVersions.values()]) : null;
     if (risk) {
       ({ hold: templateHold } = await rmmHold.createHold(pool, {
-        kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check-Vorlage „${tpl.label}"`,
+        kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check-Vorlage „${tpl.label}“`,
       }, { logAudit, attach: (h) => insertAll(h.id) }));
     } else {
       await insertAll(null);
@@ -1365,10 +1365,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         `SELECT name, steps FROM rmm_jobs WHERE enabled AND target->>'groupId' = $1::text
             AND COALESCE(schedule->>'kind', 'manual') <> 'manual'`, [String(cur.id)])).rows;
       for (const j of jobs) {
-        if (!hasPermission(req, "rmm.jobs.edit")) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — ihre Regeln ändert nur, wer Jobs bearbeiten darf.` });
+        if (!hasPermission(req, "rmm.jobs.edit")) return res.status(403).json({ error: `Der Job „${j.name}“ läuft per Zeitplan auf dieser Gruppe — ihre Regeln ändert nur, wer Jobs bearbeiten darf.` });
         for (const s of (Array.isArray(j.steps) ? j.steps : [])) {
           const def = commandState.commandDef(s && s.type);
-          if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — für seinen Schritt „${def ? def.label : (s && s.type)}" fehlt das Recht.` });
+          if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Der Job „${j.name}“ läuft per Zeitplan auf dieser Gruppe — für seinen Schritt „${def ? def.label : (s && s.type)}“ fehlt das Recht.` });
         }
       }
     }
@@ -1400,7 +1400,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         if (!risk) continue;
         const { hold } = await rmmHold.createHold(pool, {
           kind: "job", customerId: j.customer_id, jobId: j.id, riskClass: "job", requestedBy: currentUser(req),
-          summary: `Job „${j.name}" — Gruppe „${name}" erweitert (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass, groupId: cur.id },
+          summary: `Job „${j.name}“ — Gruppe „${name}“ erweitert (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass, groupId: cur.id },
         }, { logAudit, attach: async (h) => { await pool.query(`UPDATE rmm_jobs SET hold_id = $2 WHERE id = $1 AND hold_id IS NULL`, [j.id, h.id]); return { jobId: j.id }; } });
         heldJobs.push({ id: j.id, name: j.name, ...rmmHold.heldResponse(hold) });
       }

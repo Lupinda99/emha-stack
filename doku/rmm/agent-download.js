@@ -152,7 +152,7 @@ module.exports = function register(app, deps) {
     for (const a of out.agents) {
       await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "quarantined",
         agentId: a.id, deviceId: a.general_device_id || undefined, actor,
-        detail: `Token „${prof.name}" geleakt — wartet wieder auf Freigabe` });
+        detail: `Token „${prof.name}“ geleakt — wartet wieder auf Freigabe` });
     }
     res.json({ quarantined: out.agents.length, cancelledCommands: out.cancelledCommands, runningCommands: out.runningCommands });
   });

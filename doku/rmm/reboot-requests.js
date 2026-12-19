@@ -56,7 +56,7 @@ async function create(db, agent, { reason, requestedBy, deadlineHours = null, de
 
 function promptText(req, final) {
   const why = req.reason ? `Grund: ${req.reason}.\n\n` : "";
-  if (final) return `${why}Die Frist für den Neustart ist erreicht. Der Rechner startet in einer Minute neu — bitte jetzt speichern.\n\n„Ja" startet sofort neu.`;
+  if (final) return `${why}Die Frist für den Neustart ist erreicht. Der Rechner startet in einer Minute neu — bitte jetzt speichern.\n\n„Ja“ startet sofort neu.`;
   const deadline = req.deadline_at
     ? `\n\nSpätestens ${new Date(req.deadline_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin", weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} startet der Rechner ohne Rückfrage neu.`
     : "";
