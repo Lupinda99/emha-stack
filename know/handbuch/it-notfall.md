@@ -23,7 +23,7 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
 # Ein Handbuch anlegen
 
 1. Den Kunden öffnen. Er kommt aus dem Kundenstamm, Anschrift und Hinweise für die Karte pflegst
-   du unter **Mehr › Kunde bearbeiten**. Oben stehen der Hauptknopf **Notfallkarte drucken** und das
+   du unter **Mehr › Kunde bearbeiten**. Oben stehen der Hauptknopf **Ernstfall starten** und das
    Menü **Mehr**; darunter die Reiter Kontakte, Systeme, Geschäftsprozesse, Szenarien, Alarmierung,
    Meldepflichten, Übungen und Handbuch. Jeder Reiter hat eine eigene Adresse (`?tab=…`): du kannst
    ihn als Lesezeichen setzen. Kehrst du aus der Notfallkarte oder dem Handbuch mit **Zurück** zurück, landest du
@@ -97,8 +97,11 @@ bis du sie übernimmst.
 
 # Drucken und übergeben
 
-- **„Notfallkarte drucken“** (Hauptknopf oben im Kundenkopf): A4 auf eine Seite, oder DIN lang doppelseitig (vorne Schritte,
-  hinten Anrufliste). Gedruckt wird immer schwarz auf weiß, nur „Sofort anrufen“ ist rot.
+- **„Ernstfall starten“** (Hauptknopf oben im Kundenkopf): öffnet die Notfallkarte am Bildschirm. Oben stehen die
+  Fristen (geltende Meldepflichten, offene Vorfälle) und der Knopf **Vorfall erfassen – Fristen starten**; darunter die
+  Anrufliste, deren Nummern du am Telefon antippst. Dort gibt es auch den Knopf **Drucken**: A4 auf eine Seite, oder
+  DIN lang doppelseitig (vorne Schritte, hinten Anrufliste). Gedruckt wird immer schwarz auf weiß, nur „Sofort anrufen“
+  ist rot; der Fristen-Block erscheint nicht auf dem Papier.
 - **„Handbuch drucken“** (unter **Mehr** im Kundenkopf): das ganze Handbuch mit Deckblatt und Inhaltsverzeichnis, mit den
   Kapiteln Alarmierung, Meldepflichten und Fristen, Geschäftsprozesse und Übungen. Es gibt auch
   eine PDF-Fassung zum Ablegen beim Kunden: **Offline-PDF (mit Logos)** im Reiter Handbuch.

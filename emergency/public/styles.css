@@ -87,7 +87,7 @@
    Je Kontakt zwei Zeilen (Rolle + Name / Nummer + Alternative + Erreichbarkeit), damit acht
    Kontakte mit den fünf Schritten auf EINE A4-Seite passen (bei 15 mm Rand ≈ 267 mm Höhe). */
 .emergency-card { font-size: 14pt; line-height: 1.25; }
-.emergency-card h1 { font-size: 24pt; letter-spacing: 0.02em; }
+.emergency-card .card-title { font-size: 24pt; letter-spacing: 0.02em; margin: 0; }
 .emergency-card h2 { margin-top: var(--space-4); }
 .emergency-card .card-steps { font-size: 14pt; margin-top: var(--space-1); }
 .emergency-card .card-steps li { margin: 2px 0; }
@@ -130,9 +130,13 @@
 }
 
 /* DIN lang (99 × 210 mm, ein Drittel A4): einspaltig, Schrift bleibt ≥ 14 pt. Bei mehr als drei
+/* Ernstfall-Ansicht am Bildschirm: Fristen-Karte in Blattbreite, Nummern gut antippbar. */
+.ernstfall { max-width: 210mm; margin: var(--space-4) auto 0; }
+.emergency-card .call-phone .tel-link, .emergency-card .call-alt .tel-link { display: inline-block; padding: var(--space-1) 0; }
+
    Kontakten läuft die Liste auf die Rückseite (doppelseitig drucken); ein Eintrag wird nie geteilt. */
 .emergency-card.is-dl { max-width: 99mm; padding: var(--space-4); page: card-dl; line-height: 1.25; }
-.emergency-card.is-dl h1 { font-size: 18pt; }
+.emergency-card.is-dl .card-title { font-size: 18pt; }
 .emergency-card.is-dl .call-heading { font-size: 15pt; }
 .emergency-card.is-dl .call-list li { grid-template-columns: 1.5em 1fr; padding: 3px 0; }
 .emergency-card.is-dl .call-nr { font-size: 16pt; }

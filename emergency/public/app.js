@@ -136,6 +136,7 @@ const ICON_PRINT = stackIcon("print");
 const ICON_CHECK = stackIcon("check", 18);
 const ICON_CROSS = stackIcon("close", 18);
 const ICON_PHONE = stackIcon("phone", 24);
+const ICON_PHONE_BTN = stackIcon("phone");
 const ICON_BOOK = stackIcon("book", 40);
 
 // --- Konstanten vom Server ---------------------------------------------------------------------
@@ -477,7 +478,7 @@ async function renderCustomer(id, tab) {
         <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok is-quiet" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
-        <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
+        <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PHONE_BTN} Ernstfall starten</a>
         <div class="more-menu">
           <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="customer-more-list">${MORE_ICON} Mehr</button>
           <div class="menu more-menu-list" id="customer-more-list" role="menu" hidden>
@@ -1281,7 +1282,7 @@ function openDutyDialog(customer, duty) {
   });
 }
 
-function openIncidentNewDialog(customer) {
+function openIncidentNewDialog(customer, { onCreated } = {}) {
   formDialog({
     title: "Vorfall erfassen",
     bodyHtml: `
@@ -1291,14 +1292,17 @@ function openIncidentNewDialog(customer) {
     submitLabel: "Erfassen",
     onSubmit: async (o) => {
       const r = await api(`/api/customers/${customer.id}/incidents`, { method: "POST", body: { title: val(o, "in-title"), awareAt: localInputToIso(val(o, "in-aware")) } });
-      await renderCustomer(customer.id);
-      openIncidentDialog(customer, r.incident.id);
+      if (onCreated) onCreated(r.incident.id);
+      else {
+        await renderCustomer(customer.id);
+        openIncidentDialog(customer, r.incident.id);
+      }
     },
   });
 }
 
 // Fristen-Uhr und Meldeprotokoll eines Vorfalls — dieselbe Ansicht wie im Vorfall-Modus von doku.
-async function openIncidentDialog(customer, incidentId) {
+async function openIncidentDialog(customer, incidentId, { onClosed } = {}) {
   let data;
   try {
     data = await api(`/api/customers/${customer.id}/incidents/${incidentId}`);
@@ -1306,7 +1310,10 @@ async function openIncidentDialog(customer, incidentId) {
     stackDialog.error(err.message);
     return;
   }
-  const overlay = stackDialog.open(`<div id="incident-body"></div>`, { wide: true, label: data.incident.title || "Vorfall", onClose: () => { if (activeCustomerId === customer.id && activeTab === "meldepflichten") renderCustomer(customer.id); } });
+  const overlay = stackDialog.open(`<div id="incident-body"></div>`, { wide: true, label: data.incident.title || "Vorfall", onClose: () => {
+    if (onClosed) onClosed();
+    else if (activeCustomerId === customer.id && activeTab === "meldepflichten") renderCustomer(customer.id);
+  } });
   const body = overlay.querySelector("#incident-body");
   const render = (d) => {
     const inc = d.incident;
@@ -1837,29 +1844,61 @@ const CARD_STEPS = [
   "Keine Lösegeldforderung beantworten, keine Passwörter eingeben, nichts löschen.",
 ];
 
-function printToolbar(customerId, extraHtml = "") {
+function printToolbar(customerId, extraHtml = "", { printPrimary = true } = {}) {
   return `<div class="toolbar print-toolbar no-print">
     <a class="btn btn-ghost" href="${tabHash(customerId, activeCustomerId === customerId ? activeTab : DEFAULT_TAB)}">← Zurück zum Kunden</a>
     ${extraHtml}
     <span class="spacer"></span>
-    <button type="button" class="btn btn-primary" id="print-btn">${ICON_PRINT} Drucken</button>
+    <button type="button" class="btn ${printPrimary ? "btn-primary" : "btn-secondary"}" id="print-btn">${ICON_PRINT} Drucken</button>
   </div>`;
 }
 function wirePrint() {
   view.querySelector("#print-btn").addEventListener("click", () => window.print());
 }
 
+// Ernstfall-Ansicht (WB-01): Bildschirmteil über der Notfallkarte — Fristen ab Kenntnis, offene Vorfälle,
+// Knopf zum Starten der Uhr. Nur am Bildschirm; die Druckfassung der Karte bleibt unverändert.
+function ernstfallHtml(hb, incidents) {
+  const open = incidents.filter((i) => !i.closedAt || i.continueDuties);
+  const duties = (hb.dutyMatrix || []).filter((d) => d.applies);
+  return `<section class="card ernstfall no-print" aria-labelledby="ernstfall-h">
+    <div class="card-head"><h2 id="ernstfall-h">Fristen im Ernstfall</h2>
+      <button type="button" class="btn btn-primary" id="incident-start" data-perm="emergency.bearbeiten">${ICON_PLUS} Vorfall erfassen – Fristen starten</button>
+    </div>
+    <p class="mt-2 mb-3 mx-0 text-sm"><strong>Die Fristen laufen ab Kenntnis des Vorfalls.</strong> Uhrzeit sofort festhalten; im Zweifel den früheren Zeitpunkt nehmen.</p>
+    ${open.length === 0 ? `<p class="mt-0 mb-3 mx-0 muted">Kein Vorfall offen.</p>` : `<ul class="plain-list mb-3">${open.map((i) => `<li>
+      <button type="button" class="btn btn-secondary btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
+      <span class="text-xs muted">Kenntnis ${fmtDateTime(i.awareAt)}</span>
+      ${i.summary.overdue ? `<span class="st-text st-crit">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="st-text st-warn">! ${i.summary.open} offen</span>` : `<span class="st-text st-ok is-quiet">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
+    </li>`).join("")}</ul>`}
+    ${duties.length === 0 ? `<p class="m-0 muted">Keine Meldepflicht hinterlegt oder eingestuft. Einstufung im Reiter Meldepflichten.</p>` : `<div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Meldepflichten mit Fristen</caption>
+      <thead><tr><th scope="col">Meldung</th><th scope="col">An / Weg</th><th scope="col">Frist</th></tr></thead>
+      <tbody>${duties.map((d) => `<tr><td><strong>${escapeHtml(d.label)}</strong>${d.check ? ` <span class="st-text st-warn">? prüfen</span>` : ""}</td><td>${escapeHtml([d.recipient, d.channel].filter(Boolean).join(" · "))}</td><td>${escapeHtml(d.deadlineText)}</td></tr>`).join("")}</tbody>
+    </table></div>`}
+  </section>`;
+}
+
 async function renderCard(id, format) {
-  const hb = await api(`/api/customers/${id}/handbook`);
+  const [hb, incidents] = await Promise.all([
+    api(`/api/customers/${id}/handbook`),
+    api(`/api/customers/${id}/incidents`).then((r) => r.incidents).catch(() => []),
+  ]);
   const c = hb.customer;
   const isDl = format === "dl";
   view.innerHTML = `
     ${printToolbar(id, `<nav class="m-0 tabs is-pills" aria-label="Format">
       <a class="tab-btn ${!isDl ? "active" : ""}" ${!isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte">A4</a>
       <a class="tab-btn ${isDl ? "active" : ""}" ${isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte/dl">DIN lang</a>
-    </nav>`)}
+    </nav>`, { printPrimary: false })}
+    <div class="view-header no-print"><div>
+      <p class="crumb"><a href="${tabHash(id, DEFAULT_TAB)}">${escapeHtml(c.name)}</a> / Ernstfall</p>
+      <h1 data-view-title="Ernstfall · ${escapeHtml(c.name)}">Ernstfall starten</h1>
+      <p class="mt-1 mb-0 mx-0 muted">Wen du jetzt anrufst und welche Fristen laufen. Die Nummern sind antippbar; unten die Notfallkarte zum Drucken.</p>
+    </div></div>
+    ${ernstfallHtml(hb, incidents)}
     <article class="print-sheet emergency-card ${isDl ? "is-dl" : ""}" lang="de">
-      <h1 data-view-title="Notfallkarte · ${escapeHtml(c.name)}">IT-Notfallkarte</h1>
+      <h2 class="card-title">IT-Notfallkarte</h2>
       <p class="customer-line"><strong>${escapeHtml(c.name)}</strong>${c.address ? ` · ${escapeHtml(c.address)}` : ""}</p>
       <h2>Im Notfall</h2>
       <ol class="card-steps">${CARD_STEPS.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>
@@ -1889,6 +1928,9 @@ async function renderCard(id, format) {
     </article>
   `;
   wirePrint();
+  const again = () => renderCard(id, format);
+  view.querySelector("#incident-start").addEventListener("click", () => openIncidentNewDialog(c, { onCreated: (iid) => { again().then(() => openIncidentDialog(c, iid, { onClosed: again })); } }));
+  view.querySelectorAll("[data-incident]").forEach((b) => b.addEventListener("click", () => openIncidentDialog(c, Number(b.dataset.incident), { onClosed: again })));
 }
 
 // --- Druck: Kapitel aus emergency-tiefe (Alarmierung, Meldepflichten, BIA, Übungen) -------------
