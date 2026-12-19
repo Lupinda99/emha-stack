@@ -394,8 +394,8 @@ function createApp(options = {}) {
     if (!sc) return undefined;
     const visible = await consoleVisibility(req);
     // canCreate: die Startseite zeigt „Ticket anlegen“ nur mit dem Recht dazu (sonst Knopf ins Leere).
-    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
-    const canCreate = groups.includes("admins") || (await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req))).permissions.has("tickets.anlegen");
+    // consoleHasPerm: admins immer, gesperrte/nicht erreichbare Rechteverwaltung = nein (fail-closed).
+    const canCreate = await consoleHasPerm(req, "tickets.anlegen");
     return res.json({ ...CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: sc }), canCreate });
   });
 
