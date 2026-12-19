@@ -57,7 +57,8 @@
     const depthMm = depthKnown ? rack.depth_mm : DEFAULT_RACK_DEPTH_MM;
     const heightMm = heightU * UNIT_MM + 2 * FRAME_MM;
     const marks = [];
-    for (let u = 1; u <= heightU; u++) marks.push({ u, y: r2(FRAME_MM + (u - 1) * UNIT_MM + UNIT_MM / 2) });
+    // HE 1 ist OBEN (wie in der 2D-Ansicht und im Feld „Position, von oben gezählt"), y läuft von unten nach oben.
+    for (let u = 1; u <= heightU; u++) marks.push({ u, y: r2(FRAME_MM + (heightU - u) * UNIT_MM + UNIT_MM / 2) });
     return {
       heightU,
       widthMm: RACK_W_MM,
@@ -73,9 +74,9 @@
     };
   }
 
-  // Unterkante der HE u (1 = unterste).
-  function unitBottomMm(u) {
-    return FRAME_MM + (u - 1) * UNIT_MM;
+  // Unterkante der HE u. Gezählt wird von OBEN (HE 1 = oberste), wie in 2D; `heightU` = Höhe des Schranks.
+  function unitBottomMm(u, heightU) {
+    return FRAME_MM + (heightU - u) * UNIT_MM;
   }
 
   // ---------------------------------------------------------------- Geräte
@@ -93,7 +94,8 @@
     const maxDepth = frame.depthMm - SETBACK_MM - 10;
     const clamped = depthMm > maxDepth;
     if (clamped) depthMm = maxDepth;
-    const yMin = unitBottomMm(device.position_u) + GAP_MM / 2;
+    // Ein Gerät über mehrere HE reicht von position_u nach UNTEN; seine Unterkante ist die Unterkante der letzten HE.
+    const yMin = unitBottomMm(device.position_u + heightU - 1, frame.heightU) + GAP_MM / 2;
     const yMax = yMin + heightMm;
     const zMax = side === "rear" ? frame.railRearZ + depthMm : frame.railFrontZ;
     const zMin = zMax - depthMm;
@@ -505,13 +507,13 @@
     return parts.join(" · ");
   }
 
-  // Geräteliste neben der Szene: von oben nach unten, vorn vor hinten.
+  // Geräteliste neben der Szene: von oben nach unten (HE 1 zuerst), vorn vor hinten.
   function deviceList(devices, boxes, typeLabels) {
     const boxOf = new Map(boxes.map((b) => [b.id, b]));
     return [...(devices || [])]
       .map((d) => ({ d, box: boxOf.get(d.id) }))
       .filter((x) => x.box)
-      .sort((x, y) => y.box.positionU + y.box.heightU - (x.box.positionU + x.box.heightU) || (x.box.side === "front" ? -1 : 1))
+      .sort((x, y) => x.box.positionU - y.box.positionU || (x.box.side === "front" ? -1 : 1))
       .map(({ d, box }) => ({ id: d.id, name: d.name, meta: `${hePart(box)} · ${M.SIDE_LABELS[box.side]}`, summary: deviceSummary(d, box, typeLabels) }));
   }
 

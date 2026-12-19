@@ -32,8 +32,10 @@ test("rackFrame: Maße, HE-Skala, Schienenebenen, unbekannte Tiefe mit Vorgabe",
   assert.equal(f.depthKnown, true);
   assert.equal(f.marks.length, 12);
   assert.equal(f.marks[0].u, 1);
-  near(f.marks[0].y, 40 + 44.45 / 2);
-  near(f.marks[11].y - f.marks[10].y, 44.45);
+  // HE 1 ist oben (wie in 2D): die Marke von HE 1 liegt am höchsten, HE 12 unten.
+  near(f.marks[0].y, 40 + 11 * 44.45 + 44.45 / 2);
+  near(f.marks[11].y, 40 + 44.45 / 2);
+  near(f.marks[10].y - f.marks[11].y, 44.45);
   assert.equal(f.railFrontZ, 470);
   assert.equal(f.railRearZ, -470);
   const g = Lay.rackFrame({ height_u: 4, depth_mm: null });
@@ -46,7 +48,8 @@ test("rackFrame: Maße, HE-Skala, Schienenebenen, unbekannte Tiefe mit Vorgabe",
 test("deviceBox: Höhe nach HE, Tiefe, Einbauseite, halbe Breite, Kürzung", () => {
   const f = Lay.rackFrame(rack);
   const a = Lay.deviceBox(dev(1, { position_u: 3, height_u: 2, depth_mm: 400 }), f);
-  near(a.yMin, 40 + 2 * 44.45 + 0.5);
+  // HE 3–4 von oben in einem 12-HE-Schrank: Unterkante = Unterkante von HE 4 (8 HE darunter).
+  near(a.yMin, 40 + 8 * 44.45 + 0.5);
   near(a.yMax - a.yMin, 2 * 44.45 - 1);
   assert.equal(a.depthMm, 400);
   assert.equal(a.depthKnown, true);
@@ -399,9 +402,9 @@ test("largestGap", () => {
 test("deviceList und Texte: von oben nach unten, vorn vor hinten", () => {
   const { devices, scene } = scene3();
   const list = Lay.deviceList(devices, scene.boxes, { switch: "Switch", server: "Server" });
-  assert.deepEqual(list.map((x) => x.name), ["SW", "NAS", "SRV"]);
-  assert.equal(list[0].meta, "HE 10 · vorn");
-  assert.match(list[0].summary, /^Switch · HE 10 · vorn · \d+ mm tief/);
+  assert.deepEqual(list.map((x) => x.name), ["SRV", "NAS", "SW"], "oben (kleine HE-Nummer) zuerst");
+  assert.equal(list[0].meta, "HE 3 · vorn");
+  assert.match(list[0].summary, /^Switch · HE 3 · vorn · \d+ mm tief/);
   assert.match(list[1].summary, /hinten/);
   const srvBox = scene.boxes.find((b) => b.name === "SRV");
   assert.match(Lay.deviceSummary({ ...devices[1], power_w: 120 }, srvBox, {}), /120 W/);

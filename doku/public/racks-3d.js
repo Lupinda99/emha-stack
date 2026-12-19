@@ -195,7 +195,7 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (let u = 1; u <= heightU; u++) {
-          const y = (heightU - u) * px;
+          const y = (u - 1) * px; // HE 1 oben, wie in 2D
           ctx.beginPath();
           ctx.moveTo(0, y);
           ctx.lineTo(72, y);
