@@ -47,7 +47,7 @@ test("zentrales Protokoll: Codes der Apps in Klartext, kein roher Schlüssel", (
   for (const [code, text] of Object.entries(cases)) assert.equal(P.actionLabel(code), text, code);
   assert.equal(P.actionLabel("unbekannt.ereignis.gesendet"), "Unbekannt ereignis gesendet");
   assert.equal(P.entityLabel("rmm_snmp_profiles"), "SNMP-Profil");
-  assert.equal(P.entityLabel("access_credential"), "Zugangsdaten");
+  assert.equal(P.entityLabel("access_credential"), "Zugang");
 });
 
 test("Wer: system und Dienste als Wort, Personen bleiben unverändert", () => {
