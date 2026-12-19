@@ -468,6 +468,7 @@ function renderRackView(rack, devices, connections, templates) {
           { label: "QR-Code", id: "qr-btn" },
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Drucken", id: "print-btn" },
+          { label: "Schrankblatt drucken (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
         ])}
@@ -702,6 +703,7 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("qr-btn").addEventListener("click", () => openQrDialog(rack));
   document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
   document.getElementById("print-btn").addEventListener("click", () => window.print());
+  document.getElementById("rack-sheet-btn")?.addEventListener("click", () => printRackSheet(rack, devices, connections));
   document.getElementById("vlan-mode-btn").addEventListener("click", () => {
     vlanColorMode = !vlanColorMode;
     localStorage.setItem("doku_vlan_mode", vlanColorMode ? "1" : "0");

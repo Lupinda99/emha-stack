@@ -1084,6 +1084,7 @@
 }
 #device-label-print,
 #patchlist-print,
+#rack-sheet-print,
 #itdoku-print-area,
 #import-summary-print { display: none; }
 /* Kopfzeile, die nur auf dem Papier steht (Kabelliste) — auf dem Bildschirm sagt die
@@ -1121,6 +1122,32 @@
      eigener Druckbereich, Bildschirmbereich auf .no-print. */
   #patchlist-print { display: block; }
   .patchlist-sheet { padding: 10mm; }
+  /* Schrankblatt (Stufe 1, racks-print-ui.js): vorn und hinten nebeneinander, darunter Strom und
+     Kabelliste. Raster je HE 6 mm; Lage und Höhe kommen als --row/--span vom Gerät. */
+  #rack-sheet-print { display: block; }
+  .rack-sheet { padding: 8mm; }
+  .rack-sheet h1 { font-size: 16pt; margin: 0 0 2mm; }
+  .rack-sheet h2 { font-size: 12pt; margin: 5mm 0 2mm; }
+  .rs-sides { display: flex; gap: 8mm; align-items: flex-start; }
+  .rs-side { flex: 1; margin: 0; break-inside: avoid; }
+  .rs-side figcaption { font-weight: 700; font-size: 10pt; margin-bottom: 1.5mm; }
+  .rs-grid { display: grid; grid-template-columns: 7mm 1fr; grid-template-rows: repeat(var(--rows), 6mm); border: 1px solid var(--border); }
+  .rs-u { grid-column: 1; grid-row: var(--row); font-size: 7pt; color: var(--muted); text-align: right; padding-right: 1mm; border-bottom: 1px solid var(--border); }
+  .rs-dev {
+    grid-column: 2;
+    grid-row: var(--row) / span var(--span);
+    border: 1px solid var(--text);
+    border-left: 2mm solid var(--type-color);
+    padding: 0 1.5mm;
+    font-size: 7.5pt;
+    overflow: hidden;
+    display: flex;
+    gap: 2mm;
+    align-items: center;
+  }
+  .rs-dev.is-other { border-style: dashed; border-left-width: 1px; color: var(--muted); font-style: italic; }
+  .rs-facts { color: var(--muted); }
+  .rack-sheet .rack-power { break-inside: avoid; border-bottom: 0; }
   .patchlist-sheet h1 { font-size: 16pt; margin: 0 0 2mm; }
   .pl-head { font-size: 10pt; color: var(--muted); margin-bottom: 4mm; }
   /* Kabelliste: die Bildschirmtabelle selbst wird gedruckt. */

@@ -389,7 +389,7 @@ async function printRackPatchlist(deviceId) {
           ? `<p>Dieses Gerät hat keine Ports.</p>`
           : `<table class="print-table">
         <thead><tr>
-          <th>Port</th><th>Art</th><th>Beschriftung</th><th>Gegenstelle</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>
+          <th>Port</th><th>Art</th><th>Beschriftung</th><th>Gegenstelle</th><th>Zweck</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>
         </tr></thead>
         <tbody>
           ${data.ports
@@ -403,9 +403,10 @@ async function printRackPatchlist(deviceId) {
                 ? escapeHtml(`${p.peer.rack} / ${p.peer.device}, Port ${p.peer.port}${p.peer.label ? " (" + p.peer.label + ")" : ""}`)
                 : "frei"
             }</td>
+            <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>
             <td>${p.vlan === null || p.vlan === undefined ? "" : escapeHtml(String(p.vlan))}</td>
             <td>${escapeHtml(p.speed || "")}</td>
-            <td>${escapeHtml(p.cable_type || "")}</td>
+            <td>${escapeHtml([p.cable_type, window.dokuRackCables.lengthText(p.length_cm)].filter(Boolean).join(", "))}</td>
           </tr>`
             )
             .join("")}
@@ -414,6 +415,8 @@ async function printRackPatchlist(deviceId) {
       }
     </div>
   `;
+  // Ein vorher gedrucktes Schrankblatt soll nicht mit aufs Papier.
+  document.getElementById("rack-sheet-print")?.replaceChildren();
   const viewEl = document.getElementById("view");
   viewEl.classList.add("no-print");
   window.print();
