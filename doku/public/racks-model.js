@@ -252,6 +252,19 @@
     };
   }
 
+  // Auf welcher Seite des Schranks liegt ein Port? Datenports liegen auf der Einbauseite. Strom-
+  // anschlüsse eines Geräts (Netzteile) liegen auf der Rückseite des Geräts, also gegenüber der
+  // Einbauseite — außer bei einer Steckdosenleiste (Typ „Sonstiges" ohne Datenports): deren Dosen
+  // zeigen dorthin, wo sie eingebaut ist. So lässt sich in der Rückansicht das Netzteil eines vorn
+  // eingebauten Servers mit der hinten eingebauten Leiste verbinden.
+  function portFace(device, port) {
+    const side = sideOf(device);
+    if (!port || port.kind !== "power") return side;
+    const dataPorts = (device.port_count || 0) + (device.sfp_port_count || 0);
+    if (device.type === "other" && dataPorts === 0) return side;
+    return side === "front" ? "rear" : "front";
+  }
+
   // Anzeige eines Ports: RJ45 mit Nummer, SFP als S1…, Strom als P1… (je Art ab 1 gezählt).
   function portDisplay(port, device) {
     if (!port) return "";
@@ -268,7 +281,7 @@
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, nextFreeSlot, freeUnits,
-    powerSummary, portDisplay,
+    powerSummary, portDisplay, portFace,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

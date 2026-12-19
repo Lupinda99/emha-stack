@@ -14,6 +14,9 @@ let dragGrabOffsetPx = 0;
 // Per-viewer display preference (not shared data), same reasoning as the theme toggle — fine to
 // keep in localStorage rather than the database.
 let vlanColorMode = localStorage.getItem("doku_vlan_mode") === "1";
+// Vorder- oder Rückansicht (Schrank Stufe 1): steht in der Adresse (#/schrank/<id>?seite=hinten),
+// renderRackEditor übernimmt sie von dort.
+let rackViewSide = "front";
 
 // Deterministic so the same VLAN always gets the same color across renders/devices, without
 // needing to store a color anywhere.
@@ -178,6 +181,9 @@ function openEditRackDialog(rack) {
       <div id="re-location-slot"><p class="hint" role="status">Lädt Standorte …</p></div>
       <label for="re-height">Höhe (HE)</label>
       <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
+      <label for="re-depth">Innentiefe in mm <span class="muted">(optional)</span></label>
+      <input id="re-depth" name="depth_mm" type="number" min="100" max="2000" step="1" value="${rack.depth_mm ?? ""}" aria-describedby="re-depth-hint">
+      <span class="hint" id="re-depth-hint">Damit prüft die Ansicht, ob ein Gerät vorn und eines hinten auf derselben HE hintereinander passen.</span>
       <div id="re-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="re-cancel">Abbrechen</button>
@@ -193,7 +199,7 @@ function openEditRackDialog(rack) {
     try {
       // Ist die Liste noch nicht da (oder gab es keine), steht kein Auswahlfeld im Formular —
       // dann wird `location_id` nicht mitgeschickt und der Server lässt den Standort, wie er ist.
-      const body = { name: fd.get("name"), height_u: fd.get("height_u") };
+      const body = { name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm") };
       if (fd.get("location_id") !== null) body.location_id = fd.get("location_id");
       await api(`/api/racks/${rack.id}`, { method: "PATCH", body: JSON.stringify(body) });
       closeDialog();
@@ -465,6 +471,7 @@ function renderRackView(rack, devices, connections, templates) {
         <div class="rack-body${compact ? " compact" : ""}" id="rack-body" style="height:${
     rack.height_u * u
   }px; width:${bodyWidth}px">
+          ${rackSlotsHtml(rack, devices, rackViewSide)}
           ${devices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d))).join("")}
         </div>
       </div>
@@ -618,6 +625,14 @@ function renderRackView(rack, devices, connections, templates) {
   });
 
   setupDragAndDrop(rack, devices);
+  // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
+  wireRackSlots(view, (u) =>
+    openRackQuickAdd(rack, devices, {
+      positionU: u,
+      side: rackViewSide,
+      onDone: () => renderRackEditor(rack.id),
+    })
+  );
 
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
@@ -686,6 +701,7 @@ async function openEditDeviceDialog(device, rack) {
         </div>
         <div class="hint">Werden Ports weniger, fallen die obersten Nummern weg — hat einer davon eine Verbindung, lehnt der Server die Änderung ab und nennt die Ports.</div>
       </fieldset>
+      ${rackDeviceExtraFieldsHtml("rn", device, rack)}
       ${
         inventoryItems
           ? `<label for="rn-inventory">Inventargerät <span class="muted">(optional)</span></label>
@@ -743,6 +759,7 @@ async function openEditDeviceDialog(device, rack) {
           poe: fd.get("poe") === "on",
           know_url: fd.get("know_url"),
           power_source: fd.get("power_source"),
+          ...rackDeviceExtraValues(fd),
         }),
       });
     } catch (err) {
@@ -1202,16 +1219,6 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
   });
 }
 
-function nextFreeSlot(devices, heightU, rackHeight) {
-  const occupied = devices.map((d) => [d.position_u, d.position_u + d.height_u - 1]).sort((a, b) => a[0] - b[0]);
-  let candidate = 1;
-  for (const [start, end] of occupied) {
-    if (candidate + heightU - 1 < start) break;
-    candidate = Math.max(candidate, end + 1);
-  }
-  return candidate + heightU - 1 <= rackHeight ? candidate : "";
-}
-
 function openAddDeviceDialog(rack, devices, templates) {
   openDialog(`
     <h2>Gerät hinzufügen</h2>
@@ -1240,6 +1247,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <label for="d-position">Position (HE, von oben gezählt)</label>
       <input id="d-position" name="position_u" type="number" min="1" max="${rack.height_u}" required>
       <div class="hint">Vorschlag: erster freier Platz wird automatisch vorbelegt.</div>
+      ${rackDeviceExtraFieldsHtml("d", { mount_side: rackViewSide }, rack)}
       <div id="d-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="d-cancel">Abbrechen</button>
@@ -1255,11 +1263,13 @@ function openAddDeviceDialog(rack, devices, templates) {
   let positionManuallyEdited = false;
   let heightManuallyEdited = false;
 
+  const sideSelect = document.getElementById("d-side");
   function updateSuggestedPosition() {
     if (positionManuallyEdited) return;
     const h = parseInt(heightInput.value, 10) || 1;
-    positionInput.value = nextFreeSlot(devices, h, rack.height_u);
+    positionInput.value = window.dokuRackModel.nextFreeSlot(devices, h, rack.height_u, sideSelect.value) ?? "";
   }
+  sideSelect.addEventListener("change", updateSuggestedPosition);
   heightInput.addEventListener("input", () => {
     heightManuallyEdited = true;
     updateSuggestedPosition();
@@ -1289,6 +1299,9 @@ function openAddDeviceDialog(rack, devices, templates) {
     document.getElementById("d-ports").value = t.port_count;
     document.getElementById("d-sfp").value = t.sfp_port_count;
     document.getElementById("d-poe").checked = t.poe;
+    document.getElementById("d-depth").value = t.depth_mm ?? "";
+    document.getElementById("d-power").value = t.power_w ?? "";
+    document.getElementById("d-pports").value = t.power_port_count || 0;
     togglePortlessFields(typeSelect, portsFieldset);
     updateSuggestedPosition();
   });
@@ -1309,6 +1322,7 @@ function openAddDeviceDialog(rack, devices, templates) {
           sfp_port_count: portless ? 0 : fd.get("sfp_port_count"),
           poe: fd.get("poe") === "on",
           position_u: fd.get("position_u"),
+          ...rackDeviceExtraValues(fd),
         }),
       });
       closeDialog();

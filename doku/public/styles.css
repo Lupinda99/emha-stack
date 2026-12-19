@@ -311,6 +311,56 @@
   cursor: default;
 }
 .device.dragging { opacity: 0.5; }
+
+/* --- Schnell-Hinzufügen (Schrank Stufe 1): freie HE als Knopf unter den Geräten ----------------
+   Die Lage kommt als --slot-u (Index der HE ab 0) vom Element, die Höhe ist eine HE. Das „+" steht
+   immer da, das Wort erst bei Zeiger oder Fokus — sonst wäre ein leerer Schrank eine Textwand. */
+.rack-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--slot-u) * var(--u));
+  height: var(--u);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px dashed transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  text-align: left;
+}
+.rack-slot-plus { font-weight: var(--fw-semibold); opacity: 0.55; }
+.rack-slot-text { opacity: 0; }
+.rack-slot:hover,
+.rack-slot:focus-visible { border-color: var(--accent-solid); background: var(--accent-wash); color: var(--text); }
+.rack-slot:hover .rack-slot-text,
+.rack-slot:focus-visible .rack-slot-text,
+.rack-slot:hover .rack-slot-plus,
+.rack-slot:focus-visible .rack-slot-plus { opacity: 1; }
+@media (hover: none) { .rack-slot-text { opacity: 0.7; } }
+
+.rack-qa-results { max-height: 14rem; overflow-y: auto; margin-top: var(--space-2); }
+.rack-qa-hit { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--border); cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; }
+.rack-qa-hit:hover,
+.rack-qa-hit:focus-visible { background: var(--accent-wash); }
+.rack-qa-hit.is-selected { background: var(--accent-wash-strong); }
+.rack-qa-preview { font-weight: var(--fw-medium); margin: var(--space-2) 0 var(--space-1); }
+.rack-qa-window { display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-xs); }
+.rack-qa-u {
+  display: grid;
+  grid-template-columns: 4rem 1fr auto;
+  gap: var(--space-2);
+  padding: 0.2rem var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.rack-qa-u.is-target { border-color: var(--ok); background: var(--ok-fill); }
+.rack-qa-u.is-clash { border-color: var(--danger); background: var(--danger-fill); }
+.rack-qa-nr { font-family: var(--font-mono); color: var(--muted); }
 .device-header {
   display: flex;
   align-items: center;

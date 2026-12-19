@@ -1,0 +1,169 @@
+// racks-quickadd.js — Schnell-Hinzufügen im Schrank, reiner Teil ohne DOM (Stufe 1, 2026-12-19).
+//
+// Ablauf in der Oberfläche (racks-quickadd-ui.js): freie HE anklicken oder mit Enter wählen →
+// Suchfeld über Gerätevorlagen und noch nicht eingebaute Inventargeräte des Kunden → Auswahl zeigt
+// am Zielplatz, ob das Gerät passt → hinzufügen. Hier steht, was sich ohne Browser prüfen lässt:
+// Suche und Reihenfolge, Typ-Vorschlag aus dem Freitext des Inventars, Vorschau und Anfragerumpf.
+"use strict";
+
+(function (root) {
+  const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
+
+  // Gerätetyp im Schrank (server.js DEVICE_TYPES) aus dem Freitext „Gerätetyp" bzw. dem Namen eines
+  // Inventargeräts. Nur ein Vorschlag — im Dialog änderbar.
+  function guessType(text) {
+    const t = String(text || "").toLowerCase();
+    if (/patch/.test(t)) return "patchpanel";
+    if (/switch/.test(t)) return "switch";
+    if (/firewall|utm|fortigate|sophos|opnsense|pfsense|watchguard/.test(t)) return "firewall";
+    if (/router|fritz|gateway|lancom/.test(t)) return "router";
+    if (/\busv\b|\bups\b/.test(t)) return "ups";
+    if (/server|\bnas\b|host|esx|hyper-?v|storage|\bsan\b|synology|qnap/.test(t)) return "server";
+    return "other";
+  }
+
+  const TYPE_WORDS = {
+    switch: "Switch", patchpanel: "Patchfeld", firewall: "Firewall", router: "Router", server: "Server", ups: "USV", other: "Sonstiges",
+  };
+
+  function heOf(n) {
+    return `${n} HE`;
+  }
+
+  // Einträge für die Trefferliste. Inventargeräte zuerst (das sind die echten Geräte des Kunden),
+  // dann Vorlagen; innerhalb: Name beginnt mit dem Suchwort vor „enthält", dann alphabetisch.
+  function candidates(sources, query, limit = 30) {
+    const src = sources || {};
+    const items = [];
+    for (const g of src.inventory || []) {
+      const type = guessType(`${g.geraetetyp || ""} ${g.name || ""}`);
+      items.push({
+        kind: "inventory",
+        key: `g${g.id}`,
+        id: g.id,
+        name: g.name || `Inventargerät ${g.id}`,
+        type,
+        height_u: type === "server" || type === "ups" ? 2 : 1,
+        depth_mm: null,
+        power_w: null,
+        power_port_count: 0,
+        port_count: 0,
+        sfp_port_count: 0,
+        poe: false,
+        sub: ["Inventar", g.geraetetyp, g.ip_adresse].filter(Boolean).join(" · "),
+      });
+    }
+    for (const t of src.templates || []) {
+      items.push({
+        kind: "template",
+        key: `t${t.id}`,
+        id: t.id,
+        name: t.name,
+        type: t.type,
+        height_u: t.height_u || 1,
+        depth_mm: t.depth_mm ?? null,
+        power_w: t.power_w ?? null,
+        power_port_count: t.power_port_count || 0,
+        port_count: t.port_count || 0,
+        sfp_port_count: t.sfp_port_count || 0,
+        poe: !!t.poe,
+        sub: ["Vorlage", TYPE_WORDS[t.type] || t.type, heOf(t.height_u || 1), t.power_w != null ? `${t.power_w} W` : ""].filter(Boolean).join(" · "),
+      });
+    }
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const rank = (it) => {
+      const name = it.name.toLowerCase();
+      if (!tokens.length) return 0;
+      if (name.startsWith(tokens[0])) return 0;
+      if (name.includes(tokens[0])) return 1;
+      return 2;
+    };
+    return items
+      .filter((it) => {
+        if (!tokens.length) return true;
+        const hay = `${it.name} ${it.sub} ${TYPE_WORDS[it.type] || ""}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      })
+      .map((it) => ({ it, r: rank(it) }))
+      .sort((a, b) => a.r - b.r || (a.it.kind === b.it.kind ? 0 : a.it.kind === "inventory" ? -1 : 1) || a.it.name.localeCompare(b.it.name, "de"))
+      .slice(0, limit)
+      .map((x) => x.it);
+  }
+
+  // „Neues Gerät mit diesem Namen" — für alles, was weder Vorlage noch Inventar ist.
+  function manualCandidate(query) {
+    const name = String(query || "").trim();
+    const type = guessType(name);
+    return {
+      kind: "manual", key: "neu", id: null, name, type,
+      height_u: type === "server" || type === "ups" ? 2 : 1,
+      depth_mm: null, power_w: null, power_port_count: 0,
+      port_count: type === "switch" || type === "patchpanel" ? 24 : 0, sfp_port_count: 0, poe: false,
+      sub: "Neues Gerät",
+    };
+  }
+
+  // Passt die Auswahl an den Zielplatz? Dieselben Regeln wie der Server (racks-model.js), damit die
+  // Vorschau nie „passt" sagt, wo das Speichern scheitert.
+  function previewAt(cand, ctx) {
+    const { devices = [], rackHeight, rackDepth = null, side = "front", positionU } = ctx || {};
+    const h = Number.isInteger(ctx && ctx.heightU) && ctx.heightU > 0 ? ctx.heightU : cand.height_u || 1;
+    if (!Number.isInteger(positionU) || positionU < 1) return { fits: false, message: "Bitte eine Höheneinheit wählen." };
+    const bottom = positionU + h - 1;
+    const range = h > 1 ? `HE ${positionU}–${bottom}` : `HE ${positionU}`;
+    if (bottom > rackHeight) {
+      return { fits: false, topU: positionU, bottomU: bottom, message: `Passt nicht: ${h} HE ab HE ${positionU} ragen über HE ${rackHeight} hinaus.` };
+    }
+    const tooDeep = M.depthProblem({ name: cand.name, depth_mm: cand.depth_mm }, rackDepth);
+    if (tooDeep) return { fits: false, topU: positionU, bottomU: bottom, message: `Passt nicht: ${tooDeep}` };
+    const conflict = M.slotConflict({ position_u: positionU, height_u: h, mount_side: side, depth_mm: cand.depth_mm }, devices, rackDepth);
+    if (conflict) {
+      return {
+        fits: false, topU: positionU, bottomU: bottom, conflictId: conflict.device.id,
+        message: `Passt nicht: ${M.conflictMessage(conflict, { depth_mm: cand.depth_mm }, rackDepth)}`,
+      };
+    }
+    return { fits: true, topU: positionU, bottomU: bottom, message: `Passt: ${range}, ${M.SIDE_LABELS[side]}.` };
+  }
+
+  // Ausschnitt des Schranks rund um den Zielplatz für die Vorschau im Dialog: je HE, was auf
+  // dieser Seite und was auf der anderen Seite steckt, und ob der Kandidat dort läge.
+  function previewRows(devices, { side = "front", positionU, heightU = 1, rackHeight, margin = 2 }) {
+    if (!Number.isInteger(positionU) || positionU < 1) return [];
+    const bottom = positionU + heightU - 1;
+    const from = Math.max(1, positionU - margin);
+    const to = Math.min(rackHeight, Math.max(bottom, positionU) + margin);
+    const rows = [];
+    for (let u = from; u <= to; u++) {
+      const at = (d) => d.position_u <= u && u < d.position_u + d.height_u;
+      const here = (devices || []).find((d) => at(d) && M.sideOf(d) === side);
+      const other = (devices || []).find((d) => at(d) && M.sideOf(d) !== side);
+      const target = u >= positionU && u <= bottom;
+      rows.push({ u, here: here ? here.name : "", other: other ? other.name : "", target, clash: target && !!here });
+    }
+    return rows;
+  }
+
+  // Rumpf für POST /api/racks/:id/devices.
+  function requestBody(cand, { name, type, positionU, heightU, side }) {
+    const body = {
+      name: String(name || cand.name || "").trim(),
+      type: type || cand.type,
+      position_u: positionU,
+      height_u: heightU || cand.height_u || 1,
+      mount_side: side || "front",
+      port_count: cand.port_count || 0,
+      sfp_port_count: cand.sfp_port_count || 0,
+      poe: !!cand.poe,
+      power_port_count: cand.power_port_count || 0,
+    };
+    if (cand.depth_mm != null) body.depth_mm = cand.depth_mm;
+    if (cand.power_w != null) body.power_w = cand.power_w;
+    if (cand.kind === "inventory") body.general_device_id = cand.id;
+    return body;
+  }
+
+  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, TYPE_WORDS };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.dokuRackQuickAdd = api;
+})(typeof window !== "undefined" ? window : globalThis);
