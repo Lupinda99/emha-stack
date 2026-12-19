@@ -1341,7 +1341,7 @@ function reportHtml(report) {
       <dt>Vorlage</dt><dd>${escapeHtml(r.templateName || "—")} (Version ${r.templateVersion})</dd>
       <dt>Zuständig</dt><dd>${escapeHtml(r.assigneeName || "—")}</dd>
       <dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[report.source] || report.source || "—")}</dd>
-      ${report.ticketRef ? `<dt>Ticket</dt><dd>${escapeHtml(report.ticketRef)}</dd>` : ""}
+      ${report.ticketRef ? `<dt>Ticket</dt><dd>${/^[A-Za-z]{1,4}-\d+$/.test(String(report.ticketRef).trim()) ? window.stackFormat.ident(report.ticketRef) : escapeHtml(report.ticketRef)}</dd>` : ""}
       ${report.deviceName ? `<dt>Gerät</dt><dd>${escapeHtml(report.deviceName)}</dd>` : ""}
       <dt>Status</dt><dd>${escapeHtml(STATUS_LABELS[r.status] || r.status)} — ${escapeHtml(r.progress.label)} Schritte abgeschlossen (${r.progress.percent} %)</dd>
       <dt>Fällig am</dt><dd>${fmtDay(r.dueAt)}</dd>
@@ -2046,7 +2046,7 @@ async function renderCustomers() {
     <tbody>${visible
       .map(
         (c) => `<tr>
-      <td>${escapeHtml(c.number || "—")}</td>
+      <td>${window.stackFormat.ident(c.number)}</td>
       <td>${escapeHtml(c.name)}</td>
       ${hasInactive ? `<td>${c.active ? "" : `<span class="badge">✕ im Papierkorb</span>`}</td>` : ""}
       <td class="num">${c.runCount}</td>

@@ -349,7 +349,7 @@ async function renderList() {
 }
 
 function customerNumberHtml(number) {
-  return number ? `<span class="badge badge-info mono">${escapeHtml(number)}</span> ` : "";
+  return number ? `<span class="badge badge-info ident">${escapeHtml(number)}</span> ` : "";
 }
 
 function rowMenuCellHtml(label) {
@@ -366,7 +366,7 @@ function trashedCustomerRowHtml(c) {
   const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
   return `<tr class="is-trashed">
     <td data-card="title">${escapeHtml(c.name)}</td>
-    <td data-card="${cardRole(c.number)}">${escapeHtml(c.number || "–")}</td>
+    <td data-card="${cardRole(c.number)}">${c.number ? window.stackFormat.ident(c.number) : "–"}</td>
     <td data-card="hide"></td>
     <td data-card="status"><span class="st-text st-warn">! im Papierkorb</span></td>
     <td colspan="3" data-card="${centralLink ? "meta" : "hide"}">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
@@ -395,7 +395,7 @@ function customerRowHtml(c) {
       <a class="row-link" href="#/kunden/${c.id}">${escapeHtml(c.name)}</a>
       ${c.address ? `<span class="customer-hint">${escapeHtml(c.address)}</span>` : ""}
     </td>
-    <td data-card="${cardRole(c.number)}">${escapeHtml(c.number || "–")}</td>
+    <td data-card="${cardRole(c.number)}">${c.number ? window.stackFormat.ident(c.number) : "–"}</td>
     <td class="cell-counts" data-card="${cardRole(c.counts)}">${contentCountsHtml(c.counts)}</td>
     <td data-card="meta">${releaseStatusHtml(c.release)}</td>
     <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "st-text st-ok is-quiet" : "st-text st-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>

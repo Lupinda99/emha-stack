@@ -1276,7 +1276,7 @@ function wireLinkAdd(entryId) {
 // UND URL -- am Eintrag hängen (Altbestand vor diesem Feld hat keins von beiden, siehe schema.sql).
 function ticketOriginLine(e) {
   if (!e.ticket_number || !e.ticket_url) return "";
-  return `<div class="meta">Entstanden aus <a href="${escapeHtml(e.ticket_url)}" target="_blank" rel="noopener">Ticket ${escapeHtml(e.ticket_number)}</a></div>`;
+  return `<div class="meta">Entstanden aus <a href="${escapeHtml(e.ticket_url)}" target="_blank" rel="noopener">Ticket ${window.stackFormat.ident(e.ticket_number)}</a></div>`;
 }
 
 function visibilityLabel(e) {
@@ -1369,7 +1369,7 @@ async function loadUsedInTicketsCard(entryId) {
     container.innerHTML = tickets
       .map(
         (t) =>
-          `<div class="link-row"><a class="btn btn-ghost btn-sm" href="${escapeHtml(t.url || "#")}">${escapeHtml(t.label || t.number || "Ticket")}</a> ${escapeHtml(t.title || "")}${t.statusWord ? ` <span class="muted">— ${escapeHtml(t.statusWord)}</span>` : ""}</div>`
+          `<div class="link-row"><a class="btn btn-ghost btn-sm" href="${escapeHtml(t.url || "#")}">${t.label || t.number ? window.stackFormat.ident(t.label || t.number) : "Ticket"}</a> ${escapeHtml(t.title || "")}${t.statusWord ? ` <span class="muted">— ${escapeHtml(t.statusWord)}</span>` : ""}</div>`
       )
       .join("");
     section.hidden = false;
