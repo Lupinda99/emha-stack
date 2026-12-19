@@ -4988,7 +4988,7 @@ const MB_REASONS = {
   "kein-secret": "die Verbindung zur Quelle ist nicht eingerichtet",
 };
 const MB_MONITOR_KINDS = { http: "Website (HTTP)", tcp: "TCP-Port", ping: "Ping", dns: "DNS", smtp: "Mailserver (SMTP)" };
-const MB_DEADLINE_KINDS = { contract: "Vertrag", license: "Lizenz", credential: "Zugangsdaten", warranty: "Garantie", domain: "Domain", certificate: "Zertifikat", tls: "Zertifikat", asset: "Asset" };
+const MB_DEADLINE_KINDS = { contract: "Vertrag", license: "Lizenz", credential: "Zugang", warranty: "Garantie", domain: "Domain", certificate: "Zertifikat", tls: "Zertifikat", asset: "Asset" };
 const MB_SEVERITY_WORDS = { critical: "kritisch", warning: "Warnung", error: "Fehler", info: "Hinweis" };
 function mbPct(v, digits = 1) {
   return v == null ? "keine Daten" : `${v.toLocaleString("de-DE", { maximumFractionDigits: digits })} %`;

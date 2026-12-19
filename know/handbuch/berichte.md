@@ -30,7 +30,7 @@ Die Reihenfolge ist im PDF und auf dem Bildschirm dieselbe.
 | **Zeiten** | Verträge und Kontingent, Tätigkeiten je Zeitart und je Mitarbeiter | Service Desk |
 | **Verfügbarkeit** | Gesamtverfügbarkeit, je überwachtem Dienst Verfügbarkeit, Störungen und Ausfallminuten | [Überwachung](app:status) |
 | **Geräte und Sicherheit** | Geräte gesamt und mit Agent, Patch-Stand, Datensicherungsläufe (erfolgreich, Warnung, fehlgeschlagen), Virenschutz-Funde, am Monatsende offene Alarme und — wenn beim Kunden Soll-Vorgaben gelten — der **Sicherheits-Grundschutz** (Prozentwert des letzten Abgleichs, je Vorgabe die Geräte, die erfüllen, abweichen oder unbekannt sind) | [Dokumentation](app:doku) |
-| **Fristen** | alles, was in den nächsten 90 Tagen abläuft oder schon überfällig ist: Verträge, Lizenzen, Zugangsdaten-Erneuerung, Garantie, Domains | Service Desk und Dokumentation |
+| **Fristen** | alles, was in den nächsten 90 Tagen abläuft oder schon überfällig ist: Verträge, Lizenzen, Zugänge (Erneuerung), Garantie, Domains | Service Desk und Dokumentation |
 | **Zufriedenheit** | Durchschnitt, Zahl der Bewertungen, Antwortquote | Service Desk (nur wenn vorhanden) |
 | **Hinweise** | Quellen ohne Daten und wie die Zahlen gemeint sind | |
 
