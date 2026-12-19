@@ -177,6 +177,10 @@ function navigate(hash) {
 // Der Kopf wird je Ansicht neu geschrieben. Knöpfe im Kopf tragen data-action; die Handler liegen
 // in headActions und werden per Delegation am Kopf aufgerufen (wireHead), also ohne Neuverdrahten.
 let headActions = {};
+// Kennungen (Kundennummer, USt-ID, Ticketnummer) einheitlich als .ident (ID-R2, shared/format.js).
+function identHtml(value) {
+  return window.stackFormat.ident(value);
+}
 let reconcileOpen = 0;
 
 function listParams() {
@@ -242,17 +246,17 @@ function moreMenuHtml(extraGroups = [], manage = []) {
 
 // opts: title, crumb (Text hinter „Kunden /"), metaHtml (neben dem H1), primary/secondary
 // (fertiges Knopf-HTML mit data-action), groups (zusätzliche Mehr-Menü-Gruppen), actions (Handler).
-function renderHead({ title, crumb = "", lead = "", metaHtml = "", primary = "", secondary = "", groups = [], manage = [], actions = {} }) {
+function renderHead({ title, crumb = "", crumbHtml = "", lead = "", metaHtml = "", primary = "", secondary = "", groups = [], manage = [], actions = {} }) {
   const head = document.getElementById("view-head");
   if (!head) return;
   headActions = actions;
   head.innerHTML = `
     <div class="view-title">
-      ${crumb ? `<p class="crumb"><a href="#/kunden">Kunden</a> <span aria-hidden="true">/</span> ${escapeHtml(crumb)}</p>` : ""}
+      ${crumb || crumbHtml ? `<p class="crumb"><a href="#/kunden">Kunden</a> <span aria-hidden="true">/</span> ${crumbHtml || escapeHtml(crumb)}</p>` : ""}
       <div class="title-line"><h1 id="view-title">${escapeHtml(title)}</h1>${metaHtml}</div>
       ${lead ? `<p>${escapeHtml(lead)}</p>` : ""}
     </div>
-    <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups, manage)}</div>`;
+    <div class="view-header-actions no-print">${secondary}${primary}${moreMenuHtml(groups, manage)}</div>`;
   updateReconcileCount(reconcileOpen);
   // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
   const brand = (window.stack && window.stack.name) || "";
@@ -407,10 +411,10 @@ async function renderCustomers() {
   renderHead({
     title: "Kunden",
     lead: "Alle Kunden mit Status und Ansprechpartnern. Suche oder filtere und öffne die Kundenakte.",
-    // „Kunde anlegen“ führt in den Kunden-Starter der Dokumentation (alles auf einmal einrichten). Das schlanke
+    // „Neuen Kunden einrichten“ (wie der Einstieg in doku) führt in den Kunden-Starter der Dokumentation (alles auf einmal einrichten). Das schlanke
     // Anlegeformular bleibt über dessen Link „Nur Stammdaten anlegen“ (#/kunden/neu) erreichbar.
     primary: can("customers.anlegen") ? (dokuStarterUrl()
-      ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Kunde anlegen</a>`
+      ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>`
       : `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`) : "",
     manage: can("customers.bearbeiten") ? [{ action: "groups", text: "Kundengruppen verwalten", hint: "Gruppen anlegen, umbenennen, löschen" }] : [],
     actions: { "new-customer": () => openCustomerDialog(null), groups: () => openGroupsManager(afterGroupsManaged) },
@@ -595,7 +599,7 @@ async function loadCustomerList() {
     sortHeadHtml("updated"),
   ].join("");
   const cells = (c) => [
-    OPTIONAL.number ? `<td class="mono num-cell" data-card="${c.number ? "meta" : "hide"}">${escapeHtml(c.number || "—")}</td>` : "",
+    OPTIONAL.number ? `<td class="num-cell" data-card="${c.number ? "meta" : "hide"}">${identHtml(c.number)}</td>` : "",
     `<td data-card="title"><a class="row-link" href="#/kunden/${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>`,
     OPTIONAL.city ? `<td${c.city ? ' data-card="meta"' : ' data-card="hide"'}>${escapeHtml(c.city || "—")}</td>` : "",
     OPTIONAL.contact ? `<td${c.primaryContact ? ' data-card="meta"' : ' data-card="hide"'}>${c.primaryContact ? `${escapeHtml(c.primaryContact.name)}${c.contactCount > 1 ? ` <span class="muted small">+${c.contactCount - 1}</span>` : ""}` : '<span class="is-empty">—</span>'}</td>` : "",
@@ -755,7 +759,7 @@ function portalSectionsFieldHtml(c) {
       ${can("customers.portal")
         ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
         : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
-      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich ${window.appPhrases.inApp("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
+      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich ${window.appPhrases.inApp("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugänge, Passwörter, Notizen, IP oder Seriennummer).</p>
     </div>`;
 }
 
@@ -883,14 +887,14 @@ async function renderCustomerDetail(id) {
   }
   const c = data.customer;
   const facts = [
-    ["Kundennummer", c.number ? `<span class="mono">${escapeHtml(c.number)}</span>` : "—"],
+    ["Kundennummer", identHtml(c.number)],
     ["Kurzname", c.shortName ? escapeHtml(c.shortName) : '<span class="is-empty">—</span>'],
     ["Branche", c.industry ? escapeHtml(c.industry) : '<span class="is-empty">—</span>'],
     ["Anschrift", (c.street || c.zip || c.city ? [c.street, [c.zip, c.city].filter(Boolean).join(" "), c.country].filter(Boolean).map(escapeHtml).join("<br>") : "") || '<span class="is-empty">—</span>'],
     ["Telefon", c.phone ? `<a href="tel:${escapeHtml(c.phone.replace(/\s+/g, ""))}">${escapeHtml(c.phone)}</a>` : '<span class="is-empty">—</span>'],
     ["E-Mail", c.email ? `<a href="mailto:${escapeHtml(c.email)}">${escapeHtml(c.email)}</a>` : '<span class="is-empty">—</span>'],
     ["Website", c.website ? `<a href="${escapeHtml(c.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.website)} ${EXTERNAL_ICON}</a>` : '<span class="is-empty">—</span>'],
-    ["USt-ID", c.vatId ? `<span class="mono">${escapeHtml(c.vatId)}</span>` : '<span class="is-empty">—</span>'],
+    ["USt-ID", c.vatId ? identHtml(c.vatId) : '<span class="is-empty">—</span>'],
     ["Zuständig", c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'],
     ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(window.appPhrases.theApp(c.originApp))}</span>` : ""}`],
     ["Geändert", fmtDate(c.updatedAt)],
@@ -910,7 +914,7 @@ async function renderCustomerDetail(id) {
   }
   renderHead({
     title: c.name,
-    crumb: c.number || c.name,
+    crumbHtml: c.number ? identHtml(c.number) : escapeHtml(c.name),
     metaHtml: `<span class="head-meta">${statusBadge(c.status)}</span>`,
     secondary: c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
     groups: [
@@ -1037,7 +1041,7 @@ async function renderCustomerDetail(id) {
       ${changeLogFoldHtml(data)}
       ${data.mergedFrom.length ? `<details class="fold">
         <summary>Hierher zusammengeführt <span class="fold-count">(${data.mergedFrom.length})</span></summary>
-        <div class="fold-body"><ul class="list">${data.mergedFrom.map((m) => `<li class="list-row"><span>${escapeHtml(m.name)}</span><span class="mono muted">${escapeHtml(m.number || "")}</span></li>`).join("")}</ul></div>
+        <div class="fold-body"><ul class="list">${data.mergedFrom.map((m) => `<li class="list-row"><span>${escapeHtml(m.name)}</span><span class="muted">${m.number ? identHtml(m.number) : ""}</span></li>`).join("")}</ul></div>
       </details>` : ""}
     </div>
   `;
@@ -1376,7 +1380,7 @@ function renderActivities(items) {
     const m = i.meta || {};
     const when = [m.date, m.author].filter(Boolean).map((v) => escapeHtml(String(v))).join(" · ");
     const label = i.url ? `<a href="${escapeHtml(i.url)}">${escapeHtml(i.label)}</a>` : escapeHtml(i.label);
-    return `<li>${when ? `<span class="when">${when}</span>` : ""}<span>${label} <span class="muted">· ${escapeHtml(String(i.value))}</span>${m.ticket ? ` <span class="muted mono">${escapeHtml(String(m.ticket))}</span>` : ""}</span></li>`;
+    return `<li>${when ? `<span class="when">${when}</span>` : ""}<span>${label} <span class="muted">· ${escapeHtml(String(i.value))}</span>${m.ticket ? ` <span class="muted">${identHtml(m.ticket)}</span>` : ""}</span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1711,7 +1715,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
     <h2>Zusammenführen</h2>
     <p class="muted">„${escapeHtml(customer.name)}“ wird in einen anderen Kunden überführt. Das Ziel behält seine Kundennummer; dieser Kunde bleibt als Verweis stehen, damit die Apps ihre Einträge umhängen können.</p>
     <form id="merge-form" class="stack">
-      ${field(`<label for="mf-target">Zielkunde <span aria-hidden="true">*</span></label>`, `<select id="mf-target" required><option value="">— Ziel wählen —</option>${all.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.number ? ` (${escapeHtml(c.number)})` : ""}</option>`).join("")}</select>`)}
+      ${field(`<label for="mf-target">Zielkunde <span aria-hidden="true">*</span></label>`, `<select id="mf-target" required><option value="">— Ziel wählen —</option>${all.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.number ? ` (${identHtml(c.number)})` : ""}</option>`).join("")}</select>`)}
       <div id="merge-preview"></div>
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -1748,7 +1752,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
         <li>${p.customFieldsAdopted.length ? `Weitere Angaben übernommen: ${p.customFieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine Zusatzfelder zu übernehmen"}</li>
         <li>${p.notesAppended ? "Notizen werden angehängt" : "Keine Notizen zu übernehmen"}</li>
         <li>${p.changesMoved} Protokolleinträge wandern mit</li>
-        <li>Kundennummer nach der Zusammenführung: <span class="mono">${escapeHtml(p.target.number || "—")}</span></li>
+        <li>Kundennummer nach der Zusammenführung: ${identHtml(p.target.number)}</li>
       </ul></div>`;
       submit.disabled = false;
       stackDialog.clearFieldError(overlay);
@@ -2041,7 +2045,7 @@ async function renderTrash() {
       <caption class="sr-only">Papierkorb, ${open.length === 1 ? "1 Kunde" : open.length + " Kunden"} mit Frist zum endgültigen Löschen</caption>
       <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${open.map((c) => `<tr>
-        <td class="mono">${escapeHtml(c.number || "—")}</td>
+        <td>${identHtml(c.number)}</td>
         <td><a class="row-link" href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
         <td>${escapeHtml(c.city || "—")}</td>
         <td>${fmtDay(c.deletedAt)}</td>
@@ -2055,7 +2059,7 @@ async function renderTrash() {
         <caption class="sr-only">Endgültig gelöschte Kunden, nur noch als Nachweis</caption>
         <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Deaktiviert am</th><th scope="col">Endgültig gelöscht</th></tr></thead>
         <tbody>${purged.map((c) => `<tr class="is-purged">
-          <td class="mono">${escapeHtml(c.number || "—")}</td>
+          <td>${identHtml(c.number)}</td>
           <td><a class="row-link" href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
           <td>${fmtDay(c.deletedAt)}</td>
           <td><span class="muted"><span aria-hidden="true">✕</span> am ${fmtDay(c.purgedAt)}</span></td>

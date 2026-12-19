@@ -197,15 +197,15 @@ function billingCardHtml(c) {
     ? [b.billingName, b.billingStreet, [b.billingZip, b.billingCity].filter(Boolean).join(" "), b.billingCountry].filter(Boolean).map(escapeHtml).join("<br>")
     : '<span class="muted">wie Firmenanschrift</span>';
   const facts = [
-    ["Debitorennummer", b.debtorNumber ? `<span class="mono">${escapeHtml(b.debtorNumber)}</span>` : EMPTY],
-    ["DATEV-Debitorenkonto", b.datevAccount ? `<span class="mono">${escapeHtml(b.datevAccount)}</span>` : EMPTY],
-    ["USt-ID", b.vatId ? `<span class="mono">${escapeHtml(b.vatId)}</span>` : EMPTY],
+    ["Debitorennummer", b.debtorNumber ? window.stackFormat.ident(b.debtorNumber) : EMPTY],
+    ["DATEV-Debitorenkonto", b.datevAccount ? window.stackFormat.ident(b.datevAccount) : EMPTY],
+    ["USt-ID", b.vatId ? window.stackFormat.ident(b.vatId) : EMPTY],
     ["Steuerfall", escapeHtml(VAT_TREATMENT_TEXT[b.vatTreatment || "inland"] || b.vatTreatment)],
     ["Zahlungsziel", b.paymentTermsDays != null ? (b.paymentTermsDays === 1 ? "1 Tag" : `${b.paymentTermsDays} Tage`) :'<span class="muted">Standard der Exportvorlage</span>'],
     ["Rechnungsanschrift", address],
     ["Rechnungs-E-Mail", b.billingEmail ? `<a href="mailto:${escapeHtml(b.billingEmail)}">${escapeHtml(b.billingEmail)}</a>` : EMPTY],
-    ["lexoffice-Kontakt", b.lexofficeId ? `<span class="mono">${escapeHtml(b.lexofficeId)}</span>` : EMPTY],
-    ["sevDesk-Kontakt", b.sevdeskId ? `<span class="mono">${escapeHtml(b.sevdeskId)}</span>` : EMPTY],
+    ["lexoffice-Kontakt", b.lexofficeId ? window.stackFormat.ident(b.lexofficeId) : EMPTY],
+    ["sevDesk-Kontakt", b.sevdeskId ? window.stackFormat.ident(b.sevdeskId) : EMPTY],
   ];
   return `<section class="card" data-fold="billing">
       <div class="card-head"><h2>Abrechnung</h2>${editable ? '<button type="button" class="btn btn-ghost btn-sm no-print" id="billing-btn">Bearbeiten</button>' : ""}</div>

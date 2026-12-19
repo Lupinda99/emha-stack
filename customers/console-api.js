@@ -108,7 +108,7 @@ function quickActions(customerId, groups, env) {
   add("doku", "doku", "Dokumentation", `${moduleUrl("doku", env)}/?customer=${id}#/kunde`);
   add("runbook", "runbooks", "Runbooks", `${moduleUrl("runbooks", env)}/#/runs?customer=${id}`);
   add("monitoring", "status", "Monitoring", `${moduleUrl("status", env)}/#/monitors?customer=${id}`);
-  if (maySeeCredentials(groups)) add("credentials", "doku", "Zugangsdaten", `${moduleUrl("doku", env)}/?customer=${id}#/zugangsdaten`);
+  if (maySeeCredentials(groups)) add("credentials", "doku", "Zugänge", `${moduleUrl("doku", env)}/?customer=${id}#/zugangsdaten`);
   return out;
 }
 

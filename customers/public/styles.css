@@ -22,14 +22,12 @@
 :where(.skip-link):focus { transform: translateY(0); }
 
 /* Ansichtskopf (Standardaufbau, Vertrag Übersicht-Runde Abschnitt 1): links Brotkrume + H1
-   (+ Status neben dem Kundennamen), rechts Hauptaktion und genau ein Mehr-Menü. */
+   (+ Status neben dem Kundennamen), rechts Hauptaktion und genau ein Mehr-Menü im Aktionen-Slot
+   .view-header-actions (zentral; Titelgröße und Knopfhöhe ebenso, Welle 5 TK-11). */
 .view-title { min-width: 0; }
 .title-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .title-line h1 { overflow-wrap: anywhere; }
 .head-meta { display: inline-flex; align-items: center; gap: var(--space-2); }
-.head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.head-actions .btn { min-height: 44px; }
-.head-actions svg { vertical-align: -3px; }
 /* Offene Abgleich-Befunde am Mehr-Knopf: die Zahl steht als Text da, nicht nur als Farbfleck. */
 .more-count {
   display: inline-block;
@@ -55,7 +53,7 @@
 .list-count { margin: 0; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); }
 
 /* Kundenliste: die ganze Zeile führt in die Akte. */
-.customer-row .num-cell { white-space: nowrap; font-size: var(--fs-xs); }
+.customer-row .num-cell { white-space: nowrap; }
 
 /* Kundenakte: Kacheln oben, darunter zwei Spalten (Ansprechpartner/Stammdaten links, Tätigkeiten
    und Ereignisse rechts), zuletzt die eingeklappten seltenen Abschnitte. */
@@ -145,7 +143,7 @@
 .callout.is-purged { border-color: var(--border); color: var(--muted); }
 
 @media print {
-  .tabs, .head-actions, .filter-bar, .toolbar, .no-print { display: none !important; }
+  .tabs, .filter-bar, .toolbar, .no-print { display: none !important; }
   .fold:not([open]):not(.change-diff) { display: none; }
   #view { margin-top: 0; }
   .detail-layout { grid-template-columns: 1fr; }

@@ -109,7 +109,7 @@ function readme(customer, createdAt, appsOut) {
     "  kundenstamm/    Stammdaten, Ansprechpartner (JSON + CSV), Änderungsprotokoll",
   ];
   for (const a of appsOut) lines.push(`  ${a.app}/${" ".repeat(Math.max(1, 14 - a.app.length))}${a.label} — ${a.statusWord}${a.reason ? `: ${a.reason}` : ""}`);
-  lines.push("", "Hinweise:", "  - Zugangsdaten-Klartexte sind aus Tickets, Wissen und Runbooks entfernt („[entfernt]“).");
+  lines.push("", "Hinweise:", "  - Passwörter im Klartext sind aus Tickets, Wissen und Runbooks entfernt („[entfernt]“).");
   lines.push("  - Die IT-Dokumentation ist ohne Passwörter enthalten; Passwörter übergibt doku „Alles exportieren“.");
   lines.push("  - CSV-Dateien: UTF-8 mit BOM, Trennzeichen Semikolon (Excel-tauglich).");
   for (const a of appsOut) for (const n of a.notes) lines.push(`  - ${a.app}: ${n}`);

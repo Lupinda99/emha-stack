@@ -84,7 +84,7 @@ function renderOnboarding(c, v) {
         <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : editable ? "Einrichtung fortsetzen" : "Schritte anzeigen"}</button>
       </div>`;
   const steps = `<div id="onboarding-steps"${showSteps ? "" : " hidden"}>
-      <p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
+      <p class="muted small">Das ist die eine Checkliste für „Kunde fertig eingerichtet“; der Reifegrad in der Dokumentation misst nur, wie gut dokumentiert ist. Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
       ${editable && !v.complete ? '<p class="no-print"><button type="button" class="btn btn-ghost btn-sm" id="onboarding-check">Alle prüfen</button></p>' : ""}
       ${onboardingTableHtml(v, editable)}
     </div>`;

@@ -8,7 +8,7 @@ kurz: Kundenliste mit Sortierung und Massenaktionen, Kundenakte, Ansprechpartner
 [Kunden](app:customers) ist der zentrale Kundenstamm. Warum das die Mitte des ganzen Systems ist,
 steht unter [So hängt alles zusammen](kapitel:zusammenhaenge).
 
-**Kunde anlegen** in der Kundenliste öffnet **Neuen Kunden einrichten** in der Dokumentation: ein
+**Neuen Kunden einrichten** in der Kundenliste öffnet denselben Einstieg in der Dokumentation: ein
 Formular für Stammdaten, Ansprechpartner, Standorte, Netzwerk, Zugänge, Geräte und Vertrag, das mit
 einem Klick alles in den Apps anlegt (siehe [Einen neuen Kunden aufnehmen](kapitel:neuer-kunde)).
 Nur Name und Stammdaten, etwa für einen Interessenten, erfasst du dort über **Nur Stammdaten
@@ -26,7 +26,7 @@ Zuständigen“). Der Status steht immer als Wort in der Liste.
   Zuständig), blendet die Liste aus.
 - **Handy**: Unter 640 Pixel Breite bleibt die Suche sichtbar, die Filterfelder stecken hinter dem Knopf
   **Filter (n aktiv)** (n zählt, wie viele Filter gesetzt sind).
-- **Mehr**: Der Hauptknopf der Liste ist **Kunde anlegen**; alles Seltene steht im Menü **Mehr**:
+- **Mehr**: Der Hauptknopf der Liste ist **Neuen Kunden einrichten**; alles Seltene steht im Menü **Mehr**:
   **Import/Export**, **Kundenliste als CSV** (mit dem aktuellen Filter), unter „Verwaltung“ **Kundengruppen
   verwalten**, **Abgleich** (mit „n offene Befunde“, nur mit Recht), **Einstellungen** (nur Administratoren)
   und **Papierkorb**.
@@ -81,14 +81,14 @@ Sie fragt dieselben Apps wie das Cockpit und zeigt nur, was du dort auch sehen d
 | Art | Quelle |
 |---|---|
 | Vertrag | Service Desk: Verträge mit Ablaufdatum |
-| Lizenz, Zugangsdaten, Asset, Microsoft 365, Garantie | Dokumentation: Ablaufdaten, fällige Erneuerungen, Garantieende der Geräte |
+| Lizenz, Zugang, Asset, Microsoft 365, Garantie | Dokumentation: Ablaufdaten, fällige Erneuerungen, Garantieende der Geräte |
 | Domain, Zertifikat | Monitoring: Ablauf laut letzter Prüfung |
 | Notfallkarte, Notfallhandbuch, Notfallübung | Notfallhandbuch: jährliche Prüfung, „Gültig bis“, jährliche Übung |
 
 Die Tabelle ist nach Fälligkeit sortiert und nennt die **Resttage in Worten**: „in 12 Tagen“, „morgen“, „heute“,
 „überfällig seit 3 Tagen“. Kritisches (bis 7 Tage oder überfällig) trägt ein ✕, Warnungen (bis 30 Tage) ein !. Ein
 Klick auf den Titel öffnet die Stelle in der jeweiligen App, im selben Tab. Oben wählst du die **Art** und den
-**Zeitraum** (30, 90 oder 365 Tage). Zugangsdaten erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
+**Zeitraum** (30, 90 oder 365 Tage). Zugänge erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
 wer „Dokumentation ohne Passwörter“ hat, sieht sie gar nicht. Antwortet eine App nicht, steht sie in Worten unter
 der Tabelle („nicht erreichbar — die Liste ist nicht vollständig“), nie als stille Leere.
 
@@ -176,6 +176,10 @@ und **einen** sichtbaren Knopf (**Ausführen** oder **Öffnen**); alles Seltener
 **Abhaken**, **Überspringen**, **Wieder öffnen** — liegt im **⋯** der Zeile. Sind alle Schritte
 erledigt, bleibt nur „✓ Einrichtung abgeschlossen“ mit **Schritte anzeigen**.
 
+Die Karte **Einrichtung** ist die **eine** Checkliste für „Kunde fertig eingerichtet“. Nacharbeit aus **Neuen
+Kunden einrichten** verweist hierher, und der **Reifegrad** in der Dokumentation misst nur, wie gut ein Kunde
+dokumentiert ist, nicht, ob er eingerichtet ist.
+
 | Schritt | Pflicht | Was passiert |
 |---|---|---|
 | Stammdaten vollständig | ja | Geprüft: Name, Straße, PLZ, Ort und E-Mail oder Telefon. |
@@ -186,7 +190,7 @@ erledigt, bleibt nur „✓ Einrichtung abgeschlossen“ mit **Schritte anzeigen
 | Domain- und Website-Überwachung | nein | **Ausführen** legt im Monitoring Domain-Ablauf und Zertifikat für die Domain aus „Website“ an (nur Administratoren). |
 | Wissensbereich | nein | **Öffnen** startet in Wissen einen neuen Eintrag mit dem Kunden; der Bereich entsteht mit dem ersten Eintrag. |
 | Notfallkarte aus Vorlage | nein | **Öffnen** führt ins Notfallhandbuch; erledigt, sobald es begonnen ist. |
-| Agent-Registrierung | nein | **Öffnen** führt in der Dokumentation zu den Agenten; dort ein Profil mit 30 Tagen Ablauf anlegen und hier im **⋯** **Abhaken**. |
+| Agent installieren | nein | **Öffnen** führt in der Dokumentation zu **Agent installieren**; dort die Installationsdatei des Standorts (Registrierungsprofil, 30 Tage gültig) erzeugen und hier im **⋯** **Abhaken**. |
 
 Jeder Schritt lässt sich gefahrlos wiederholen: zweimal **Ausführen** legt nichts doppelt an und
 lädt nicht zweimal ein. Beim Öffnen der Akte und mit **Alle prüfen** (in der aufgeklappten Liste) fragt die Karte die anderen
@@ -198,7 +202,7 @@ bearbeiten“ hat.
 Wurde der Kunde mit **Neuen Kunden einrichten** angelegt, zeigt die Karte beim Öffnen der Akte
 Stammdaten (wenn Anschrift und E-Mail oder Telefon eingetragen waren), Ansprechpartner,
 IT-Dokumentation und, falls gewählt, den Vertrag schon als ✓. Hat der Starter ein
-RMM-Installationspaket erzeugt, hakst du die Agent-Registrierung hier im **⋯** ab.
+Agent-Paket erzeugt, hakst du **Agent installieren** hier im **⋯** ab.
 
 # Abbau und Export-Paket
 
@@ -213,7 +217,7 @@ erstellen** holt die Daten dieses Kunden aus allen Apps und packt sie in ein ZIP
 - `manifest.json` mit Zeitpunkt, Versionen, Zustand je App und einer Prüfsumme je Datei, dazu
   `LIESMICH.txt`.
 
-Zugangsdaten im Klartext (etwa „Passwort: …“ in einem Ticket oder Anmeldedaten und Token in der
+Passwörter im Klartext (etwa „Passwort: …“ in einem Ticket oder Anmeldedaten und Token in der
 Adresse eines Monitors) stehen im Paket als „[entfernt]“,
 interne Kommentare fehlen. Antwortet eine App nicht, entsteht das Paket trotzdem; die Liste zeigt
 je App ✓ enthalten, – keine Daten oder ✕ fehlt mit Grund. Ein Paket ist **24 Stunden** abrufbar,
