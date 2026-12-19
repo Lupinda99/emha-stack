@@ -349,3 +349,33 @@ test("Garantie nachziehen: ein Kunde, den dieser Seed nicht angelegt hat, bleibt
   assert.match(sel.sql, /a\.actor = \$2/, "Kunde muss vom Seed selbst angelegt sein");
   assert.match(sel.sql, /deleted_at IS NULL/);
 });
+
+test("Demo-Schrank vorn/hinten: Plätze, Ports und Kabelzwecke halten die Regeln der Route ein", () => {
+  const M = require("./public/racks-model.js");
+  const r = seed.DEMO_SCHRANK;
+  const devices = r.devices.map((d, i) => ({ ...d, id: i + 1 }));
+  for (const d of devices) {
+    assert.equal(M.slotConflict(d, devices, r.depth_mm), null, `${d.name} kollidiert`);
+    assert.ok(d.position_u >= 1 && d.position_u + d.height_u - 1 <= r.height_u, `${d.name} ragt hinaus`);
+    assert.ok(!M.deviceExtrasFrom(d).error, `${d.name}: ${M.deviceExtrasFrom(d).error}`);
+  }
+  assert.ok(devices.some((d) => d.mount_side === "rear") && devices.some((d) => d.mount_side === "front"));
+  const kinds = new Map();
+  for (const d of r.devices) for (const p of seed.demoSchrankPorts(d)) kinds.set(`${d.name}#${p.port_number}`, p.kind);
+  const used = new Set();
+  for (const c of r.connections) {
+    const ka = kinds.get(c.a.join("#"));
+    const kb = kinds.get(c.b.join("#"));
+    assert.ok(ka && kb, `Port fehlt: ${c.a.join(" ")} / ${c.b.join(" ")}`);
+    for (const k of [c.a.join("#"), c.b.join("#")]) {
+      assert.ok(!used.has(k), `Port doppelt belegt: ${k}`);
+      used.add(k);
+    }
+    const ex = M.connectionExtrasFrom(c, {}, [ka, kb]);
+    assert.ok(!ex.error, `${c.a.join(" ")}: ${ex.error}`);
+  }
+  const purposes = new Set(r.connections.map((c) => M.effectivePurpose(c)));
+  for (const p of ["daten", "uplink", "management", "storage", "strom_a", "strom_b"]) assert.ok(purposes.has(p), `Zweck ${p} fehlt`);
+  const s = M.powerSummary(devices.map((d) => ({ ...d, ports: [] })), []);
+  assert.equal(s.withoutPower, 1, "NAS-02 bewusst ohne Leistung (zeigt „ohne Angabe“)");
+});

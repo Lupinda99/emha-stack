@@ -301,9 +301,60 @@ Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor eine
   Patchliste, Fotos und QR-Codes. Ein Gerät im Schrank lässt sich mit dem Eintrag in der
   Gerätetabelle verknüpfen, dann gibt es nur eine Geräteseite.
 - **Netzwerkplan**: wird aus Geräten und Verbindungen gezeichnet und lässt sich als SVG oder PDF
-  exportieren.
+  exportieren. Stromkabel erscheinen dort nicht.
 - **IP-Plan**: je Standort, aus den erfassten Geräten abgeleitet, zeigt belegte und freie
   Adressen.
+
+## Vorderseite und Rückseite
+
+Über dem Schrank schaltest du zwischen **Vorderseite** und **Rückseite** um; die Zahl daneben sagt,
+wie viele Geräte auf der Seite eingebaut sind. Die Adresse merkt sich die Ansicht
+(`?seite=hinten`), ein Lesezeichen öffnet also wieder dieselbe Seite. Geräte der anderen Seite stehen
+gestrichelt mit „von vorn eingebaut“ bzw. „von hinten eingebaut“ da und zeigen nur die Anschlüsse,
+die zu dieser Seite zeigen: die Netzteile eines vorn eingebauten Servers siehst du hinten.
+
+Im Gerätedialog stehen dafür **Einbauseite**, **Einbautiefe** (mm), **Leistung** (Watt) und
+**Stromanschlüsse**; im Schrankdialog die **Schranktiefe**. Zwei Geräte dürfen sich eine
+Höheneinheit teilen, wenn eines vorn und eines hinten sitzt und ihre Tiefen zusammen in den Schrank
+passen; fehlt eine Tiefe, wird nur die Seite geprüft.
+
+Eine **Steckdosenleiste** legst du als Gerät vom Typ „Sonstiges“ mit Stromanschlüssen und ohne
+Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist.
+
+## Gerät schnell einbauen
+
+Fahre über eine freie Höheneinheit oder gehe mit der Tabulatortaste hinein (Pfeiltasten wechseln die
+Höheneinheit) und wähle sie mit Klick oder Enter. Im Dialog suchst du in den Gerätevorlagen und in
+den Geräten des Kunden, die noch in keinem Schrank stehen. Die Vorschau sagt sofort, ob das Gerät
+an dieser Stelle passt („✓ Passt: HE 3–4, vorn.“) oder woran es scheitert („✕ Passt nicht: …“).
+Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft.
+
+## Kabel und Kabelzweck
+
+Verbindungen im Schrank stehen als Linien in den seitlichen Kabelwegen. Jede Verbindung hat einen
+**Zweck**: Daten (D), Management (M), Uplink (U), HA/Cluster (HA), Storage (S), Strom A (A),
+Strom B (B) und Sonstiges (X). Der Zweck steht dreifach am Kabel: Farbe, Strichmuster und
+Kurzzeichen. Die Legende über dem Schrank blendet Zwecke ein und aus.
+
+- Ein Klick auf ein Kabel hebt beide Enden hervor und öffnet die Verbindung. Dort änderst du
+  **Zweck** und **Länge**. Ohne Maus öffnest du sie über die **Kabelliste** in der Seitenleiste.
+- Kabel zu einem anderen Schrank oder zur anderen Seite enden als kurzer Stummel mit Ziel daneben.
+- Stromanschlüsse lassen sich nur mit Stromanschlüssen verbinden; Zweck ist dann Strom A, Strom B
+  oder Sonstiges.
+
+## Stromsumme
+
+Die Seitenleiste zeigt die Summe der eingetragenen Leistung und wie viele Geräte noch ohne Angabe
+sind (Patchfelder und Steckdosenleisten zählen nicht mit). Sind Stromkabel mit Strom A oder B
+eingetragen, kommt die Summe je Kreis dazu. Ein Gerät an beiden Kreisen zählt auf beiden voll, weil
+bei Ausfall eines Kreises der andere alles trägt.
+
+## Schrankblatt drucken
+
+Werkzeuge › **Schrankblatt drucken** gibt ein Blatt mit Vorder- und Rückseite nebeneinander, der
+Stromsumme und der Kabelliste (von, nach, Port, Zweck, Typ, Länge, VLAN) aus. Als PDF speichern
+geht über den Druckdialog des Browsers. **Drucken** im selben Menü druckt wie bisher die gezeigte
+Ansicht, die Patchliste eines Geräts steht im Menü „⋯“ des Geräts.
 
 # Fristen im Blick
 

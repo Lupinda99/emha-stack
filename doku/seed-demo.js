@@ -1171,6 +1171,8 @@ Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen 
 bei Bedarf einen Berichtsverlauf für den Vormonat (Datensicherungsläufe, eine beseitigte Bedrohung,
 installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent),
 und legt einen Bereitschaftsplan samt Alarmregel mit zwei Eskalationsstufen an (einmal, Marke am Kunden).
+Bei Musterbau kommt ein zweiter Schrank mit Geräten vorn und hinten, zwei Steckdosenleisten
+(Kreis A und B) und Kabeln verschiedener Zwecke dazu (einmal, am Schranknamen erkannt).
 Die Geräte tragen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, für Hardwarealter in Tabelle und Monatsbericht)
 und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nachgezogen (nur leere Felder).
 
@@ -1612,6 +1614,7 @@ async function run() {
     await runWarranty(pool);
     await runHardwareAge(pool);
     await runBereitschaft(pool);
+    await runSchrankDemo(pool);
   } finally {
     await pool.end();
   }
@@ -1644,6 +1647,117 @@ async function runBedenkzeit(pool) {
     `INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, $2) ON CONFLICT (customer_id) DO NOTHING`,
     [own.rows[0].id, ACTOR]);
   console.log(r.rowCount ? `Bedenkzeit eingeschaltet: "${MUSTERBAU.name}"` : `Bedenkzeit: "${MUSTERBAU.name}" hat den Schalter schon (unverändert).`);
+}
+
+// Schrank mit Vorder- und Rückseite (Schrank Stufe 1, 2026-12-19): ein zweiter Schrank bei
+// Musterbau mit Geräten vorn und hinten, Einbautiefen, Leistung, zwei Steckdosenleisten (Kreis A
+// und B, hinten) und Kabeln verschiedener Zwecke, auch Strom. Eigene Stufe statt in
+// MUSTERBAU.racks: die Demo-Kunden gibt es auf den Servern längst, insertCustomer läuft dort nicht
+// mehr. Idempotent über den Schranknamen beim eigenen Musterbau (nie ein echter gleichen Namens).
+// Portnummern wie die Route: erst RJ45, dann SFP, dann Strom (port_count + sfp + 1 …).
+const DEMO_SCHRANK = {
+  name: "Netzwerkschrank Bürotrakt (vorn/hinten)",
+  height_u: 12,
+  depth_mm: 800,
+  location: "Zentrale Ulm",
+  devices: [
+    { name: "Patchfeld Büro 1. OG", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "front", depth_mm: 120, port_count: 24 },
+    { name: "Switch Büro 1. OG", type: "switch", position_u: 2, height_u: 1, mount_side: "front", depth_mm: 250, power_w: 45, port_count: 24, sfp_port_count: 2, poe: true, power_port_count: 1 },
+    { name: "Switch Management", type: "switch", position_u: 3, height_u: 1, mount_side: "front", depth_mm: 200, power_w: 15, port_count: 8, power_port_count: 1 },
+    { name: "Server HV-02 (Hyper-V)", type: "server", position_u: 5, height_u: 2, mount_side: "front", depth_mm: 650, power_w: 320, port_count: 4, sfp_port_count: 2, power_port_count: 2 },
+    { name: "NAS-02 (Replikat)", type: "server", position_u: 8, height_u: 2, mount_side: "front", depth_mm: 500, port_count: 2, power_port_count: 1 },
+    { name: "Steckdosenleiste A", type: "other", position_u: 11, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8 },
+    { name: "Steckdosenleiste B", type: "other", position_u: 12, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8 },
+    { name: "Patchfeld Glasfaser", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "rear", depth_mm: 100, port_count: 12 },
+  ],
+  connections: [
+    { a: ["Patchfeld Büro 1. OG", 1], b: ["Switch Büro 1. OG", 1], purpose: "", vlan: 10, cable_type: "Cat6a", length_cm: 30, note: "Büro 1.01" },
+    { a: ["Patchfeld Büro 1. OG", 2], b: ["Switch Büro 1. OG", 2], purpose: "", vlan: 20, cable_type: "Cat6a", length_cm: 30, note: "Telefon 1.01" },
+    { a: ["Switch Büro 1. OG", 25], b: ["Server HV-02 (Hyper-V)", 5], purpose: "uplink", cable_type: "DAC", speed: "10 Gbit/s", length_cm: 100, trunk: true, tagged_vlans: "10,20" },
+    { a: ["Switch Büro 1. OG", 26], b: ["Patchfeld Glasfaser", 1], purpose: "uplink", cable_type: "LWL", speed: "10 Gbit/s", length_cm: 150, note: "Uplink Serverschrank Technikraum" },
+    { a: ["Switch Management", 1], b: ["Server HV-02 (Hyper-V)", 4], purpose: "management", vlan: 99, cable_type: "Cat6a", length_cm: 100, note: "iDRAC" },
+    { a: ["Server HV-02 (Hyper-V)", 6], b: ["NAS-02 (Replikat)", 1], purpose: "storage", cable_type: "Cat6a", speed: "1 Gbit/s", length_cm: 100, note: "iSCSI" },
+    { a: ["Server HV-02 (Hyper-V)", 7], b: ["Steckdosenleiste A", 1], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
+    { a: ["Server HV-02 (Hyper-V)", 8], b: ["Steckdosenleiste B", 1], purpose: "strom_b", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
+    { a: ["Switch Büro 1. OG", 27], b: ["Steckdosenleiste A", 2], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
+    { a: ["Switch Management", 9], b: ["Steckdosenleiste B", 2], purpose: "strom_b", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
+    { a: ["NAS-02 (Replikat)", 3], b: ["Steckdosenleiste A", 3], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
+  ],
+};
+
+// Portnummern eines Demo-Schrankgeräts mit Art (wie die Route sie anlegt).
+function demoSchrankPorts(d) {
+  const rj = d.port_count || 0;
+  const sfp = d.sfp_port_count || 0;
+  const power = d.power_port_count || 0;
+  const out = [];
+  for (let n = 1; n <= rj; n++) out.push({ port_number: n, kind: "rj45" });
+  for (let n = 1; n <= sfp; n++) out.push({ port_number: rj + n, kind: "sfp" });
+  for (let n = 1; n <= power; n++) out.push({ port_number: rj + sfp + n, kind: "power" });
+  return out;
+}
+
+async function runSchrankDemo(pool) {
+  const own = await pool.query(
+    `SELECT c.id FROM customers c
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2
+                     AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR]);
+  if (!own.rows.length) return;
+  const customerId = own.rows[0].id;
+  const exists = await pool.query(`SELECT id FROM racks WHERE customer_id = $1 AND name = $2 LIMIT 1`, [customerId, DEMO_SCHRANK.name]);
+  if (exists.rows.length) {
+    console.log(`Schrank vorn/hinten: "${DEMO_SCHRANK.name}" gibt es schon (unverändert).`);
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const loc = await client.query(`SELECT id FROM locations WHERE customer_id = $1 AND name = $2 LIMIT 1`, [customerId, DEMO_SCHRANK.location]);
+    const rackRes = await client.query(
+      `INSERT INTO racks (customer_id, name, height_u, location_id, depth_mm) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [customerId, DEMO_SCHRANK.name, DEMO_SCHRANK.height_u, loc.rows[0] ? loc.rows[0].id : null, DEMO_SCHRANK.depth_mm]
+    );
+    const rackId = rackRes.rows[0].id;
+    const portIds = new Map();
+    for (const d of DEMO_SCHRANK.devices) {
+      const devRes = await client.query(
+        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url,
+                              power_source, scan_token, mount_side, depth_mm, power_w, power_port_count)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', '', $9, $10, $11, $12, $13) RETURNING id`,
+        [rackId, d.name, d.type, d.position_u, d.height_u, d.port_count || 0, d.sfp_port_count || 0, !!d.poe,
+         demoScanToken(MUSTERBAU.name, d.name, "rack"), d.mount_side, d.depth_mm ?? null, d.power_w ?? null, d.power_port_count || 0]
+      );
+      const deviceId = devRes.rows[0].id;
+      for (const p of demoSchrankPorts(d)) {
+        const pr = await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, $3) RETURNING id`, [deviceId, p.port_number, p.kind]);
+        portIds.set(`${d.name}#${p.port_number}`, pr.rows[0].id);
+      }
+    }
+    for (const conn of DEMO_SCHRANK.connections) {
+      const a = portIds.get(`${conn.a[0]}#${conn.a[1]}`);
+      const b = portIds.get(`${conn.b[0]}#${conn.b[1]}`);
+      if (!a || !b) throw new Error(`Demo-Kabel zeigt auf einen Port, den es nicht gibt: ${conn.a.join(" Port ")} / ${conn.b.join(" Port ")}`);
+      await client.query(
+        `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [a, b, conn.vlan ?? null, conn.cable_type || "", conn.speed || "", conn.note || "", ACTOR, !!conn.trunk, conn.tagged_vlans || "", conn.purpose || "", conn.length_cm ?? null]
+      );
+    }
+    await client.query(
+      `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+       VALUES ($1, $2, 'rack', $3, 'created', $4, $5)`,
+      [customerId, MUSTERBAU.name, DEMO_SCHRANK.name, "Demo-Schrank vorn/hinten aus seed-demo.js", ACTOR]
+    );
+    await client.query("COMMIT");
+    console.log(`Schrank vorn/hinten angelegt: "${DEMO_SCHRANK.name}" (${DEMO_SCHRANK.devices.length} Geräte, ${DEMO_SCHRANK.connections.length} Kabel).`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Bereitschaftsplan und Eskalationsstufen (RMM-Abgleich Nr. 24): ein erfundener Plan mit drei
@@ -2490,6 +2604,7 @@ async function main(argv) {
     console.log(await bereinigungDryRunReport());
     console.log("");
     const demoPlan = demoOncallPlan();
+    console.log(`Schrank vorn/hinten (einmal, bei "${MUSTERBAU.name}"): "${DEMO_SCHRANK.name}" mit ${DEMO_SCHRANK.devices.length} Geräten, davon ${DEMO_SCHRANK.devices.filter((d) => d.mount_side === "rear").length} hinten, und ${DEMO_SCHRANK.connections.length} Kabeln (${[...new Set(DEMO_SCHRANK.connections.map((c) => c.purpose || "daten"))].join(", ")}).`);
     console.log(`Bereitschaft (einmal, bei "${MUSTERBAU.name}"): Plan "${demoPlan.name}" mit ${demoPlan.shifts.length} Schichten, ${demoPlan.overrides.length} Vertretung und Rückfall-Empfänger; Regel "${DEMO_ONCALL_RULE.name}" mit ${demoOncallStages(0).length} Eskalationsstufen (sendet nichts: Demo-Kunde).`);
     return 0;
   }
@@ -2514,4 +2629,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
+module.exports = { DEMO_SCHRANK, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
