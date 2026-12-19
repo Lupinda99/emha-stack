@@ -20,6 +20,28 @@ function rackSlotsHtml(rack, devices, side) {
     .join("");
 }
 
+// Leerer Schrank (mit Schreibrecht): sagt, wie das erste Gerät hineinkommt.
+function rackEmptyHintHtml(devices) {
+  if (!meState.canWrite || devices.length) return "";
+  return `<p class="hint no-print rack-empty-hint" role="status">Der Schrank ist noch leer. Freie HE anklicken (oder mit Tab hineingehen und Enter drücken), um das erste Gerät einzubauen — Name suchen, Vorschau prüfen, einbauen. Mit „+ Gerät hinzufügen“ oben geht es auch mit dem ausführlichen Dialog.</p>`;
+}
+
+// Sprungmarke: erscheint erst bei Fokus und führt mit einem Tab-Schritt zur Spalte der freien Höheneinheiten
+// (die Spalte ist ein einziger Tab-Stopp, die Pfeiltasten wandern darin). Nur mit Schreibrecht und freien HE.
+function rackSkipHtml(rack, devices, side) {
+  if (!meState.canWrite || !window.dokuRackModel.freeUnits(devices, rack.height_u, side).length) return "";
+  return `<button type="button" class="btn btn-secondary btn-sm rack-skip no-print" data-rack-skip>Zu den freien Höheneinheiten springen</button>`;
+}
+
+function wireRackSkip(container) {
+  container.querySelector("[data-rack-skip]")?.addEventListener("click", () => {
+    const slot = container.querySelector('.rack-slot[tabindex="0"]') || container.querySelector(".rack-slot");
+    if (!slot) return;
+    slot.scrollIntoView({ block: "center" });
+    slot.focus({ preventScroll: true });
+  });
+}
+
 // Umschalter Vorderansicht/Rückansicht/3D (.segmented aus tokens.css). Die Zahl nennt,
 // wie viele Geräte auf der Seite eingebaut sind.
 function rackSideSwitchHtml(devices, side, mode3d) {
@@ -96,6 +118,37 @@ function wireRackSlots(container, onPick) {
       next.focus();
     });
   });
+}
+
+// Breite, die der Schrank samt Lineal, Kabelwegen und Zielangaben auf der Seite haben darf (Innenbreite der Seite
+// ohne Karten-Innenabstand, Rahmen und Lineal). Ohne Messung (kein Layout) großzügig.
+function rackAvailableWidth() {
+  const host = document.getElementById("view");
+  if (!host || !host.clientWidth) return 100000;
+  const cs = window.getComputedStyle(host);
+  return host.clientWidth - parseFloat(cs.paddingLeft || "0") - parseFloat(cs.paddingRight || "0") - 72;
+}
+
+// Übersicht (Strom, Kabelliste, Verbindungen) neben dem Schrank, wenn beide nebeneinander passen; sonst als Band
+// über dem Schrank (auch im DOM davor, damit die Tab-Reihenfolge der Anzeige folgt). Nach dem Zeichnen der Kabel
+// und bei Größenänderung aufrufen.
+function rackArrangeSummary() {
+  const layout = document.querySelector(".rack-layout");
+  if (!layout) return;
+  const el = layout.querySelector(".rack-elevation");
+  const sum = layout.querySelector(".device-summary");
+  if (!el || !sum) return;
+  // Erst nebeneinander messen, dann entscheiden; verschoben wird nur, wenn sich die Lage ändert (Fokus bleibt).
+  if (layout.classList.contains("is-stacked")) {
+    layout.classList.remove("is-stacked");
+    layout.appendChild(sum);
+  }
+  // Auf dem Handy (unter 640 px) bleibt die Übersicht unter dem Schrank: er soll dort zuerst kommen.
+  const stacked = layout.clientWidth >= 640 && Math.max(el.scrollWidth, el.offsetWidth) + 16 + 260 > layout.clientWidth;
+  if (stacked) {
+    layout.classList.add("is-stacked");
+    layout.insertBefore(sum, el);
+  }
 }
 
 // Stromsumme des Schranks (Stufe 1): Summe der eingetragenen Leistung, wie viele Verbraucher ohne

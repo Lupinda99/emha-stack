@@ -8,7 +8,7 @@ let pendingPortId = null;
 // Zuhörer statt einem pro Render: vor jedem renderRackView() wird der alte abgemeldet und durch
 // einen neuen mit frischem Closure (rack/devices/connections/templates) ersetzt.
 let rackEscHandler = null;
-let autoOpenAddDeviceForRack = null;
+let focusFirstSlotForRack = null; // gerade angelegter Schrank: Fokus auf die erste freie HE
 let draggedDeviceId = null;
 let dragGrabOffsetPx = 0;
 // Per-viewer display preference (not shared data), same reasoning as the theme toggle — fine to
@@ -79,6 +79,37 @@ function openFreePortDialog(devices, connections) {
     <div class="actions"><button type="button" class="btn btn-ghost" id="fp-close">Schließen</button></div>
   `);
   document.getElementById("fp-close").addEventListener("click", closeDialog);
+}
+
+// Anschlüsse eines Geräts der anderen Seite, die zur gezeigten Seite zeigen, aber hinter einem Gerät dieser Seite
+// auf derselben HE liegen (z. B. Netzteil eines vorn eingebauten Servers, hinten verdeckt von der Steckdosenleiste):
+// als Liste, aus der man den Anschluss wie am Gerät anklickt (Verbindung ansehen bzw. als Startpunkt wählen).
+function openCoveredPortsDialog(ghost, ports, rack, devices, connections, templates) {
+  const RM = window.dokuRackModel;
+  const sideWord = RM.SIDE_LABELS[RM.sideOf(ghost)];
+  openDialog(`
+    <h2>Anschlüsse von „${escapeHtml(ghost.name)}“</h2>
+    <p class="muted">${escapeHtml(ghost.name)} ist ${sideWord} eingebaut; diese Anschlüsse liegen hinter einem Gerät auf derselben Höheneinheit.</p>
+    <div class="list">
+      ${ports
+        .map((p) => {
+          const conn = connectionForPort(connections, p.id);
+          const state = conn ? `verbunden${rackPeerText(p.id) ? " → " + escapeHtml(rackPeerText(p.id)) : ""}` : p.id === pendingPortId ? "Startpunkt gewählt" : "frei";
+          const action = conn ? "Verbindung ansehen" : meState.canWrite ? (pendingPortId === null ? "Als Startpunkt wählen" : "Hier verbinden") : "";
+          return `<div class="list-row"><div><div class="name">${escapeHtml(RM.portDisplay(p, ghost))}${p.label ? ` <span class="muted">(${escapeHtml(p.label)})</span>` : ""}</div><div class="meta">${state}</div></div>
+            ${action ? `<button type="button" class="btn btn-secondary btn-sm" data-covered-port="${p.id}">${action}</button>` : ""}</div>`;
+        })
+        .join("")}
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="cp-close">Schließen</button></div>
+  `);
+  document.getElementById("cp-close").addEventListener("click", closeDialog);
+  document.querySelectorAll("[data-covered-port]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      closeDialog();
+      onPortClick(Number(btn.dataset.coveredPort), rack, devices, connections, templates);
+    })
+  );
 }
 
 function openQrDialog(rack) {
@@ -285,9 +316,9 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d } = 
     }
   }
   renderRackView(rack, devices, connections, templates);
-  if (autoOpenAddDeviceForRack === rack.id) {
-    autoOpenAddDeviceForRack = null;
-    openAddDeviceDialog(rack, devices, templates);
+  if (focusFirstSlotForRack === rack.id) {
+    focusFirstSlotForRack = null;
+    view.querySelector('.rack-slot[tabindex="0"]')?.focus({ preventScroll: true });
   } else if (openDeviceId && meState.canWrite) {
     const device = devices.find((d) => String(d.id) === String(openDeviceId));
     if (device) openEditDeviceDialog(device, rack);
@@ -488,8 +519,10 @@ function renderRackView(rack, devices, connections, templates) {
   const deviceHasLabels = (d) => !compact && !isLayout(d) && d.ports.some((p) => p.label);
   const portStepFor = (d) => (compact ? 20 : deviceHasLabels(d) ? 46 : 24);
   const u = rackUnitPx();
-  const rowWidth = (d) => {
-    if (isLayout(d)) return 12 + LIB.layoutMinWidth(placedOnSide(d), portStepFor(d));
+  // `f` (0,75 bis 1) streckt oder staucht nur Geräte mit Bibliotheksmodell: ihre Ports sitzen als Anteil der Blende
+  // und werden mit ihr schmaler. Reihen ohne Modell behalten ihre feste Breite.
+  const rowWidth = (d, f = 1) => {
+    if (isLayout(d)) return 12 + LIB.layoutMinWidth(placedOnSide(d), portStepFor(d) * f);
     const ports = facing(d);
     const n = (kind) => ports.filter((p) => p.kind === kind).length;
     const rj45 = ports.length - n("sfp") - n("power");
@@ -498,7 +531,15 @@ function renderRackView(rack, devices, connections, templates) {
       (n("sfp") > 0 ? 16 + Math.ceil(n("sfp") / sfpRows(d)) * portStepFor(d) : 0) +
       (n("power") > 0 ? 16 + n("power") * portStepFor(d) : 0);
   };
-  const bodyWidth = Math.max(280, devices.reduce((max, d) => Math.max(max, rowWidth(d)), 0));
+  const widest = (f) => Math.max(280, devices.reduce((max, d) => Math.max(max, rowWidth(d, f)), 0));
+  // Passt der Schrank samt Kabelwegen und Zielangaben nicht in die Breite der Seite, wird er (bis auf drei Viertel)
+  // schmaler gezeichnet, statt waagerecht zu scrollen. Die Zielangaben der Stummel brauchen 190 px, die Kabelwege ca. 60.
+  const portIds = new Set(devices.flatMap((d) => d.ports.map((p) => p.id)));
+  const hasStubs = connections.some((c) => portIds.has(c.port_a_id) !== portIds.has(c.port_b_id));
+  const room = rackAvailableWidth() - (hasStubs ? 190 : 0) - 60;
+  let fitFactor = 1;
+  while (fitFactor > 0.75 && widest(fitFactor) > room) fitFactor = Math.round((fitFactor - 0.05) * 100) / 100;
+  const bodyWidth = widest(fitFactor);
   // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt.
   const occupied = new Set();
   for (const d of devices) for (let i = 0; i < (d.height_u || 0); i++) occupied.add(d.position_u + i);
@@ -508,6 +549,7 @@ function renderRackView(rack, devices, connections, templates) {
   const today = new Date().toLocaleDateString("de-DE");
 
   view.innerHTML = `
+    ${rackSkipHtml(rack, devices, side)}
     ${pageHeadHtml({
       crumbs: [["Kunden", "#/kunden"], [rack.customer_name, `#/kunden/${rack.customer_id}/it-doku`], ["Schränke", `#/kunden/${rack.customer_id}/it-doku?tab=racks`], rack.name],
       title: rack.name,
@@ -537,6 +579,7 @@ function renderRackView(rack, devices, connections, templates) {
   }</button>
       </div>
     </div>
+    ${rackView3d ? "" : rackEmptyHintHtml(devices)}
     ${rackView3d ? "" : rackHintHtml(pendingPortId !== null ? findPort(devices, pendingPortId) : null)}
     <div class="rack-print-header">
       <div>
@@ -564,6 +607,7 @@ function renderRackView(rack, devices, connections, templates) {
       <div class="device-summary">
         ${rackPowerHtml(devices, connections)}
         ${rackCableListHtml(devices, connections)}
+        <div class="rack-pairs">
         <h2>Verbindungsübersicht</h2>
         ${
           pairs.length === 0
@@ -582,6 +626,7 @@ function renderRackView(rack, devices, connections, templates) {
                 )
                 .join("")
         }
+        </div>
       </div>
     </div>`}
     ${
@@ -673,6 +718,12 @@ function renderRackView(rack, devices, connections, templates) {
       const device = devices.find((d) => d.id === deviceId);
       if (!device) return;
       const items = [];
+      // Anschlüsse eines Geräts der anderen Seite, die dieses Gerät auf derselben HE verdeckt (Rückansicht: Netzteile)
+      for (const g of ghostDevices) {
+        const overlaps = g.position_u < device.position_u + device.height_u && device.position_u < g.position_u + g.height_u;
+        const hiddenPorts = overlaps && !el.closest(".is-ghost") ? facing(g) : [];
+        if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, rack, devices, connections, templates) });
+      }
       if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
       if (device.ports.length > 0) {
         items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
@@ -703,7 +754,7 @@ function renderRackView(rack, devices, connections, templates) {
       openRackMenu(el, items);
     });
   });
-  view.querySelectorAll(".device-name").forEach((el) => {
+  view.querySelectorAll(".device-name:not(.is-static)").forEach((el) => {
     el.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const deviceId = Number(el.closest(".device").dataset.deviceId);
@@ -750,6 +801,7 @@ function renderRackView(rack, devices, connections, templates) {
     });
   }
   // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
+  wireRackSkip(view);
   wireRackSlots(view, (u) =>
     openRackQuickAdd(rack, devices, {
       positionU: u,
@@ -1112,9 +1164,9 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
       <div class="device-header">
         ${
           ghost
-            ? `<span class="device-name" title="${escapeHtml(`${device.name} — eingebaut ${sideWord}; Klick zum Bearbeiten`)}">${escapeHtml(device.name)}</span>
+            ? `<span class="device-name${meState.canWrite ? "" : " is-static"}" title="${escapeHtml(`${device.name} — eingebaut ${sideWord}${meState.canWrite ? "; Klick zum Bearbeiten" : ""}`)}">${escapeHtml(device.name)}</span>
                <span class="device-side-mark">${sideWord === "vorn" ? "von vorn eingebaut" : "von hinten eingebaut"}</span>`
-            : `<span class="device-name device-handle" draggable="true" title="${escapeHtml(`Ziehen zum Verschieben, Klick zum Bearbeiten · ${titleBits}`)}">${escapeHtml(
+            : `<span class="device-name ${meState.canWrite ? "device-handle" : "is-static"}"${meState.canWrite ? ` draggable="true"` : ""} title="${escapeHtml(meState.canWrite ? `Ziehen zum Verschieben, Klick zum Bearbeiten · ${titleBits}` : `${device.name} · ${titleBits}`)}">${escapeHtml(
                 device.name
               )}</span>
         <span class="device-type">${facts.join(" · ")}</span>`

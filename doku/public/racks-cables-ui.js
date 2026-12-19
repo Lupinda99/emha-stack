@@ -105,7 +105,11 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
     cables.push({ id: c.id, purpose, a: local, b: null, target: { text: `→ ${text}`, group: local.deviceId, top: local.top, bottom: local.bottom } });
   }
 
-  const layout = C.layoutCables(cables, { bodyWidth: body.clientWidth });
+  // Zielangaben der Stummel: so breit wie Platz ist (höchstens 190 px), sonst kürzer gefasst statt über den Rand zu ragen.
+  const probe = C.layoutCables(cables, { bodyWidth: body.clientWidth });
+  const room = Math.floor(rackAvailableWidth() - body.clientWidth - probe.leftWidth - probe.rightWidth);
+  const labelWidth = Math.max(110, Math.min(190, room));
+  const layout = C.layoutCables(cables, { bodyWidth: body.clientWidth, labelWidth, labelChars: Math.max(14, Math.floor((labelWidth - 6) / 5.7)) });
   body.style.setProperty("--cable-lane-l", `${layout.leftWidth}px`);
   body.style.setProperty("--cable-lane-r", `${layout.rightWidth}px`);
   body.style.setProperty("--cable-labels", `${layout.labelWidth}px`);
@@ -164,7 +168,10 @@ function wireRackCables(container, rack, devices, connections, { onOpen, onToggl
   container.querySelectorAll(".rack-cable-row").forEach((btn) => {
     btn.addEventListener("click", () => open(Number(btn.dataset.connId)));
   });
-  rackCableRedraw = () => drawRackCables(rack, devices, connections, { onOpen: open });
+  rackCableRedraw = () => {
+    drawRackCables(rack, devices, connections, { onOpen: open });
+    rackArrangeSummary();
+  };
   rackCableRedraw();
   if (rackSelectedCableId != null) highlightRackCable(rackSelectedCableId, connections);
 }

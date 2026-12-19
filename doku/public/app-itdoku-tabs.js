@@ -508,9 +508,9 @@ function openNewRackDialog(customerId, locations) {
         body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), location_id: fd.get("location_id") }),
       });
       closeDialog();
-      // Fresh rack has nothing in it yet — go straight to adding the first device instead of
-      // making the user find the button on an empty page.
-      autoOpenAddDeviceForRack = rack.id;
+      // Frischer Schrank ist leer: Er öffnet mit dem Hinweis „Freie HE anklicken …“, der Fokus liegt auf der ersten
+      // freien HE (Enter öffnet das Schnell-Hinzufügen) — statt gleich den alten Gerätedialog aufzureißen.
+      focusFirstSlotForRack = rack.id;
       window.location.hash = `#/schrank/${rack.id}`;
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("r-error")), err.message);

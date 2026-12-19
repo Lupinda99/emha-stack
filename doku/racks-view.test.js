@@ -67,3 +67,68 @@ test("Live-Prüfung 12-19: Portnamen je Art in Auswahl und Texten, Stromkabel oh
   assert.ok(!/Port \$\{[a-zA-Z.]*port\.port_number\}/.test(app.replace(/portDisplay/g, "")), "Texte nennen Ports über portDisplay");
   assert.match(app, /rack-slot\[tabindex="0"\]'\)\?\.focus\(\)/, "nach dem Einbau: Fokus auf die nächste freie HE");
 });
+
+// ---------------------------------------------------------------- Schliff 12-19
+
+function viewCtx(canWrite, extra = {}) {
+  const vm = require("node:vm");
+  const ctx = { window: { dokuRackModel: require("./public/racks-model.js"), getComputedStyle: () => ({ paddingLeft: "24px", paddingRight: "24px" }) }, document: { getElementById: () => ({ clientWidth: 1060 }) }, history: {}, meState: { canWrite }, ...extra };
+  vm.createContext(ctx);
+  vm.runInContext(read("public/racks-view-ui.js"), ctx);
+  return ctx;
+}
+
+test("Sprungmarke zu den freien HE: nur mit Schreibrecht und freien HE, Spalte bleibt EIN Tab-Stopp", () => {
+  const rack = { id: 1, height_u: 4 };
+  const dev = [{ id: 1, position_u: 1, height_u: 1, mount_side: "front" }];
+  assert.match(viewCtx(true).rackSkipHtml(rack, dev, "front"), /data-rack-skip[^>]*>Zu den freien Höheneinheiten springen/);
+  assert.equal(viewCtx(false).rackSkipHtml(rack, dev, "front"), "", "Lesende brauchen sie nicht");
+  assert.equal(viewCtx(true).rackSkipHtml({ id: 1, height_u: 1 }, dev, "front"), "", "kein freier Platz");
+  const slots = viewCtx(true).rackSlotsHtml(rack, dev, "front");
+  assert.equal((slots.match(/tabindex="0"/g) || []).length, 1, "genau ein Tab-Stopp");
+  assert.equal((slots.match(/tabindex="-1"/g) || []).length, 2);
+  const src = read("public/racks-view-ui.js");
+  for (const k of ["ArrowDown", "ArrowUp", "Home", "End"]) assert.ok(src.includes(k), k);
+  assert.match(read("public/app-racks.js"), /\$\{rackSkipHtml\(rack, devices, side\)\}\s*\n\s*\$\{pageHeadHtml/, "Sprungmarke steht vor dem Kopf");
+  assert.match(read("public/styles.css"), /\.rack-skip:not\(:focus\) \{[^}]*clip-path: inset\(50%\)/);
+});
+
+test("Leerer Schrank: Hinweis „Freie HE anklicken …“ statt des alten Gerätedialogs nach „Schrank anlegen“", () => {
+  assert.match(viewCtx(true).rackEmptyHintHtml([]), /Freie HE anklicken/);
+  assert.equal(viewCtx(true).rackEmptyHintHtml([{ id: 1 }]), "");
+  assert.equal(viewCtx(false).rackEmptyHintHtml([]), "", "Lesende sehen keinen Einbauhinweis");
+  const tabs = read("public/app-itdoku-tabs.js");
+  assert.match(tabs, /focusFirstSlotForRack = rack\.id/);
+  assert.ok(!/openAddDeviceDialog/.test(tabs.slice(tabs.indexOf("focusFirstSlotForRack") - 300, tabs.indexOf("focusFirstSlotForRack") + 300)));
+  const app = read("public/app-racks.js");
+  assert.match(app, /if \(focusFirstSlotForRack === rack\.id\) \{\s*focusFirstSlotForRack = null;\s*view\.querySelector\('\.rack-slot\[tabindex="0"\]'\)\?\.focus/);
+  assert.ok(!app.includes("autoOpenAddDeviceForRack"));
+});
+
+test("Lesende: Gerätename nicht draggable, nicht klickbar, ohne „Ziehen“-Tooltip", () => {
+  const app = read("public/app-racks.js");
+  assert.match(app, /device-name \$\{meState\.canWrite \? "device-handle" : "is-static"\}"\$\{meState\.canWrite \? ` draggable="true"` : ""\}/);
+  assert.match(app, /device-name:not\(\.is-static\)/);
+  assert.match(app, /meState\.canWrite \? `Ziehen zum Verschieben/);
+  assert.match(read("public/styles.css"), /\.device-name\.is-static[^{]*\{[^}]*cursor: default/);
+});
+
+test("Rückansicht: Anschlüsse eines vorn eingebauten Geräts über das ⋯-Menü des verdeckenden Geräts erreichbar", () => {
+  const app = read("public/app-racks.js");
+  assert.match(app, /function openCoveredPortsDialog\(ghost, ports, rack, devices, connections, templates\)/);
+  assert.match(app, /for \(const g of ghostDevices\) \{[\s\S]*openCoveredPortsDialog\(g, hiddenPorts/);
+  assert.match(app, /Anschlüsse von „/);
+  assert.match(app, /onPortClick\(Number\(btn\.dataset\.coveredPort\)/, "wie ein Klick auf den Anschluss");
+});
+
+test("2D bei schmaler Seite: Schrank passt sich der Breite an, Zielangaben bekommen Platz, Übersicht stapelt statt zu rutschen", () => {
+  const ctx = viewCtx(true);
+  assert.equal(ctx.rackAvailableWidth(), 1060 - 48 - 72);
+  const app = read("public/app-racks.js");
+  assert.match(app, /while \(fitFactor > 0\.75 && widest\(fitFactor\) > room\)/);
+  assert.match(app, /layoutMinWidth\(placedOnSide\(d\), portStepFor\(d\) \* f\)/);
+  const cab = read("public/racks-cables-ui.js");
+  assert.match(cab, /labelWidth = Math\.max\(110, Math\.min\(190, room\)\)/);
+  assert.match(cab, /rackArrangeSummary\(\)/);
+  assert.match(read("public/styles.css"), /\.rack-layout\.is-stacked \.device-summary \{[^}]*grid-template-columns/);
+});

@@ -410,6 +410,8 @@
 }
 .device-name:hover { text-decoration: underline; color: var(--accent); cursor: grab; }
 .device-name:active { cursor: grabbing; }
+/* Lesende: Name ist nur Text, nicht ziehbar und nicht klickbar. */
+.device-name.is-static, .device-name.is-static:hover, .device-name.is-static:active { cursor: default; text-decoration: none; color: inherit; }
 .device-type {
   font-size: var(--fs-3xs);
   color: var(--muted);
@@ -2149,4 +2151,32 @@
 @media (max-width: 640px) {
   .rack-3d-stage { flex-basis: 100%; height: 22rem; }
   .rack-3d-side { width: 100%; max-height: none; }
+}
+
+/* Übersicht über dem Schrank, wenn sie nicht daneben passt (racks-view-ui.js rackArrangeSummary): ein Band
+   aus Spalten statt einer schmalen Karte am Ende der Seite; kein Loch, nichts überlagert. */
+.rack-layout.is-stacked { flex-direction: column; align-items: stretch; }
+.rack-layout.is-stacked .rack-elevation { flex: 0 1 auto; align-self: flex-start; }
+.rack-layout.is-stacked .device-summary {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+.rack-layout.is-stacked .device-summary > * { min-width: 0; margin: 0; }
+.rack-layout.is-stacked .rack-power { border-bottom: 0; padding-bottom: 0; }
+.rack-layout.is-stacked .rack-cable-list { margin: 0; }
+
+/* Sprungmarke zu den freien Höheneinheiten: unsichtbar, bis sie den Fokus hat (Tastatur). */
+.rack-skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
