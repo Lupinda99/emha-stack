@@ -23,7 +23,12 @@ const PAGES = [
 test("Endkundenseiten tragen <html data-formal> (Sie-Fassung der Fehlertexte)", () => {
   assert.ok(PAGES.length > 10);
   for (const p of PAGES) {
-    assert.match(htmlTag(read(p)), /\sdata-formal\b/, `${p}: <html> ohne data-formal`);
+    const src = read(p);
+    // Seiten aus dem gemeinsamen Gerüst (@emha/stack-core/public-page, WZ-14) erben <html> von dort: dann muss das
+    // Gerüst das Attribut tragen, und die Seite darf kein eigenes <html> mehr bauen.
+    const viaPublicPage = /require\(["']@emha\/stack-core\/public-page["']\)/.test(src) && /\bpublicPageHtml\(/.test(src) && !/<html\b/.test(src);
+    const tag = viaPublicPage ? htmlTag(read("packages/stack-core/public-page.js")) : htmlTag(src);
+    assert.match(tag, /\sdata-formal\b/, `${p}: <html> ohne data-formal`);
   }
 });
 
