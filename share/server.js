@@ -440,6 +440,9 @@ const brandingUpload = multer({
 
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
+// Stylesheet der Abruf-/Anfrageseiten (lib/render.js, WZ-14). Liegt unter /d/ (und /u/), weil Caddy nur diese Wege ohne
+// Anmeldung durchlässt; ein Token kann nie „public-page.css“ heißen (Tokens kennen keinen Punkt), unbekannte Namen fallen durch.
+app.use(["/d", "/u"], express.static(path.join(__dirname, "public", "pages"), { index: false, maxAge: "5m" }));
 app.use(express.json());
 // Needed for the zero-JS public forms' password/name fields (application/x-www-form-urlencoded
 // is the default enctype for a plain <form method="POST"> with no enctype attribute). Chunk

@@ -29,7 +29,8 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
-const { headerUtf8, appLock, pageTitle, sendNotFoundPage } = require("@emha/stack-core/http");
+const { headerUtf8, appLock, sendNotFoundPage } = require("@emha/stack-core/http");
+const { publicPageHtml } = require("@emha/stack-core/public-page");
 const { createCustomerExit } = require("@emha/stack-core/customer-exit");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -82,6 +83,9 @@ app.use(express.json({ limit: "256kb" }));
 app.use(perms.middleware(PERM_RULES));
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
+// Stylesheet der Empfängerseite (WZ-14). Liegt unter /s/, weil Caddy nur /s/*, /reveal.js und /lib/crypto-envelope.js ohne
+// Anmeldung durchlässt; eine Kennung kann nie „public-page.css“ heißen (OPAQUE_ID_RE kennt keinen Punkt).
+app.use("/s", express.static(path.join(__dirname, "public", "pages"), { index: false, maxAge: "5m" }));
 
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
@@ -190,23 +194,23 @@ function escapeHtml(str) {
 function landingPage({ invalid, id, hasPassphrase, expiresAt, exitHtml = "" }) {
   const body = invalid
     ? `
-      <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
+      <div class="public-center">
+        <div class="public-icon"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
         <h1>Link nicht mehr gültig</h1>
-        <p class="sub">Dieses Geheimnis wurde bereits vollständig abgerufen, ist abgelaufen oder wurde zurückgezogen.</p>
+        <p class="public-sub">Dieses Geheimnis wurde bereits vollständig abgerufen, ist abgelaufen oder wurde zurückgezogen.</p>
       </div>
       ${exitHtml}`
     : `
-      <div class="center" id="reveal-start">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
+      <div class="public-center" id="reveal-start">
+        <div class="public-icon"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
         <h1>Jemand hat Ihnen ein Geheimnis geschickt</h1>
-        <p class="sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }))} Uhr (deutsche Zeit).</p>
-        ${hasPassphrase ? `<input type="password" id="reveal-passphrase" placeholder="Zusätzliche Passphrase" class="pw-input" autofocus>` : ""}
-        <p class="pw-error" id="reveal-error" hidden></p>
-        <button type="button" class="btn btn-primary" id="reveal-btn">Geheimnis anzeigen</button>
+        <p class="public-sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }))} Uhr (deutsche Zeit).</p>
+        ${hasPassphrase ? `<div class="field"><label for="reveal-passphrase">Zusätzliche Passphrase</label><input type="password" id="reveal-passphrase" autofocus></div>` : ""}
+        <p class="field-error" id="reveal-error" role="alert" hidden></p>
+        <button type="button" class="btn btn-primary public-full" id="reveal-btn">Geheimnis anzeigen</button>
       </div>
-      <div class="center hidden" id="reveal-result">
-        <p class="sub" id="reveal-meta"></p>
+      <div class="public-center hidden" id="reveal-result">
+        <p class="public-sub" id="reveal-meta"></p>
         <div class="input-with-actions">
           <input type="password" id="reveal-value" class="mono" readonly>
           <button type="button" class="btn-icon" id="reveal-eye-btn" title="Anzeigen" aria-label="Geheimnis anzeigen"></button>
@@ -214,42 +218,12 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt, exitHtml = "" }) {
         </div>
       </div>
       <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
-  return `<!doctype html>
-<html lang="de" data-formal data-no-title>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(pageTitle(invalid ? "Link nicht mehr gültig" : "Geheimnis", BRAND_NAME))}</title>
-<link rel="stylesheet" href="/shared/tokens.css">
-<link rel="stylesheet" href="/shared/branding/brand.css">
-<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
-<style>
-  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); width: 100%; max-width: 420px; }
-  .center { text-align: center; }
-  .icon-big { display: flex; justify-content: center; margin-bottom: 0.6rem; color: var(--text); }
-  h1 { font-size: 1.15rem; margin: 0 0 0.3rem; word-break: break-word; }
-  .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 1.2rem; }
-  .btn { width: 100%; margin-top: 0.4rem; cursor: pointer; font-family: inherit; font-size: 0.95rem; font-weight: 600; padding: 0.7rem 1.1rem; border-radius: var(--radius-sm); border: none; }
-  .btn-primary { background: var(--accent-solid); color: white; }
-  .btn-primary:hover { background: var(--accent-solid-hover); }
-  .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
-  .pw-input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 0.8rem; }
-  .pw-error { color: var(--danger); font-size: 0.82rem; margin: 0 0 0.6rem; }
-  .pw-error:empty { display: none; }
-  .input-with-actions input { font-family: var(--font-mono); font-size: 1rem; }
-  .hidden { display: none; }
-  footer { text-align: center; margin-top: var(--space-5); color: var(--muted); font-size: 0.75rem; }
-</style>
-</head>
-<body>
-  <div class="card">
-    ${body}
-    <footer>${escapeHtml(BRAND_NAME)}</footer>
-  </div>
-  ${invalid ? "" : `<script src="/shared/icons.js"></script><script src="/shared/dialog.js"></script><script src="/shared/copy.js"></script><script src="/lib/crypto-envelope.js"></script><script src="/reveal.js"></script>`}
-</body>
-</html>`;
+  const scripts = invalid ? [] : ["/shared/icons.js", "/shared/dialog.js", "/shared/copy.js", "/lib/crypto-envelope.js", "/reveal.js"];
+  // Gerüst aus @emha/stack-core/public-page (WZ-14); die Inhaltsklassen stehen in public/pages/public-page.css (unter /s/ ausgeliefert).
+  return publicPageHtml({ title: invalid ? "Link nicht mehr gültig" : "Geheimnis", body, brandName: BRAND_NAME, scripts }).replace(
+    "</head>",
+    '<link rel="stylesheet" href="/s/public-page.css">\n</head>'
+  );
 }
 
 const publicLimiter = rateLimiter({ windowMs: 60000, max: 30 });

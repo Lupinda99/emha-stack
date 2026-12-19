@@ -52,14 +52,14 @@ test("requestPage done view thanks the sender without the upload form", () => {
 test("pages fall back to DEFAULT_BRAND_NAME (from BRAND_NAME/DOMAIN env, no hardcoded brand)", () => {
   const html = render.invalidPage({ reason: "Testgrund" });
   assert.match(html, new RegExp(`<title>Link nicht mehr gültig · ${render.DEFAULT_BRAND_NAME}</title>`));
-  assert.match(html, new RegExp(`<footer>${render.DEFAULT_BRAND_NAME}</footer>`));
+  assert.match(html, new RegExp(`<footer class="public-foot">${render.DEFAULT_BRAND_NAME}</footer>`));
 });
 
 test("a caller-supplied brandName overrides the default everywhere it is shown", () => {
   const entry = { token: "tok", title: "Anfrage", message: "" };
   const html = render.requestPage({ entry, brandName: "Kundenstack" });
   assert.match(html, /<title>Anfrage · Kundenstack<\/title>/);
-  assert.match(html, /<footer>Kundenstack<\/footer>/);
+  assert.match(html, /<footer class="public-foot">Kundenstack<\/footer>/);
   assert.match(html, /Datei-Anfrage von Kundenstack/);
 });
 

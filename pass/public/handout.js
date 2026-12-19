@@ -26,7 +26,7 @@ function renderHandout() {
   panel.innerHTML = `
     <div class="card no-print">
       <h2>Übergabe-Zettel</h2>
-      <p class="muted">Druckbare Zugangsdaten für die Übergabe — bleibt im Browser, nichts wird gesendet. Mehrere Zettel für eine Onboarding-Runde möglich.</p>
+      <p class="muted">Druckbarer Zettel mit Zugang und Passwort für die Übergabe — bleibt im Browser, nichts wird gesendet. Mehrere Zettel für eine Onboarding-Runde möglich.</p>
       <div id="handout-form"></div>
       <div class="pass-actions">
         <button type="button" class="btn btn-ghost" id="handout-add-btn">+ Weiterer Zettel</button>

@@ -38,6 +38,24 @@
     return c.number ? `${c.number} – ${c.name}` : c.name;
   }
 
+  // Das Feld „Kunde“ im Anlegen-Formular folgt dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): ein Wechsel dort ändert es sofort,
+  // ohne Neuladen. Von Hand getippte andere Namen bleiben beim Leeren des Chips stehen. Die Listenfilter (#/links?customer=…)
+  // bleiben bewusst Sache der Adresse — ein Chip-Wechsel soll keine Ansicht umbauen.
+  let chipLabel = "";
+  function customerFieldEl() {
+    return document.getElementById("f-customer") || document.getElementById("f-customer-name");
+  }
+  function followShellCustomer(c) {
+    const next = c && c.id ? customerLabel({ number: c.number || "", name: c.name || "" }) : "";
+    const field = customerFieldEl();
+    if (field) {
+      if (next) field.value = next;
+      else if (chipLabel && field.value === chipLabel) field.value = "";
+    }
+    chipLabel = next;
+  }
+  document.addEventListener("stack:customer", (ev) => followShellCustomer(ev.detail));
+
   async function loadCampaigns() {
     try {
       return (await g.api("GET", "/api/campaigns")).items || [];
@@ -290,6 +308,8 @@
       <div class="create-actions"><button type="button" class="btn btn-ghost" id="cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="save">Erstellen</button></div></div>`;
     document.getElementById("cancel").addEventListener("click", () => (slot.innerHTML = ""));
     document.getElementById("save").addEventListener("click", () => submitCreate(type, reload, slot));
+    // Kunde aus der Kopfzeile vorbelegen (das Formular entsteht erst jetzt, der Chip stand schon).
+    if (window.stackShell && window.stackShell.customer) followShellCustomer(window.stackShell.customer);
     if (type === "link") {
       wireSecretFields(slot);
       const rulesEl = document.getElementById("f-rules");

@@ -35,6 +35,22 @@ const offsetYInput = document.getElementById("offset-y");
 const pdfResult = document.getElementById("pdf-result");
 const pdfDownloadLink = document.getElementById("pdf-download-link");
 
+// Das Kundenfeld der Vorlage folgt dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): ein Wechsel dort ändert das Feld sofort,
+// ohne Neuladen. Wer das Feld von Hand auf einen anderen Namen gesetzt hat, behält ihn, wenn der Chip geleert wird.
+let chipCustomerName = "";
+function followShellCustomer(c) {
+  const name = c && c.id ? String(c.name || "") : "";
+  if (name) {
+    templateCustomerInput.value = name;
+    chipCustomerName = name;
+  } else {
+    if (chipCustomerName && templateCustomerInput.value === chipCustomerName) templateCustomerInput.value = "";
+    chipCustomerName = "";
+  }
+}
+document.addEventListener("stack:customer", (ev) => followShellCustomer(ev.detail));
+if (window.stackShell && window.stackShell.customer) followShellCustomer(window.stackShell.customer);
+
 // --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
 const dokuImportToggleBtn = document.getElementById("doku-import-toggle-btn");
 // Anzeigename statt App-Kurzname (Re-Audit R4, Nutzerbefund): der Knopftext im HTML ist nur ein
@@ -976,7 +992,6 @@ function renderRecent() {
 
 // --- Vorlagen ------------------------------------------------------------------
 const templateSelect = document.getElementById("template-select");
-const templateLoadBtn = document.getElementById("template-load-btn");
 const templateDuplicateBtn = document.getElementById("template-duplicate-btn");
 const templateExportBtn = document.getElementById("template-export-btn");
 const templateDeleteBtn = document.getElementById("template-delete-btn");
@@ -994,7 +1009,7 @@ const blackWhiteCheck = document.getElementById("blackwhite-check");
 
 let activeTemplateId = null;
 
-// Laden/Duplizieren/Exportieren/Löschen brauchen eine gewählte Vorlage: ohne Auswahl sind sie deaktiviert
+// Duplizieren/Exportieren/Löschen brauchen eine gewählte Vorlage: ohne Auswahl sind sie deaktiviert
 // und sagen warum (kein stummer Klick). Knöpfe, die schon wegen fehlenden Rechts gesperrt sind
 // (shared/perms-ui.js), bleiben unangetastet.
 const TEMPLATE_NEEDS_SELECTION_HINT = "Zuerst oben eine Vorlage auswählen.";
@@ -1006,7 +1021,7 @@ function syncTemplateButtons() {
   const hintEl = document.getElementById("template-needs-hint");
   const reasons = [];
   let lockedAny = false;
-  for (const btn of [templateLoadBtn, templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
+  for (const btn of [templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
     const need = String(btn.getAttribute("data-perm") || "").split(/\s+/).filter(Boolean);
     const lockedByPerm = need.length > 0 && window.stackPerms && !need.every(window.stackPerms.can);
     if (lockedByPerm) {
@@ -1174,7 +1189,7 @@ function renderDokuDeviceRows(preselectIds) {
       const checked = preselect ? preselect.has(key) : true;
       return `<label class="check doku-device-row">
         <input type="checkbox" class="doku-device-check" value="${escapeHtml(key)}" ${checked ? "checked" : ""}>
-        <span>${escapeHtml(d.name)}${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
+        <span><span class="ident">${escapeHtml(d.name)}</span>${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
       </label>`;
     })
     .join("");
@@ -1401,9 +1416,34 @@ loadCentralCustomers().then(() => {
   applyHandoff();
 });
 
-templateLoadBtn.addEventListener("click", async () => {
+// Die Vorlage wird schon beim Auswählen geladen (Design-Welle 5): kein eigener „Laden“-Schritt mehr. Weil das Laden Art, Format und
+// Zeilen neu aufbaut, fragt labels vorher nach, wenn im Formular schon etwas getippt steht — nichts wird stillschweigend überschrieben.
+function hasUnsavedLabelInput() {
+  const typed = Array.from(rowsEl.querySelectorAll("input:not([type]), input[type=text], input[type=password], textarea")).some((i) => i.value.trim());
+  const prefix = document.getElementById("patch-prefix");
+  return typed || (!patchFields.classList.contains("hidden") && !!(prefix && prefix.value.trim()));
+}
+
+async function loadSelectedTemplate() {
   const id = templateSelect.value;
-  if (!id) return;
+  if (!id) {
+    clearActiveTemplate();
+    return;
+  }
+  if (id === activeTemplateId) return;
+  if (hasUnsavedLabelInput()) {
+    const name = templateSelect.options[templateSelect.selectedIndex]?.textContent || "diese Vorlage";
+    const ok = await stackDialog.confirm(`Die Eingaben im Formular gehen verloren, wenn „${name}“ geladen wird.`, {
+      title: "Vorlage laden?",
+      confirmLabel: "Vorlage laden",
+      cancelLabel: "Eingaben behalten",
+    });
+    if (!ok) {
+      templateSelect.value = activeTemplateId || "";
+      syncTemplateButtons();
+      return;
+    }
+  }
   try {
     const tpl = await labelsJson(`/api/labels/templates/${id}`);
     labelType = tpl.type;
@@ -1428,7 +1468,8 @@ templateLoadBtn.addEventListener("click", async () => {
   } catch (err) {
     formStatus.textContent = "Fehler beim Laden der Vorlage: " + err.message;
   }
-});
+}
+templateSelect.addEventListener("change", loadSelectedTemplate);
 
 templateDuplicateBtn.addEventListener("click", async () => {
   const id = templateSelect.value;

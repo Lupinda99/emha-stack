@@ -122,6 +122,29 @@ if (handoff) {
   window.stackHandoff.consume();
 }
 
+// Kundenfeld folgt dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): ein Wechsel in der Kopfzeile ändert das Feld „Kunde“
+// des Formulars sofort, ohne Neuladen. Eine Vorbelegung aus Übergabe/Adresse bleibt, solange kein Chip gewählt ist;
+// wird der Chip geleert, räumt nur das Feld auf, das er selbst gefüllt hat.
+let chipCustomerName = "";
+function followShellCustomer(c) {
+  const next = c && c.id ? { id: String(c.id), name: c.name || "" } : null;
+  const field = document.getElementById("opt-customer");
+  if (next) {
+    prefill.customerCentralId = next.id;
+    prefill.customerName = next.name;
+    chipCustomerName = next.name;
+  } else if (chipCustomerName && prefill.customerName === chipCustomerName) {
+    prefill.customerCentralId = "";
+    prefill.customerName = "";
+    chipCustomerName = "";
+  } else {
+    chipCustomerName = "";
+  }
+  if (field) field.value = prefill.customerName;
+}
+document.addEventListener("stack:customer", (ev) => followShellCustomer(ev.detail));
+if (!prefill.customerName && !prefill.customerCentralId && window.stackShell && window.stackShell.customer) followShellCustomer(window.stackShell.customer);
+
 async function loadMe() {
   me = await apiFetch("/api/me");
   // Rechte (shared/perms-ui.js): deaktiviert Knöpfe mit data-perm, auch in später gerenderten Listen.
@@ -347,7 +370,7 @@ function renderShareCard(s) {
           <div class="muted">${plural(s.fileCount, "Datei", "Dateien")} · ${formatSize(s.size)} · ${s.status === "active" ? formatRelativeExpiry(s.expiresAt) : statusLabel(s.status)} · ${s.downloadCount}× heruntergeladen</div>
           ${
             s.customerName || s.ticketNumber
-              ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket ${escapeHtml(s.ticketNumber)}` : ""].filter(Boolean).join(" · ")}</div>`
+              ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket <span class="ident">${escapeHtml(s.ticketNumber)}</span>` : ""].filter(Boolean).join(" · ")}</div>`
               : ""
           }
         </div>
@@ -437,9 +460,9 @@ function renderShareDetail(s) {
       ${s.message ? `<p class="muted"><em>${escapeHtml(s.message)}</em></p>` : ""}
       ${
         s.ticketNumber && s.ticketUrl
-          ? `<p class="muted">Ticket: <a href="${escapeHtml(s.ticketUrl)}" target="_blank" rel="noopener">${escapeHtml(s.ticketNumber)}</a></p>`
+          ? `<p class="muted">Ticket: <a href="${escapeHtml(s.ticketUrl)}" target="_blank" rel="noopener"><span class="ident">${escapeHtml(s.ticketNumber)}</span></a></p>`
           : s.ticketNumber
-          ? `<p class="muted">Ticket: ${escapeHtml(s.ticketNumber)}</p>`
+          ? `<p class="muted">Ticket: <span class="ident">${escapeHtml(s.ticketNumber)}</span></p>`
           : ""
       }
       ${

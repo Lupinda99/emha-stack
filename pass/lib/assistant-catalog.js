@@ -10,7 +10,7 @@ const ACTIONS = [
   {
     name: "create_secret_link",
     title: "Einmal-Link für ein Passwort erstellen",
-    description: "Öffnet pass, um ein Passwort oder eine Zugangsinformation als Einmal-Link sicher zu übergeben.",
+    description: "Öffnet pass, um ein Passwort als Einmal-Link sicher zu übergeben.",
     // Keine Parameter: pass übernimmt nichts aus der Adresse (die Bezeichnung des Links tippt der
     // Mensch selbst) — ein Katalog verspricht kein Feld, das die Ziel-App ignoriert.
     params: {},

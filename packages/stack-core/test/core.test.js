@@ -138,6 +138,7 @@ const WIRED = {
   "business-calendar": ["tickets", "doku", "settings"],
   "stack-company": ["tickets", "doku", "settings"],
   "customer-exit": ["share", "pass"],
+  "public-page": ["share", "pass"],
   "portal-context": ["customers", "tickets", "know", "runbooks", "emergency", "status", "share"],
   "assistant-handoff": ["customers", "doku", "tickets"],
   "email-security": ["lookup", "status"],

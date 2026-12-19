@@ -5,7 +5,7 @@ reihenfolge: 9
 kurz: Passwörter per Einmal-Link, Dateien per Freigabe oder Datei-Anfrage, und was nie per Mail rausgeht.
 ---
 
-> [!gefahr] Passwörter und Zugangsdaten gehen **nie** im Klartext per Mail, Teams oder SMS raus.
+> [!gefahr] Passwörter gehen **nie** im Klartext per Mail, Teams oder SMS raus.
 > Auch nicht „nur kurz“. Dafür gibt es Einmal-Links.
 
 # Passwort übergeben: Einmal-Link
@@ -43,7 +43,7 @@ Außerdem in Passwörter:
 - **Erzeugen**: Zufallspasswort, Passphrase oder aussprechbar, auch mehrere auf einmal. Das Ergebnis hat einen eigenen Kopf:
   links „Ergebnis“ mit der Stärke daneben, rechts **Kopieren** als Hauptknopf (bei mehreren „Alle kopieren“), dazu als
   Symbolknöpfe „Neu erzeugen“ (Leertaste) und „Als QR-Code anzeigen“.
-- **Übergabe-Zettel**: Druckansicht mit Zugangsdaten für den Kunden, ohne dass etwas gespeichert
+- **Übergabe-Zettel**: Druckansicht mit Zugang und Passwort für den Kunden, ohne dass etwas gespeichert
   wird.
 - **Prüfen**: wie stark ein Passwort ist und ob es in bekannten Datenlecks vorkommt. Das Passwort
   verlässt dabei den Browser nicht.

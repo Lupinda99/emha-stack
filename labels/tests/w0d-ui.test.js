@@ -7,9 +7,9 @@ const path = require("node:path");
 
 const js = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
 
-test("labels: Laden/Duplizieren/Exportieren/Löschen werden ohne Vorlage gesperrt und tragen den Grund", () => {
+test("labels: Duplizieren/Exportieren/Löschen werden ohne Vorlage gesperrt und tragen den Grund", () => {
   assert.match(js, /function syncTemplateButtons\(\)/);
-  assert.match(js, /\[templateLoadBtn, templateDuplicateBtn, templateExportBtn, templateDeleteBtn\]/);
+  assert.match(js, /\[templateDuplicateBtn, templateExportBtn, templateDeleteBtn\]/);
   assert.match(js, /TEMPLATE_NEEDS_SELECTION_HINT = "Zuerst oben eine Vorlage auswählen\."/);
   assert.match(js, /templateSelect\.addEventListener\("change", syncTemplateButtons\)/);
 });
