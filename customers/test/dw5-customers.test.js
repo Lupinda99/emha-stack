@@ -56,3 +56,13 @@ test("ID-R2: Kennungen (Kundennummer, USt-ID, Debitorennummer, Ticketnummer) ste
   assert.ok(html.indexOf("/shared/format.js") > 0 && html.indexOf("/shared/format.js") < html.indexOf("/app.js"));
   assert.doesNotMatch(read("styles.css"), /\.num-cell \{[^}]*font-size/);
 });
+
+test("TK-11: customers bleibt im eigenen Gerüst, nutzt aber Titelleiter und Aktionen-Slot der anderen Apps", () => {
+  const css = read("styles.css");
+  const app = read("app.js");
+  assert.match(app, /<div class="view-header-actions no-print">/);
+  assert.doesNotMatch(app + css, /head-actions/, "eigene Kopie des Aktionen-Slots");
+  assert.doesNotMatch(css, /h1[^{]*\{[^}]*font-size/, "keine eigene Titelgröße");
+  assert.match(read("index.html"), /<main class="page-wide" id="main">/);
+  assert.doesNotMatch(read("index.html"), /work-shell|page-work/);
+});

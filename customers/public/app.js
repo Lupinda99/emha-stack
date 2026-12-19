@@ -256,7 +256,7 @@ function renderHead({ title, crumb = "", crumbHtml = "", lead = "", metaHtml = "
       <div class="title-line"><h1 id="view-title">${escapeHtml(title)}</h1>${metaHtml}</div>
       ${lead ? `<p>${escapeHtml(lead)}</p>` : ""}
     </div>
-    <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups, manage)}</div>`;
+    <div class="view-header-actions no-print">${secondary}${primary}${moreMenuHtml(groups, manage)}</div>`;
   updateReconcileCount(reconcileOpen);
   // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
   const brand = (window.stack && window.stack.name) || "";
