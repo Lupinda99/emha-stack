@@ -79,12 +79,11 @@ Die fertige Datei spielst du von Hand in die Telefonanlage ein.
 WLAN-Zugang, Visitenkarte, Text. Als Serie mit fortlaufenden Nummern, per CSV oder direkt aus der
 Geräteseite der Dokumentation (Aktionen › Etikett drucken); die Geräte eines Kunden holst du auch in Etiketten selbst über
 **Mehr › Aus Dokumentation übernehmen**. Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen speicherst du mit „Als Vorlage
-speichern“; Laden, Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl. Eine
+speichern“. Eine Vorlage wird geladen, sobald du sie in der Auswahl wählst; steht im Formular schon etwas, fragt Etiketten vorher, ob die Eingaben ersetzt werden dürfen. Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl. Eine
 Kalibrierseite hilft beim Ausrichten.
 
-Der QR-Code eines Geräte-Etiketts trägt nur eine kurze, nichtssagende Adresse, keinen Namen und keine
-Zugangsdaten. Wer ihn scannt, meldet sich wie immer an und sieht die **Scan-Seite** des Geräts:
-Zustand, offene Alarme, Zahl der Zugangsdaten und die letzten Aktivitäten, dazu **Ticket anlegen**,
+Der QR-Code eines Geräte-Etiketts trägt nur eine kurze, nichtssagende Adresse, keinen Namen und keine Passwörter. Wer ihn scannt, meldet sich wie immer an und sieht die **Scan-Seite** des Geräts:
+Zustand, offene Alarme, Zahl der Zugänge und die letzten Aktivitäten, dazu **Ticket anlegen**,
 **Fernzugriff** (nur mit Recht und wenn das Gerät online ist) und **Zur Geräteakte**. Etiketten mit der
 früheren langen Adresse funktionieren weiter.
 

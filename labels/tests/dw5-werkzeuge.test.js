@@ -10,3 +10,19 @@ test("WZ-07: das Vorlagen-Kundenfeld folgt dem Kundenchip sofort und räumt nur 
   assert.match(js, /document\.addEventListener\("stack:customer", \(ev\) => followShellCustomer\(ev\.detail\)\)/);
   assert.match(js, /chipCustomerName && templateCustomerInput\.value === chipCustomerName/);
 });
+
+const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8");
+
+test("Vorlage lädt beim Auswählen, es gibt keinen eigenen Laden-Knopf mehr", () => {
+  assert.doesNotMatch(html, /template-load-btn/);
+  assert.doesNotMatch(js, /templateLoadBtn/);
+  assert.match(js, /templateSelect\.addEventListener\("change", loadSelectedTemplate\)/);
+});
+
+test("Ungespeicherte Eingaben werden nie stillschweigend überschrieben: Rückfrage vor dem Laden, Auswahl springt bei „behalten“ zurück", () => {
+  const fn = js.slice(js.indexOf("async function loadSelectedTemplate"), js.indexOf('templateSelect.addEventListener("change", loadSelectedTemplate)'));
+  assert.ok(fn.indexOf("hasUnsavedLabelInput()") < fn.indexOf("stackDialog.confirm"), "erst prüfen, dann fragen");
+  assert.ok(fn.indexOf("stackDialog.confirm") < fn.indexOf("labelsJson("), "erst fragen, dann laden");
+  assert.match(fn, /cancelLabel: "Eingaben behalten"/);
+  assert.match(fn, /templateSelect\.value = activeTemplateId \|\| ""/);
+});

@@ -992,7 +992,6 @@ function renderRecent() {
 
 // --- Vorlagen ------------------------------------------------------------------
 const templateSelect = document.getElementById("template-select");
-const templateLoadBtn = document.getElementById("template-load-btn");
 const templateDuplicateBtn = document.getElementById("template-duplicate-btn");
 const templateExportBtn = document.getElementById("template-export-btn");
 const templateDeleteBtn = document.getElementById("template-delete-btn");
@@ -1010,7 +1009,7 @@ const blackWhiteCheck = document.getElementById("blackwhite-check");
 
 let activeTemplateId = null;
 
-// Laden/Duplizieren/Exportieren/Löschen brauchen eine gewählte Vorlage: ohne Auswahl sind sie deaktiviert
+// Duplizieren/Exportieren/Löschen brauchen eine gewählte Vorlage: ohne Auswahl sind sie deaktiviert
 // und sagen warum (kein stummer Klick). Knöpfe, die schon wegen fehlenden Rechts gesperrt sind
 // (shared/perms-ui.js), bleiben unangetastet.
 const TEMPLATE_NEEDS_SELECTION_HINT = "Zuerst oben eine Vorlage auswählen.";
@@ -1022,7 +1021,7 @@ function syncTemplateButtons() {
   const hintEl = document.getElementById("template-needs-hint");
   const reasons = [];
   let lockedAny = false;
-  for (const btn of [templateLoadBtn, templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
+  for (const btn of [templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
     const need = String(btn.getAttribute("data-perm") || "").split(/\s+/).filter(Boolean);
     const lockedByPerm = need.length > 0 && window.stackPerms && !need.every(window.stackPerms.can);
     if (lockedByPerm) {
@@ -1417,9 +1416,34 @@ loadCentralCustomers().then(() => {
   applyHandoff();
 });
 
-templateLoadBtn.addEventListener("click", async () => {
+// Die Vorlage wird schon beim Auswählen geladen (Design-Welle 5): kein eigener „Laden“-Schritt mehr. Weil das Laden Art, Format und
+// Zeilen neu aufbaut, fragt labels vorher nach, wenn im Formular schon etwas getippt steht — nichts wird stillschweigend überschrieben.
+function hasUnsavedLabelInput() {
+  const typed = Array.from(rowsEl.querySelectorAll("input:not([type]), input[type=text], input[type=password], textarea")).some((i) => i.value.trim());
+  const prefix = document.getElementById("patch-prefix");
+  return typed || (!patchFields.classList.contains("hidden") && !!(prefix && prefix.value.trim()));
+}
+
+async function loadSelectedTemplate() {
   const id = templateSelect.value;
-  if (!id) return;
+  if (!id) {
+    clearActiveTemplate();
+    return;
+  }
+  if (id === activeTemplateId) return;
+  if (hasUnsavedLabelInput()) {
+    const name = templateSelect.options[templateSelect.selectedIndex]?.textContent || "diese Vorlage";
+    const ok = await stackDialog.confirm(`Die Eingaben im Formular gehen verloren, wenn „${name}“ geladen wird.`, {
+      title: "Vorlage laden?",
+      confirmLabel: "Vorlage laden",
+      cancelLabel: "Eingaben behalten",
+    });
+    if (!ok) {
+      templateSelect.value = activeTemplateId || "";
+      syncTemplateButtons();
+      return;
+    }
+  }
   try {
     const tpl = await labelsJson(`/api/labels/templates/${id}`);
     labelType = tpl.type;
@@ -1444,7 +1468,8 @@ templateLoadBtn.addEventListener("click", async () => {
   } catch (err) {
     formStatus.textContent = "Fehler beim Laden der Vorlage: " + err.message;
   }
-});
+}
+templateSelect.addEventListener("change", loadSelectedTemplate);
 
 templateDuplicateBtn.addEventListener("click", async () => {
   const id = templateSelect.value;
