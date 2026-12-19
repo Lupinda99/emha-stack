@@ -207,6 +207,8 @@ async function wireRack3d(container, rack, devices, connections, actions) {
   const fail = (reason) => {
     if (token !== rack3dToken) return;
     stage.hidden = true;
+    // Ohne Szene sind Blickrichtungen und Steuerhinweis sinnlos.
+    container.querySelector(".rack-3d-bar")?.setAttribute("hidden", "");
     notice.innerHTML = rack3dNoticeHtml(reason);
     notice.querySelector('[data-rack3d-act="to2d-view"]')?.addEventListener("click", () => actions.onTo2dView());
   };
