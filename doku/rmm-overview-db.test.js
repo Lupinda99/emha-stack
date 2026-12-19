@@ -583,7 +583,7 @@ if (!enabled) {
     const dev = await ok(`/api/rmm/activity?kind=changes&customerId=${ids.A}&device=${ids.g1}&limit=200`);
     // Auf dem Gerät ersetzt der Feed den früheren Verlauf: auch Kennwortzugriffe und abgelehnte Versuche.
     assert.deepEqual(titles(dev), [
-      "Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ Kennwort angesehen", "Alarm „PC-1“ Notiz ergänzt", "Alarm „PC-1“ Ticket angelegt",
+      "Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ Passwort angesehen", "Alarm „PC-1“ Notiz ergänzt", "Alarm „PC-1“ Ticket angelegt",
       "Fernsteuerung „PC-1“ Sitzung — abgelehnt", "Gerät „PC-1“ geändert — abgelehnt", "Befehl angelegt: Dienst-Neustart", "Gerät „PC-1“ geändert",
     ]);
     assert.deepEqual(dev.rows.map((x) => x.level), ["warn", "info", "info", "info", "warn", "warn", "info", "info"]);
