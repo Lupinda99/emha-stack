@@ -155,10 +155,11 @@ test("Etikett .badge.st-warn und .badge.st-crit: Schrift auf der eigenen Tönung
 });
 
 test("Die Befunde stehen noch dort, wo der Test sie sucht: die Regeln in der doku-CSS", () => {
-  assert.match(dokuCss, /\.cmd-success \.cmd-status\s*\{\s*color:\s*var\(--success\)/);
+  assert.match(dokuCss, /\.cmd-success \.cmd-status\s*\{\s*color:\s*var\(--ok\)/);
   assert.match(dokuCss, /\.cmd-queued \.cmd-status[^{]*\{\s*color:\s*var\(--accent\)/);
-  assert.match(css, /--success:\s*var\(--ok\)/);
-  assert.match(css, /--warning:\s*var\(--warn\)/);
+  // Die Alias-Namen --success/--warning gibt es seit SY-11 nicht mehr: die doku-CSS liest --ok/--warn direkt.
+  assert.doesNotMatch(css, /--success\s*:/);
+  assert.doesNotMatch(css, /--warning\s*:/);
 });
 
 // ===========================================================================================================================

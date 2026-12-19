@@ -304,7 +304,7 @@ kennt, darf `window.stackScroll.settled()` rufen.
   `.kpi.st-*`, `.hint-bar.st-*`, `.attention-row.st-*`, `.run-strip-cell.st-*`. Alte Namen
   (`.badge-ok/-warn/-danger`, `.status-ok/-warn/-fail/-unknown`, `.is-ok/-warn/-fail` an Punkt/Laufleiste/
   Kennzahl/Hinweisleiste, `.is-danger`/`.is-muted` an `.kpi`, `.is-danger` an `.hint-bar`, `.is-critical/-warning`
-  an `.attention-row`) wirken eine Runde als Alias; die CI zählt sie je App. `.is-danger` an Knöpfen und
+  an `.attention-row`) wirken seit 2026-12-19 nicht mehr (SY-11, Alias-Regeln gelöscht); die CI zählt sie je App. `.is-danger` an Knöpfen und
   Menüeinträgen (`.btn-icon`, `.menu-item`, `.account-item`) ist keine Stufe und bleibt. Keine Stufen: `.badge-info`, `.is-running`, `.is-stale`/`.is-never` am Punkt.
 - Mehrere Badges in einer Zelle: in einer Hülle mit `display:flex; flex-wrap:wrap; gap` (`.cluster`)
   — sie dürfen sich nie berühren.
@@ -637,7 +637,7 @@ Prüfung.
 Seit Design-Runde 3 vier **Drift-Zähler** mit Zähler-Allowlist je Datei (die Zahl darf nur sinken;
 wer eine Stelle bereinigt, senkt den Eintrag im selben Commit): Hex-/`rgb()`-Farben in App-CSS
 (Farben kommen als Variable aus `tokens.css`), `style=""` mit Farbe/Größe/Abstand in
-`*/public/*.{html,js}` (stattdessen die Hilfsklassen aus `tokens.css` Abschnitt 9 — `m-0`, `mt-1…6`,
+`*/public/*.{html,js}` (stattdessen die Hilfsklassen aus `tokens.css` Abschnitt 10 — `m-0`, `mt-1…6`,
 `mb-0…5`, `text-xs/sm/base`, `fw-normal`, `measure`, `justify-*`, `items-*`, `gap-1…4`,
 `list-plain`, `fieldset-plain` — oder eine App-Klasse; reine `display:none`-Umschalter zählen nicht,
 besser ist trotzdem `hidden`), `<table>` ohne `data-table` und Reiter (`.tabs`/`role=tablist`)

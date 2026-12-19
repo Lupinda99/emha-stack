@@ -32,6 +32,8 @@
   const MAX_PARTS = 3;
   const MEMO_MS = 30000;
   const GLYPH = { ok: "✓", danger: "✕", warn: "!", info: "–" };
+  // Stufe aus der Zustandsleiter (.badge.st-*); „info“ ist keine Stufe, sondern Hinweis (.badge-info).
+  const TONE_CLASS = { ok: "st-ok", danger: "st-crit", warn: "st-warn", info: "badge-info" };
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   // Zeichen aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08), erst beim Zeichnen geholt.
   const icon = (name, size) => {
@@ -94,7 +96,7 @@
   function stateHtml(item) {
     if (!item.state) return "";
     const tone = GLYPH[item.tone] ? item.tone : "info";
-    return `<span class="badge badge-${tone}"><span aria-hidden="true">${GLYPH[tone]} </span>${escapeHtml(item.state)}</span>`;
+    return `<span class="badge ${TONE_CLASS[tone]}"><span aria-hidden="true">${GLYPH[tone]} </span>${escapeHtml(item.state)}</span>`;
   }
 
   function itemHtml(item) {

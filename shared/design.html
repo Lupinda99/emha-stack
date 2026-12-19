@@ -775,7 +775,7 @@ Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (s
 Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-cell · .kpi.st-crit
                                   .hint-bar.st-warn · .attention-row.st-crit · .run-strip-cell.st-ok</pre>
     <div class="callout">
-      <strong>Alte Namen</strong> wirken eine Runde weiter als Alias, neuer Code nimmt die Leiter:
+      <strong>Alte Namen</strong> wirken seit 2026-12-19 nicht mehr (Alias-Regeln gelöscht, die CI zählt sie je App), es gilt die Leiter:
       <code>.badge-ok</code> <code>.badge-warn</code> <code>.badge-danger</code> → <code>.badge.st-ok/-warn/-crit</code>;
       <code>.status-ok</code> <code>.status-warn</code> <code>.status-fail</code> <code>.status-unknown</code> → <code>.st-text.st-ok/-warn/-crit/-none</code>;
       <code>.is-ok</code> <code>.is-warn</code> <code>.is-fail</code> an <code>.dot</code>/<code>.run-strip-cell</code>/<code>.kpi</code>/<code>.hint-bar</code>
@@ -1775,8 +1775,8 @@ stackHandover.receive({ checkPermission, onWaiting, onSecret, onEnd })   nur Pas
   <section id="konsole">
     <h2>Konsole — Toast, Teilausfall, Panel</h2>
     <p>Bausteine, die erst entstehen, wenn fünfzehn Werkzeuge eine gemeinsame Oberfläche werden.
-       Alle benutzen die semantische Alias-Schicht (<code>--surface-raised</code>,
-       <code>--text-secondary</code>, <code>--status-*</code>) und stimmen dadurch in hell und
+       Alle benutzen nur die Token aus <code>tokens.css</code> (<code>--card</code>,
+       <code>--muted</code>, <code>--ok</code>/<code>--warn</code>/<code>--danger</code>) und stimmen dadurch in hell und
        dunkel ohne eigenen Dark-Block.</p>
 
     <h3>Toast</h3>

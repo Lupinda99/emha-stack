@@ -66,7 +66,7 @@ test("Unterebene .is-sub wischt am Handy wie .tabs (eine Zeile, Rand-Verlauf, ak
 });
 
 test("Kennzahl mit Abweichung: Zahl --fs-2xl + fett in der Zeilenhöhe der ruhigen Zahl; .is-quiet nimmt es zurück", () => {
-  const r = tokens.match(/\.kpi:where\(\.st-crit, \.st-warn, \.is-danger, \.is-warn\) \.kpi-value \{([^}]*)\}/);
+  const r = tokens.match(/\.kpi:where\(\.st-crit, \.st-warn\) \.kpi-value \{([^}]*)\}/);
   assert.ok(r, "Regel fehlt");
   assert.match(r[1], /font-size: var\(--fs-2xl\);/);
   assert.match(r[1], /font-weight: var\(--fw-bold\);/);

@@ -70,7 +70,9 @@ const hitBlock = () => {
 };
 test("Trefferfläche: --hit-min 24 px, unter 640 px/Finger 44 px; ::after mittig, Gewicht 0, nur wo ::after frei ist", () => {
   const b = hitBlock();
-  assert.match(b, /:root \{ --hit-min: 24px; \}/);
+  // Grundwert steht seit SY-07 im gemeinsamen :root-Block (Abschnitt 1), die Handy-Stufe beim Baustein.
+  const rootBlock = tokens.slice(tokens.indexOf(":root {"), tokens.indexOf("\n}", tokens.indexOf(":root {")));
+  assert.match(rootBlock, /\n  --hit-min: 24px;\n/);
   assert.match(b, /@media \(max-width: 640px\), \(pointer: coarse\) \{ :root \{ --hit-min: 44px; \} \}/);
   // beide Regeln mit derselben Liste, in :where() (kein Gewicht → absolute Positionierung der App gewinnt)
   const lists = [...b.matchAll(/:where\(([^{]*?)\)(::after)? \{/g)].filter((m) => m[1].includes("summary"));
@@ -132,7 +134,7 @@ test("ok ist leise: .st-text.is-quiet gedämpft ohne Pille, .kpi.is-quiet ohne S
   assert.match(rule(".kpi.is-quiet .kpi-value"), /color: var\(--muted\);/);
   assert.match(rule(".kpi.is-quiet .kpi-label::before"), /content: none;/);
   // gleiches Gewicht wie .kpi.st-ok / .kpi.st-crit: steht später und gewinnt
-  for (const sel of [".kpi.st-ok, .kpi.is-ok", ".kpi.st-crit .kpi-label::before"]) assert.ok(tokens.indexOf(".kpi.is-quiet {") > tokens.indexOf(sel), sel);
+  for (const sel of [".kpi.st-ok {", ".kpi.st-crit .kpi-label::before"]) assert.ok(tokens.indexOf(".kpi.is-quiet {") > tokens.indexOf(sel), sel);
   assert.ok(tokens.indexOf(".st-text.is-quiet") > tokens.indexOf(".st-text {"));
   // der neue Name ist kein alter Leiter-Alias (Zähler alte-zustandsnamen zählt is-muted, nicht is-quiet)
   const L = require("./ui-ratchet-lib.js");

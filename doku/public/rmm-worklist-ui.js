@@ -792,9 +792,9 @@ function perfChartHtml(series, points, threshold, range) {
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="120" role="img" aria-label="${escapeHtml(series.label)}: Ø ${fmt(avg)}, höchstens ${fmt(max)}" style="display:block; overflow:visible;">
           ${[25, 50, 75].map((g) => `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="var(--border)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
           <line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--border-strong, var(--border))" stroke-width="1" vector-effect="non-scaling-stroke"></line>
-          ${threshold !== null ? `<line x1="0" x2="${W}" y1="${y(threshold)}" y2="${y(threshold)}" stroke="var(--text-muted, var(--muted))" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></line>` : ""}
+          ${threshold !== null ? `<line x1="0" x2="${W}" y1="${y(threshold)}" y2="${y(threshold)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></line>` : ""}
           <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
-          <line class="perf-cross" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--text-muted, var(--muted))" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"></line>
+          <line class="perf-cross" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"></line>
         </svg>
         <div class="perf-tip badge" role="status" hidden></div>
       </div>

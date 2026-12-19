@@ -1258,7 +1258,7 @@
 /* Verlauf: Ergebnis eines Eintrags (Migration 006). Text + Farbe, nie nur Farbe. */
 .audit-result { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
   font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; vertical-align: middle; }
-.audit-result-denied { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.audit-result-denied { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .audit-result-error  { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 .audit-trace a { color: inherit; text-decoration: underline dotted; }
 .audit-filter code { font-size: var(--fs-xs, 0.75rem); }
@@ -1276,9 +1276,9 @@
 .sugg-field { font-weight: 600; flex: 0 0 11rem; max-width: 100%; }
 .sugg-values { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; flex: 1 1 14rem; }
 .sugg-actions { flex: 0 1 auto; }
-.sugg-old { text-decoration: line-through; color: var(--text-muted); overflow-wrap: anywhere; }
+.sugg-old { text-decoration: line-through; color: var(--muted); overflow-wrap: anywhere; }
 .sugg-new { font-weight: 600; overflow-wrap: anywhere; }
-.sugg-arrow { color: var(--text-muted); }
+.sugg-arrow { color: var(--muted); }
 .live-inv h3 .muted { font-weight: 400; font-size: var(--fs-xs, 0.75rem); margin-left: var(--space-2); }
 @media (max-width: 720px) {
   .sugg-field, .sugg-values { flex-basis: 100%; }
@@ -1291,9 +1291,9 @@
 .agent-history-row { margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); }
 .cmd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 .cmd-row { display: grid; grid-template-columns: minmax(10rem, auto) minmax(6rem, auto) 1fr auto; gap: var(--space-2) var(--space-3); align-items: baseline; font-size: var(--fs-sm); }
-.cmd-row .cmd-output { grid-column: 1 / -1; font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
+.cmd-row .cmd-output { grid-column: 1 / -1; font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .cmd-failed .cmd-status, .cmd-expired .cmd-status { color: var(--danger); }
-.cmd-success .cmd-status { color: var(--success); }
+.cmd-success .cmd-status { color: var(--ok); }
 .cmd-warning .cmd-status { color: var(--warn); }
 .cmd-queued .cmd-status, .cmd-delivered .cmd-status, .cmd-running .cmd-status { color: var(--accent); }
 @media (max-width: 720px) { .cmd-row { grid-template-columns: 1fr; } }
@@ -1308,7 +1308,7 @@
 .alert-row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--border); align-items: center; }
 .alert-row:first-child { border-top: 0; }
 .alert-main { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
-.alert-row .meta { grid-column: 1; grid-row: 2; font-size: var(--fs-xs); color: var(--text-muted); }
+.alert-row .meta { grid-column: 1; grid-row: 2; font-size: var(--fs-xs); color: var(--muted); }
 .alert-actions { grid-column: 2; grid-row: 1 / span 2; }
 .alert-actions { flex-wrap: nowrap; align-items: center; }
 /* Ankreuzfeld für „Ausgewählte bestätigen" (RMM-Übersicht): eigene erste Spalte über beide Zeilen. */
@@ -1498,8 +1498,8 @@
 .dash-card.is-danger-edge { border-left: 3px solid var(--danger); }
 
 /* Hinweisleiste über dem Installationsdownload (Sicherheitsbericht 6, „Für die Oberfläche"). */
-.agent-warnleiste { border: 1px solid var(--warning); border-left-width: 3px;
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+.agent-warnleiste { border: 1px solid var(--warn); border-left-width: 3px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
   border-radius: var(--radius-sm, 4px); padding: var(--space-3); margin: var(--space-3) 0;
   font-size: var(--fs-sm); }
 .agent-warnleiste p { margin: 0 0 var(--space-2); max-width: 62ch; }
@@ -1707,7 +1707,7 @@
   word-break: break-word;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--fs-xs);
-  background: var(--surface-2, var(--surface));
+  background: var(--surface-2, var(--bg));
   border: 1px solid var(--border);
   border-radius: var(--radius-sm, 6px);
   padding: var(--space-3);

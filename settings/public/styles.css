@@ -41,7 +41,7 @@
   font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: .04em;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 .state-word { min-width: 2.2em; display: inline-block; }
 .notify-table td, .defaults-table td { vertical-align: middle; }
@@ -76,7 +76,7 @@
 #view > .card + .card, #view > .card + .fold, #view > .fold + .card { margin-top: var(--space-4); }
 #view > .card > .cluster + .facts, #view > .card > p + .facts { margin-top: var(--space-4); }
 
-.empty-state svg { color: var(--text-secondary); }
+.empty-state svg { color: var(--muted); }
 
 /* Werkzeuge: Kundenstamm (Einstellungen links, Tags rechts; schmal untereinander) und darunter
    die Karten der übrigen Apps. */
@@ -114,7 +114,7 @@
 
 /* Logo-Vorschau (Unternehmen): auf weißer Fläche wie im PDF, damit ein dunkles oder transparentes
    Logo auch im dunklen Theme so aussieht, wie es gedruckt wird. */
-.logo-preview { display: flex; align-items: center; min-height: 72px; padding: var(--space-3); background: var(--surface-2, var(--surface)); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.logo-preview { display: flex; align-items: center; min-height: 72px; padding: var(--space-3); background: var(--surface-2, var(--bg)); border: 1px solid var(--border); border-radius: var(--radius-md); }
 /* Weißes „Papier“ nur mit Bild — so sieht das Logo aus wie im PDF; leer bleibt die Fläche im Theme. */
 .logo-preview:has(img) { background: #fff; }
 .logo-preview img { max-height: 64px; max-width: 280px; object-fit: contain; }
@@ -223,8 +223,8 @@
 /* Abstand zur Administrator-Zeile wie vorher, als die (leere) Fehlerzeile noch nach dem Hinweis stand. */
 .su-modules + .hint:last-child { margin-bottom: var(--space-3); }
 /* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
-.su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }
-.su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
+.su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--card); border-top: 1px solid var(--border); }
+.su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
 .su-toolbar .field { min-width: 0; }
 .su-search { flex: 1 1 220px; max-width: 480px; }

@@ -498,7 +498,7 @@ test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zäh
   checkAllowlist(t, countPerFile(colorCss, countColorLiterals), COLOR_ALLOWLIST, "Farbe als Token aus shared/tokens.css (var(--…)) statt Hex/rgb()");
 });
 
-// style="" mit Farb-, Größen- oder Abstandsangaben: Klassen aus tokens.css (Abschnitt 9
+// style="" mit Farb-, Größen- oder Abstandsangaben: Klassen aus tokens.css (Abschnitt 10
 // HILFSKLASSEN, .stack, .cluster) oder eine App-Klasse. Reine display:none-Umschalter zählen nicht
 // (besser trotzdem das hidden-Attribut).
 const STYLE_ALLOWLIST = {
@@ -524,7 +524,7 @@ const STYLE_ALLOWLIST = {
   "tickets/public/app.js": 1, // Fortschrittsbalken-Breite (Kontingent), aus Daten berechnet
 };
 test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", (t) => {
-  checkAllowlist(t, countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 9) oder App-Klasse statt style=\"\"");
+  checkAllowlist(t, countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 10) oder App-Klasse statt style=\"\"");
 });
 
 const TABLE_ALLOWLIST = {
@@ -660,4 +660,25 @@ test("Portal: jede /shared/-Datei einer Portalseite steht in der Freigabeliste @
     }
   }
   assert.deepEqual([...missing], []);
+});
+
+// Design-Audit SY-11 (2026-12-19): jede Farbe hat genau einen Namen. Die Alias-Token und die Alias-Klassen der
+// Zustandsleiter sind gelöscht und dürfen nicht wiederkommen — weder als Definition noch als Verwendung.
+const ALIAS_TOKENS = ["surface", "surface-raised", "text-primary", "text-secondary", "text-muted", "border-default",
+  "action-primary", "action-primary-hover", "status-ok", "status-warn", "status-danger", "status-info", "focus-ring",
+  "success", "warning", "shadow-2", "ease-in-out"];
+const ALIAS_TOKEN_RE = new RegExp(`--(?:${ALIAS_TOKENS.join("|")})(?![\\w-])`, "g");
+test("Alias-Sperrliste: gelöschte Token-Namen (--surface, --text-secondary, --status-* …) kommen nicht wieder", () => {
+  const files = all.filter((p) => /\.(css|js|mjs|html)$/.test(p) && !/\.min\.|\.test\.js$/.test(p) && !rel(p).startsWith("scripts/"));
+  const hits = [];
+  for (const f of files) {
+    const src = stripCssComments(fs.readFileSync(f, "utf8"));
+    for (const m of src.matchAll(ALIAS_TOKEN_RE)) hits.push(`${rel(f)}: ${m[0]}`);
+  }
+  assert.deepEqual(hits, [], "Originalnamen benutzen (--bg, --card, --text, --muted, --border, --accent-solid, --ok, --warn, --danger, --info, --accent, --shadow-lg)");
+});
+test("Alias-Sperrliste: tokens.css definiert keine alten Zustandsnamen mehr (.badge-ok, .status-warn, .kpi.is-danger …)", () => {
+  const css = stripCssComments(fs.readFileSync(path.join(ROOT, "shared", "tokens.css"), "utf8"));
+  const old = /(?<![\w-])(?:badge-(?:ok|warn|danger)|status-(?:ok|warn|fail|unknown))(?![\w-])|\.(?:dot|run-strip-cell)\.is-(?:ok|warn|fail)(?![\w-])|\.kpi(?:\.[\w-]+)*\.is-(?:danger|warn|ok|muted)(?![\w-])|\.attention-row\.is-(?:critical|warning)(?![\w-])|\.hint-bar\.is-(?:warn|danger)(?![\w-])|:where\([^)]*\.is-(?:danger|warn)\b/g;
+  assert.deepEqual(css.match(old) || [], [], "Zustandsleiter .st-ok/-warn/-crit/-off/-none benutzen");
 });

@@ -54,7 +54,7 @@ test("popoverHtml: gruppiert nach App, Einträge als Links, Zustand mit Zeichen 
   assert.match(html, /<span class="related-group-app">Service Desk<\/span>/);
   assert.match(html, /<a class="menu-item related-item" href="https:\/\/tickets\.example\.test\/#\/tickets\/5"><span class="related-item-title">T-1005 &lt;Drucker&gt;<\/span>/, "Titel escaped");
   assert.match(html, /<span class="badge badge-info"><span aria-hidden="true">– <\/span>Offen<\/span>/);
-  assert.match(html, /<span class="badge badge-ok"><span aria-hidden="true">✓ <\/span>Gelöst<\/span>/);
+  assert.match(html, /<span class="badge st-ok"><span aria-hidden="true">✓ <\/span>Gelöst<\/span>/);
   assert.match(html, /<span class="related-item-when">01\.10\.2026<\/span>/);
   assert.match(html, /<span class="related-item is-static"><span class="related-item-title">VPN<\/span><\/span>/, "ohne Link kein <a>");
   assert.match(html, /<p class="related-detail">3 vorhanden<\/p>/);

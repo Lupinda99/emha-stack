@@ -37,9 +37,9 @@ html:has(.problems-dialog) { overflow: hidden; }
 .dash-area-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; line-height: var(--hit-min); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
 .dash-area-counts { display: flex; flex: 0 0 auto; gap: var(--space-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .dash-sev { white-space: nowrap; font-weight: var(--fw-semibold); }
-.dash-sev.st-crit { color: var(--status-danger); }
-.dash-sev.st-warn { color: var(--status-warn); }
-.dash-sev.is-info { color: var(--status-info); }
+.dash-sev.st-crit { color: var(--danger); }
+.dash-sev.st-warn { color: var(--warn); }
+.dash-sev.is-info { color: var(--info); }
 .dash-sev.is-zero { color: var(--muted); font-weight: var(--fw-normal); }
 /* Feste Mindestbreiten, damit die Zahlen untereinander in Spalten stehen („● 12 Kritisch"). */
 .dash-sev.st-crit { min-width: 11ch; }
