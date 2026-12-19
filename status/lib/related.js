@@ -5,6 +5,7 @@
 // Gestörte zuerst, pausierte Monitore zählen nicht mit. Kunden im Papierkorb: nichts.
 
 const { plural } = require("@emha/stack-core/object-ref");
+const { monitorDisplayName } = require("./display-name");
 
 const WORDS = { down: "gestört", flapping: "instabil", up: "erreichbar", unknown: "unbekannt" };
 const TONES = { down: "danger", flapping: "warn", up: "ok" };
@@ -20,7 +21,7 @@ function relatedGroups(db, query, { baseUrl, scope } = {}) {
   if (!customer || !scope.has(customer.id)) return [];
   const rows = db
     .prepare(
-      `SELECT m.id, m.name, COALESCE(s.state, 'unknown') AS state, s.last_change_at
+      `SELECT m.id, m.name, m.kind, COALESCE(s.state, 'unknown') AS state, s.last_change_at
          FROM monitors m LEFT JOIN monitor_state s ON s.monitor_id = m.id
         WHERE m.customer_id = ? AND m.active = 1`
     )
@@ -36,7 +37,7 @@ function relatedGroups(db, query, { baseUrl, scope } = {}) {
     summary: `${plural(rows.length, "Monitor", "Monitore")}${down ? `, ${down} gestört` : ""}`,
     items: rows.slice(0, MAX_ITEMS).map((r) => ({
       ref: `emha:status:monitor:${r.id}`,
-      title: r.name,
+      title: monitorDisplayName(r.kind, r.name),
       url: `${baseUrl}/#/monitors?monitor=${r.id}&customer=${c}`,
       state: WORDS[r.state] || "unbekannt",
       tone: TONES[r.state] || null,

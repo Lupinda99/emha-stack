@@ -8,6 +8,7 @@
 
 const { visibleCustomerSql } = require("./customer-visibility");
 const { hostOf } = require("./attention");
+const { monitorDisplayName } = require("./display-name");
 
 const MIN_QUERY = 2;
 const MAX_LIMIT = 20;
@@ -81,11 +82,12 @@ function search(db, rawQuery, rawLimit, { baseUrl = "", scope } = {}) {
     // will dessen Monitore sehen — die heißen aber „Website", „Mailserver", „Zertifikat". Ohne
     // diesen Zweig lieferte die Suche zu einem Kundennamen aus dem Demo-Bestand null Treffer
     // (Staging-Beobachtung der Korrekturrunde: `q=mu` → 0).
-    const hit = Math.max(score(row.name, q), score(row.target, q) * 0.9, score(row.customer_name, q) * 0.7);
+    const shownName = monitorDisplayName(row.kind, row.name);
+    const hit = Math.max(score(row.name, q), score(shownName, q), score(row.target, q) * 0.9, score(row.customer_name, q) * 0.7);
     if (hit > 0) {
       results.push({
         type: "monitor",
-        label: row.name,
+        label: shownName,
         sub: [KIND_LABELS[row.kind] || row.kind, row.target || null].filter(Boolean).join(" · "),
         url: appUrl(baseUrl, `monitors?monitor=${row.id}`, customer),
         customer,

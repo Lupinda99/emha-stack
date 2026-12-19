@@ -25,6 +25,7 @@
 // immer nur die älteste Meldung; neue Meldungen überholen wartende nie.
 "use strict";
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { monitorDisplayName } = require("./display-name");
 const { serviceFetch } = serviceAuth;
 
 const TIMEOUT_MS = 5000;
@@ -110,9 +111,9 @@ function payloadFor(db, monitor, { state, detail, url, at }) {
     externalId: externalIdOf(monitor),
     state,
     severity: "critical",
-    title: `Störung: ${monitor.name}`.slice(0, 200),
+    title: `Störung: ${monitorDisplayName(monitor.kind, monitor.name)}`.slice(0, 200),
     text: shortText(detail),
-    ref: `${monitor.name}${monitor.target ? ` (${monitor.target})` : ""}`.slice(0, 200),
+    ref: `${monitorDisplayName(monitor.kind, monitor.name)}${monitor.target ? ` (${monitor.target})` : ""}`.slice(0, 200),
     customerCentralId: customer ? customer.central_id || null : null,
     url: url || null,
     at,
@@ -253,6 +254,6 @@ async function retryPending(db, now = Date.now()) {
 }
 
 module.exports = {
-  reportMonitor, retryPending, enabled, setFetch, setAutomation, getAutomation, wantsTicket, customerAutoTickets,
+  reportMonitor, payloadFor, retryPending, enabled, setFetch, setAutomation, getAutomation, wantsTicket, customerAutoTickets,
   backoffMs, MAX_ATTEMPTS, MAX_QUEUED_PER_ID,
 };
