@@ -474,6 +474,7 @@ function renderRackView(rack, devices, connections, templates) {
         ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     <div class="rack-toolbar no-print">
       ${rackSideSwitchHtml(devices, side)}
+      ${rackCableLegendHtml(connections)}
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
         <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
@@ -506,6 +507,7 @@ function renderRackView(rack, devices, connections, templates) {
         </div>
       </div>
       <div class="device-summary">
+        ${rackCableListHtml(devices, connections)}
         <h2>Verbindungsübersicht</h2>
         ${
           pairs.length === 0
@@ -658,6 +660,17 @@ function renderRackView(rack, devices, connections, templates) {
   wireRackSideSwitch(view, rack, (next) => {
     rackViewSide = next;
     renderRackView(rack, devices, connections, templates);
+  });
+  // Kabel in 2D (Stufe 1): nach dem Zeichnen ausmessen. Klick auf ein Kabel oder eine Zeile der
+  // Kabelliste öffnet die Verbindung über ihr Ende in diesem Schrank.
+  wireRackCables(view, rack, devices, connections, {
+    onOpen: (connId) => {
+      const c = connections.find((x) => x.id === connId);
+      if (!c) return;
+      const local = findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id;
+      onPortClick(local, rack, devices, connections, templates);
+    },
+    onToggle: () => renderRackView(rack, devices, connections, templates),
   });
   // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
   wireRackSlots(view, (u) =>
@@ -1062,8 +1075,11 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     // Steht das andere Ende in einem anderen Schrank, kennt `devices` es nicht — der Name kommt
     // dann aus dem Gegenstellen-Index (Spec §5.3), nicht mehr als „anderer Schrank".
     const peer = rackPeerFor(portId) || {};
+    const RM = window.dokuRackModel;
+    const isPower = found.port.kind === "power";
+    const purpose = RM.effectivePurpose(existingConn);
     const otherText = other
-      ? `${escapeHtml(other.device.name)}, Port ${other.port.port_number}`
+      ? `${escapeHtml(other.device.name)}, ${escapeHtml(RM.portDisplay(other.port, other.device))}`
       : escapeHtml(rackPeerText(portId) || "anderer Schrank");
     const otherLabel = other ? other.port.label || "" : peer.label || "";
     // Beide Seiten sind beschriftbar (Spec §5.2) — auch die in einem anderen Schrank: deren
@@ -1071,9 +1087,20 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     const otherPort = other ? other.port.id : peer.id || null;
     openDialog(`
       <h2>Verbindung</h2>
-      <p class="conn-peer">${escapeHtml(found.device.name)}, Port ${found.port.port_number}
+      <p class="conn-peer">${escapeHtml(found.device.name)}, ${escapeHtml(RM.portDisplay(found.port, found.device))}
         →
         ${otherText}</p>
+      ${
+        meState.canWrite
+          ? `<form id="p-extra-form">
+               ${rackConnPurposeFieldsHtml("pe", existingConn, { power: isPower })}
+               <div id="pe-error" class="form-error field-error"></div>
+               <div class="actions"><button type="submit" class="btn btn-secondary btn-sm">Zweck und Länge speichern</button></div>
+             </form>`
+          : `<p><span class="rack-cable-badge ${window.dokuRackCables.purposeClass(purpose)}">${RM.PURPOSE_MARKS[purpose]}</span> ${RM.PURPOSE_LABELS[purpose]}${
+              Number.isInteger(existingConn.length_cm) ? ` · ${window.dokuRackCables.lengthText(existingConn.length_cm)}` : ""
+            }</p>`
+      }
       ${
         existingConn.trunk
           ? `<p class="muted">Trunk · native VLAN ${existingConn.vlan || "—"}${
@@ -1119,6 +1146,19 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     };
     wireRackPortLabelField("pl-a", found.port.id, markChanged);
     if (otherPort) wireRackPortLabelField("pl-b", otherPort, markChanged);
+    document.getElementById("p-extra-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const values = rackConnPurposeValues(new FormData(ev.target));
+      const errEl = document.getElementById("pe-error");
+      if (values.error) return stackDialog.fieldError(errorScope(errEl), values.error);
+      try {
+        await api(`/api/connections/${existingConn.id}`, { method: "PATCH", body: JSON.stringify(values) });
+      } catch (err) {
+        return stackDialog.fieldError(errorScope(errEl), err.message);
+      }
+      closeDialog();
+      renderRackEditor(rackId);
+    });
     document.getElementById("p-close").addEventListener("click", () => {
       closeDialog();
       if (labelChanged) renderRackEditor(rackId);
@@ -1167,13 +1207,16 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
   const aFound = findPort(devices, aId);
   const bFound = findPort(devices, bId);
   if (!aFound) return;
+  const RM = window.dokuRackModel;
+  const aPower = aFound.port.kind === "power";
 
   openDialog(`
     <h2>Verbindung anlegen</h2>
-    <p class="conn-peer">${escapeHtml(aFound.device.name)}, Port ${aFound.port.port_number}
+    <p class="conn-peer">${escapeHtml(aFound.device.name)}, ${escapeHtml(RM.portDisplay(aFound.port, aFound.device))}
       →
-      ${bFound ? `${escapeHtml(bFound.device.name)}, Port ${bFound.port.port_number}` : escapeHtml(bText || "anderer Schrank")}</p>
+      ${bFound ? `${escapeHtml(bFound.device.name)}, ${escapeHtml(RM.portDisplay(bFound.port, bFound.device))}` : escapeHtml(bText || "anderer Schrank")}</p>
     <form id="conn-form">
+      ${rackConnPurposeFieldsHtml("conn", null, { power: aPower })}
       <div class="checkbox-row">
         <input id="conn-trunk" name="trunk" type="checkbox">
         <label for="conn-trunk">Trunk (mehrere VLANs)</label>
@@ -1254,12 +1297,15 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
+    const extras = rackConnPurposeValues(fd);
+    if (extras.error) return stackDialog.fieldError(errorScope(document.getElementById("conn-error")), extras.error);
     try {
       await api("/api/connections", {
         method: "POST",
         body: JSON.stringify({
           port_a_id: aId,
           port_b_id: bId,
+          ...extras,
           vlan: fd.get("vlan"),
           speed: fd.get("speed"),
           cable_type: fd.get("cable_type"),

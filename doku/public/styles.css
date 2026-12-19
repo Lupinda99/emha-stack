@@ -23,6 +23,17 @@
   --type-server: #0891b2;
   --type-ups: #b45309;
   --type-other: #6b7280;
+  /* Kabelzwecke (Schrank Stufe 1): Farbe nur zusätzlich — jedes Kabel trägt auch Strichmuster
+     (racks-model.js PURPOSE_DASH) und Kurzzeichen (D, M, U, HA, S, A, B, X), die Legende das Wort.
+     Aus vorhandenen Marken gebaut, keine neuen Farbwerte. */
+  --cable-daten: var(--accent-solid);
+  --cable-management: var(--type-switch);
+  --cable-uplink: var(--type-router);
+  --cable-ha: var(--type-ups);
+  --cable-storage: var(--type-server);
+  --cable-strom-a: var(--danger-solid);
+  --cable-strom-b: var(--type-firewall);
+  --cable-sonstiges: var(--type-other);
 }
 
 :where(#view) { display: flex; flex-direction: column; gap: var(--space-5); }
@@ -1922,4 +1933,88 @@
   .ablauf-filter select { width: 100%; }
   .ablauf-filter label:not(:first-child) { margin-top: var(--space-2); }
   #audit-filter > :where(input, select) { flex: 1 1 100%; width: 100%; min-width: 0; }
+}
+
+/* ============================================================================
+   Kabel in der Schrankansicht (Schrank Stufe 1, racks-cables-ui.js)
+   ============================================================================
+   Das SVG liegt über dem Schrankkörper und ragt links und rechts in die Kabelwege hinaus; die
+   Breiten setzt racks-cables-ui.js nach dem Ausmessen als --cable-lane-l/-r/--cable-labels. */
+.rack-body { margin-left: var(--cable-lane-l, 0px); margin-right: calc(var(--cable-lane-r, 0px) + var(--cable-labels, 0px)); }
+.rack-cables {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--cable-lane-l, 0px));
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
+}
+.rack-cable { --cable: var(--cable-daten); color: var(--cable); cursor: pointer; }
+.cable-daten { --cable: var(--cable-daten); }
+.cable-management { --cable: var(--cable-management); }
+.cable-uplink { --cable: var(--cable-uplink); }
+.cable-ha { --cable: var(--cable-ha); }
+.cable-storage { --cable: var(--cable-storage); }
+.cable-strom-a { --cable: var(--cable-strom-a); }
+.cable-strom-b { --cable: var(--cable-strom-b); }
+.cable-sonstiges { --cable: var(--cable-sonstiges); }
+.rack-cable-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; opacity: 0.85; }
+.rack-cable-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.rack-cable-end { fill: currentColor; }
+.rack-cable-mark {
+  fill: currentColor;
+  font-family: var(--font-mono);
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-semibold);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 3px;
+}
+.rack-cable-label { fill: var(--text); font-size: var(--fs-3xs); dominant-baseline: middle; }
+.rack-cable:hover .rack-cable-line,
+.rack-cable.is-selected .rack-cable-line { stroke-width: 3; opacity: 1; }
+.rack-cable.is-selected .rack-cable-end { r: 4; }
+
+.rack-cable-legend { margin: 0; }
+.rack-cable-swatch { color: var(--cable); flex-shrink: 0; }
+.rack-cable-swatch line { stroke: currentColor; stroke-width: 2; }
+.chip[aria-pressed="false"] .rack-cable-swatch { opacity: 0.35; }
+.rack-cable-mark-text { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
+.rack-cable-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6rem;
+  padding: 0 0.25rem;
+  border: 1.5px solid var(--cable);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+}
+.rack-cable-list { margin-bottom: var(--space-3); }
+.rack-cable-rows { display: flex; flex-direction: column; gap: 2px; max-height: 18rem; overflow-y: auto; }
+.rack-cable-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  width: 100%;
+  padding: var(--space-1);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.rack-cable-row:hover,
+.rack-cable-row:focus-visible { background: var(--accent-wash); }
+.rack-cable-ends { min-width: 0; overflow-wrap: anywhere; }
+@media print {
+  .rack-cable-legend, .rack-cable-list { display: none; }
 }
