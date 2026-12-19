@@ -2036,7 +2036,8 @@
 .rack-cable.is-selected .rack-cable-end { r: 4; }
 
 .rack-cable-legend { margin: 0; }
-.rack-cable-swatch { color: var(--cable); flex-shrink: 0; }
+/* Heller Untergrund: die Linie liegt sonst auf der Füllfarbe des aktiven Chips (Daten dunkelblau auf dunkelblau). */
+.rack-cable-swatch { color: var(--cable); flex-shrink: 0; background: var(--card); border-radius: 3px; padding: 2px 3px; box-sizing: content-box; }
 .rack-cable-swatch line { stroke: currentColor; stroke-width: 2; }
 .chip[aria-pressed="false"] .rack-cable-swatch { opacity: 0.35; }
 .rack-cable-mark-text { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
