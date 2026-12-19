@@ -2088,7 +2088,7 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .dot.is-never { background: transparent; border: 1.5px solid var(--border); }
 
 /* Laufleiste: die letzten Läufe eines Jobs als Zellen, ältester links (Backup-Überwachung
-   2026-09-30, doku). <ol class="run-strip"><li class="run-strip-cell is-ok"><span aria-hidden="true">✓</span>
+   2026-09-30, doku). <ol class="run-strip"><li class="run-strip-cell st-ok"><span aria-hidden="true">✓</span>
    <span class="sr-only">Zeit Wort</span></li>…</ol>. Jede Zelle trägt ihr Zeichen (✓ ! ✕ ▸) — die
    Farbe ist nur Zugabe; Zeit und Wort stehen im title und für Screenreader im sr-only-Text.
    Schriftfarbe wie .badge: im hellen Thema mit --text abgedunkelt (Kontrast auf getönter Fläche). */
@@ -4567,7 +4567,7 @@ main.page-work {
   .data-table.is-dense.is-cards tbody tr { border-left: 4px solid var(--st, var(--border)); }
 }
 /* Hinweisleisten über einer Liste (Freigabe wartet, Inventar prüfen …): ein Satz, ein Knopf.
-     <div class="hint-bars"><div class="hint-bar is-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span>
+     <div class="hint-bars"><div class="hint-bar st-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span>
        <button class="btn btn-secondary btn-sm">Prüfen</button></div></div> */
 .hint-bars { display: grid; gap: 6px; }
 .hint-bar {

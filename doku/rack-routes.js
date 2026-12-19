@@ -323,7 +323,7 @@ module.exports = function registerRackRoutes(app, deps) {
     }
     // Tiefe (Stufe 1): fehlt sie im Rumpf, bleibt sie. Wird sie kleiner, darf kein Gerät tiefer als
     // der Schrank werden und kein Paar vorn/hinten mehr ineinanderragen. Die Prüfung ist ein eigener,
-    // ablehnender Schritt (siehe depthChangeProblem) und läuft unten unter der Schranksperre noch einmal.
+    // ablehnender Schritt (siehe depthChangeProblem) und läuft unten unter der Schranksperre.
     const depth = rackModel.rackDepthFrom(req.body, before.rows[0].depth_mm);
     if (depth.error) return res.status(400).json({ error: depth.error });
     let locationId = before.rows[0].location_id;
