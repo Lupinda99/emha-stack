@@ -444,3 +444,208 @@ test("Quelltext: kein three.js, kein DOM, kein Zufall", () => {
   assert.doesNotMatch(src, /\bTHREE\b|from "three"|\bdocument\b|getComputedStyle|Math\.random|Date\.now|\bimport\b/);
   assert.match(src, /module\.exports/);
 });
+
+// ---------------------------------------------------------------- Schliff: Töne, Röhren, Fasen, Einpassen
+
+test("deviceTones: Blende dunkler als Gehäuse, Schrift lesbar (WCAG 4,5), in hell und dunkel für jede Geräteart", () => {
+  const types = { switch: "#2f8f5b", patchpanel: "#6b7280", firewall: "#c2410c", router: "#7c3aed", server: "#0891b2", ups: "#b45309", other: "#6b7280" };
+  for (const pal of [{ muted: "#586573" }, { muted: "#9aa5b0" }]) {
+    for (const dark of [false, true]) {
+      for (const [name, hex] of Object.entries(types)) {
+        const t = Lay.deviceTones(hex, pal, dark);
+        assert.ok(Lay.luminance(t.front) < Lay.luminance(t.chassis), `${name}: Blende dunkler als Gehäuse`);
+        assert.ok(Lay.contrast(t.ink, t.front) >= 4.5, `${name}: Schrift lesbar (${Lay.contrast(t.ink, t.front).toFixed(1)})`);
+        assert.ok(Lay.luminance(t.hole) <= Lay.luminance(t.front), `${name}: Mulde dunkler als Blende`);
+      }
+    }
+  }
+  // gedeckt, aber unterscheidbar: die sieben Arten ergeben verschiedene Blenden
+  const fronts = new Set(Object.values(types).map((h) => Lay.deviceTones(h, { muted: "#586573" }, false).front));
+  assert.ok(fronts.size >= 6);
+  assert.equal(Lay.mixHex("#000000", "#ffffff", 0.5), "#808080");
+  near(Lay.luminance("#ffffff"), 1, 0.001);
+  near(Lay.contrast("#000000", "#ffffff"), 21, 0.01);
+});
+
+test("roundPath: Anfang und Ende bleiben, Ecken werden gebogen, nichts verlässt den Quader des Wegs", () => {
+  const pts = [pt3(0, 0, 0), pt3(100, 0, 0), pt3(100, 100, 0), pt3(100, 100, 80)];
+  const out = Lay.roundPath(pts, 16, 5);
+  assert.deepEqual(out[0], pts[0]);
+  assert.deepEqual(out[out.length - 1], pts[3]);
+  assert.ok(out.length > pts.length + 8, "Bögen haben Zwischenpunkte");
+  for (const c of [pts[1], pts[2]]) assert.ok(!out.some((p) => p.x === c.x && p.y === c.y && p.z === c.z), "scharfe Ecke ist weg");
+  for (const p of out) assert.ok(p.x >= -0.01 && p.x <= 100.01 && p.y >= -0.01 && p.y <= 100.01 && p.z >= -0.01 && p.z <= 80.01);
+  const len = (l) => l.reduce((s, p, i) => (i ? s + Math.hypot(p.x - l[i - 1].x, p.y - l[i - 1].y, p.z - l[i - 1].z) : 0), 0);
+  assert.ok(len(out) < len(pts) && len(out) > len(pts) - 30, "kürzer, aber nur um die Rundung");
+  // kurze Strecken: Biegung höchstens ein Drittel der Strecke
+  const tiny = Lay.roundPath([pt3(0, 0, 0), pt3(6, 0, 0), pt3(6, 6, 0)], 16, 4);
+  for (const p of tiny) assert.ok(p.x >= -0.01 && p.x <= 6.01 && p.y >= -0.01 && p.y <= 6.01);
+  assert.deepEqual(Lay.roundPath([pt3(0, 0, 0), pt3(5, 5, 5)], 16), [pt3(0, 0, 0), pt3(5, 5, 5)]);
+});
+function pt3(x, y, z) { return { x, y, z }; }
+
+test("dashRuns: ohne Muster ein Stück, mit Muster an/aus im richtigen Verhältnis über Ecken hinweg", () => {
+  const path = [pt3(0, 0, 0), pt3(100, 0, 0), pt3(100, 100, 0)];
+  assert.equal(Lay.dashRuns(path, "", 8).length, 1);
+  const runs = Lay.dashRuns(path, "2 3", 10); // 20 an, 30 aus
+  const len = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p.x - r[i - 1].x, p.y - r[i - 1].y, p.z - r[i - 1].z) : 0), 0);
+  assert.ok(runs.length >= 4 && runs.length <= 5);
+  near(len(runs[0]), 20, 0.01);
+  near(runs[1][0].x, 50, 0.01);
+  const on = runs.reduce((s, r) => s + len(r), 0);
+  assert.ok(on > 70 && on < 90, `ungefähr 40 % von 200 = 80 (${on})`);
+  // ein Stück läuft über die Ecke
+  const corner = Lay.dashRuns(path, "30 1", 10); // 300 an
+  assert.equal(corner.length, 1);
+  assert.equal(corner[0].length, 3);
+});
+
+test("tubeMesh: runder Querschnitt, Normalen nach außen, Kappen, Indizes im Bereich", () => {
+  const R = 8;
+  const m = Lay.tubeMesh([pt3(0, 0, 0), pt3(0, 50, 0), pt3(40, 50, 0)], 3, R);
+  const nv = m.positions.length / 3;
+  assert.equal(nv, 3 * R + 2 * (R + 1));
+  assert.equal(m.normals.length, m.positions.length);
+  assert.equal(m.indices.length, 2 * R * 6 + 2 * R * 3);
+  for (const i of m.indices) assert.ok(i >= 0 && i < nv);
+  // Ring am geraden Anfang: Abstand zur Achse = Radius, Normale zeigt von der Achse weg
+  for (let k = 0; k < R; k++) {
+    const [x, y, z] = [m.positions[k * 3], m.positions[k * 3 + 1], m.positions[k * 3 + 2]];
+    near(Math.hypot(x, z), 3, 0.001);
+    near(y, 0, 0.001);
+    near(m.normals[k * 3] * x + m.normals[k * 3 + 2] * z, 3, 0.001);
+    near(Math.hypot(m.normals[k * 3], m.normals[k * 3 + 1], m.normals[k * 3 + 2]), 1, 0.001);
+  }
+  // Dreiecke stehen nach außen: Normale der Fläche zeigt wie die Eckpunkt-Normale
+  for (let i = 0; i < m.indices.length; i += 3) {
+    const [a, b, c] = [m.indices[i], m.indices[i + 1], m.indices[i + 2]].map((v) => [m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]]);
+    const e1 = b.map((v, j) => v - a[j]);
+    const e2 = c.map((v, j) => v - a[j]);
+    const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const vn = [m.normals[m.indices[i] * 3], m.normals[m.indices[i] * 3 + 1], m.normals[m.indices[i] * 3 + 2]];
+    assert.ok(n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] >= -1e-6, "Dreieck zeigt nach außen");
+  }
+  assert.equal(Lay.tubeMesh([pt3(0, 0, 0)], 3).indices.length, 0, "ein Punkt ergibt nichts");
+});
+
+test("cableTubes: gestrichelt = mehr Stücke als durchgezogen, Stummel mit dickerem Ende, alle Indizes gültig", () => {
+  const { scene } = scene3();
+  for (const k of scene.cables) {
+    const solid = Lay.cableTubes(k.points, { dash: "", stub: !!k.stub });
+    const dashed = Lay.cableTubes(k.points, { dash: M.PURPOSE_DASH.storage, stub: !!k.stub });
+    assert.ok(solid.indices.length > 0 && dashed.indices.length > 0);
+    const nv = dashed.positions.length / 3;
+    for (const i of dashed.indices) assert.ok(i < nv);
+    assert.ok(dashed.indices.length >= solid.indices.length || k.lengthMm < 40, "gestrichelt zerfällt in Stücke");
+  }
+  const stub = scene.cables.find((k) => k.stub);
+  assert.ok(stub, "Beispielszene hat ein Kabel nach außerhalb");
+  assert.ok(Lay.cableTubes(stub.points, { stub: true }).indices.length > Lay.cableTubes(stub.points, { stub: false }).indices.length);
+});
+
+test("bevelBoxMesh: Maße, drei Gruppen, Normalen nach außen, UV der Fronten 0..1, Fasen vorhanden", () => {
+  const w = 480, h = 43, d = 300, b = Lay.BEVEL_MM;
+  const m = Lay.bevelBoxMesh(w, h, d, b);
+  assert.equal(m.indices.length, (6 * 2 + 12 * 2 + 8) * 3, "sechs Flächen, zwölf Streifen, acht Ecken");
+  assert.equal(m.groups.reduce((s, g) => s + g.count, 0), m.indices.length);
+  assert.deepEqual(m.groups.map((g) => g.materialIndex), [0, 1, 2]);
+  assert.equal(m.groups[1].count, 6, "Vorderfläche: zwei Dreiecke");
+  assert.equal(m.groups[2].count, 6);
+  const ext = [0, 1, 2].map((a) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = a; i < m.positions.length; i += 3) { lo = Math.min(lo, m.positions[i]); hi = Math.max(hi, m.positions[i]); }
+    return [lo, hi];
+  });
+  near(ext[0][1] - ext[0][0], w); near(ext[1][1] - ext[1][0], h); near(ext[2][1] - ext[2][0], d);
+  for (let i = 0; i < m.indices.length; i += 3) {
+    const [a, bb, c] = [0, 1, 2].map((j) => m.indices[i + j]).map((v) => [m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]]);
+    const e1 = bb.map((v, j) => v - a[j]), e2 = c.map((v, j) => v - a[j]);
+    const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const center = a.map((v, j) => (v + bb[j] + c[j]) / 3);
+    assert.ok(n[0] * center[0] + n[1] * center[1] + n[2] * center[2] > 0, "Dreieck zeigt vom Mittelpunkt weg");
+  }
+  const front = m.groups[1];
+  const fv = new Set(m.indices.slice(front.start, front.start + front.count));
+  for (const v of fv) {
+    assert.ok(m.positions[v * 3 + 2] > d / 2 - 0.01, "Vorderfläche liegt vorn");
+    assert.ok(m.uvs[v * 2] >= 0 && m.uvs[v * 2] <= 1 && m.uvs[v * 2 + 1] >= 0 && m.uvs[v * 2 + 1] <= 1);
+  }
+  // von vorn gesehen: links = u klein
+  const left = [...fv].find((v) => m.positions[v * 3] < 0);
+  assert.ok(m.uvs[left * 2] < 0.1);
+  const rear = m.groups[2];
+  const rv = [...new Set(m.indices.slice(rear.start, rear.start + rear.count))];
+  const rl = rv.find((v) => m.positions[v * 3] > 0);
+  assert.ok(m.uvs[rl * 2] < 0.1, "von hinten gesehen liegt +x links");
+  // ohne Fase: nur die sechs Flächen
+  assert.equal(Lay.bevelBoxMesh(10, 10, 10, 0).indices.length, 6 * 2 * 3);
+});
+
+test("outlineBoxes: zwölf Kantenbalken um den Quader", () => {
+  const f = Lay.rackFrame(rack);
+  const box = Lay.deviceBox(dev(1, { depth_mm: 300 }), f);
+  const bars = Lay.outlineBoxes(box, 3);
+  assert.equal(bars.length, 12);
+  for (const b of bars) {
+    assert.ok(b.min.x >= box.xMin - 3.01 && b.max.x <= box.xMax + 3.01 && b.min.y >= box.yMin - 3.01 && b.max.y <= box.yMax + 3.01 && b.min.z >= box.zMin - 3.01 && b.max.z <= box.zMax + 3.01);
+  }
+});
+
+test("Bestückter Bereich: nur nützlich, wenn deutlich kleiner als der Schrank; Kamera füllt ihn und zeigt alle Ecken im Bild", () => {
+  const f = { id: 1, name: "R", height_u: 42, depth_mm: 1000 };
+  const few = [dev(1, { position_u: 1, height_u: 1, depth_mm: 300 }), dev(2, { position_u: 3, height_u: 2, depth_mm: 400 })];
+  const sc = Lay.buildScene(f, few, []);
+  assert.equal(sc.focus.useful, true);
+  assert.ok(sc.focus.max.y - sc.focus.min.y < sc.frame.heightMm * 0.3);
+  assert.ok(sc.focus.max.z - sc.focus.min.z < 600, "Tiefe nur so weit wie die Geräte");
+  const full = Lay.buildScene({ ...f, height_u: 4 }, [dev(3, { position_u: 1, height_u: 4 })], []);
+  assert.equal(full.focus.useful, false);
+  assert.equal(Lay.buildScene(f, [], []).focus, null);
+  // Kamera: Ziel = Mitte des Bereichs, näher als beim ganzen Schrank, jede Ecke des Bereichs im Sichtfeld
+  const fov = 38;
+  for (const view of ["iso", "front", "rear", "side", "top"]) {
+    for (const aspect of [0.7, 1.5]) {
+      const all = Lay.cameraPose(view, sc, { fov, aspect });
+      const foc = Lay.cameraPose(view, sc, { fov, aspect, focus: true });
+      for (const ax of ["x", "y", "z"]) near(foc.target[ax], sc.focus.center[ax], 0.02);
+      const dist = (p) => Math.hypot(p.position.x - p.target.x, p.position.y - p.target.y, p.position.z - p.target.z);
+      assert.ok(dist(foc) < dist(all), `${view}: näher dran`);
+      // Ecken in Kamerakoordinaten
+      const dir = [foc.position.x - foc.target.x, foc.position.y - foc.target.y, foc.position.z - foc.target.z];
+      const dl = Math.hypot(...dir);
+      const d = dir.map((v) => v / dl);
+      const up = [foc.up.x, foc.up.y, foc.up.z];
+      const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const right = cr(up, d); const rl = Math.hypot(...right); const rn = right.map((v) => v / rl);
+      const upv = cr(d, rn);
+      const tanV = Math.tan((fov * Math.PI) / 360);
+      for (const x of [sc.focus.min.x, sc.focus.max.x]) for (const y of [sc.focus.min.y, sc.focus.max.y]) for (const z of [sc.focus.min.z, sc.focus.max.z]) {
+        const o = [x - foc.position.x, y - foc.position.y, z - foc.position.z];
+        const depth = -(o[0] * d[0] + o[1] * d[1] + o[2] * d[2]);
+        assert.ok(depth > 0, "Ecke liegt vor der Kamera");
+        assert.ok(Math.abs(o[0] * rn[0] + o[1] * rn[1] + o[2] * rn[2]) / depth <= tanV * aspect + 1e-6, `${view} ${aspect}: waagerecht im Bild`);
+        assert.ok(Math.abs(o[0] * upv[0] + o[1] * upv[1] + o[2] * upv[2]) / depth <= tanV + 1e-6, `${view} ${aspect}: senkrecht im Bild`);
+      }
+    }
+  }
+});
+
+test("faceTexture: Schriftgröße folgt der Fronthöhe, schmale Lücke macht kleiner statt abzuschneiden", () => {
+  const f = Lay.rackFrame(rack);
+  const one = dev(1, { name: "Kurz", port_count: 0, ports: [] });
+  const tall = dev(2, { name: "Kurz", port_count: 0, ports: [], height_u: 4 });
+  const t1 = Lay.faceTexture(Lay.deviceBox(one, f), one, [], "front", null);
+  const t4 = Lay.faceTexture(Lay.deviceBox(tall, f), tall, [], "front", null);
+  assert.ok(t4.label.fontPx > t1.label.fontPx, "höhere Blende, größere Schrift");
+  assert.ok(t1.label.fontPx >= 14 && t1.label.fontPx <= 60);
+  assert.equal(t1.width, Math.round(482.6 * 3), "3 Bildpunkte je mm");
+  const sw = dev(3, { name: "Ein sehr langer Gerätename für den Kern-Switch im Serverraum", library_model: "generic-switch-24", port_count: 24 });
+  const box = Lay.deviceBox(sw, f);
+  const t = Lay.faceTexture(box, sw, Lay.devicePortPoints(sw, box), "front", new Map());
+  assert.ok(t.label.fontPx >= t.label.minFontPx && t.label.minFontPx >= 12);
+  assert.ok(t.label.fontPx === t.label.minFontPx || t.label.text.length * t.label.fontPx * 0.6 <= t.label.maxWidth + 1, "erst kleiner, dann kürzen");
+  const top = Lay.topTexture(Lay.deviceBox(dev(4, { name: "Oben", depth_mm: 500 }), f));
+  assert.equal(top.depthMm, 90);
+  assert.equal(top.text, "Oben");
+  assert.ok(top.fontPx >= 14);
+});

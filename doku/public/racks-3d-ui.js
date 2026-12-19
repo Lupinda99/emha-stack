@@ -16,6 +16,8 @@ let rack3dToken = 0; // erhöht bei jedem Öffnen/Schließen: verspätete Antwor
 let rack3dModule = null; // geladenes Modul (nur nach Erfolg gemerkt)
 let rack3dSelection = null; // { type: "device"|"cable", id }
 let rack3dViewKey = "iso";
+let rack3dFitRackId = null; // Schrank, für den rack3dFit gilt
+let rack3dFit = null; // null = automatisch (bestückter Bereich, wenn er deutlich kleiner ist als der Schrank), sonst "focus" | "all"
 
 // Szene schließen und alle Ressourcen freigeben. Aufruf vor jedem Neuzeichnen und beim Verlassen.
 function rack3dClose() {
@@ -43,6 +45,15 @@ function rack3dViewButtonsHtml() {
     (v, i) =>
       `<button type="button" class="seg-btn${rack3dViewKey === v.key ? " is-active" : ""}" aria-pressed="${rack3dViewKey === v.key}" data-rack3d-view="${v.key}" title="Taste ${i + 1}">${v.label}</button>`
   ).join("");
+}
+
+// Ausschnitt: bestückter Bereich oder ganzer Schrank. Nur dort, wo der Bereich deutlich kleiner ist als der Schrank.
+function rack3dFitButtonsHtml(scene) {
+  if (!scene.focus || !scene.focus.useful) return "";
+  const fit = rack3dFit || "focus";
+  const btn = (key, label, title) =>
+    `<button type="button" class="seg-btn${fit === key ? " is-active" : ""}" aria-pressed="${fit === key}" data-rack3d-fit="${key}" title="${title}">${label}</button>`;
+  return `<div class="segmented" role="group" aria-label="Ausschnitt">${btn("focus", "Bestückter Bereich", "Auf die belegten HE einpassen")}${btn("all", "Ganzer Schrank", "Den ganzen Schrank zeigen")}</div>`;
 }
 
 function rack3dDeviceListHtml(items) {
@@ -73,6 +84,10 @@ function rack3dCableListHtml(devices, connections) {
 // Der ganze 3D-Bereich (statt Schrankansicht und Seitenleiste von 2D).
 function rack3dPanelHtml(rack, devices, connections) {
   const Lay = window.dokuRack3dLayout;
+  if (rack3dFitRackId !== rack.id) {
+    rack3dFitRackId = rack.id;
+    rack3dFit = null;
+  }
   const scene = Lay.buildScene(rack, devices, connections);
   const items = Lay.deviceList(devices, scene.boxes, TYPE_LABELS);
   const depthNote = rack.depth_mm
@@ -81,6 +96,7 @@ function rack3dPanelHtml(rack, devices, connections) {
   return `<section class="rack-3d no-print" id="rack-3d" aria-label="3D-Ansicht des Schranks">
     <div class="rack-3d-bar">
       <div class="segmented" role="group" aria-label="Blickrichtung">${rack3dViewButtonsHtml()}</div>
+      ${rack3dFitButtonsHtml(scene)}
       <p class="hint rack-3d-keys" id="rack-3d-keys">Ziehen dreht, Mausrad zoomt, Ziehen mit rechter Taste verschiebt. Mit Tastatur: Szene fokussieren, dann Pfeiltasten drehen, + und − zoomen, 1 bis 5 wählen die Blickrichtung.</p>
     </div>
     <div class="rack-3d-notice" id="rack-3d-notice"></div>
@@ -187,6 +203,17 @@ async function wireRack3d(container, rack, devices, connections, actions) {
     });
     if (window.location.hash.startsWith(`#/schrank/${rack.id}?seite=3d`)) history.replaceState(null, "", rack3dHash(rack));
   };
+  container.querySelectorAll("[data-rack3d-fit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      rack3dFit = b.dataset.rack3dFit === "all" ? "all" : "focus";
+      container.querySelectorAll("[data-rack3d-fit]").forEach((x) => {
+        const on = x.dataset.rack3dFit === rack3dFit;
+        x.classList.toggle("is-active", on);
+        x.setAttribute("aria-pressed", String(on));
+      });
+      if (rack3dHandle) rack3dHandle.setFit(rack3dFit);
+    })
+  );
   container.querySelectorAll("[data-cable-purpose]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const p = btn.dataset.cablePurpose;
@@ -223,7 +250,7 @@ async function wireRack3d(container, rack, devices, connections, actions) {
     container.querySelector("#rack-3d-loading")?.remove();
     const handle = mod.open3d(
       stage,
-      { rack, devices, connections, hidden: rackHiddenPurposes, selection: rack3dSelection, view: rack3dViewKey },
+      { rack, devices, connections, hidden: rackHiddenPurposes, selection: rack3dSelection, view: rack3dViewKey, fit: rack3dFit },
       {
         onSelect: (sel) => select(sel, { fromScene: true }),
         onView: setViewButtons,

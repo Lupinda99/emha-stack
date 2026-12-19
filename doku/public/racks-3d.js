@@ -106,6 +106,8 @@ export function readPalette(host) {
 
 // ------------------------------------------------------------------ Texturen (nur im Browser)
 
+const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
 function fitText(ctx, text, maxWidth) {
   if (ctx.measureText(text).width <= maxWidth) return text;
   let t = text;
@@ -113,8 +115,90 @@ function fitText(ctx, text, maxWidth) {
   return `${t}…`;
 }
 
-// Zeichnet Flächen- und Skalen-Texturen auf Canvas. `track` sammelt alles, was dispose() braucht.
+function roundRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.arcTo(x + w, y, x + w, y + rr, rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+  ctx.lineTo(x + rr, y + h);
+  ctx.arcTo(x, y + h, x, y + h - rr, rr);
+  ctx.lineTo(x, y + rr);
+  ctx.arcTo(x, y, x + rr, y, rr);
+  ctx.closePath();
+}
+
+// Eine Buchse: frei = Umriss mit dunkler Mulde, belegt = gefüllt in der Zweckfarbe mit Stecker und Punkt
+// (der Zustand hängt nie nur an der Farbe).
+function drawSocket(ctx, p, tones, palette) {
+  const color = p.purpose ? palette.purposes[p.purpose] || palette.accent : null;
+  const lw = Math.max(1.5, Math.min(p.w, p.h) * 0.09);
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = tones.socket;
+  ctx.fillStyle = tones.hole;
+  const x = p.x;
+  const y = p.y;
+  if (p.kind === "power") {
+    roundRectPath(ctx, x, y, p.w, p.h, Math.min(p.w, p.h) * 0.3);
+    ctx.fill();
+    ctx.stroke();
+    if (!color) {
+      // drei Kontakte: Buchse sichtbar leer
+      ctx.fillStyle = tones.socket;
+      for (const dx of [0.3, 0.5, 0.7]) {
+        ctx.beginPath();
+        ctx.arc(x + p.w * dx, y + p.h * 0.5, Math.max(1.5, p.h * 0.08), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    ctx.fillRect(x, y, p.w, p.h);
+    ctx.strokeRect(x, y, p.w, p.h);
+    if (!color) {
+      // Raste (RJ45) bzw. Käfig (SFP): freie Buchse hohl, erkennbar am Umriss
+      ctx.strokeStyle = tones.edge;
+      ctx.lineWidth = Math.max(1, lw * 0.7);
+      if (p.kind === "sfp") {
+        ctx.strokeRect(x + p.w * 0.16, y + p.h * 0.3, p.w * 0.68, p.h * 0.4);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(x + p.w * 0.3, y + p.h * 0.08);
+        ctx.lineTo(x + p.w * 0.3, y + p.h * 0.3);
+        ctx.lineTo(x + p.w * 0.7, y + p.h * 0.3);
+        ctx.lineTo(x + p.w * 0.7, y + p.h * 0.08);
+        ctx.stroke();
+      }
+    }
+  }
+  if (color) {
+    const ix = x + p.w * 0.14;
+    const iy = y + p.h * 0.14;
+    const iw = p.w * 0.72;
+    const ih = p.h * 0.72;
+    ctx.fillStyle = color;
+    if (p.kind === "power") roundRectPath(ctx, ix, iy, iw, ih, Math.min(iw, ih) * 0.3);
+    else {
+      ctx.beginPath();
+      ctx.rect(ix, iy, iw, ih);
+    }
+    ctx.fill();
+    ctx.strokeStyle = tones.ink;
+    ctx.lineWidth = Math.max(1, lw * 0.6);
+    ctx.globalAlpha = 0.85;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = tones.ink;
+    ctx.beginPath();
+    ctx.arc(x + p.w / 2, y + p.h / 2, Math.max(1.6, Math.min(p.w, p.h) * 0.13), 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Zeichnet Flächen-, Rahmen- und Markierungs-Texturen auf Canvas. Jede Textur wird von der Szene über `track` frei gegeben.
 export function createCanvasTextures(doc, palette, maxAnisotropy) {
+  const Lay = layout();
   const make = (width, height, draw) => {
     const canvas = doc.createElement("canvas");
     canvas.width = width;
@@ -123,91 +207,139 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
     draw(ctx);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = maxAnisotropy || 1;
+    tex.anisotropy = Math.min(8, maxAnisotropy || 1);
     return tex;
   };
   return {
-    face(spec, typeColor) {
+    // Frontblende (oder Rückfläche) eines Geräts: dunkle Blende, Buchsen, Name.
+    face(spec, tones, typeColor) {
       return make(spec.width, spec.height, (ctx) => {
         const { width: w, height: h } = spec;
-        ctx.fillStyle = spec.mounted ? palette.card : palette.body;
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, Lay.mixHex(tones.front, "#ffffff", spec.mounted ? 0.1 : 0.04));
+        grad.addColorStop(1, tones.front);
+        ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = spec.mounted ? typeColor : palette.muted;
-        ctx.fillRect(0, 0, 8, h);
-        for (const p of spec.ports) {
-          const cx = p.x + p.w / 2;
-          const cy = p.y + p.h / 2;
-          const color = p.purpose ? palette.purposes[p.purpose] || palette.accent : null;
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = palette.muted;
-          if (p.kind === "power") {
-            ctx.beginPath();
-            ctx.arc(cx, cy, Math.min(p.w, p.h) / 2, 0, Math.PI * 2);
-            if (color) {
-              ctx.fillStyle = color;
-              ctx.fill();
-            }
-            ctx.stroke();
-          } else {
-            if (color) {
-              ctx.fillStyle = color;
-              ctx.fillRect(p.x, p.y, p.w, p.h);
-            } else if (p.kind === "sfp") {
-              ctx.fillStyle = palette.border;
-              ctx.fillRect(p.x, p.y, p.w, p.h);
-            }
-            ctx.strokeRect(p.x, p.y, p.w, p.h);
-          }
-          if (color) {
-            // belegt: Punkt wie in 2D, damit der Zustand nicht nur an der Farbe hängt
-            ctx.fillStyle = palette.card;
-            ctx.beginPath();
-            ctx.arc(cx, cy, Math.max(2, Math.min(p.w, p.h) * 0.18), 0, Math.PI * 2);
-            ctx.fill();
-          }
+        if (spec.mounted) {
+          ctx.fillStyle = typeColor;
+          ctx.fillRect(0, 0, Math.max(6, Math.round(h * 0.05)), h);
         }
+        for (const p of spec.ports) drawSocket(ctx, p, tones, palette);
         const lb = spec.label;
-        ctx.font = `600 ${lb.fontPx}px sans-serif`;
+        let font = lb.fontPx;
         ctx.textBaseline = "middle";
+        ctx.font = `600 ${font}px ${FONT}`;
+        while (font > (lb.minFontPx || 12) && ctx.measureText(lb.text).width > lb.maxWidth) {
+          font -= 2;
+          ctx.font = `600 ${font}px ${FONT}`;
+        }
+        // Text nie abgeschnitten, sondern mit „…“ gekürzt
         const text = fitText(ctx, lb.text, lb.maxWidth);
+        const tw = ctx.measureText(text).width;
         if (lb.overlay) {
-          ctx.fillStyle = palette.card;
-          ctx.globalAlpha = 0.88;
-          ctx.fillRect(lb.x - 4, lb.y - lb.fontPx * 0.65, ctx.measureText(text).width + 8, lb.fontPx * 1.3);
+          ctx.fillStyle = tones.front;
+          ctx.globalAlpha = 0.82;
+          roundRectPath(ctx, lb.x - 6, lb.y - font * 0.7, tw + 12, font * 1.4, font * 0.3);
+          ctx.fill();
           ctx.globalAlpha = 1;
         }
-        ctx.fillStyle = palette.text;
+        ctx.fillStyle = spec.mounted ? tones.ink : Lay.mixHex(tones.ink, tones.front, 0.35);
         ctx.fillText(text, lb.x, lb.y);
         ctx.lineWidth = 2;
-        ctx.strokeStyle = palette.borderStrong;
+        ctx.strokeStyle = tones.edge;
         ctx.strokeRect(1, 1, w - 2, h - 2);
       });
     },
+    // Oberseite (Ansicht „Oben"): Name auf der Gehäusefarbe.
+    top(spec, tones) {
+      return make(spec.width, spec.height, (ctx) => {
+        ctx.fillStyle = tones.chassis;
+        ctx.fillRect(0, 0, spec.width, spec.height);
+        const ink = Lay.contrast(Lay.INK_LIGHT, tones.chassis) >= Lay.contrast(Lay.INK_DARK, tones.chassis) ? Lay.INK_LIGHT : Lay.INK_DARK;
+        let font = spec.fontPx;
+        ctx.font = `600 ${font}px ${FONT}`;
+        while (font > 12 && ctx.measureText(spec.text).width > spec.width - 24) {
+          font -= 2;
+          ctx.font = `600 ${font}px ${FONT}`;
+        }
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = ink;
+        ctx.fillText(fitText(ctx, spec.text, spec.width - 24), spec.width / 2, spec.height / 2);
+      });
+    },
+    // HE-Zahlen neben der Schiene: 2 Bildpunkte je mm, HE 1 oben.
     scale(heightU) {
-      const px = 36;
-      return make(72, heightU * px, (ctx) => {
-        ctx.fillStyle = palette.body;
-        ctx.fillRect(0, 0, 72, heightU * px);
+      const px = 89;
+      const w = 72;
+      return make(w, heightU * px, (ctx) => {
+        ctx.fillStyle = palette.card;
+        ctx.fillRect(0, 0, w, heightU * px);
         ctx.strokeStyle = palette.muted;
         ctx.fillStyle = palette.text;
         ctx.lineWidth = 2;
-        ctx.font = "600 20px sans-serif";
+        ctx.font = `700 40px ${FONT}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (let u = 1; u <= heightU; u++) {
-          const y = (u - 1) * px; // HE 1 oben, wie in 2D
+          const y = (u - 1) * px;
           ctx.beginPath();
           ctx.moveTo(0, y);
-          ctx.lineTo(72, y);
+          ctx.lineTo(w, y);
           ctx.stroke();
-          ctx.fillText(String(u), 36, y + px / 2);
+          ctx.fillText(String(u), w / 2, y + px / 2 + 2);
         }
+      });
+    },
+    // Lochraster der Schiene: je HE drei Löcher (EIA 310: 6,35 / 22,2 / 38,1 mm von der Unterkante der HE).
+    rail(heightU) {
+      const px = 89;
+      const w = 28;
+      return make(w, heightU * px, (ctx) => {
+        ctx.fillStyle = palette.borderStrong;
+        ctx.fillRect(0, 0, w, heightU * px);
+        ctx.fillStyle = Lay.mixHex(palette.borderStrong, Lay.BLACK, 0.7);
+        for (let u = 0; u < heightU; u++) {
+          const bottom = (u + 1) * px;
+          for (const mm of [6.35, 22.2, 38.1]) {
+            const y = bottom - mm * 2;
+            roundRectPath(ctx, w / 2 - 6, y - 7, 12, 14, 3);
+            ctx.fill();
+          }
+        }
+      });
+    },
+    // Marke eines Kabelzwecks: Kurzzeichen auf farbigem Grund.
+    marker(mark, hex) {
+      return make(64, 64, (ctx) => {
+        ctx.fillStyle = hex;
+        roundRectPath(ctx, 2, 2, 60, 60, 12);
+        ctx.fill();
+        const ink = Lay.contrast(Lay.INK_LIGHT, hex) >= Lay.contrast(Lay.INK_DARK, hex) ? Lay.INK_LIGHT : Lay.INK_DARK;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = ink;
+        ctx.font = `700 ${mark.length > 1 ? 30 : 38}px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(mark, 32, 34);
       });
     },
   };
 }
 
 // ------------------------------------------------------------------ Szenengraph
+
+function geometryFromMesh(m) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(m.normals, 3));
+  if (m.uvs) g.setAttribute("uv", new THREE.Float32BufferAttribute(m.uvs, 2));
+  g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+  if (m.groups) m.groups.forEach((gr) => g.addGroup(gr.start, gr.count, gr.materialIndex));
+  return g;
+}
 
 // model = { scene: buildScene(...), devices, connections }. `textures` = createCanvasTextures(...) oder null
 // (dann einfarbige Flächen). Rückgabe siehe Ende der Funktion.
@@ -216,6 +348,7 @@ export function buildSceneGraph(model, palette, textures) {
   const S = Lay.MM_TO_SCENE;
   const { scene, devices } = model;
   const { frame } = scene;
+  const dark = Lay.luminance(palette.body) < 0.2;
   const geometries = [];
   const materials = [];
   const textureList = [];
@@ -235,101 +368,170 @@ export function buildSceneGraph(model, palette, textures) {
     return add(m);
   };
 
-  // --- Schrank: Pfosten, Schienen, Kanten, Boden, HE-Skala
-  const steel = lambert(palette.borderStrong);
+  // --- Schrank: schlanke Pfosten, Schienen mit Lochraster, Boden, Sockelplatte, HE-Zahlen
+  const steel = lambert(Lay.mixHex(palette.borderStrong, palette.body, dark ? 0.1 : 0.2));
   const hx = frame.widthMm / 2;
   const hz = frame.depthMm / 2;
   const mid = frame.heightMm / 2;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) boxMesh(26, frame.heightMm, 26, steel, sx * (hx - 13), mid, sz * (hz - 13));
+  const POST = 16;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) boxMesh(POST, frame.heightMm, POST, steel, sx * (hx - POST / 2), mid, sz * (hz - POST / 2));
   const innerH = frame.heightU * frame.unitMm;
   const innerY = frame.frameMm + innerH / 2;
+  const RAIL_W = 14;
+  const railX = frame.innerWidthMm / 2 + RAIL_W / 2;
   for (const sx of [-1, 1]) {
-    boxMesh(14, innerH, 12, steel, sx * (frame.innerWidthMm / 2 + 7), innerY, frame.railFrontZ - 6);
-    boxMesh(14, innerH, 12, steel, sx * (frame.innerWidthMm / 2 + 7), innerY, frame.railRearZ + 6);
+    boxMesh(RAIL_W, innerH, 12, steel, sx * railX, innerY, frame.railFrontZ - 6);
+    boxMesh(RAIL_W, innerH, 12, steel, sx * railX, innerY, frame.railRearZ + 6);
   }
+  boxMesh(frame.widthMm - 2 * POST, 28, frame.depthMm - 2 * POST, steel, 0, 14, 0); // Sockelplatte
   const edgeGeo = trackG(new THREE.EdgesGeometry(new THREE.BoxGeometry(frame.widthMm, frame.heightMm, frame.depthMm)));
-  const edges = new THREE.LineSegments(edgeGeo, trackM(new THREE.LineBasicMaterial({ color: C(palette.borderStrong) })));
+  const edges = new THREE.LineSegments(edgeGeo, trackM(new THREE.LineBasicMaterial({ color: C(palette.borderStrong), transparent: true, opacity: 0.55 })));
   edges.position.set(0, mid, 0);
   add(edges);
   const floor = new THREE.Mesh(
-    trackG(new THREE.PlaneGeometry(frame.widthMm * 2.4, frame.depthMm * 1.5)),
-    basic(palette.ground, { transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+    trackG(new THREE.PlaneGeometry(frame.widthMm * 2.2, frame.depthMm * 1.4)),
+    basic(palette.ground, { transparent: true, opacity: dark ? 0.4 : 0.32, side: THREE.DoubleSide })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1;
   add(floor);
   if (textures) {
-    const tex = trackT(textures.scale(frame.heightU));
-    const mat = basic("#ffffff", { map: tex });
-    const front = new THREE.Mesh(trackG(new THREE.PlaneGeometry(36, innerH)), mat);
-    front.position.set(-(frame.innerWidthMm / 2 + 22), innerY, frame.railFrontZ + 0.5);
+    // Lochraster auf allen vier Schienen, HE-Zahlen vorn links und hinten (von hinten gesehen links)
+    const railTex = trackT(textures.rail(frame.heightU));
+    const railMat = basic("#ffffff", { map: railTex });
+    const railGeo = trackG(new THREE.PlaneGeometry(RAIL_W, innerH));
+    for (const sx of [-1, 1]) {
+      const f = new THREE.Mesh(railGeo, railMat);
+      f.position.set(sx * railX, innerY, frame.railFrontZ + 0.3);
+      add(f);
+      const r = new THREE.Mesh(railGeo, railMat);
+      r.rotation.y = Math.PI;
+      r.position.set(sx * railX, innerY, frame.railRearZ - 0.3);
+      add(r);
+    }
+    const scaleTex = trackT(textures.scale(frame.heightU));
+    const scaleMat = basic("#ffffff", { map: scaleTex });
+    const NUM_W = 34;
+    const numGeo = trackG(new THREE.PlaneGeometry(NUM_W, innerH));
+    const numX = frame.innerWidthMm / 2 + RAIL_W + 1.5 + NUM_W / 2;
+    const front = new THREE.Mesh(numGeo, scaleMat);
+    front.position.set(-numX, innerY, frame.railFrontZ + 0.3);
     add(front);
-    const rear = new THREE.Mesh(front.geometry, mat);
+    const rear = new THREE.Mesh(numGeo, scaleMat);
     rear.rotation.y = Math.PI;
-    rear.position.set(frame.innerWidthMm / 2 + 22, innerY, frame.railRearZ - 0.5);
+    rear.position.set(numX, innerY, frame.railRearZ - 0.3);
     add(rear);
   }
 
-  // --- Geräte
+  // --- Geräte: Gehäuse mit abgeflachten Kanten, dunklere Frontblende mit Buchsen und Name
   const deviceMeshes = new Map();
   const deviceOf = new Map(devices.map((d) => [d.id, d]));
+  const toneCache = new Map();
+  const tonesOf = (type) => {
+    const t = palette.types[type] ? type : "other";
+    if (!toneCache.has(t)) toneCache.set(t, Lay.deviceTones(palette.types[t] || palette.types.other, palette, dark));
+    return toneCache.get(t);
+  };
+  const tops = [];
+  const topInfo = new Map();
   for (const box of scene.boxes) {
     const dev = deviceOf.get(box.id);
     const typeColor = palette.types[box.type] || palette.types.other;
-    const body = lambert(palette.body);
+    const tones = tonesOf(box.type);
+    const body = lambert(tones.chassis);
+    const plain = lambert(tones.front);
     const faceMat = (face) => {
-      if (!textures) return lambert(palette.card);
-      const spec = Lay.faceTexture(box, dev, scene.ports.filter((p) => p.deviceId === box.id), face, scene.connectedPorts, 2);
-      return basic("#ffffff", { map: trackT(textures.face(spec, typeColor)) });
+      if (!textures) return plain;
+      const spec = Lay.faceTexture(box, dev, scene.ports.filter((p) => p.deviceId === box.id), face, scene.connectedPorts);
+      return basic("#ffffff", { map: trackT(textures.face(spec, tones, typeColor)) });
     };
-    const mesh = new THREE.Mesh(trackG(new THREE.BoxGeometry(box.widthMm, box.heightMm, box.depthMm)), [body, body, body, body, faceMat("front"), faceMat("rear")]);
+    const geo = trackG(geometryFromMesh(Lay.bevelBoxMesh(box.widthMm, box.heightMm, box.depthMm, Lay.BEVEL_MM)));
+    const live = [body, faceMat("front"), faceMat("rear")];
+    const flat = [body, plain, plain];
+    const mesh = new THREE.Mesh(geo, live);
     mesh.position.set(box.center.x, box.center.y, box.center.z);
-    mesh.userData = { kind: "device", id: box.id };
-    const outline = new THREE.LineSegments(trackG(new THREE.EdgesGeometry(mesh.geometry)), trackM(new THREE.LineBasicMaterial({ color: C(palette.borderStrong) })));
-    mesh.add(outline);
+    mesh.userData = { kind: "device", id: box.id, live, flat };
     add(mesh);
     deviceMeshes.set(box.id, mesh);
   }
 
-  // --- Kabel: Balken (Strichmuster nach Zweck), dazu ein dickerer, unsichtbarer Balken zum Anklicken
+  // Oberseite mit Namensschild: erst beim ersten Wechsel in die Ansicht „Oben" gezeichnet.
+  let topMode = false;
+  function ensureTops() {
+    if (tops.length || !textures) return;
+    for (const box of scene.boxes) {
+      const spec = Lay.topTexture(box);
+      const tex = trackT(textures.top(spec, tonesOf(box.type)));
+      const plane = new THREE.Mesh(trackG(new THREE.PlaneGeometry(spec.widthMm - 2 * Lay.BEVEL_MM, spec.depthMm)), basic("#ffffff", { map: tex }));
+      plane.rotation.x = -Math.PI / 2;
+      // Streifen an der Vorderkante (bei hinten eingebauten Geräten an der Vorderkante der Rückseite)
+      plane.position.set(box.center.x, box.yMax + 0.4, box.zMax - spec.depthMm / 2);
+      plane.visible = topMode;
+      add(plane);
+      tops.push(plane);
+    }
+  }
+
+  // --- Kabel: Röhren (Strichmuster nach Zweck, Ecken gebogen), dazu Marke mit Kurzzeichen und eine unsichtbare
+  // dickere Röhre zum Anklicken, die bei Auswahl als Markierung sichtbar wird
   const cableMats = new Map();
   const cableMat = (purpose) => {
     if (!cableMats.has(purpose)) cableMats.set(purpose, lambert(palette.purposes[purpose] || palette.muted));
     return cableMats.get(purpose);
   };
-  const meshFromBoxes = (boxes, mat) => {
-    const m = Lay.boxesToMesh(boxes);
-    const g = trackG(new THREE.BufferGeometry());
-    g.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(m.normals, 3));
-    g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-    return new THREE.Mesh(g, mat);
+  const markers = new Map();
+  const markerMat = (purpose, mark) => {
+    if (!markers.has(purpose)) {
+      const tex = textures ? trackT(textures.marker(mark, palette.purposes[purpose] || palette.muted)) : null;
+      markers.set(purpose, tex ? basic("#ffffff", { map: tex, side: THREE.DoubleSide }) : basic(palette.purposes[purpose] || palette.muted, { side: THREE.DoubleSide }));
+    }
+    return markers.get(purpose);
   };
-  const highlightMat = basic(palette.accent, { transparent: true, opacity: 0.55, depthWrite: false });
+  const markGeo = trackG(new THREE.PlaneGeometry(11, 11));
+  const highlightMat = basic(palette.accent, { transparent: true, opacity: 0.5, depthWrite: false });
   const cables = new Map();
   const PD = globalThis.dokuRackModel ? globalThis.dokuRackModel.PURPOSE_DASH : {};
+  const PM = globalThis.dokuRackModel ? globalThis.dokuRackModel.PURPOSE_MARKS : {};
+  const meshOfPath = (points, opts, mat) => new THREE.Mesh(trackG(geometryFromMesh(Lay.cableTubes(points, opts))), mat);
   for (const k of scene.cables) {
-    const boxes = Lay.cableBoxes(k.points, Lay.CABLE_R_MM, PD[k.purpose] || "", Lay.DASH_UNIT_MM);
-    if (k.stub) {
-      const r = Lay.CABLE_R_MM * 2.4;
-      boxes.push({ min: { x: k.stub.x - r, y: k.stub.y - r, z: k.stub.z - r }, max: { x: k.stub.x + r, y: k.stub.y + r, z: k.stub.z + r } });
-    }
-    const visible = meshFromBoxes(boxes, cableMat(k.purpose));
+    const visible = meshOfPath(k.points, { dash: PD[k.purpose] || "", stub: !!k.stub }, cableMat(k.purpose));
     visible.userData = { kind: "cable", id: k.id };
     add(visible);
-    const hit = meshFromBoxes(Lay.cableBoxes(k.points, Lay.HIT_R_MM, ""), highlightMat);
+    const hit = meshOfPath(k.points, { radius: Lay.PICK_R_MM, bend: Lay.TUBE_BEND_MM }, highlightMat);
     hit.userData = { kind: "cable", id: k.id };
     hit.visible = false;
     add(hit);
-    cables.set(k.id, { cable: k, visible, hit, shown: true });
+    // Marke: Mitte der längsten senkrechten Strecke (im Kanal), sonst am Stummelende
+    let best = null;
+    for (let i = 1; i < k.points.length; i++) {
+      const a = k.points[i - 1];
+      const b = k.points[i];
+      const len = Math.abs(b.y - a.y);
+      if (a.x === b.x && a.z === b.z && len > 14 && (!best || len > best.len)) best = { len, x: a.x, y: (a.y + b.y) / 2, z: a.z };
+    }
+    if (!best && k.stub) best = { x: k.stub.x, y: k.stub.y, z: k.stub.z };
+    let marker = null;
+    if (best) {
+      marker = new THREE.Mesh(markGeo, markerMat(k.purpose, PM[k.purpose] || "·"));
+      const rear = best.z < 0;
+      marker.position.set(best.x, best.y, best.z + (rear ? -Lay.TUBE_R_MM - 0.6 : Lay.TUBE_R_MM + 0.6));
+      if (rear) marker.rotation.y = Math.PI;
+      marker.userData = { kind: "cable", id: k.id };
+      add(marker);
+    }
+    cables.set(k.id, { cable: k, visible, hit, marker, shown: true });
   }
 
-  // --- Auswahl: Hülle um das Gerät, Markierung der Kabelenden
-  const selBox = new THREE.Mesh(trackG(new THREE.BoxGeometry(1, 1, 1)), highlightMat);
+  // --- Auswahl: Umrisslinie (zwölf Kantenbalken, immer sichtbar) und leichte Hülle um das Gerät, Markierung der Kabelenden
+  const selBox = new THREE.Mesh(trackG(new THREE.BoxGeometry(1, 1, 1)), basic(palette.accent, { transparent: true, opacity: 0.16, depthWrite: false }));
   selBox.visible = false;
   add(selBox);
-  const selEdges = new THREE.LineSegments(trackG(new THREE.EdgesGeometry(selBox.geometry)), trackM(new THREE.LineBasicMaterial({ color: C(palette.accent) })));
-  selBox.add(selEdges);
+  const outlineMat = basic(palette.accent, { depthTest: false });
+  let outlineGeo = trackG(new THREE.BufferGeometry());
+  const outline = new THREE.Mesh(outlineGeo, outlineMat);
+  outline.visible = false;
+  outline.renderOrder = 9;
+  add(outline);
   const endGeo = trackG(new THREE.BoxGeometry(16, 16, 10));
   const endMat = basic(palette.accent, { depthTest: false });
   const ends = [0, 1].map(() => {
@@ -347,9 +549,11 @@ export function buildSceneGraph(model, palette, textures) {
     for (const c of cables.values()) {
       c.shown = !hidden.has(c.cable.purpose);
       c.visible.visible = c.shown;
+      if (c.marker) c.marker.visible = c.shown;
       c.hit.visible = c.shown && !!selection && selection.type === "cable" && selection.id === c.cable.id;
     }
     selBox.visible = false;
+    outline.visible = false;
     ends.forEach((e) => (e.visible = false));
     if (!selection) return;
     if (selection.type === "device") {
@@ -357,7 +561,15 @@ export function buildSceneGraph(model, palette, textures) {
       if (!box) return;
       selBox.visible = true;
       selBox.position.set(box.center.x, box.center.y, box.center.z);
-      selBox.scale.set(box.widthMm + 10, box.heightMm + 10, box.depthMm + 10);
+      selBox.scale.set(box.widthMm + 8, box.heightMm + 8, box.depthMm + 8);
+      if (outlineGeo) {
+        const i = geometries.indexOf(outlineGeo);
+        if (i >= 0) geometries.splice(i, 1);
+        outlineGeo.dispose();
+      }
+      outlineGeo = trackG(geometryFromMesh(Lay.boxesToMesh(Lay.outlineBoxes(box, Lay.OUTLINE_MM + 2))));
+      outline.geometry = outlineGeo;
+      outline.visible = true;
     } else if (selection.type === "cable") {
       const c = cables.get(selection.id);
       if (!c || !c.shown) return;
@@ -383,10 +595,18 @@ export function buildSceneGraph(model, palette, textures) {
       selection = sel && (sel.type === "device" || sel.type === "cable") ? { type: sel.type, id: sel.id } : null;
       refresh();
     },
-    // Anklickbares: alle Geräte und die Klickbalken der sichtbaren Kabel (die Klickbalken sind unsichtbar,
-    // Raycaster prüft `visible` nicht — deshalb hier ausgewählt statt über die Sichtbarkeit).
+    // Ansicht „Oben": Frontflächen ohne Schrift (sie stünden kopf), dafür Namensschilder auf den Oberseiten.
+    setTopMode(on) {
+      topMode = !!on;
+      for (const m of deviceMeshes.values()) m.material = topMode ? m.userData.flat : m.userData.live;
+      if (topMode) ensureTops();
+      tops.forEach((t) => (t.visible = topMode));
+    },
+    // Anklickbares: alle Geräte und die (unsichtbaren) dickeren Klickröhren der sichtbaren Kabel; der Strahl prüft
+    // `visible` nicht, deshalb hier nach `shown` ausgewählt. Die Marken eines Kabels zählen als Treffer auf das Kabel.
     pickables() {
-      return [...deviceMeshes.values(), ...[...cables.values()].filter((c) => c.shown).map((c) => c.visible)];
+      const shown = [...cables.values()].filter((c) => c.shown);
+      return [...deviceMeshes.values(), ...shown.map((c) => c.hit), ...shown.filter((c) => c.marker).map((c) => c.marker)];
     },
     dispose() {
       geometries.forEach((g) => g.dispose());
@@ -428,8 +648,8 @@ export function open3d(host, data, opts = {}) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1.5, 0.02, 30);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.15));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xa4acb8, 0.95));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
   sun.position.set(1.2, 2.4, 3);
   scene.add(sun);
 
@@ -468,6 +688,7 @@ export function open3d(host, data, opts = {}) {
     graph = buildSceneGraph(model, palette, textures);
     graph.setHidden(hidden);
     graph.setSelection(selection);
+    graph.setTopMode(viewKey === "top");
     scene.add(graph.root);
     requestRender();
   }
@@ -482,13 +703,17 @@ export function open3d(host, data, opts = {}) {
     requestRender();
   }
 
+  // fit: "focus" = auf den bestückten Bereich einpassen, "all" = ganzer Schrank; Vorgabe: Bereich, wenn er deutlich kleiner ist
+  const focusUseful = !!(model.scene.focus && model.scene.focus.useful);
+  let fit = data.fit === "all" || data.fit === "focus" ? data.fit : focusUseful ? "focus" : "all";
   function setView(key) {
-    const pose = Lay.cameraPose(key, model.scene, { aspect: camera.aspect, fov: camera.fov });
+    const pose = Lay.cameraPose(key, model.scene, { aspect: camera.aspect, fov: camera.fov, focus: fit === "focus" });
     const S = Lay.MM_TO_SCENE;
     camera.position.set(pose.position.x * S, pose.position.y * S, pose.position.z * S);
     controls.target.set(pose.target.x * S, pose.target.y * S, pose.target.z * S);
     controls.update();
     viewKey = pose.view;
+    if (graph) graph.setTopMode(viewKey === "top");
     if (opts.onView) opts.onView(viewKey);
     requestRender();
   }
@@ -613,6 +838,15 @@ export function open3d(host, data, opts = {}) {
     },
     get view() {
       return viewKey;
+    },
+    get fit() {
+      return fit;
+    },
+    focusUseful,
+    // Einpassen auf den bestückten Bereich oder den ganzen Schrank; zeigt die gerade gewählte Ansicht neu.
+    setFit(next) {
+      fit = next === "focus" && focusUseful ? "focus" : "all";
+      setView(viewKey);
     },
     stats: () => graph.stats(),
     get disposed() {

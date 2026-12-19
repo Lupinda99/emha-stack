@@ -54,11 +54,16 @@ test("racks-3d.js: räumt beim Schließen auf (dispose, Zuhörer, Beobachter, Re
   assert.match(src, /geometries\.forEach\(\(g\) => g\.dispose\(\)\)/);
   assert.match(src, /materials\.forEach\(\(m\) => m\.dispose\(\)\)/);
   assert.match(src, /textureList\.forEach\(\(t\) => t\.dispose\(\)\)/);
+  // Netze aus dem Rechenteil werden immer über trackG verfolgt
+  for (const m of src.matchAll(/geometryFromMesh\(/g)) {
+    const line = src.slice(src.lastIndexOf("\n", m.index) + 1, src.indexOf("\n", m.index));
+    assert.match(line, /function geometryFromMesh|trackG\(/, `verfolgt: ${line.trim().slice(0, 90)}`);
+  }
   // jedes new THREE.<Geometry|Material|Texture> läuft über die Verfolgung (trackG/trackM/trackT) oder ist ein Renderer
   const created = [...src.matchAll(/new THREE\.(\w+(?:Geometry|Material|Texture))\(/g)].map((m) => m.index);
   for (const idx of created) {
     const line = src.slice(src.lastIndexOf("\n", idx) + 1, src.indexOf("\n", idx));
-    assert.match(line, /track[GMT]\(|lambert\(|basic\(|const tex = |const tex=|Texture\(canvas\)/, `verfolgt: ${line.trim().slice(0, 90)}`);
+    assert.match(line, /track[GMT]\(|lambert\(|basic\(|const tex = |const tex=|Texture\(canvas\)|const g = new THREE\.BufferGeometry/, `verfolgt: ${line.trim().slice(0, 90)}`);
   }
 });
 
@@ -180,7 +185,7 @@ const fakeTextures = () => {
     made.push(t);
     return t;
   };
-  return { made, face: () => mk(), scale: () => mk() };
+  return { made, face: () => mk(), scale: () => mk(), rail: () => mk(), top: () => mk(), marker: () => mk() };
 };
 
 function camera(view) {
@@ -249,16 +254,17 @@ test("buildSceneGraph: Objektzahlen, Rahmen, Kabel je Verbindung, Geräte je Ger
   const st = g.stats();
   assert.equal(st.devices, 4);
   assert.equal(st.cables, 4);
-  assert.equal(tex.made.length, 4 * 2 + 1, "zwei Flächen je Gerät + HE-Skala");
+  assert.equal(tex.made.length, 4 * 2 + 2 + 4, "zwei Flächen je Gerät + HE-Zahlen + Lochraster + eine Marke je Kabelzweck");
   assert.equal(st.textures, tex.made.length);
   assert.ok(st.geometries > 10 && st.materials > 10);
   assert.equal(g.root.scale.x, Lay.MM_TO_SCENE);
-  assert.equal(g.pickables().length, 8, "4 Geräte + 4 Kabel");
+  assert.ok(g.pickables().length >= 8, "4 Geräte + 4 Klickröhren (+ Marken)");
+  assert.equal(g.pickables().filter((o) => o.userData.kind === "device").length, 4);
   for (const [id, mesh] of g.deviceMeshes) {
     const box = fixture.scene.boxes.find((b) => b.id === id);
     assert.equal(mesh.userData.kind, "device");
     assert.ok(Math.abs(mesh.position.y - box.center.y) < 0.01);
-    assert.ok(Array.isArray(mesh.material) && mesh.material.length === 6);
+    assert.ok(Array.isArray(mesh.material) && mesh.material.length === 3, "Gehäuse, Vorderfläche, Rückfläche");
     mesh.geometry.computeBoundingBox();
     const size = mesh.geometry.boundingBox.getSize(new THREE.Vector3());
     assert.ok(Math.abs(size.x - box.widthMm) < 0.01 && Math.abs(size.z - box.depthMm) < 0.01);
@@ -289,7 +295,7 @@ test("Klick: Gerät und Kabel werden getroffen, leerer Raum nicht", () => {
   // ausgeblendeter Zweck ist nicht mehr anklickbar
   g.setHidden(new Set(["daten"]));
   assert.notDeepEqual(pick(g, cam, best.mid), { type: "cable", id: 1 });
-  assert.equal(g.pickables().length, 7);
+  assert.equal(g.pickables().filter((o) => o.userData.kind === "cable" && o.userData.id === 1).length, 0, "ausgeblendetes Kabel nicht mehr anklickbar");
   assert.equal(g.cables.get(1).visible.visible, false);
   assert.equal(g.cables.get(2).visible.visible, true);
   g.setHidden(new Set());
@@ -373,12 +379,69 @@ test("Szene ohne Geräte und ohne Kabel baut sich", () => {
   g.dispose();
 });
 
-test("Strichmuster: gestrichelte Zwecke haben mehr, kürzere Balken als durchgezogene", () => {
+test("Kabel sind Röhren: Strichmuster zerlegt den Weg, Marke mit Kurzzeichen je Kabel, Klickröhre dicker als die sichtbare", () => {
   const g = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, null);
-  const count = (id) => g.cables.get(id).visible.geometry.index.count / 36;
-  const daten = count(1); // durchgezogen
-  const storage = count(2); // "4 2"
-  assert.equal(daten, fixture.scene.cables.find((c) => c.id === 1).points.length - 1);
-  assert.ok(storage > fixture.scene.cables.find((c) => c.id === 2).points.length - 1, "Strichmuster zerlegt den Weg");
+  const PD = globalThis.dokuRackModel.PURPOSE_DASH;
+  for (const id of [1, 2, 3, 4]) {
+    const k = fixture.scene.cables.find((c) => c.id === id);
+    const expect = Lay.cableTubes(k.points, { dash: PD[k.purpose] || "", stub: !!k.stub });
+    assert.equal(g.cables.get(id).visible.geometry.index.count, expect.indices.length, "Röhrennetz aus cableTubes");
+    g.cables.get(id).hit.geometry.computeBoundingBox();
+    g.cables.get(id).visible.geometry.computeBoundingBox();
+    const vis = g.cables.get(id).visible.geometry.boundingBox.getSize(new THREE.Vector3());
+    const hit = g.cables.get(id).hit.geometry.boundingBox.getSize(new THREE.Vector3());
+    assert.ok(hit.x >= vis.x && hit.y >= vis.y && hit.z >= vis.z, "Klickröhre ist mindestens so groß");
+    assert.ok(g.cables.get(id).marker, "Marke vorhanden");
+  }
+  assert.ok(g.cables.get(2).visible.geometry.index.count > g.cables.get(1).visible.geometry.index.count / 4, "gestrichelt: mehr Stücke");
+  g.setHidden(new Set(["storage"]));
+  assert.equal(g.cables.get(2).marker.visible, false, "Marke folgt der Legende");
   g.dispose();
+});
+
+test("Ansicht Oben: Flächen ohne Schrift, Namensschilder auf den Oberseiten; zurück stellt alles wieder her", () => {
+  const tex = fakeTextures();
+  const g = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, tex);
+  const before = tex.made.length;
+  const m = g.deviceMeshes.get(fixture.devices[0].id);
+  const live = m.material;
+  g.setTopMode(true);
+  assert.notEqual(m.material, live);
+  assert.equal(m.material[1], m.material[2], "Vorder- und Rückfläche ohne Textur");
+  assert.equal(tex.made.length, before + fixture.devices.length, "ein Namensschild je Gerät, erst jetzt gezeichnet");
+  const tops = g.root.children.filter((o) => o.isMesh && o.rotation.x === -Math.PI / 2 && o.geometry.type === "PlaneGeometry" && o.position.y > 0);
+  assert.equal(tops.length, fixture.devices.length);
+  assert.ok(tops.every((t) => t.visible));
+  g.setTopMode(false);
+  assert.equal(m.material, live);
+  assert.ok(tops.every((t) => !t.visible));
+  g.setTopMode(true);
+  assert.equal(tex.made.length, before + fixture.devices.length, "zweiter Wechsel zeichnet nichts neu");
+  g.dispose();
+});
+
+test("Auswahl eines Geräts: Umrisslinie (zwölf Kantenbalken) folgt dem Gerät, die alte Geometrie wird frei gegeben", () => {
+  const g = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, null);
+  const outline = g.root.children.find((o) => o.isMesh && o.renderOrder === 9);
+  assert.ok(outline && outline.visible === false);
+  const [a, b] = fixture.scene.boxes;
+  g.setSelection({ type: "device", id: a.id });
+  assert.equal(outline.visible, true);
+  assert.equal(outline.geometry.index.count, 12 * 36, "zwölf Balken");
+  const first = outline.geometry;
+  let freed = 0;
+  first.addEventListener("dispose", () => freed++);
+  g.setSelection({ type: "device", id: b.id });
+  assert.notEqual(outline.geometry, first);
+  assert.equal(freed, 1, "alte Umrissgeometrie frei gegeben");
+  g.setSelection(null);
+  assert.equal(outline.visible, false);
+  g.dispose();
+});
+
+test("open3d: Einpassen auf den bestückten Bereich (nur wenn nützlich), Ansichtswechsel setzt den Oben-Modus", () => {
+  const src = fs.readFileSync(path.join(PUB, "racks-3d.js"), "utf8");
+  assert.match(src, /setFit\(next\)/);
+  assert.match(src, /focus: fit === "focus"/);
+  assert.match(src, /graph\.setTopMode\(viewKey === "top"\)/);
 });
