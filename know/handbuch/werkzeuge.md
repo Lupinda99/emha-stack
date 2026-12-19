@@ -8,6 +8,11 @@ kurz: Netzwerkanalyse, Umwandeln, Ansagen, Etiketten, Kampagnen, Websites und Me
 Diese Apps brauchst du nicht jeden Tag, aber wenn, sparen sie viel Zeit. Keine davon braucht
 einen fremden Dienst. Ausnahme ist Ansagen, wenn eine der Online-Stimmen gewählt wird.
 
+**Kunde in der Kopfleiste:** Werkzeuge mit einem Feld „Kunde“ (Netzwerkanalyse, Ansagen, Etiketten, Kampagnen, Dateiversand) zeigen
+den Kundenchip der Kopfleiste und folgen ihm sofort: Wählst du dort einen anderen Kunden, ändert sich das Feld, ohne dass du die Seite
+neu laden musst. Einen Namen, den du selbst eingetragen hast, lässt das Leeren des Chips stehen. Werkzeuge ohne Kundenfeld
+(Umwandeln, Passwörter, Websites) zeigen keinen Chip.
+
 # Netzwerkanalyse
 
 [Netzwerkanalyse](app:lookup) prüft eine Domain oder einen Host **einmalig** aus dem Browser:

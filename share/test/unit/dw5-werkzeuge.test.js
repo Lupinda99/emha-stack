@@ -47,3 +47,12 @@ test("WZ-14: Stylesheet nur mit Token, ausgeliefert unter /d und /u (Caddy-Freig
   assert.match(js, /querySelector\("\.public-card"\)/);
   assert.doesNotMatch(js, /class="(center|icon-big|sub)"/);
 });
+
+test("WZ-07: share zeigt den Kundenchip und das Kundenfeld folgt ihm ohne Neuladen", () => {
+  assert.doesNotMatch(read("public", "index.html"), /data-shell-customer="off"/, "Werkzeug mit Kundenfeld: Chip an");
+  const js = read("public", "app.js");
+  assert.match(js, /document\.addEventListener\("stack:customer", \(ev\) => followShellCustomer\(ev\.detail\)\)/);
+  assert.match(js, /document\.getElementById\("opt-customer"\)/);
+  // Eine Vorbelegung aus Übergabe/Adresse wird vom Start-Chip nicht überschrieben.
+  assert.match(js, /if \(!prefill\.customerName && !prefill\.customerCentralId && window\.stackShell/);
+});

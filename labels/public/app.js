@@ -35,6 +35,22 @@ const offsetYInput = document.getElementById("offset-y");
 const pdfResult = document.getElementById("pdf-result");
 const pdfDownloadLink = document.getElementById("pdf-download-link");
 
+// Das Kundenfeld der Vorlage folgt dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): ein Wechsel dort ändert das Feld sofort,
+// ohne Neuladen. Wer das Feld von Hand auf einen anderen Namen gesetzt hat, behält ihn, wenn der Chip geleert wird.
+let chipCustomerName = "";
+function followShellCustomer(c) {
+  const name = c && c.id ? String(c.name || "") : "";
+  if (name) {
+    templateCustomerInput.value = name;
+    chipCustomerName = name;
+  } else {
+    if (chipCustomerName && templateCustomerInput.value === chipCustomerName) templateCustomerInput.value = "";
+    chipCustomerName = "";
+  }
+}
+document.addEventListener("stack:customer", (ev) => followShellCustomer(ev.detail));
+if (window.stackShell && window.stackShell.customer) followShellCustomer(window.stackShell.customer);
+
 // --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
 const dokuImportToggleBtn = document.getElementById("doku-import-toggle-btn");
 // Anzeigename statt App-Kurzname (Re-Audit R4, Nutzerbefund): der Knopftext im HTML ist nur ein

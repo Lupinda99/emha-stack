@@ -230,6 +230,9 @@ async function loadAll() {
   // im ersten Render übereinstimmen (bilingualEngineOptionsHtml lässt Piper hier ohnehin weg).
   bilingualForm.engineEn = azureAvailable ? "azure" : elevenlabsAvailable ? "elevenlabs" : "azure";
   applyDeepLinkFromHash();
+  // Der Chip meldet sich oft vor dem Laden der Kundenliste; hier wird nachgeholt, was dabei übrig blieb.
+  if (!shellCustomerEvent && window.stackShell && window.stackShell.customer) shellCustomerEvent = window.stackShell.customer;
+  if (shellCustomerEvent && !libFilters.customerId) applyShellCustomer(shellCustomerEvent);
   render();
 }
 
@@ -264,6 +267,42 @@ function applyDeepLinkFromHash() {
     history.replaceState(null, "", `${location.pathname}#/bibliothek?customer=${encodeURIComponent(searchCustomer)}`);
   }
 }
+
+// Kundenfelder folgen dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): Speichern-Formular, Feiertage, Zweisprachig und der
+// Bibliotheksfilter übernehmen den Kunden sofort, ohne Neuladen. Die Kopfzeile kennt die zentrale Kunden-ID; speak arbeitet mit
+// eigenen IDs (resolveCustomerId). Ein Feld, das der Mensch von Hand auf einen anderen Kunden gestellt hat, wird beim Leeren
+// des Chips nicht angefasst.
+let chipLocalId = "";
+const CHIP_FIELDS = [
+  { id: "lib-customer", get: () => "", set: () => {} },
+  { id: "lib-filter-customer", get: () => libFilters.customerId, set: (v) => { libFilters.customerId = v; } },
+  { id: "hol-customer", get: () => holidayForm.customerId, set: (v) => { holidayForm.customerId = v; } },
+  { id: "bs-customer", get: () => bilingualForm.customerId, set: (v) => { bilingualForm.customerId = v; } },
+];
+function applyShellCustomer(c) {
+  const prev = chipLocalId;
+  const next = c && c.id ? resolveCustomerId(String(c.id)) : "";
+  if (next && !customers.some((x) => x.id === next)) return; // Kunde ohne speak-Datensatz: nichts zu belegen
+  chipLocalId = next;
+  for (const f of CHIP_FIELDS) {
+    const el = document.getElementById(f.id);
+    const cur = el ? el.value : f.get();
+    const value = next || (cur === prev ? "" : cur);
+    if (el) {
+      if (el.value === value) continue;
+      el.value = value;
+      // Mit change-Zuhörer (Zustand, Musikbetten, Neuaufbau) wie von Hand ausgelöst; lib-customer hat keinen.
+      if (f.id !== "lib-customer") el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      f.set(value);
+    }
+  }
+}
+let shellCustomerEvent = null;
+document.addEventListener("stack:customer", (ev) => {
+  shellCustomerEvent = ev.detail || null;
+  if (customers.length) applyShellCustomer(shellCustomerEvent);
+});
 
 async function reloadLibrary() {
   library = (await fetchJson(buildLibraryUrl())).items;
@@ -867,7 +906,7 @@ function renderErzeugen(panel) {
             <label for="lib-customer">Kunde (optional)</label>
             <select id="lib-customer">
               <option value="">Kein Kunde</option>
-              ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
+              ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}"${c.id === chipLocalId ? " selected" : ""}>${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
             </select>
           </div>
           <div class="field">
