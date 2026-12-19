@@ -37,14 +37,17 @@ const pdfDownloadLink = document.getElementById("pdf-download-link");
 
 // Das Kundenfeld der Vorlage folgt dem Kundenchip der Kopfzeile (Design-Welle 5, WZ-07): ein Wechsel dort ändert das Feld sofort,
 // ohne Neuladen. Wer das Feld von Hand auf einen anderen Namen gesetzt hat, behält ihn, wenn der Chip geleert wird.
+// Das Feld wird hier selbst nachgeschlagen: `templateCustomerInput` ist weiter unten als const deklariert (TDZ).
 let chipCustomerName = "";
 function followShellCustomer(c) {
+  const input = document.getElementById("template-customer");
+  if (!input) return;
   const name = c && c.id ? String(c.name || "") : "";
   if (name) {
-    templateCustomerInput.value = name;
+    input.value = name;
     chipCustomerName = name;
   } else {
-    if (chipCustomerName && templateCustomerInput.value === chipCustomerName) templateCustomerInput.value = "";
+    if (chipCustomerName && input.value === chipCustomerName) input.value = "";
     chipCustomerName = "";
   }
 }
