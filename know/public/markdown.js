@@ -44,6 +44,14 @@ function parseTableRow(line) {
     .map((c) => c.trim());
 }
 
+// Überschriften: "#" steht im gespeicherten Text, wird beim Rendern aber zu h2 abgestuft ("##" → h3,
+// "###" und tiefer → h4): Der Eintragstitel ist selbst die Überschrift der Seite bzw. des Fensters, ein h1
+// im Text würde die Gliederung sprengen. Der gespeicherte Inhalt bleibt unverändert (WB, Welle 5).
+const MD_HEADING_RE = /^(#{1,6})[ \t]+(.+?)[ \t]*$/;
+function mdHeadingLevel(hashes) {
+  return Math.min(hashes.length + 1, 4);
+}
+
 function renderMarkdown(text, opts) {
   const lines = String(text || "").split("\n");
   const parts = [];
@@ -85,8 +93,16 @@ function renderMarkdown(text, opts) {
       continue;
     }
 
+    const heading = MD_HEADING_RE.exec(line);
+    if (heading) {
+      const level = mdHeadingLevel(heading[1]);
+      parts.push(`<h${level} class="md-heading">${renderInlineMd(heading[2].replace(/[ \t]+#+$/, ""), opts)}</h${level}>`);
+      i++;
+      continue;
+    }
+
     const para = [];
-    while (i < lines.length && lines[i].trim() !== "" && !/^```/.test(lines[i].trim()) && !(lines[i].includes("|") && isTableSeparator(lines[i + 1]))) {
+    while (i < lines.length && lines[i].trim() !== "" && !/^```/.test(lines[i].trim()) && !(lines[i].includes("|") && isTableSeparator(lines[i + 1])) && !MD_HEADING_RE.test(lines[i])) {
       para.push(lines[i]);
       i++;
     }
@@ -96,5 +112,5 @@ function renderMarkdown(text, opts) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { mdEscapeHtml, renderInlineMd, renderMarkdown };
+  module.exports = { mdEscapeHtml, renderInlineMd, renderMarkdown, mdHeadingLevel };
 }

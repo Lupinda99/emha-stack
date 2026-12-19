@@ -55,3 +55,25 @@ test("renderMarkdown treats a lone pipe line without a separator as a normal par
   assert.ok(!out.includes("<table"));
   assert.match(out, /^<p>/);
 });
+
+test("renderMarkdown: \"#\" im Text wird zu h2 abgestuft, \"##\" zu h3, tiefer zu h4 (der gespeicherte Text bleibt)", () => {
+  const src = "# Vorbereitung\nText\n## Details\n#### Ganz tief";
+  const out = renderMarkdown(src);
+  assert.match(out, /<h2 class="md-heading">Vorbereitung<\/h2>/);
+  assert.match(out, /<p>Text<\/p>/);
+  assert.match(out, /<h3 class="md-heading">Details<\/h3>/);
+  assert.match(out, /<h4 class="md-heading">Ganz tief<\/h4>/);
+  assert.ok(!/<h1/.test(out));
+  assert.equal(src.split("\n")[0], "# Vorbereitung");
+});
+
+test("renderMarkdown: Überschrift beendet einen Absatz, escaped HTML, braucht Leerzeichen nach \"#\"", () => {
+  assert.equal(renderMarkdown("Zeile\n# <b>x</b>"), '<p>Zeile</p>\n<h2 class="md-heading">&lt;b&gt;x&lt;/b&gt;</h2>');
+  assert.equal(renderMarkdown("#hashtag"), "<p>#hashtag</p>");
+  assert.equal(renderMarkdown("# Titel **fett** #"), '<h2 class="md-heading">Titel <strong>fett</strong></h2>');
+});
+
+test("renderMarkdown: \"#\" im Codeblock bleibt Text", () => {
+  assert.ok(renderMarkdown("```\n# kommentar\n```").includes("# kommentar"));
+  assert.ok(!/<h2/.test(renderMarkdown("```\n# kommentar\n```")));
+});
