@@ -26,3 +26,15 @@ test("WZ-14: Stylesheet nur mit Token", () => {
   const css = read("public", "pages", "public-page.css");
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
 });
+
+test("TX-09: sichtbare Texte nennen das Objekt „Zugang“ und das Feld „Passwort“, nicht Zugangsdaten/Kennwort/Credential", () => {
+  for (const f of ["public/handout.js", "public/app.js", "public/secret.js", "public/checker.js", "public/reveal.js", "lib/assistant-catalog.js"]) {
+    const texts = read(f).split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
+    assert.doesNotMatch(texts, /Zugangsdaten|Zugangsinformation|Kennwort|Credential/i, f);
+  }
+  assert.match(read("public/handout.js"), /Druckbarer Zettel mit Zugang und Passwort/);
+});
+
+test("TX-09: die App heißt weiter „Passwörter“ (keine Umbenennung)", () => {
+  assert.match(read("public/index.html"), /<title>Passwörter<\/title>/);
+});
