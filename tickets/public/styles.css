@@ -6,7 +6,8 @@
 
 /* Klickbare Ticketzeilen. */
 .ticket-row { cursor: pointer; }
-.ticket-row .ticket-number { font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
+/* Schrift der Nummer: .ident (tokens.css, ID-R2) */
+.ticket-row .ticket-number { white-space: nowrap; }
 /* Der Titel bleibt einzeilig und wird bei Bedarf gekürzt; Tags stehen darunter, damit sie nicht
    mit dem Titel um dieselbe Zeile ringen. */
 /* Design-Runde 2: die Titelspalte nimmt, was die übrigen Spalten übrig lassen (width 100 % +

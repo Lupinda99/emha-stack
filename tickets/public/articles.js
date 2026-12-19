@@ -25,7 +25,7 @@ function articleTaxOptionsHtml(selected) {
 function articleRowHtml(a, manage) {
   const priceSeen = a.unitPriceCents !== undefined; // ohne „Preise sehen" fehlt das Feld ganz
   return `<tr data-row-menu=""${a.active ? "" : ' class="is-inactive"'}>
-    <td data-label="Artikel-Nr."><span class="mono">${escapeHtml(a.articleNo)}</span></td>
+    <td data-label="Artikel-Nr."><span class="ident">${escapeHtml(a.articleNo)}</span></td>
     <td data-label="Bezeichnung">${manage ? `<button type="button" class="row-link art-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>` : `<strong>${escapeHtml(a.name)}</strong>`}${a.description ? `<br><span class="muted text-xs">${escapeHtml(a.description.length > 120 ? `${a.description.slice(0, 120)}…` : a.description)}</span>` : ""}</td>
     <td data-label="Einheit">${escapeHtml(a.unit)}</td>
     <td data-label="Einzelpreis" class="num">${!priceSeen ? '<span class="muted">—</span>' : a.unitPriceCents != null ? fmtEuroCents(a.unitPriceCents) : '<span class="muted">Preis offen</span>'}</td>

@@ -18,7 +18,7 @@ function protocolsTableHtml(list) {
   return `<div class="table-wrap"><table class="data-table is-cards act-table" id="prot-table"><caption class="sr-only">Einsatzprotokolle</caption>
     <thead><tr><th scope="col">Nr.</th><th scope="col">Arbeitsdatum</th><th scope="col">Techniker</th><th scope="col">Unterschrift</th><th scope="col" class="no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${list.map((p) => `<tr>
-      <td data-label="Nr." class="mono prot-label">${escapeHtml(p.label)}</td>
+      <td data-label="Nr." class="ident prot-label">${escapeHtml(p.label)}</td>
       <td data-label="Arbeitsdatum">${fmtDay(p.workDate)}</td>
       <td data-label="Techniker">${escapeHtml(p.technician || "—")}</td>
       <td data-label="Unterschrift">${p.signed

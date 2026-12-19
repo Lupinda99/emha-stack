@@ -15,7 +15,6 @@
 }
 
 .form-success .ticket-number {
-  font-family: var(--font-mono);
   font-size: var(--fs-xl);
   font-weight: var(--fw-semibold);
   margin: var(--space-3) 0;

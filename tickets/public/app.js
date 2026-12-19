@@ -1420,7 +1420,7 @@ function ticketCellHtml(col, t) {
   if (col.key === "time") {
     return t.totalMinutes == null ? "—" : t.totalMinutes ? `${fmtHm(t.totalMinutes)} h` : '<span class="muted">0:00 h</span>';
   }
-  if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
+  if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link ident">${escapeHtml(t.label)}</a>`;
   if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}${nextAppointmentHtml(t)}`;
   if (col.key === "customer") return escapeHtml(t.customerName || "—");
   if (col.key === "status") return statusBadge(t.status);
@@ -2117,7 +2117,7 @@ function boardCardHtml(t) {
     <article class="board-card" tabindex="0" draggable="${can("tickets.bearbeiten")}" data-id="${t.id}" data-status="${t.status}" data-row-menu="ticket"
       aria-label="${escapeHtml(t.label)}, ${escapeHtml(t.title)}, Priorität ${PRIORITY_LABELS[t.priority] || t.priority}, Status ${STATUS_LABELS[t.status] || t.status}">
       <div class="board-card-head">
-        <span class="ticket-number">${escapeHtml(t.label)}</span>
+        <span class="ticket-number ident">${escapeHtml(t.label)}</span>
         ${priorityBadge(t.priority)}
         <span class="no-print board-card-menu">${rowMenuButtonHtml(`Aktionen für ${t.label}`)}</span>
       </div>
@@ -3411,7 +3411,7 @@ async function renderTicketDetail(id) {
   // bewusst keinen Hauptknopf und keine Schnellsymbole mehr (Knopf-Runde 2026-12-01): der einzige
   // Hauptknopf der Akte ist „Erfassen" im Tätigkeitsformular direkt darunter; „Tätigkeit erfassen",
   // „Zeit messen" und „Kommentar schreiben" stehen oben im Menü „Aktionen" (Kennungen unverändert).
-  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];
+  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label, labelHtml: stackFormat.ident(t.label) }]; // ID-R2: Kennung im Pfad
   const next = nextStatusOf(t);
   setHeader({
     crumbs,
@@ -3606,7 +3606,7 @@ async function renderTicketDetail(id) {
         ${foldCardHtml("fold-links", "Verknüpfte Tickets", t.links.length, `
           ${t.links.length === 0 ? "" : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
             <span class="badge">${escapeHtml(l.word)}</span>
-            <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
+            <a href="#/tickets/${l.otherId}" class="ident">${escapeHtml(l.label)}</a>
             <span class="link-title">${escapeHtml(l.title)}</span>
             ${statusBadge(l.status)}
             <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
@@ -4487,7 +4487,7 @@ async function renderCustomers() {
   body.innerHTML = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kundenliste</caption>
     <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
-      <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
+      <td>${stackFormat.ident(c.number)}</td>
       <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="st-text st-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
@@ -4716,7 +4716,7 @@ async function renderTicketTrash() {
   body.innerHTML = `<table class="data-table"><caption class="sr-only">Tickets im Papierkorb</caption>
     <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Gelöscht</th><th scope="col">Anhänge</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${items.map((i) => `<tr data-row-menu="" data-id="${i.id}">
-      <td>${window.stackFormat ? stackFormat.ident(i.label) : escapeHtml(i.label)}</td>
+      <td>${stackFormat.ident(i.label)}</td>
       <td>${escapeHtml(i.title)}</td>
       <td>${escapeHtml(i.customerName || "")}</td>
       <td>${fmtDate(i.deletedAt)}${i.deletedBy ? ` <span class="muted">von ${escapeHtml(i.deletedBy)}</span>` : ""}</td>
@@ -5019,7 +5019,7 @@ async function loadReport({ focusInvoice = false } = {}) {
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col">Mitarbeiter</th><th scope="col">Betrifft</th><th scope="col">Ort</th><th scope="col">Beschreibung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
         ${groups.map((g) => `<tbody>
           <tr class="group-row"><th scope="rowgroup" colspan="6">${activityPillHtml(g.code, { label: g.label })} <span class="muted">${g.billable ? "abrechenbar" : "ohne Berechnung"}</span></th><td class="num"><strong>${fmtHm(g.minutes)}</strong></td><td class="num"><strong>${g.billable ? fmtHm(g.billedMinutes) : "—"}</strong></td></tr>
-          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="mono">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(locationLabel(e.location))}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
+          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="ident">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(locationLabel(e.location))}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
         </tbody>`).join("")}
         <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
@@ -5028,7 +5028,7 @@ async function loadReport({ focusInvoice = false } = {}) {
       <h3>Materialien</h3>
       <div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Materialien im Zeitraum</caption>
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col" class="num">Menge</th><th scope="col">Einheit</th><th scope="col">Bezeichnung</th><th scope="col">Seriennr.</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Summe</th></tr></thead>
-        <tbody>${r.materials.map((m) => `<tr><td>${fmtDay(m.usedOn)}</td><td><a href="#/tickets/${m.ticketId}" class="mono">T-${m.ticketNumber}</a></td><td class="num">${fmtQty(m.quantity)}</td><td>${escapeHtml(m.unit)}</td><td class="act-desc-cell">${escapeHtml(m.name)}${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}</td><td>${m.serialNo ? escapeHtml(m.serialNo) : "—"}</td><td class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : "Preis offen"}</td><td class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : "—"}</td></tr>`).join("")}</tbody>
+        <tbody>${r.materials.map((m) => `<tr><td>${fmtDay(m.usedOn)}</td><td><a href="#/tickets/${m.ticketId}" class="ident">T-${m.ticketNumber}</a></td><td class="num">${fmtQty(m.quantity)}</td><td>${escapeHtml(m.unit)}</td><td class="act-desc-cell">${escapeHtml(m.name)}${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}</td><td>${m.serialNo ? escapeHtml(m.serialNo) : "—"}</td><td class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : "Preis offen"}</td><td class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : "—"}</td></tr>`).join("")}</tbody>
         <tfoot><tr><th scope="row" colspan="7">Summe netto</th><td class="num"><strong>${fmtEuroCents(r.materialsTotalCents)}</strong></td></tr></tfoot>
       </table></div>
     </section>` : ""}
@@ -5274,7 +5274,7 @@ async function loadMonatsbericht() {
       <h3>Tickets im Monat</h3>
       ${t.list.length === 0 ? `<p class="muted">Keine Tickets im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets im Berichtsmonat</caption>
         <thead><tr><th scope="col">Ticket</th><th scope="col">Kategorie</th><th scope="col">Priorität</th><th scope="col">Status</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
-        <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="mono">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
+        <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="ident">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
     <section class="card mt-4">

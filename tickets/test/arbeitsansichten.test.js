@@ -134,7 +134,7 @@ test("Liste: keine Kacheln, kein Umfang-Umschalter, kein Segment im Körper; dic
 test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", () => {
   const body = fn("renderTicketDetail");
   const head = body.slice(body.indexOf("setHeader({\n    crumbs,"), body.indexOf("document.title"));
-  assert.ok(body.includes("const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];"), "Pfad Service Desk › Umfang der letzten Liste › T-…");
+  assert.ok(body.includes("const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label, labelHtml: stackFormat.ident(t.label) }];"), "Pfad Service Desk › Umfang der letzten Liste › T-… (Kennung als .ident, ID-R2)");
   for (const k of ["crumbs,", "stripe:", "fav: `ticket:${t.id}`", "status: ticketStatusLineHtml(t)", 'id: "hdr-close"', 'menuLabel: "Aktionen"', "menuHtml: ticketMenuItemsHtml"]) {
     assert.ok(head.includes(k), `${k} fehlt im Kopf`);
   }

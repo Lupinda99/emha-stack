@@ -29,7 +29,7 @@ function render(data) {
   main.innerHTML = `
     <header class="view-header">
       <div class="status-head">
-        <span class="ticket-number">${escapeHtml(data.label)}</span>
+        <span class="ticket-number ident">${escapeHtml(data.label)}</span>
         <h1>${escapeHtml(data.title)}</h1>
         <span class="badge">${STATUS_SIGN[data.status] || ""} ${escapeHtml(data.statusWord)}</span>
       </div>

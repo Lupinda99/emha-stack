@@ -21,7 +21,7 @@ function aiSuggestionCardHtml(t) {
       <button type="button" class="btn btn-ghost btn-sm" data-ai-apply="${escapeHtml(f.key)}" aria-label="${escapeHtml(f.label)} übernehmen">Übernehmen</button>
     </li>`).join("");
   const similar = s.similar.length
-    ? `<p class="ai-similar"><strong>Ähnliche offene Tickets:</strong> ${s.similar.map((x) => `<a href="#/tickets/${x.id}" class="mono">${escapeHtml(x.label)}</a> <span class="muted">${escapeHtml(x.title)}</span> <span class="badge">${escapeHtml(STATUS_SIGN[x.status] || "")} ${escapeHtml(STATUS_LABELS[x.status] || x.status)}</span>`).join(" · ")}</p>`
+    ? `<p class="ai-similar"><strong>Ähnliche offene Tickets:</strong> ${s.similar.map((x) => `<a href="#/tickets/${x.id}" class="ident">${escapeHtml(x.label)}</a> <span class="muted">${escapeHtml(x.title)}</span> <span class="badge">${escapeHtml(STATUS_SIGN[x.status] || "")} ${escapeHtml(STATUS_LABELS[x.status] || x.status)}</span>`).join(" · ")}</p>`
     : "";
   return `<section class="card no-print ai-card" id="ai-card" aria-labelledby="h-ai">
     <div class="card-head"><h2 class="card-title" id="h-ai">KI-Vorschlag</h2><span class="badge badge-info">${s.applied && s.applied.length ? "Vorschlag · teilweise übernommen" : "Vorschlag · noch nichts geändert"}</span></div>

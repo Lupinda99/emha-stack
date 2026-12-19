@@ -100,7 +100,7 @@ function renderSuccess(label, email) {
     <div role="status">
       <h1>Vielen Dank, Ihre Meldung ist eingegangen.</h1>
       <div class="card form-success">
-        ${label ? `<p>Ihre Ticketnummer lautet:</p><p class="ticket-number">${escapeHtml(label)}</p>` : ""}
+        ${label ? `<p>Ihre Ticketnummer lautet:</p><p class="ticket-number ident">${escapeHtml(label)}</p>` : ""}
         <p class="muted">Wir melden uns${email ? ` unter ${escapeHtml(email)}` : ""}. Bitte nennen Sie bei Rückfragen die Ticketnummer.</p>
         <div class="actions"><button type="button" class="btn btn-ghost" id="again-btn">Weitere Meldung</button></div>
       </div>

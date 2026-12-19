@@ -85,3 +85,13 @@ test("TK-01: customerReplyAt steht, solange die letzte öffentliche Nachricht vo
   assert.equal(d.customerReplyAt, null);
   assert.equal(d.comments.filter((c) => c.fromCustomer).length, 2);
 });
+
+test("ID-R2: Kennungen (Ticketnummern, Kundennummer, Protokoll-, Artikel-Nr.) als .ident, nicht mehr .mono", () => {
+  const pub = (f) => fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8");
+  const all = ["app.js", "ai-triage-ui.js", "recurrences.js", "protocol.js", "articles.js", "status.js", "form.js"].map(pub).join("\n");
+  assert.doesNotMatch(all, /class="mono">T-|class="mono">\$\{(escapeHtml|esc)\((x|i|l)\.label\)\}|class="mono prot-label"|row-link mono/);
+  assert.match(app, /class="row-link ident">\$\{escapeHtml\(t\.label\)\}<\/a>/, "Ticketliste");
+  assert.match(app, /<span class="ticket-number ident">/, "Board");
+  assert.match(app, /labelHtml: stackFormat\.ident\(t\.label\)/, "Pfad der Akte");
+  assert.doesNotMatch(pub("styles.css"), /\.ticket-number \{ font-family/, "keine eigene Mono-Regel für die Nummer");
+});
