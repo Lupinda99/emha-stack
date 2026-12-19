@@ -1029,7 +1029,7 @@ function policyFieldsCheck(root, { settings }) {
 //   removable  Knopf „Richtlinie entfernen" (nicht bei den Globalen Einstellungen)
 //   rules      Soll-Vorgaben dieser Ebene (Grundschutz, Paket G2) — mit `ruleCatalog` erscheint der Reiter
 //   rulesAbove Ebenen darüber mit ihren Vorgaben ([{ scope, label, rules }]) für „geerbt: …“
-//   startTab   "soll" öffnet direkt den Reiter „Soll-Vorgaben“ (Kunde › RMM-Einstellungen › Grundschutz)
+//   startTab   "soll" öffnet direkt den Reiter „Soll-Vorgaben“ (Kunde › RMM für diesen Kunden › Grundschutz)
 async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, settings, target = "", removable = false, rules = undefined, rulesAbove = [], ruleCatalog = null, startTab = "einstellungen" }) {
   const ctx = { settings, current: current || {}, inherited };
   const gs = Array.isArray(rules) && ruleCatalog && ruleCatalog.ruleKinds && typeof gsRulesPanelHtml === "function"

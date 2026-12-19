@@ -29,10 +29,10 @@ test("Erweitert enthält Funktionsschalter, Agent-Versionen, Signierschlüssel u
   }
 });
 
-test("Monatsberichte sind keine Einstellung mehr: nicht in der Gliederung, dafür Reiter „Berichte“ im RMM-Dashboard (gleiche Adresse)", () => {
+test("Monatsberichte sind keine Einstellung mehr: nicht in der Gliederung, dafür Reiter „Berichte“ im RMM-Lagebild (gleiche Adresse)", () => {
   const keys = groups(ALL).flatMap((g) => g.items).map((i) => i.key);
   assert.ok(!keys.includes("monatsberichte"));
-  assert.match(read("public", "rmm-fleet-ui.js"), /\{ key: "berichte", label: "Berichte", href: "#\/rmm\/monatsberichte" \}/);
+  assert.match(read("public", "rmm-fleet-ui.js"), /\{ key: "berichte", label: "Berichte", href: "#\/rmm\/monatsberichte", tab: true \}/);
   assert.match(require("./test/app-source").appSource(), /parts\[1\] === "monatsberichte"\) return dispatchRoute\(withRmmTabs\("berichte"/);
 });
 

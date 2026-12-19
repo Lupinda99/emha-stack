@@ -91,7 +91,7 @@
   // Die Einträge der Seitenleiste. can: Rechtsprüfung der App (can("rmm.view")). Ohne RMM-Recht nur
   // Kunden und Datenpflege; Favoriten/Verlauf kommen vom Server (der lässt Agenten ohne Recht weg).
   const NAV_ITEMS = [
-    { key: "dashboard", label: "Dashboard", href: "#/rmm", icon: "dash", rmm: true },
+    { key: "dashboard", label: "RMM-Lagebild", href: "#/rmm", icon: "dash", rmm: true },
     { key: "geraete", label: "Geräte", href: "#/rmm/geraete", icon: "devices", rmm: true },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", rmm: true, count: true },
     // Inventar-Abgleich (Paket P6): Agenten ohne Gerät, Geräte ohne Agent, Konflikte. Symbol aus work-shell-ui.js.
@@ -99,7 +99,7 @@
     { key: "kunden", label: "Kunden", href: "#/kunden", icon: "building" },
     // Arbeitsliste: was bei allen Kunden demnächst abläuft (vorher Datenpflege › Fristen und Abläufe).
     { key: "fristen", label: "Fristen", href: "#/fristen", icon: "clock" },
-    { key: "konfiguration", label: "RMM-Einstellungen", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
+    { key: "konfiguration", label: "RMM-Einstellungen (alle Kunden)", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
   ];
   const NAV_BOTTOM = [
     { key: "verlauf", label: "Änderungsverlauf", href: "#/verlauf", icon: "log" },

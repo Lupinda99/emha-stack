@@ -292,14 +292,14 @@ test("Durchklick K2: die alte Schränke-Adresse führt in den IT-Doku-Reiter Sta
 // rmm.view auch; alles andere (Kundenliste, Überblick, Geräteseite, IT-Doku, Software-Reiter) bleibt offen.
 test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view verlangen", () => {
   const t = (p) => rmmLockTitle(p.split("/").filter(Boolean));
-  assert.equal(t("rmm"), "Dashboard");
+  assert.equal(t("rmm"), "RMM-Lagebild");
   assert.equal(t("rmm/alarme"), "Alarme");
   assert.equal(t("rmm/vorfaelle/12"), "Vorfälle");
   assert.equal(t("rmm/konfiguration"), "RMM-Einstellungen");
   assert.equal(t("rmm/flags"), "Funktionsschalter und Notaus");
   assert.equal(t("rmm/programme"), "Software");
   assert.equal(t("rmm/irgendwas"), "RMM", "unbekannte RMM-Adresse: trotzdem gesperrt, Titel RMM");
-  assert.equal(t("kunden/33/rmm"), "RMM-Einstellungen");
+  assert.equal(t("kunden/33/rmm"), "RMM für diesen Kunden");
   assert.equal(t("kunden/33/alarme"), "Alarme");
   assert.equal(t("kunden/33/patching"), "Patching");
   assert.equal(t("kunden/33/aktivitaeten"), "Aktivitäten");

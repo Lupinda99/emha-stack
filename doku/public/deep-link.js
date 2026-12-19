@@ -34,7 +34,7 @@
     // („Agent ohne Gerät“), nicht alle Geräte mit Agent wie /agenten.
     "/ohne-geraet": (id) => `/kunden/${id}/geraete?filter=ohne-geraet`,
     // Einrichtung in der Kundenakte (Paket P13): „Agent-Registrierung" führt auf die Karte
-    // Installation (Registrierungs-Profil anlegen) in Kunde › RMM-Einstellungen.
+    // Installation (Registrierungs-Profil anlegen) in Kunde › RMM für diesen Kunden.
     "/agent-installieren": (id) => `/kunden/${id}/rmm?abschnitt=installation`,
     "/alarme": (id) => `/kunden/${id}/alarme`,
     "/it-doku": (id) => `/kunden/${id}/it-doku`,

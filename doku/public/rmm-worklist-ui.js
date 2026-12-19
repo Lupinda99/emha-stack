@@ -1129,7 +1129,7 @@ async function renderRmmAgentLifecycle(query) {
       ${data.pending && data.pending.length ? lcPendingHtml(data.pending, { mayApprove: can("rmm.agent.quarantine") }) : `<section class="mt-4 card">
         <h2 class="mt-0">Wartet auf Freigabe</h2>
         <div class="empty-state"><p><span aria-hidden="true">✓</span> Kein Agent wartet auf Freigabe. Neue Agenten erscheinen hier, sobald sie sich anmelden.</p>
-          <p>Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren.</p>
+          <p>Einen Agenten installierst du beim Kunden unter „RMM für diesen Kunden“ › Agent installieren.</p>
           <a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>
       </section>`}
     </div>

@@ -104,7 +104,7 @@ async function renderFeatureFlags() {
     ${rmmAdminHead("flags", { introHtml: `Riskante Funktionen sind aus, bis jemand sie freischaltet — für alle oder nur für einen Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.`, })}
     <div class="stack">
       ${stoppedHtml}
-      ${table("Notaus und Notbremse", "Halten Befehle oder Updates sofort an. Ausgelöst wird für alle hier, je Kunde bei dessen RMM-Einstellungen unter Notaus.", stops)}
+      ${table("Notaus und Notbremse", "Halten Befehle oder Updates sofort an. Ausgelöst wird für alle hier, je Kunde bei dessen Seite „RMM für diesen Kunden“ unter Notaus.", stops)}
       ${table("Funktionsschalter", "Einzelne Funktionen freischalten. Eine Ausnahme gilt nur für einen Kunden, Standort oder ein Gerät.", features)}
     </div>`;
 

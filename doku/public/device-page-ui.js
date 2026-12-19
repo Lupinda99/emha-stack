@@ -1569,7 +1569,7 @@ function dpRenderSettings(ctx, sub, el) {
       <section class="card"><div class="card-head"><h2>Wartungsmodus</h2></div><div class="stack" id="dp-maint"></div></section>
       <section class="card"><div class="card-head"><h2>Neustart</h2></div>
         <p class="m-0 text-sm">${ctx.agent ? `Neustart mit Rückfrage an den Benutzer oder sofort: <a href="${dpHref(ctx, "details", "benutzer")}">Details › Benutzer und Anmeldungen</a>. ${dpRebootHint(ctx)}` : "Neustart und Herunterfahren gehen über den Agenten — dieses Gerät hat keinen."}</p>
-        <p class="mb-0 mt-2 text-sm muted">Wartungsfenster für Updates und Neustarts legt die Richtlinie fest (Einstellungen › Richtlinie, Kunde › RMM-Einstellungen).</p>
+        <p class="mb-0 mt-2 text-sm muted">Wartungsfenster für Updates und Neustarts legt die Richtlinie fest (Einstellungen › Richtlinie, Kunde › RMM für diesen Kunden).</p>
       </section>`;
     // Wartung beginnen/beenden ändert Kopf-Plakette und Hinweisleiste: danach die ganze Seite neu (L2).
     mountDeviceMaintenance(el.querySelector("#dp-maint"), cid, d.id, d.name, { onChange: dpReload }).then(() => {

@@ -209,7 +209,7 @@ function patchBrakeHtml(brake, mayApprove) {
           : brake.customers.length || other ? rmmStatusBadge("warn", [brake.customers.length ? `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}` : "", other ? `${other} ${other === 1 ? "Standort/Gerät" : "Standorte/Geräte"}` : ""].filter(Boolean).join(" und ")) : rmmStatusBadge("ok", "nicht gezogen")}
       </div>
       <p class="m-0">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
-      ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<a href="#/kunden/${c.customerId}/rmm?abschnitt=notaus"><strong>${escapeHtml(c.customerName)}</strong></a> <span class="muted">(${escapeHtml(c.by)})</span>`).join(" · ")} <span class="muted">— je Kunde ziehen und lösen: Kunde › RMM-Einstellungen › Notaus.</span></p>` : ""}
+      ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<a href="#/kunden/${c.customerId}/rmm?abschnitt=notaus"><strong>${escapeHtml(c.customerName)}</strong></a> <span class="muted">(${escapeHtml(c.by)})</span>`).join(" · ")} <span class="muted">— je Kunde ziehen und lösen: Kunde › RMM für diesen Kunden › Notaus.</span></p>` : ""}
       ${other ? `<p class="m-0">Außerdem bei <strong>${other} ${other === 1 ? "Standort oder Gerät" : "Standorten oder Geräten"}</strong> gezogen — zu sehen und zu lösen beim jeweiligen Kunden (RMM-Einstellungen › Notaus); die Liste steht unter <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>` : ""}
       ${stopped ? (mayPull && mayRelease ? `<div class="cluster"><button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button></div>` : mayPull ? `<p class="m-0 text-sm muted">Lösen darf nur, wer „Notaus lösen“ hat.</p>` : "")
         : mayPull ? `<div class="cluster"><button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button></div>` : ""}
@@ -228,7 +228,7 @@ function wirePatchBrake(root, rerender) {
       <h2>Patch-Notbremse ziehen</h2>
       <form id="brake-form" class="stack">
         <p class="m-0">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen darf nur, wer „Notaus lösen“ hat.</p>
-        <p class="m-0 muted">Gilt für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät: Kunde › RMM-Einstellungen › Notaus.</p>
+        <p class="m-0 muted">Gilt für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät: Kunde › RMM für diesen Kunden › Notaus.</p>
         <div class="field"><label for="brake-note">Grund</label><input id="brake-note" maxlength="300" placeholder="z. B. Bluescreen nach KB… auf Testgeräten"></div>
         <div class="cluster"><button type="submit" class="btn btn-danger">Notbremse ziehen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "brake-form", (form) => ({ note: form.querySelector("#brake-note").value.trim() }));
@@ -239,7 +239,7 @@ function wirePatchBrake(root, rerender) {
       rerender();
     } catch (err) { stackDialog.error(err.message); }
   });
-  // Abschluss-Fixrunde 3 (N1): hier nur global; je Kunde in Kunde › RMM-Einstellungen.
+  // Abschluss-Fixrunde 3 (N1): hier nur global; je Kunde in Kunde › RMM für diesen Kunden.
   const release = async () => {
     if (!(await stackDialog.confirm("Notbremse für alle Kunden lösen? Installationen laufen ab dem nächsten Wartungsfenster wieder. Bremsen einzelner Kunden bleiben bestehen.", { title: "Notbremse lösen", confirmLabel: "Lösen" }))) return;
     try {
@@ -261,7 +261,7 @@ function wirePatchBrake(root, rerender) {
 async function renderRmmUpdates() {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Updates …");
-  // ?kunde=<id> (Kunde › RMM-Einstellungen, Welle 2): nur die ausstehenden Updates der Geräte dieses
+  // ?kunde=<id> (Kunde › RMM für diesen Kunden, Welle 2): nur die ausstehenden Updates der Geräte dieses
   // Kunden. Aus der Adresse gelesen, damit auch das Neuzeichnen nach einer Freigabe gefiltert bleibt.
   const kunde = Number(new URLSearchParams(String(location.hash).split("?")[1] || "").get("kunde")) || 0;
   const [data, customers, brake] = await Promise.all([

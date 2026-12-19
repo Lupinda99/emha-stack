@@ -80,7 +80,7 @@ function customerHeaderHtml(customer) {
   const rmmActive = customerTabsActive === "rmm";
   const items = [
     // Selten gebraucht, aber nur hier erreichbar (kein Reiter): Knopf-Inventar W3 – aus dem Kopf ins Mehr-Menü.
-    ...(can("rmm.view") ? [{ label: "RMM-Einstellungen", href: `#/kunden/${id}/rmm`, current: rmmActive }, { sep: true }] : []),
+    ...(can("rmm.view") ? [{ label: "RMM für diesen Kunden", href: `#/kunden/${id}/rmm`, current: rmmActive }, { sep: true }] : []),
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),

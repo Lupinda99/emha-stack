@@ -287,7 +287,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
 function killSwitchOverridesHtml(overrides) {
   const scopeLabel = { customer: "Kunde", location: "Standort", device: "Gerät" };
   const active = overrides.filter((o) => !o.enabled);
-  if (!active.length) return `<p class="text-sm muted">Bei keinem Kunden, Standort oder Gerät ausgelöst. Auslösen je Kunde: Kunde › RMM-Einstellungen › Notaus des Kunden.</p>`;
+  if (!active.length) return `<p class="text-sm muted">Bei keinem Kunden, Standort oder Gerät ausgelöst. Auslösen je Kunde: Kunde › RMM für diesen Kunden › Notaus des Kunden.</p>`;
   return `<ul class="rel-list">${active.map((o) => `<li class="gap-3 rel-item">
     <span class="st-text st-crit"><span aria-hidden="true">✕</span> aus</span>
     <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong></span>

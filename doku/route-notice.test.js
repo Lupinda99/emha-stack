@@ -20,10 +20,10 @@ test("Ansicht aus der Adresse: RMM-Seiten, Kundenreiter, sonst allgemein", () =>
   const n = (hash) => build(hash).routeAreaName(hash);
   assert.equal(n("#/rmm/alarme"), "die Alarme");
   assert.equal(n("#/rmm/konfiguration"), "die RMM-Einstellungen");
-  assert.equal(n("#/rmm"), "das RMM-Dashboard");
+  assert.equal(n("#/rmm"), "das RMM-Lagebild");
   assert.equal(n("#/rmm/patching?status=open"), "Patching");
   assert.equal(n("#/rmm/unbekannt"), "diese RMM-Ansicht");
-  assert.equal(n("#/kunden/33/rmm"), "die RMM-Einstellungen des Kunden");
+  assert.equal(n("#/kunden/33/rmm"), "die RMM-Seite dieses Kunden");
   assert.equal(n("#/kunden/33/alarme"), "die Alarme des Kunden");
   assert.equal(n("#/kunden/33/aktivitaeten?kind=changes"), "die Aktivitäten des Kunden");
   assert.equal(n("#/kunden/33/it-doku"), "diese Ansicht");
@@ -38,7 +38,7 @@ test("403: Titel „Kein Zugriff auf …“, Text nennt das fehlende Recht (mit 
   assert.equal(p.permission, "rmm.view", "Schlüssel bleibt maschinenlesbar (data-permission)");
   // Ohne Angabe der Antwort (älterer Server, andere 403): allgemeiner Satz, Titel trotzdem mit Ansicht.
   const q = page("#/kunden/33/rmm", { status: 403, data: {} });
-  assert.equal(q.title, "Kein Zugriff auf die RMM-Einstellungen des Kunden");
+  assert.equal(q.title, "Kein Zugriff auf die RMM-Seite dieses Kunden");
   assert.equal(q.intro, "Für diese Ansicht fehlt dir das Recht.");
   // Nur der Schlüssel, wenn es keinen Klartext gibt; Sonderzeichen werden maskiert.
   assert.equal(page("#/rmm", { status: 403, data: { permission: "x.<b>" } }).intro, "Dafür fehlt dir das Recht „x.&lt;b&gt;“.");

@@ -16,7 +16,7 @@
     { key: "it-doku", label: "IT-Doku" },
     { key: "tickets", label: "Tickets" },
   ];
-  const CUSTOMER_PAGES = [...CUSTOMER_TABS, { key: "rmm", label: "RMM-Einstellungen", perm: "rmm.view" }];
+  const CUSTOMER_PAGES = [...CUSTOMER_TABS, { key: "rmm", label: "RMM für diesen Kunden", perm: "rmm.view" }];
   const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"];
   const customerTabHref = (id, tab, query) =>
     `#/kunden/${id}${tab === "ueberblick" ? "" : `/${tab}`}${query ? `?${query}` : ""}`;
@@ -79,7 +79,7 @@
       ? withQuery(`/kunden/${m[1]}/geraete/agent-${m[2]}${m[3]}`, q)
       : deviceTarget(m[1], `agent-${m[2]}`, q))],
     [/^kunden\/(\d+)\/geraete\/(\d+|agent-\d+)$/, (m, q) => (new URLSearchParams(q || "").has("tab") ? deviceTarget(m[1], m[2], q) : null)],
-    // Welle 2: „Agent installieren" lebt in Kunde › RMM-Einstellungen (Karte Installation); die
+    // Welle 2: „Agent installieren" lebt in Kunde › RMM für diesen Kunden (Karte Installation); die
     // alte Dashboard-Adresse ?agent=1 springt dorthin. Ohne agent=1 bleibt #/kunden/:id unberührt.
     [/^kunden\/(\d+)$/, (m, q) => {
       const p = new URLSearchParams(q || "");
@@ -234,7 +234,7 @@
   // VOR dem Laden der Ansicht, damit weder Anfragen (403 in der Konsole) noch Reiter- oder Navigationsgerüst
   // entstehen. Schlüssel = zweites Adresssegment unter #/rmm.
   const RMM_LOCK_TITLES = {
-    "": "Dashboard", kunden: "Kunden", geraete: "Geräte", patching: "Patching", programme: "Software", aktivitaeten: "Aktivitäten",
+    "": "RMM-Lagebild", kunden: "Kunden mit Agent", geraete: "Geräte", patching: "Patching", programme: "Software", aktivitaeten: "Aktivitäten",
     alarme: "Alarme", vorfaelle: "Vorfälle", konfiguration: "RMM-Einstellungen", richtlinien: "Richtlinien", checks: "Checks",
     benachrichtigungen: "Benachrichtigungen", wartung: "Wartungsfenster", software: "Softwarekatalog", updates: "Windows Update",
     skripte: "Skriptbibliothek", jobs: "Jobs", automatik: "Automatik", agenten: "Agent-Freigaben", "agent-versionen": "Agent-Versionen",

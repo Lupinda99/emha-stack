@@ -5,7 +5,7 @@
 //   - Geräteseite › Überblick: Karte „Grundschutz“ — je wirksame Regel ✓ erfüllt / ! Abweichung /
 //     – unbekannt mit Befund, seit, Herkunft (Link zur Richtlinie) und bei einer Abweichung der Übergabe
 //     „Skript ausführen“ in die Skripte des Geräts (Bedenkzeit und Rechte bleiben dort);
-//   - Kunde › RMM-Einstellungen › Grundschutz: Prozentwert, Abweichungen hoch, Tabelle der Abweichungen
+//   - Kunde › RMM für diesen Kunden › Grundschutz: Prozentwert, Abweichungen hoch, Tabelle der Abweichungen
 //     (Gerät, Regel, seit, Schwere), Zahl je Vorgabe, Nachweis als PDF, „Soll-Vorgaben bearbeiten …“;
 //   - RMM › Dashboard (Lagebild): Karte mit den Abweichungen hoch über alle Kunden;
 //   - Richtlinien-Editor: Reiter „Soll-Vorgaben“ (Raster-Formular je Regelart, Vorgabe aus, Vorlage
@@ -131,7 +131,7 @@
     </section>`;
   }
 
-  // --- Kunde › RMM-Einstellungen › Grundschutz -------------------------------------------------------
+  // --- Kunde › RMM für diesen Kunden › Grundschutz -------------------------------------------------------
   // c = Antwort von /api/rmm/customers/:id/grundschutz. Inhalt der .dash-card (Kopf + Körper).
   function kpiHtml({ value, label, meta = "", tone = "" }) {
     return `<div class="kpi${tone ? ` ${tone}` : ""}"><span class="kpi-value">${esc(value)}</span><span class="kpi-label">${esc(label)}</span>${meta ? `<span class="kpi-meta">${esc(meta)}</span>` : ""}</div>`;
@@ -410,7 +410,7 @@ async function gsFillDeviceCard(ctx) {
   el.outerHTML = window.dokuGrundschutz.deviceCardHtml(data, { canScript: can("rmm.script.run") });
 }
 
-// Kunde › RMM-Einstellungen › Grundschutz. onEdit: öffnet den Editor der Kundenrichtlinie auf dem Reiter
+// Kunde › RMM für diesen Kunden › Grundschutz. onEdit: öffnet den Editor der Kundenrichtlinie auf dem Reiter
 // „Soll-Vorgaben“ (rmm-admin-ui.js).
 async function mountGrundschutz(el, customerId, { onEdit = null } = {}) {
   if (!el) return;

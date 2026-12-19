@@ -20,7 +20,7 @@
 // Leiste UND Überschrift der Seite, intro = der eine Einleitungssatz im Kopf (nur wenn die Seite keinen eigenen hat).
 const RMM_ADMIN_GROUPS = () => [
   { key: "start", title: "Überblick", items: [
-    { key: "start", label: "Überblick", href: "#/rmm/konfiguration", intro: "Einrichtung und Zustand auf einen Blick. Was nur für einen Kunden gilt, stellst du beim Kunden unter RMM-Einstellungen ein." },
+    { key: "start", label: "Überblick", href: "#/rmm/konfiguration", intro: "Einrichtung und Zustand auf einen Blick. Was nur für einen Kunden gilt, stellst du beim Kunden unter „RMM für diesen Kunden“ ein." },
   ] },
   { key: "regeln", title: "Regeln", items: [
     { key: "richtlinien", label: "Richtlinien", href: "#/rmm/richtlinien", intro: "Was der Agent auf den Geräten darf und wie Windows-Updates laufen — für alle, je Rolle, Kunde, Standort oder Gerät.", count: (s) => s.policy.customers + s.policy.locations + s.policy.devices + s.policy.roles },
@@ -171,7 +171,7 @@ function rmmAdminRevealActive(nav) {
 
 // --- Kundenfilter ?kunde=<id> (Navigations-Umbau Welle 2) ----------------------------------------
 //
-// Kunde › RMM-Einstellungen › „Nur für diesen Kunden" öffnet die Einstellungsseiten mit
+// Kunde › RMM für diesen Kunden › „Nur für diesen Kunden" öffnet die Einstellungsseiten mit
 // ?kunde=<id>. Die Seiten selbst bleiben unverändert (Global Constraint 5); sie markieren nur ihre
 // Zeilen mit data-customer-id (leer = global). Hier werden Zeilen anderer Kunden UND globale
 // ausgeblendet, darüber steht „gefiltert auf <Kunde> · Filter entfernen". Ein eigener Beobachter
@@ -207,7 +207,7 @@ function rmmAdminApplyCustomerFilter() {
     const path = window.location.hash.split("?")[0];
     nav.insertAdjacentHTML("afterend", `<div class="callout mb-4" role="status" data-kunde-filter><p><span aria-hidden="true">i</span>
       Gefiltert auf <strong>${escapeHtml(rmmAdminKunde.name)}</strong> (<span data-kunde-filter-count>${escapeHtml(text)}</span>) ·
-      <a href="${escapeHtml(path)}">Filter entfernen</a> · <a href="#/kunden/${encodeURIComponent(want)}/rmm?abschnitt=kunde">Zurück zu den RMM-Einstellungen des Kunden</a></p></div>`);
+      <a href="${escapeHtml(path)}">Filter entfernen</a> · <a href="#/kunden/${encodeURIComponent(want)}/rmm?abschnitt=kunde">Zurück zu „RMM für diesen Kunden“</a></p></div>`);
   } else {
     const c = hint.querySelector("[data-kunde-filter-count]");
     if (c && c.textContent !== text) c.textContent = text;
@@ -279,7 +279,7 @@ function rmmAdminGuideHtml(s) {
     { title: "Globale Einstellungen prüfen", text: "Was der Agent auf allen Geräten darf (Fernwartung) und wie Windows-Updates laufen. Die Werkseinstellung passt für die meisten; Abweichungen für Server oder einzelne Kunden legst du als Richtlinie an.", href: "#/rmm/richtlinien", link: "Richtlinien öffnen", state: done(s.policy.roles + s.policy.customers + s.policy.locations + s.policy.devices > 0, "Richtlinien angelegt", "nur Globale Einstellungen") },
     can("rmm.checks.edit") && { title: "Checks per Vorlage anlegen", text: "Checks prüfen die Geräte (Plattenplatz, Dienste, Virenschutz …) und melden Alarme. Am schnellsten über „Vorlage anwenden“: Grundschutz für Server und Arbeitsplätze.", href: "#/rmm/checks", link: "Checks öffnen", state: done(s.checks.global + s.checks.customers > 0, `${s.checks.global + s.checks.customers} aktiv`, "noch keine") },
     can("rmm.notifications.edit") && { title: "Benachrichtigungen einrichten", text: "Wer bei einem Alarm eine Nachricht bekommt. Ohne Regel sieht man Alarme nur hier in der Liste.", href: "#/rmm/benachrichtigungen", link: "Benachrichtigungen öffnen", state: done(s.notifications.global + s.notifications.customers > 0, "eingerichtet", "keine Regel") },
-    { title: "Agent beim Kunden installieren", text: "Beim Kunden im Reiter RMM-Einstellungen → Agent installieren: Installationsdatei je Standort herunterladen und auf den Geräten ausführen.", href: "#/kunden", link: "Kunden öffnen", state: done(s.agents.active > 0, `${s.agents.active} Agenten aktiv`, "noch kein Agent") },
+    { title: "Agent beim Kunden installieren", text: "Beim Kunden unter „RMM für diesen Kunden“ → Agent installieren: Installationsdatei je Standort herunterladen und auf den Geräten ausführen.", href: "#/kunden", link: "Kunden öffnen", state: done(s.agents.active > 0, `${s.agents.active} Agenten aktiv`, "noch kein Agent") },
   ].filter(Boolean);
   const allDone = s.agents.active > 0 && s.checks.global + s.checks.customers > 0;
   return `<section class="card" data-fold="rmm-einrichtung"${allDone ? ' data-fold-default="closed"' : ""}>
@@ -298,7 +298,7 @@ async function renderRmmAdmin() {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   view.innerHTML = `
-    ${rmmAdminHead("start", { intro: "Einrichtung und Zustand auf einen Blick. Die Bereiche wählst du in den Reitern darunter; was nur für einen Kunden gilt, stellst du beim Kunden unter RMM-Einstellungen ein." })}
+    ${rmmAdminHead("start", { intro: "Einrichtung und Zustand auf einen Blick. Die Bereiche wählst du in den Reitern darunter; was nur für einen Kunden gilt, stellst du beim Kunden unter „RMM für diesen Kunden“ ein." })}
     ${rmmAdminGuideHtml(s)}
     <section class="card mt-4">
       <h2 class="mt-0">Zustand</h2>
@@ -312,7 +312,7 @@ async function renderRmmAdmin() {
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
 }
 
-// --- Kunde › RMM-Einstellungen (#/kunden/:id/rmm) -------------------------------------------------
+// --- Kunde › RMM für diesen Kunden (#/kunden/:id/rmm) -------------------------------------------------
 //
 // Navigations-Umbau Welle 2 (2026-09-28): bis dahin #/rmm/verwaltung/kunde/:id (Seite in der
 // RMM-Seitenleiste) plus #/rmm/verwaltung/kunde/:id/agenten (Agenten und Installation). Beides lebt
@@ -395,7 +395,7 @@ function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
 }
 
 async function renderCustomerRmmSettings(customerId) {
-  view.innerHTML = loadingHtml("Lädt RMM-Einstellungen …");
+  view.innerHTML = loadingHtml("Lädt RMM für diesen Kunden …");
   const cidParam = encodeURIComponent(customerId);
   const [data, cust, s, agentInfo, tokenRes, flagState, gdList] = await Promise.all([
     api(`/api/rmm/policies?customerId=${cidParam}`),
@@ -411,7 +411,7 @@ async function renderCustomerRmmSettings(customerId) {
   ]);
   const customer = cust.customer;
   const cid = customer.id;
-  setHeaderPath([customer.name, `#/kunden/${cid}`], "RMM-Einstellungen");
+  setHeaderPath([customer.name, `#/kunden/${cid}`], "RMM für diesen Kunden");
   const locations = cust.locations || [];
   const mayEdit = can("rmm.policies.edit");
   const { settings, roles } = data;
@@ -487,8 +487,8 @@ async function renderCustomerRmmSettings(customerId) {
   ].filter(Boolean);
 
   view.innerHTML = `
-    ${customerSlotHtml({ title: "RMM-Einstellungen",
-      introHtml: `Was für die Geräte dieses Kunden gilt. Was hier nicht eigens eingestellt ist, kommt aus den <a href="#/rmm/konfiguration">RMM-Einstellungen</a>.`,
+    ${customerSlotHtml({ title: "RMM für diesen Kunden",
+      introHtml: `Was für die Geräte dieses Kunden gilt. Was hier nicht eigens eingestellt ist, kommt aus den <a href="#/rmm/konfiguration">RMM-Einstellungen (alle Kunden)</a>.`,
       actions: mayEdit ? `<button type="button" class="btn btn-primary" data-edit-customer>${custRow ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button>` : "" })}
     <section class="card">
       <h2 class="mt-0">Zustand</h2>
@@ -572,7 +572,7 @@ async function renderCustomerRmmSettings(customerId) {
     <div class="mt-4" id="rmm-bedenkzeit"></div>
     ${onlyRows.length ? `<section class="card mt-4" id="rmm-sec-kunde">
       <h2 class="mt-0">Nur für diesen Kunden</h2>
-      <p class="mt-0 muted">Kundeneigene Einträge. Bearbeitet wird in den RMM-Einstellungen; der Link öffnet sie gefiltert auf diesen Kunden.</p>
+      <p class="mt-0 muted">Kundeneigene Einträge. Bearbeitet wird in den RMM-Einstellungen (alle Kunden); der Link öffnet sie gefiltert auf diesen Kunden.</p>
       <dl class="facts">${onlyRows.map((r) => `<div><dt><a href="${r.href}">${escapeHtml(r.label)}</a></dt><dd>${r.text}</dd></div>`).join("")}</dl>
     </section>` : ""}`;
 

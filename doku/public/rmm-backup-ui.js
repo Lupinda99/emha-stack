@@ -145,7 +145,7 @@ async function bkPoll(body, button) {
   if (button) button.disabled = false;
 }
 
-// Einstieg: el ist der Abschnitt in Kunde › RMM-Einstellungen.
+// Einstieg: el ist der Abschnitt in Kunde › RMM für diesen Kunden.
 async function mountBackups(el, customerId, { filter = "alle" } = {}) {
   if (!el) return;
   el.innerHTML = loadingHtml("Lädt Datensicherung …");

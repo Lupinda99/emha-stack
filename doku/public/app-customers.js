@@ -70,7 +70,7 @@ function kundenHintsHtml(risk) {
 function dokuStartMoreMenuHtml() {
   return toolsMenuHtml([
     ...(meState.canWrite ? [{ label: "Kunde anbinden", id: "link-customer-btn" }] : []),
-    ...(can("rmm.view") ? [{ label: "RMM-Dashboard", href: "#/rmm" }] : []),
+    ...(can("rmm.view") ? [{ label: "RMM-Lagebild", href: "#/rmm" }] : []),
     { sep: true },
     { label: "Fristen", href: "#/fristen" }, { label: "Dokumentations-Einstellungen", href: "#/einstellungen" }, { label: "Änderungsverlauf", href: "#/verlauf" },
   ]);

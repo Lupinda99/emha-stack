@@ -1,5 +1,5 @@
 // rmm-swupdates-ui.js — Software-Updates von Drittanbietern (WinGet) als Richtlinie (Welle 1,
-// 2026-09-30). Abschnitt in Kunde › RMM-Einstellungen (?abschnitt=software-updates): Übersicht je
+// 2026-09-30). Abschnitt in Kunde › RMM für diesen Kunden (?abschnitt=software-updates): Übersicht je
 // Paket, je Gerät mit Ring-Stand und Grund, Verlauf; „Jetzt suchen", „Jetzt freigeben",
 // „Nie aktualisieren". Server: swupdate-routes.js; Regeln: swupdates.js.
 //
@@ -143,7 +143,7 @@ function swuKpiHtml({ label, value, sub, tone, view }) {
   </button>`;
 }
 
-// Einstieg: el ist der Abschnitt in Kunde › RMM-Einstellungen.
+// Einstieg: el ist der Abschnitt in Kunde › RMM für diesen Kunden.
 async function mountSwUpdates(el, customerId, { view = "pakete" } = {}) {
   if (!el) return;
   el.innerHTML = loadingHtml("Lädt Software-Updates …");

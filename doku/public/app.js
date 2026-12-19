@@ -67,7 +67,7 @@ function routeNoticeHtml(status, title, intro, next, action, permission = "") {
 }
 // Name der Ansicht für „Kein Zugriff auf …“, aus der Adresse (Live-Check H6: der Titel „Kein Zugriff“ allein sagte nicht, worauf).
 const ROUTE_AREA_NAMES = {
-  "": "das RMM-Dashboard", kunden: "die RMM-Kundenliste", geraete: "die RMM-Geräteliste", patching: "Patching", programme: "Software", software: "den Softwarekatalog",
+  "": "das RMM-Lagebild", kunden: "die Kunden mit Agent", geraete: "die RMM-Geräteliste", patching: "Patching", programme: "Software", software: "den Softwarekatalog",
   aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Einstellungen", updates: "die Windows-Update-Einstellungen",
   agenten: "die Agent-Freigaben", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
   vorfaelle: "die Vorfälle", wartung: "die Wartungsfenster", gruppen: "die Gerätegruppen", monatsberichte: "die Monatsberichte", richtlinien: "die Richtlinien", jobs: "die Jobs",
@@ -78,7 +78,7 @@ function routeAreaName(hash) {
   if (parts[0] === "rmm") return ROUTE_AREA_NAMES[parts[1] || ""] || "diese RMM-Ansicht";
   if (parts[0] === "kunden" && /^\d+$/.test(parts[1] || "")) {
     const tab = parts[2] || "";
-    if (tab === "rmm") return "die RMM-Einstellungen des Kunden";
+    if (tab === "rmm") return "die RMM-Seite dieses Kunden";
     if (tab === "alarme") return "die Alarme des Kunden";
     if (tab === "patching") return "Patching des Kunden";
     if (tab === "software") return "die Software des Kunden";
@@ -986,7 +986,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     }
     return dispatchRoute(withCustomerTabs(parts[1], "ueberblick", renderCustomerDashboard(parts[1])));
   }
-  // Kunde › RMM-Einstellungen (rmm-admin-ui.js, Welle 2): Richtlinie, Installation, Agenten,
+  // Kunde › RMM für diesen Kunden (rmm-admin-ui.js, Welle 2): Richtlinie, Installation, Agenten,
   // Windows Update, Notaus, Bedenkzeit, „Nur für diesen Kunden". ?abschnitt= springt erst NACH dem
   // Einsetzen des Kundenkopfs an (sonst verschiebt der Kopf die Seite danach noch, Review M11).
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "rmm")
