@@ -85,3 +85,8 @@ test("notifyTransition reicht den Anzeigenamen an die Nachricht (Quelltext-Prüf
   const src = fs.readFileSync(path.join(__dirname, "..", "lib", "mail-notify.js"), "utf8");
   assert.match(src, /monitorName: monitorDisplayName\(monitor\.kind, monitor\.name\)/);
 });
+
+test("öffentliche Statusseite folgt der Systemeinstellung (data-theme-auto, WZ-14)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "public.html"), "utf8");
+  assert.match(html.split("\n")[1], /<html[^>]* data-theme-auto/);
+});
