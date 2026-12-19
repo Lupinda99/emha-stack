@@ -358,7 +358,7 @@ ihn am Gerät ein.
 Verbindungen im Schrank stehen als Linien in den seitlichen Kabelwegen. Jede Verbindung hat einen
 **Zweck**: Daten (D), Management (M), Uplink (U), HA/Cluster (HA), Storage (S), Strom A (A),
 Strom B (B) und Sonstiges (X). Der Zweck steht dreifach am Kabel: Farbe, Strichmuster und
-Kurzzeichen. Die Legende über dem Schrank blendet Zwecke ein und aus.
+Kurzzeichen. Die Legende über dem Schrank blendet Zwecke ein und aus (in der 3D-Ansicht dieselbe Legende).
 
 - Ein Klick auf ein Kabel hebt beide Enden hervor und öffnet die Verbindung. Dort änderst du
   **Zweck** und **Länge**. Ohne Maus öffnest du sie über die **Kabelliste** in der Seitenleiste.
@@ -372,6 +372,37 @@ Die Seitenleiste zeigt die Summe der eingetragenen Leistung und wie viele Gerät
 sind (Patchfelder und Steckdosenleisten zählen nicht mit). Sind Stromkabel mit Strom A oder B
 eingetragen, kommt die Summe je Kreis dazu. Ein Gerät an beiden Kreisen zählt auf beiden voll, weil
 bei Ausfall eines Kreises der andere alles trägt.
+
+## 3D-Ansicht
+
+Neben **Vorderseite** und **Rückseite** gibt es den dritten Reiter **3D**. Er zeigt denselben Schrank
+räumlich: Rahmen mit Höheneinheiten, jedes Gerät als Quader in seiner Höhe und Tiefe, Vorderseite und
+Rückseite mit Beschriftung und Ports (belegte Ports mit Punkt), die Kabel entlang der seitlichen
+Kabelwege. 3D ist nur eine Ansicht: bearbeitet wird weiter in 2D, alles, was die Szene zeigt, steht
+auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
+
+- **Blickrichtung**: Iso, Vorn, Hinten, Seite und Oben über die Knöpfe über der Szene. Ziehen mit der
+  Maus dreht, das Mausrad zoomt, Ziehen mit der rechten Taste verschiebt (am Handy: ein Finger dreht,
+  zwei Finger zoomen und verschieben). Die Adresse merkt sich die Ansicht (`?seite=3d`, dazu
+  `&blick=front` usw.).
+- **Ohne Maus**: Die Szene lässt sich mit Tab fokussieren, dann drehen die Pfeiltasten, **+** und
+  **−** zoomen, die Tasten **1** bis **5** wählen die Blickrichtung. Geräte und Kabel wählst du in
+  den Listen daneben; das gewählte Gerät bzw. Kabel ist in der Szene hervorgehoben.
+- **Auswählen**: Ein Klick auf ein Gerät oder Kabel (oder der Eintrag in der Liste) zeigt unter der
+  Szene Name und Kurzinfo. **In 2D öffnen** wechselt zur passenden Seite der 2D-Ansicht und setzt den
+  Fokus auf das Gerät bzw. den Port; **Verbindung ansehen** öffnet bei einem Kabel die Verbindung.
+- **Kabel nach Zweck**: Die Legende über der Szene ist dieselbe wie in 2D und blendet Zwecke ein
+  und aus. Der Zweck steht wie in 2D mehrfach da: Farbe, Strichmuster (durchgezogen, gestrichelt,
+  gepunktet …) und Kurzzeichen in der Liste und der Auswahlleiste. Kabel nach außerhalb enden als
+  Stummel mit einem kleinen Block.
+- **Maße**: Die Geräte stehen mit ihrer Einbautiefe im Schrank, vorn eingebaute an der vorderen
+  Schiene, hinten eingebaute an der hinteren. Fehlt die Tiefe, nimmt die Ansicht 350 mm für das
+  Gerät und 1000 mm für den Schrank an und sagt es; unter **Schrank bearbeiten** und im
+  Gerätedialog trägst du die echten Werte ein.
+- **Farben** folgen dem hellen oder dunklen Design und wechseln mit ihm.
+- **Geht 3D nicht?** Ohne WebGL 2 (sehr alte Browser, gesperrte Grafikbeschleunigung) steht an der
+  Stelle ein Hinweis. 2D, Geräteliste und Kabelliste funktionieren dann wie immer. Die 3D-Dateien
+  werden erst geladen, wenn du den Reiter öffnest.
 
 ## Schrankblatt drucken
 
