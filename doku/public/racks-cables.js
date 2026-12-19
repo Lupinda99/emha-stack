@@ -18,7 +18,9 @@
 (function (root) {
   const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
 
-  const DEFAULTS = { gap: 5, pad: 8, minGap: 3, lineH: 12, labelPad: 3, labelWidth: 190 };
+  const DEFAULTS = { gap: 5, pad: 8, minGap: 3, lineH: 12, labelPad: 3, labelWidth: 190, labelChars: 33 };
+  // Zielangabe auf die Textspalte kürzen (volle Fassung bleibt als Tooltip am Kabel), sonst ragt sie aus dem Schrankkasten.
+  const fitLabel = (text, max) => (text && text.length > max ? `${text.slice(0, max - 1)}…` : text);
   const r1 = (n) => Math.round(n * 2) / 2;
 
   // Greedy-Spurvergabe: Intervalle nach Beginn sortiert, erste Spur, deren letztes Ende weit genug
@@ -102,7 +104,7 @@
           hit: `M${lx} ${aR}V${info.y}H${r1(labelX - 3)}`,
           ends: [{ x: ax, y: ay }],
           mark: { x: lx, y: r1((aR + info.y) / 2) },
-          label: info.text ? { x: r1(labelX), y: info.y, text: info.text } : null,
+          label: info.text ? { x: r1(labelX), y: info.y, text: fitLabel(info.text, o.labelChars), full: info.text } : null,
           external: true,
         };
       }

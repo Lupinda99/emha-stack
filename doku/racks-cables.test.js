@@ -36,6 +36,14 @@ test("layoutCables: Seite nach Lage, eigene Spur bei Überschneidung, Pfad entla
   assert.equal(out.labelWidth, 0);
 });
 
+test("layoutCables: lange Zielangabe wird auf die Textspalte gekürzt, die volle bleibt erhalten", () => {
+  const long = "→ Demo-Schrank 3D Gegenstelle (Test) / Patchfeld extern, Port 1";
+  const out = C.layoutCables([{ id: 1, purpose: "uplink", a: { x: 10, y: 20, yRoute: 40 }, b: null, target: { text: long, group: 1, top: 0, bottom: 46 } }], { bodyWidth: 300 });
+  const label = out.cables[0].label;
+  assert.equal(label.full, long);
+  assert.ok(label.text.length <= 33 && label.text.endsWith("…"), label.text);
+});
+
 test("layoutCables: Stummel nach außerhalb mit Ziel, Überlauf als „+n weitere“", () => {
   const target = (text) => ({ text, group: 7, top: 0, bottom: 46 });
   const out = C.layoutCables(

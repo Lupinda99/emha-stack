@@ -120,7 +120,7 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
         const word = M.PURPOSE_LABELS[k.purpose];
         const dash = M.PURPOSE_DASH[k.purpose];
         return `<g class="rack-cable ${C.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}" data-conn-id="${k.id}">
-          <title>${escapeHtml(`${word}${conn && conn.note ? " · " + conn.note : ""} — Klick öffnet die Verbindung`)}</title>
+          <title>${escapeHtml(`${word}${k.label && k.label.full ? " " + k.label.full : ""}${conn && conn.note ? " · " + conn.note : ""} — Klick öffnet die Verbindung`)}</title>
           <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>
           <path class="rack-cable-hit" d="${k.hit}"/>
           ${k.ends.map((e) => `<circle class="rack-cable-end" cx="${e.x}" cy="${e.y}" r="2.5"/>`).join("")}
