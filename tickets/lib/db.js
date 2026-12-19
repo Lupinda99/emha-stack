@@ -1527,8 +1527,14 @@ function getDb() {
 
 // Fortlaufende Ticketnummer ab 1001 (angezeigt als T-1001). Innerhalb der Transaktion des
 // Aufrufers lesen, damit zwei gleichzeitige Anlagen nicht dieselbe Nummer bekommen.
+// Endgültig gelöschte Tickets (Papierkorb, Design-Welle 5) fehlen in `tickets`, ihre Nummer steht aber
+// in ticket_trash_log — ohne sie bekäme das nächste Ticket die Nummer eines endgültig gelöschten
+// höchsten Tickets wieder, und eine alte Kundenmail mit „[T-…]“ im Betreff landete am neuen Vorgang.
 function nextTicketNumber(db) {
-  const row = db.prepare("SELECT COALESCE(MAX(number), 1000) + 1 AS n FROM tickets /* mit Papierkorb: eine Nummer wird nie zweimal vergeben */").get();
+  const row = db.prepare(
+    `SELECT MAX(COALESCE((SELECT MAX(number) FROM tickets /* mit Papierkorb: eine Nummer wird nie zweimal vergeben */), 1000),
+                COALESCE((SELECT MAX(ticket_number) FROM ticket_trash_log), 1000)) + 1 AS n`
+  ).get();
   return row.n;
 }
 

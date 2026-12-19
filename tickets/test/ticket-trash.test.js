@@ -193,3 +193,12 @@ test("Endgültig löschen: Zeile, Kinddaten und Anhangdatei weg, Protokoll bleib
   const next = (await call("POST", "/api/tickets", { body: { customerId, title: "Danach" } })).data;
   assert.ok(next.number > busy.number);
 });
+
+test("Nummer des endgültig gelöschten HÖCHSTEN Tickets wird nicht wieder vergeben", async () => {
+  const top = (await call("POST", "/api/tickets", { body: { customerId, title: "Höchste Nummer" } })).data;
+  assert.equal(top.number, db.prepare("SELECT MAX(number) AS n FROM tickets").get().n, "Vorbedingung: höchste Nummer");
+  assert.equal((await call("DELETE", `/api/tickets/${top.id}`)).status, 200);
+  assert.equal((await call("POST", `/api/tickets/${top.id}/purge`)).status, 200);
+  const after = (await call("POST", "/api/tickets", { body: { customerId, title: "Nach dem Höchsten" } })).data;
+  assert.ok(after.number > top.number, `neue Nummer ${after.number} muss über ${top.number} liegen`);
+});
