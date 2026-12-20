@@ -14,6 +14,7 @@
 
 (function (root) {
   const r2 = (n) => Math.round(n * 100) / 100;
+  const r4 = (n) => Math.round(n * 10000) / 10000; // Anteile der Fläche: zwei Stellen verschöben Texte um bis zu 2 mm
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   // Bauformen, die als „rund" gezeichnet werden (Kontaktbild statt Raste).
@@ -68,14 +69,31 @@
     return out.join("");
   }
 
+  // Schraublöcher eines Montagewinkels (Mitte, Durchmesser in mm): zwei Reihen nahe der beiden Enden der Fläche.
+  function bracketHoles(it) {
+    const out = [];
+    const d = 4.5;
+    for (const fx of [7, it.w - 7]) {
+      if (fx < d || fx > it.w - d) continue;
+      for (const fy of [0.3, 0.7]) out.push({ x: it.x + fx, y: it.y + it.h * fy, d });
+    }
+    return out;
+  }
+
   // Ein Bauteil (ohne Text) als SVG.
   function itemSvg(it, detail) {
     switch (it.t) {
       case "body":
         return `<rect class="pn-body" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="1"/>`;
       case "ear": {
-        const holes = it.b || detail !== "full" ? "" : [0.25, 0.75].map((f) => `<rect class="pn-hole" x="${r2(it.x + it.w / 2 - 2.5)}" y="${r2(it.y + it.h * f - 3)}" width="5" height="6" rx="2"/>`).join("");
-        return `<rect class="pn-ear${it.b ? " is-bracket" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>${holes}`;
+        if (it.b) {
+          // Montagewinkel eines Tischgeräts im 19"-Schrank: Blechfläche mit Schraublöchern an beiden Enden und einer Sicke.
+          const holes = detail !== "full" ? "" : bracketHoles(it).map((h) => `<rect class="pn-hole" x="${r2(h.x - h.d / 2)}" y="${r2(h.y - h.d / 2)}" width="${h.d}" height="${h.d}" rx="${r2(h.d / 2)}"/>`).join("");
+          const rib = detail !== "full" ? "" : `<rect class="pn-slit" x="${r2(it.x + 12)}" y="${r2(it.y + it.h / 2 - 0.4)}" width="${r2(Math.max(0, it.w - 24))}" height="0.8"/>`;
+          return `<rect class="pn-ear is-bracket" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>${rib}${holes}`;
+        }
+        const holes = detail !== "full" ? "" : [0.25, 0.75].map((f) => `<rect class="pn-hole" x="${r2(it.x + it.w / 2 - 2.5)}" y="${r2(it.y + it.h * f - 3)}" width="5" height="6" rx="2"/>`).join("");
+        return `<rect class="pn-ear" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>${holes}`;
       }
       case "bay": {
         const handle = it.v
@@ -114,7 +132,7 @@
   function texts(face) {
     return face.items
       .filter((it) => it.t === "tx")
-      .map((it) => ({ x: r2(it.x / face.w), y: r2(it.y / face.h), size: r2(it.s / face.h), text: it.v, align: it.a === "m" ? "middle" : it.a === "e" ? "end" : "start" }));
+      .map((it) => ({ x: r4(it.x / face.w), y: r4(it.y / face.h), size: r4(it.s / face.h), text: it.v, align: it.a === "m" ? "middle" : it.a === "e" ? "end" : "start" }));
   }
 
   // HTML der Beschriftungen über der Zeichnung (eigene Klasse, Lage per Marken, keine Inline-Skripte).
@@ -138,8 +156,12 @@
       if (it.t === "body") rect(it, tones.body);
       else if (it.t === "ear") {
         rect(it, tones.ear);
-        if (!it.b) {
-          ctx.fillStyle = tones.hole;
+        ctx.fillStyle = tones.hole;
+        if (it.b) {
+          // Montagewinkel: Sicke und Schraublöcher wie in der 2D-Zeichnung.
+          ctx.fillRect(X(it.x + 12), Y(it.y + it.h / 2 - 0.4), Math.max(0, it.w - 24) * sx, Math.max(1, 0.8 * sy));
+          for (const h of bracketHoles(it)) ctx.fillRect(X(h.x - h.d / 2), Y(h.y - h.d / 2), h.d * sx, h.d * sy);
+        } else {
           for (const f of [0.25, 0.75]) ctx.fillRect(X(it.x + it.w / 2 - 2.5), Y(it.y + it.h * f - 3), 5 * sx, 6 * sy);
         }
       } else if (it.t === "bay") {

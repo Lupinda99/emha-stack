@@ -111,3 +111,105 @@ test("Herstellermodelle: Zeichnung als SVG und Canvas, Anordnung ungeprüft mit 
   }
   assert.ok(ops.length > 1000);
 });
+
+// --- Beschriftungen (Korrekturen 2026-12-20) -------------------------------------------------------------------
+// Dieselbe Breitenschätzung wie im Erzeuger (scripts/build-racks-vendors.js, Zeichenbreiten × 1,2 für die Streuung der
+// Oberflächen-Schrift) — im Browser bei 2,6 und 3,5 px/mm gegengemessen: 0 Überlappungen, 0 Texte außerhalb.
+const G = require("./scripts/build-racks-vendors.js");
+
+const allFaces = () => {
+  const out = [];
+  for (const m of VENDOR_MODELS) for (const w of ["panel", "desk"]) if (m[w]) for (const f of ["front", "rear"]) out.push({ m, w, f, face: m[w][f] });
+  return out;
+};
+
+test("Beschriftungen: keine Überlappung mit Texten oder Bauteilen, innerhalb der Fläche, in allen 93 Modellen", () => {
+  let texts = 0;
+  for (const { m, w, f, face } of allFaces()) {
+    const tx = face.items.filter((i) => i.t === "tx");
+    const boxes = tx.map((t) => G.textBox(t));
+    const hard = face.items.filter((i) => G.HARD_TYPES.has(i.t)).map((i) => ({ x0: i.x, x1: i.x + i.w, y0: i.y, y1: i.y + i.h }));
+    tx.forEach((t, i) => {
+      texts++;
+      const where = `${m.id}/${w}/${f} „${t.v}“`;
+      assert.ok(t.s >= G.MIN_TEXT_MM - 1e-9, `${where}: Schrift unter der kleinsten gezeichneten Größe`);
+      assert.ok(boxes[i].x0 >= 0 && boxes[i].x1 <= face.w && boxes[i].y0 >= 0 && boxes[i].y1 <= face.h, `${where}: außerhalb der Fläche`);
+      for (let j = i + 1; j < tx.length; j++) assert.ok(!G.boxesOverlap(boxes[i], boxes[j], 0), `${where} überlappt „${tx[j].v}“`);
+      for (const h of hard) assert.ok(!G.boxesOverlap(boxes[i], h, 0), `${where} überlappt ein Bauteil`);
+    });
+  }
+  assert.ok(texts > 400, `es gibt Beschriftungen (${texts})`);
+});
+
+test("Beschriftungen: der Erzeuger räumt auf — ein Überlappungsfall wird verschoben, gekürzt oder weggelassen", () => {
+  const face = {
+    w: 100, h: 40,
+    items: [
+      { t: "tx", x: 10, y: 20, s: 2.7, v: "Netzanschluss", a: "s", pri: 1 },
+      { t: "tx", x: 14, y: 20, s: 2.7, v: "Akku", a: "s", pri: 0 },
+      { t: "tx", x: 95, y: 20, s: 2.7, v: "Viel zu lang für den Rest", a: "s", pri: 0 },
+      { t: "p", k: "rj45", s: "rj45", n: "1", x: 40, y: 10, w: 14, h: 12 },
+    ],
+  };
+  const out = G.fitTexts(face).items.filter((i) => i.t === "tx");
+  assert.ok(out.some((t) => t.v === "Netzanschluss"), "die wichtigere Beschriftung bleibt");
+  assert.ok(!out.some((t) => t.v === "Akku"), "die unwichtige wird weggelassen, wo sie nicht ausweichen darf");
+  const longOne = out.find((t) => /^Viel/.test(t.v));
+  assert.ok(!longOne || longOne.v.endsWith("…"), "zu langer Text wird gekürzt");
+  for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) assert.ok(!G.boxesOverlap(G.textBox(out[i]), G.textBox(out[j]), 0));
+});
+
+test("Namen: gleichartige Buchsen auf einer Seite heißen unterschiedlich (RC100: Power 1 / Power 2, Beschriftung je Buchse)", () => {
+  for (const { m, w, f, face } of allFaces()) {
+    const names = face.items.filter((i) => i.t === "p").map((p) => p.n);
+    assert.equal(new Set(names).size, names.length, `${m.id}/${w}/${f}: doppelte Namen ${names.join(", ")}`);
+  }
+  const rc = VENDOR_MODELS.find((m) => m.id === "securepoint-rc100-g5-rev2");
+  const caps = rc.desk.rear.items.filter((i) => i.t === "tx").map((t) => t.v);
+  assert.ok(caps.includes("Power 1") && caps.includes("Power 2"), `Beschriftungen ${caps.join(", ")}`);
+  assert.ok(!caps.includes("Power"), "kein doppeltes „Power“");
+});
+
+test("Rückseite eines Switches: Netzanschluss rechts hinten, wo die Recherche keine Lage nennt (und Text unter der Buchse)", () => {
+  let n = 0;
+  for (const m of VENDOR_MODELS) {
+    if (m.category !== "switch") continue;
+    const rear = (m.panel || m.desk).rear;
+    const inlet = rear.items.find((i) => i.t === "p" && i.k === "power");
+    if (!inlet) continue;
+    n++;
+    assert.ok(inlet.x + inlet.w / 2 > rear.w * 0.7, `${m.id}: Netzanschluss bei ${Math.round(inlet.x)} mm von ${rear.w}`);
+  }
+  assert.ok(n >= 20, `Switch-Rückseiten geprüft (${n})`);
+});
+
+test("Halbbreite 19\"-Geräte (RC100, Aruba/HPE 8 Port): Gerät mittig, beidseitig Montagewinkel mit Ohr und Blechfläche, in 2D und Canvas gleich", () => {
+  const both = VENDOR_MODELS.filter((m) => m.mount === "both");
+  assert.ok(both.length >= 3, "Modelle mit Rack-Option");
+  for (const m of both) {
+    const f = m.panel.front;
+    const ears = f.items.filter((i) => i.t === "ear" && !i.b);
+    const plates = f.items.filter((i) => i.t === "ear" && i.b);
+    assert.equal(ears.length, 2, `${m.id}: zwei Ohren`);
+    assert.equal(plates.length, 2, `${m.id}: zwei Winkelflächen`);
+    const body = f.items.find((i) => i.t === "body");
+    const left = plates.find((p) => p.x < f.w / 2);
+    const right = plates.find((p) => p.x > f.w / 2);
+    assert.ok(Math.abs(left.x + left.w - body.x) < 0.2 && Math.abs(right.x - (body.x + body.w)) < 0.2, `${m.id}: die Winkel reichen bis ans Gerät`);
+    assert.ok(Math.abs(body.x - (f.w - body.x - body.w)) < 0.3, `${m.id}: Gerät mittig`);
+    const svg = P.svg(f, { tone: "dark" });
+    assert.ok((svg.match(/is-bracket/g) || []).length === 2 && /pn-slit/.test(svg), `${m.id}: Blechfläche mit Sicke im SVG`);
+    assert.ok((svg.match(/class="pn-hole"/g) || []).length >= 8, `${m.id}: Lochbild im SVG`);
+    const calls = [];
+    const ctx = new Proxy({ fillRect: (...a) => calls.push(a) }, { set: () => true, get: (t, k) => (k in t ? t[k] : () => {}) });
+    P.drawCanvas(ctx, f, { x: 0, y: 0, w: f.w * 3, h: f.h * 3 }, { body: "#111", ear: "#222", hole: "#000", socket: "#333", grille: "#444", lcd: "#555", led: "#666", ink: "#fff", edge: "#000" });
+    assert.ok(calls.length >= 12, `${m.id}: Canvas zeichnet Winkel mit Lochbild (${calls.length} Rechtecke)`);
+  }
+});
+
+test("Platte: Beschriftungsanteile mit vier Stellen (zwei Stellen verschöben Texte um bis zu 2 mm)", () => {
+  const face = { w: 482.6, h: 44.45, items: [{ t: "tx", x: 123.456, y: 20.123, s: 2.7, v: "x", a: "s" }] };
+  const [t] = P.texts(face);
+  assert.equal(t.x, Math.round((123.456 / 482.6) * 10000) / 10000);
+  assert.equal(t.y, Math.round((20.123 / 44.45) * 10000) / 10000);
+});

@@ -398,8 +398,8 @@ async function printRackPatchlist(deviceId) {
           ${data.ports
             .map(
               (p) => `<tr>
-            <td>${p.nr}</td>
-            <td>${p.kind === "sfp" ? "SFP" : p.kind === "power" ? "Strom" : "RJ45"}</td>
+            <td>${p.nr >= window.dokuRackLibrary.EXTRA_BASE ? escapeHtml(window.dokuRackModel.portKindText(p.kind, p.nr, data.ports.filter((q) => q.kind === p.kind && q.nr <= p.nr).length)) : p.nr}</td>
+            <td>${window.dokuRackModel.kindName(p.kind)}</td>
             <td>${escapeHtml(p.label || "")}</td>
             <td>${
               p.peer

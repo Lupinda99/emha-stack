@@ -58,7 +58,9 @@ function openFreePortDialog(devices, connections) {
     <div class="list">
       ${entries
         .map((entry) => {
-          const rj45 = entry.free.filter((p) => p.kind !== "sfp" && p.kind !== "power").map((p) => p.port_number);
+          const extraBase = window.dokuRackLibrary.EXTRA_BASE;
+          const rj45 = entry.free.filter((p) => p.kind !== "sfp" && p.kind !== "power" && p.port_number < extraBase).map((p) => p.port_number);
+          const extra = entry.free.filter((p) => p.port_number >= extraBase);
           const sfp = entry.free.filter((p) => p.kind === "sfp");
           const power = entry.free.filter((p) => p.kind === "power");
           const parts = [];
@@ -66,6 +68,7 @@ function openFreePortDialog(devices, connections) {
           else if (entry.device.port_count > 0) parts.push("keine RJ45 frei");
           if (sfp.length) parts.push(`${sfp.length} SFP frei`);
           if (power.length) parts.push(`${power.length} Stromanschl. frei`);
+          if (extra.length) parts.push(`Sonderanschlüsse frei: ${extra.map((p) => escapeHtml(p.label || window.dokuRackModel.kindName(p.kind))).join(", ")}`);
           if (!parts.length) parts.push("nichts frei");
           return `<div class="list-row">
             <div>

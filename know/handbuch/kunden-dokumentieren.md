@@ -390,12 +390,14 @@ nebeneinander, ihre Lage zählt in Millimetern von links (Blick von vorn), die N
 
 - **Abstellen**: Im Dialog „Gerät einbauen“ wählst du unter **Platz** einen vorhandenen Boden oder
   **Auf einen neuen Fachboden ab dieser HE** — dann legt doku den Boden in passender Höhe gleich mit an.
+  Boden und Gerät entstehen in einem Schritt: passt das Gerät nicht, bleibt auch kein leerer Boden zurück.
   Ein reines Tischgerät schlägt den Boden von selbst vor. Lässt du die Lage leer, kommt das Gerät
   auf den ersten freien Platz von links. Breite und Höhe kommen vom Modell, ohne Modell trägst du sie ein.
   Im Menü „⋯“ eines Bodens stellt **Tischgerät auf diesen Boden stellen …** direkt dorthin.
 - **Prüfung**: Zu breit, zu hoch für den Freiraum, zu tief für den Boden oder überlappend mit einem
   Nachbarn lehnt doku ab und sagt warum (die Vorschau zeigt es vorher mit ✓ bzw. ✕).
-- **Umstellen**: Gerät am Griff auf einen Boden ziehen, oder ohne Maus „⋯“ › **Auf Fachboden
+- **Umstellen**: Gerät am Griff auf einen Boden ziehen (der Boden gilt auf seiner ganzen Höhe, auch knapp
+  daneben trifft den nächsten), oder ohne Maus „⋯“ › **Auf Fachboden
   umstellen …** (Boden wählen, Lage in mm oder leer für den ersten freien Platz). Verschiebst du den
   Boden selbst, ziehen seine Geräte mit; niedriger machen geht nur, solange sie noch darunter passen.
 - **Ausbauen**: Ein leerer Boden geht wie jedes Gerät in den Papierkorb. Stehen Geräte darauf, nennt

@@ -203,4 +203,77 @@ if (!enabled) {
     const shelfRow = (await db.pool.query(`SELECT id FROM devices WHERE rack_id = $1 AND name = 'Boden'`, [f.rack])).rows[0];
     assert.equal(back.find((x) => x.name === "FRITZ!Box").shelf_id, shelfRow.id);
   });
+  test("Korrekturen: Boden-Änderung prüft Tiefe, Modellwechsel erhält eigene Labels, Wiederherstellen folgt dem Boden, Ausbau in einer Transaktion", async () => {
+    const rack = (await json("POST", `/api/customers/${f.kunde}/racks`, { name: "Korrektur", height_u: 12, depth_mm: 800 })).body.rack.id;
+    const shelf = (await json("POST", `/api/racks/${rack}/devices`, { name: "Boden K", type: "other", position_u: 3, height_u: 2, library_model: "generic-fachboden-1u-600" })).body.device.id;
+    const fritz = await json("POST", `/api/racks/${rack}/devices`, fritzBody({ name: "FB K", shelf_id: shelf, library_model: "fritzbox-7590", port_count: 5 }));
+    assert.equal(fritz.status, 201, JSON.stringify(fritz.body));
+    const fid = fritz.body.device.id;
+
+    // W2: Tiefe des Bodens kleiner als das Gerät (191 mm) → 409 mit Grund, Gerät bleibt bearbeitbar.
+    const shallow = await json("PATCH", `/api/devices/${shelf}`, { name: "Boden K", depth_mm: 100 });
+    assert.equal(shallow.status, 409, JSON.stringify(shallow.body));
+    assert.match(shallow.body.error, /zu tief für den Fachboden/);
+    assert.equal((await json("PATCH", `/api/devices/${fid}`, { name: "FB K umbenannt" })).status, 200);
+
+    // K4: gleiche Arten, anderer Vorlagenname → Name wird umgeschrieben, Port bleibt (gleiche Kennung).
+    const side = (await db.pool.query(`SELECT id FROM ports WHERE device_id = $1 AND label = 'FON 1 (seitlich)'`, [fid])).rows[0];
+    assert.ok(side, "7590 hat FON 1 (seitlich)");
+    const to7490 = await json("PATCH", `/api/devices/${fid}`, { name: "FB K umbenannt", library_model: "fritzbox-7490", port_count: 4 });
+    assert.equal(to7490.status, 200, JSON.stringify(to7490.body));
+    const row1 = (await db.pool.query(`SELECT label FROM ports WHERE id = $1`, [side.id])).rows[0];
+    assert.equal(row1 && row1.label, "FON 1/FON 2 (seitlich)", "Vorlagenname des neuen Modells, gleiche Port-Kennung");
+    // Eigene Beschriftung überlebt den nächsten Wechsel.
+    await db.pool.query(`UPDATE ports SET label = 'Büro-Telefon' WHERE id = $1`, [side.id]);
+    const back7590 = await json("PATCH", `/api/devices/${fid}`, { name: "FB K umbenannt", library_model: "fritzbox-7590", port_count: 5 });
+    assert.equal(back7590.status, 200, JSON.stringify(back7590.body));
+    const row2 = (await db.pool.query(`SELECT label FROM ports WHERE id = $1`, [side.id])).rows[0];
+    assert.equal(row2 && row2.label, "Büro-Telefon", "eigene Beschriftung bleibt");
+
+    // W1: Tischgerät allein in den Papierkorb, Boden verschieben, Gerät zurückholen → HE und Seite des Bodens.
+    assert.equal((await json("DELETE", `/api/devices/${fid}`)).status, 204);
+    assert.equal((await json("PATCH", `/api/devices/${shelf}`, { name: "Boden K", position_u: 8, mount_side: "rear" })).status, 200);
+    const item = (await db.pool.query(`SELECT id FROM record_trash WHERE table_name = 'devices' AND record_id = $1`, [fid])).rows[0];
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await trash.restoreFromTrash(client, item.id);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    const back = await dev(fid);
+    assert.deepEqual([back.position_u, back.mount_side, back.shelf_id], [8, "rear", shelf]);
+
+    // K2: Boden samt Geräten in einer Transaktion; ohne Rückfrage 409.
+    assert.equal((await json("DELETE", `/api/devices/${shelf}`)).status, 409);
+    assert.equal((await json("DELETE", `/api/devices/${shelf}?samt_geraeten=1`)).status, 204);
+    assert.equal(await dev(shelf), undefined);
+    assert.equal(await dev(fid), undefined);
+  });
+  test("Neuer Boden + Gerät: eine Transaktion — passt das Gerät nicht, bleibt kein leerer Boden zurück; sonst entstehen beide", async () => {
+    const rack = (await json("POST", `/api/customers/${f.kunde}/racks`, { name: "Neuer Boden", height_u: 10, depth_mm: 800 })).body.rack.id;
+    const count = async () => (await db.pool.query(`SELECT count(*)::int AS n FROM devices WHERE rack_id = $1`, [rack])).rows[0].n;
+    // Gerät zu breit (500 mm > 450 mm Nutzbreite): 409, nichts angelegt
+    const bad = await json("POST", `/api/racks/${rack}/devices`, { name: "Zu breit", type: "other", position_u: 3, port_count: 0, width_mm: 500, height_mm: 40, new_shelf: { name: "Fachboden", position_u: 3, height_u: 1, mount_side: "front", library_model: "generic-fachboden-1u-600" } });
+    assert.equal(bad.status, 409, JSON.stringify(bad.body));
+    assert.match(bad.body.error, /breiter als der Fachboden/);
+    assert.equal(await count(), 0, "kein leerer Boden");
+    // Boden belegt die HE schon: 409 ohne Rest
+    await json("POST", `/api/racks/${rack}/devices`, { name: "Switch", type: "switch", position_u: 3, height_u: 1, port_count: 8 });
+    const clash = await json("POST", `/api/racks/${rack}/devices`, fritzBody({ name: "FB", new_shelf: { name: "Fachboden", position_u: 3, height_u: 2, mount_side: "front", library_model: "generic-fachboden-1u-600" } }));
+    assert.equal(clash.status, 409, JSON.stringify(clash.body));
+    assert.equal(await count(), 1);
+    // Ungültiges Boden-Modell: 400
+    const wrong = await json("POST", `/api/racks/${rack}/devices`, fritzBody({ new_shelf: { position_u: 6, height_u: 2, library_model: "generic-switch-24" } }));
+    assert.equal(wrong.status, 400);
+    assert.equal(await count(), 1);
+    // Gutfall: Boden und Gerät, Gerät steht darauf mit HE und Seite des Bodens
+    const ok = await json("POST", `/api/racks/${rack}/devices`, fritzBody({ name: "FB neu", position_u: 6, new_shelf: { name: "Fachboden", position_u: 6, height_u: 2, mount_side: "rear", library_model: "generic-fachboden-1u-600" } }));
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body.shelf.position_u, 6);
+    const d = await dev(ok.body.device.id);
+    assert.deepEqual([d.shelf_id, d.position_u, d.mount_side, d.shelf_x_mm], [ok.body.shelf.id, 6, "rear", 0]);
+    assert.equal(await count(), 3);
+  });
 }

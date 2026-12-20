@@ -335,11 +335,18 @@
     return `Port ${portNumber}`;
   }
 
+  // Art eines Ports als Wort („RJ45", „SFP", „Strom", „DSL" …) für Listen und Druck.
+  function kindName(kind) {
+    if (kind === "sfp") return "SFP";
+    if (kind === "power") return "Strom";
+    return EXTRA_KIND_LABELS[kind] || "RJ45";
+  }
+
   const api = {
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
-    powerSummary, portDisplay, portFace, EXTRA_KIND_LABELS, EXTRA_KINDS,
+    powerSummary, portDisplay, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

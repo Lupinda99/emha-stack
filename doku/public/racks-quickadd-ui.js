@@ -263,30 +263,18 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     ev.preventDefault();
     if (!chosen || submit.disabled) return;
     const c = current();
-    let shelfIdToUse = c.shelf ? c.shelf.id : null;
+    const chosenDesk = { ...chosen, width_mm: num(wInput), height_mm: num(hInput) };
+    const place = { name: nameInput.value, type: typeSelect.value, positionU: c.positionU, heightU: c.heightU, side: c.side, shelfId: c.shelf ? c.shelf.id : null, shelfX: c.x };
     if (c.place === "new") {
-      // Erst den Boden anlegen (Höhe nach dem Gerät), dann das Gerät daraufstellen.
-      const dp = Q.deskPreviewAt({ ...chosen, width_mm: num(wInput), height_mm: num(hInput) }, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, positionU: c.positionU, x: c.x });
-      try {
-        const shelf = await api(`/api/racks/${rack.id}/devices`, {
-          method: "POST",
-          body: JSON.stringify(Q.shelfRequestBody({ positionU: c.positionU, heightU: dp.shelfU || 1, side: c.side })),
-        });
-        shelfIdToUse = shelf.device.id;
-      } catch (err) {
-        stackDialog.fieldError(errorScope(document.getElementById("qa-error")), `Fachboden: ${err.message}`);
-        return;
-      }
+      // Neuer Boden + Gerät in EINER Anfrage (eine Transaktion auf dem Server): scheitert das Gerät, entsteht kein leerer Boden.
+      const dp = Q.deskPreviewAt(chosenDesk, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, positionU: c.positionU, x: c.x });
+      place.newShelf = Q.newShelfBody({ positionU: c.positionU, heightU: dp.shelfU || 1, side: c.side });
     }
+    const body = Q.requestBody(chosenDesk, place);
     try {
-      await api(`/api/racks/${rack.id}/devices`, {
-        method: "POST",
-        body: JSON.stringify(Q.requestBody({ ...chosen, width_mm: num(wInput), height_mm: num(hInput) }, { name: nameInput.value, type: typeSelect.value, positionU: c.positionU, heightU: c.heightU, side: c.side, shelfId: shelfIdToUse, shelfX: c.x })),
-      });
+      await api(`/api/racks/${rack.id}/devices`, { method: "POST", body: JSON.stringify(body) });
     } catch (err) {
-      const extra = c.place === "new" ? " Der neue Fachboden ist angelegt und steht leer im Schrank." : "";
-      stackDialog.fieldError(errorScope(document.getElementById("qa-error")), err.message + extra);
-      if (c.place === "new" && onDone) onDone(c.side);
+      stackDialog.fieldError(errorScope(document.getElementById("qa-error")), err.message);
       return;
     }
     closeDialog();

@@ -238,8 +238,13 @@
     return { name: "Fachboden", type: "other", position_u: positionU, height_u: heightU, mount_side: side || "front", port_count: 0, sfp_port_count: 0, poe: false, power_port_count: 0, library_model: SHELF_MODEL };
   }
 
+  // Angaben zum neuen Boden, die der Server in derselben Transaktion wie das Gerät anlegt (`new_shelf`).
+  function newShelfBody({ positionU, heightU, side }) {
+    return { name: "Fachboden", position_u: positionU, height_u: heightU, mount_side: side || "front", library_model: SHELF_MODEL };
+  }
+
   // Rumpf für POST /api/racks/:id/devices.
-  function requestBody(cand, { name, type, positionU, heightU, side, shelfId = null, shelfX = null }) {
+  function requestBody(cand, { name, type, positionU, heightU, side, shelfId = null, shelfX = null, newShelf = null }) {
     const body = {
       name: String(name || cand.name || "").trim(),
       type: type || cand.type,
@@ -255,8 +260,9 @@
     if (cand.power_w != null) body.power_w = cand.power_w;
     if (cand.kind === "inventory") body.general_device_id = cand.id;
     if (cand.library_model) body.library_model = cand.library_model;
-    if (shelfId) {
-      body.shelf_id = shelfId;
+    if (shelfId || newShelf) {
+      if (shelfId) body.shelf_id = shelfId;
+      else body.new_shelf = newShelf;
       if (shelfX !== null && shelfX !== "" && shelfX !== undefined) body.shelf_x_mm = Number(shelfX);
       if (cand.width_mm) body.width_mm = cand.width_mm;
       if (cand.height_mm) body.height_mm = cand.height_mm;
@@ -264,7 +270,7 @@
     return body;
   }
 
-  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, standsOnShelf, canStand, deskPreviewAt, shelfRequestBody, SHELF_MODEL, TYPE_WORDS, OWN_VENDOR };
+  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, standsOnShelf, canStand, deskPreviewAt, shelfRequestBody, newShelfBody, SHELF_MODEL, TYPE_WORDS, OWN_VENDOR };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackQuickAdd = api;
 })(typeof window !== "undefined" ? window : globalThis);

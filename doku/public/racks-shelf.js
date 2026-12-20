@@ -150,6 +150,23 @@
     };
   }
 
+  // Fachboden unter einer Höhe y (px ab Oberkante des Schranks) beim Ziehen eines Tischgeräts. Der Boden gilt auf seiner
+  // ganzen Höhe (Platte + Freiraum) und noch eine halbe HE darüber und darunter (`tolU`): wer das Gerät knapp daneben
+  // loslässt, trifft trotzdem den nächsten Boden. Mehrere Treffer: gezeigte Seite zuerst, dann der nähere Boden.
+  // `side`: gezeigte Schrankseite; sideOf(boden) kommt aus racks-model.
+  function shelfForDrop(devices, yPx, unitPx, side, tolU = 0.5) {
+    const hits = [];
+    for (const d of devices || []) {
+      if (!isShelf(d)) continue;
+      const top = (d.position_u - 1) * unitPx;
+      const bottom = top + (d.height_u || 1) * unitPx;
+      const dist = yPx < top ? top - yPx : yPx > bottom ? yPx - bottom : 0;
+      if (dist <= tolU * unitPx) hits.push({ d, dist, sameSide: M.sideOf(d) === side });
+    }
+    hits.sort((a, b) => (b.sameSide - a.sameSide) || (a.dist - b.dist));
+    return hits[0] ? hits[0].d : null;
+  }
+
   // Kurztext „auf Fachboden „X“, 120 mm von links" für Listen, Suche und Protokoll.
   function placeText(desk, shelf) {
     if (!isDesk(desk)) return "";
@@ -159,7 +176,7 @@
 
   const api = {
     PLATE_MM, SHELF_WIDTH_MM, HALF_SHELF_WIDTH_MM, LIMITS,
-    isShelf, isDesk, shelfGeometry, deskDims, shelfUnitsFor, placementProblem, nextFreeX, deskFieldsFrom, devicesByShelf, deskBox, placeText,
+    isShelf, isDesk, shelfGeometry, deskDims, shelfUnitsFor, placementProblem, nextFreeX, deskFieldsFrom, devicesByShelf, deskBox, placeText, shelfForDrop,
   };
   if (NODE) module.exports = api;
   else root.dokuRackShelf = api;

@@ -582,12 +582,19 @@ async function restoreSequence(client, table) {
 async function preflight(client, table, row) {
   if (table === "devices" && row.shelf_id != null) {
     // Tischgerät: Platz auf dem Boden prüfen (gleiche Regeln wie beim Abstellen).
-    const shelfRes = await client.query(`SELECT * FROM devices WHERE id = $1`, [row.shelf_id]);
+    // Der Boden muss im selben Schrank stehen (Abwehr in der Tiefe) und selbst ein Boden sein, kein Tischgerät.
+    const shelfRes = await client.query(
+      `SELECT * FROM devices WHERE id = $1 AND rack_id = $2 AND shelf_id IS NULL`, [row.shelf_id, row.rack_id]
+    );
+    if (shelfRes.rows.length === 0) throw new TrashConflictError("Der Fachboden dieses Geräts existiert nicht mehr oder steht in einem anderen Schrank.");
     const others = await client.query(
       `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1`, [row.shelf_id]
     );
-    const problem = shelfRes.rows[0] ? rackShelf.placementProblem(row, shelfRes.rows[0], others.rows, null) : "";
+    const problem = rackShelf.placementProblem(row, shelfRes.rows[0], others.rows, null);
     if (problem) throw new TrashConflictError(`Der Platz auf dem Fachboden ist inzwischen belegt oder passt nicht mehr: ${problem}`);
+    // HE und Seite folgen dem Boden von heute, nicht dem Stand beim Löschen (der Boden kann inzwischen verschoben sein).
+    row.position_u = shelfRes.rows[0].position_u;
+    row.mount_side = shelfRes.rows[0].mount_side;
   } else if (table === "devices") {
     const { rows } = await client.query(
       `SELECT 1 FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,

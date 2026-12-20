@@ -167,7 +167,7 @@ function portItems(ports, { names = null } = {}) {
       items.push({ t: "p", k: sh.k, s: sh.s, n: name, sh: shortName(name), ...(p.poe ? { poe: 1 } : {}), ...(p.group ? { g: p.group } : {}), ...(p.pos ? { row: /unten|2/.test(p.pos) ? 2 : 1 } : {}), w, h });
     }
   }
-  return { items, slots };
+  return { items: uniqueNames(items), slots };
 }
 
 // --- Bausteine der Platte --------------------------------------------------------------------------
@@ -177,8 +177,14 @@ function ears(face) {
     { t: "ear", x: r1(RACK_W - EAR_W), y: 0, w: EAR_W, h: r1(face.h) },
   ];
 }
-function text(x, y, v, s = 2.6, a = "s") {
-  return { t: "tx", x: r1(x), y: r1(y), s, v, a };
+// Kleinste Schriftgröße in mm: die Oberfläche setzt eine Schrift nie unter 7 px und zeigt Texte erst ab 2,6 px/mm
+// (styles.css .pn-text, racks-view-ui is-tiny) — 7 / 2,6 = 2,7 mm. Kleiner anzusetzen hieße, die Überlappungsprüfung
+// mit einer Größe zu rechnen, die so nie gezeichnet wird.
+const MIN_TEXT_MM = 2.7;
+// pri: wichtiger zuerst (Gruppenüberschrift 2, Buchsenname 1, Gerätename 0.5, LED-Text 0). Nur Texte ab 1 dürfen
+// ausweichen; alle werden bei Platzmangel gekürzt oder weggelassen (fitTexts).
+function text(x, y, v, s = 2.6, a = "s", pri = 1) {
+  return { t: "tx", x: r1(x), y: r1(y), s: Math.max(MIN_TEXT_MM, s), v, a, pri };
 }
 function leds(names, x, y, { size = 2.2, pitch = 6, vertical = false, labels = true } = {}) {
   const out = [];
@@ -186,8 +192,8 @@ function leds(names, x, y, { size = 2.2, pitch = 6, vertical = false, labels = t
     const lx = vertical ? x : x + i * pitch;
     const ly = vertical ? y + i * pitch : y;
     out.push({ t: "led", x: r1(lx), y: r1(ly), w: size, h: size, n });
-    if (labels && !vertical) out.push(text(lx + size / 2, ly + size + 3, n.slice(0, 6), 1.8, "m"));
-    if (labels && vertical) out.push(text(lx + size + 1.5, ly + size * 0.8, n.slice(0, 10), 1.8, "s"));
+    if (labels && !vertical) out.push(text(lx + size / 2, ly + size + 3, n, 1.8, "m", 0));
+    if (labels && vertical) out.push(text(lx + size + 1.5, ly + size * 0.8, n, 1.8, "s", 0));
   });
   return out;
 }
@@ -253,7 +259,7 @@ function rackSwitch(rec, face, body) {
   const mainEnd = x;
   if (main.some((g) => g.p.poe)) {
     const poeCount = main.filter((g) => g.p.poe).reduce((s, g) => s + g.p.count, 0);
-    all.push(text(left, yTop - 1.3, poeCount === mainCount ? "PoE+" : `PoE+ 1–${poeCount}`, 2.2));
+    all.push(text(left, yTop - 1.3, poeCount === mainCount ? "PoE+" : `PoE+ 1–${poeCount}`, 2.2, "s", 2));
   }
   // Uplinks: je Gruppe Spalten zu zwei Ports übereinander
   x += upGap;
@@ -268,7 +274,7 @@ function rackSwitch(rec, face, body) {
       const n = g.names[k];
       all.push({ t: "p", k: g.sh.k, s: g.sh.s, n, sh: n, x: r1(x + c * pitch * 1.05), y: r1(face.h / 2 - uh - 0.9 + r * (uh + 1.8) + 1), w: r1(uw), h: r1(uh) });
     }
-    all.push(text(x, face.h / 2 - uh - 2.4, /XGT/i.test(g.p.label || "") ? "10GBASE-T" : g.p.type === "sfp+" ? "SFP+" : "SFP", 2));
+    all.push(text(x, face.h / 2 - uh - 2.4, /XGT/i.test(g.p.label || "") ? "10GBASE-T" : g.p.type === "sfp+" ? "SFP+" : "SFP", 2, "s", 2));
     x += ucols * pitch * 1.05 + 3;
   }
   if (x > right + 0.5) throw new Error(`${rec.id}: Switch-Front zu breit (${x.toFixed(1)} > ${right})`);
@@ -282,7 +288,7 @@ function rackSwitch(rec, face, body) {
 }
 
 // Rückseite allgemein: Lüftergitter (falls vorhanden) links, Buchsen im Fluss, Netzteil rechts.
-function rearFlow(rec, face, body, { fans = 0, fanRound = false, captions = true, slots = [] } = {}) {
+function rearFlow(rec, face, body, { fans = 0, fanRound = false, captions = true, slots = [], align = "start" } = {}) {
   const { items } = portItems(rec.faces.rear.ports);
   const out = [];
   let x0 = body.x + 4;
@@ -308,7 +314,7 @@ function rearFlow(rec, face, body, { fans = 0, fanRound = false, captions = true
   // Netzteile ans Ende (rechts)
   power.forEach((p, i) => flowItems.push({ ...p, gap: i === 0 ? 10 : 4 }));
   const region = { x0, y0: body.y + 4.5, x1: body.x + body.w - 4, y1: body.y + body.h - 2 };
-  const placed = flow(flowItems, region, { gap: 3 });
+  const placed = flow(flowItems, region, { gap: 3, align });
   out.push(...placed);
   if (captions) {
     // Beschriftung je Ausgangsgruppe über der ersten Dose
@@ -316,10 +322,111 @@ function rearFlow(rec, face, body, { fans = 0, fanRound = false, captions = true
     for (const p of placed) {
       if (p.t !== "p" || !p.g || seen.has(p.g)) continue;
       seen.add(p.g);
-      out.push(text(p.x, p.y - 1, p.g === "surge" ? "nur Überspannung" : "Batterie + Überspannung", 2));
+      out.push(text(p.x, p.y - 1, p.g === "surge" ? "nur Überspannung" : "Batterie + Überspannung", 2, "s", 2));
     }
   }
   return out;
+}
+
+// --- Beschriftungen: keine Überlappung -------------------------------------------------------------
+// Regel für jede Platte (Datenprüfung in racks-vendors.test.js über alle Modelle): Beschriftungen überlappen weder
+// einander noch Buchsen, Schächte, Display, Tasten, LEDs, Gitter oder Ohren und liegen innerhalb der Fläche. Wo es
+// eng wird, weicht ein Text (ab Wichtigkeit 1) um bis zu zwei Zeilen aus, sonst wird er gekürzt („…") oder — ab
+// Platzmangel — weggelassen. Die Breite wird geschätzt (Zeichenbreiten einer Grotesk-Schrift im Schnitt 600).
+function charW(c) {
+  if (c === " ") return 0.3;
+  if ("il.,:;|'!1".includes(c)) return 0.32;
+  if ("mwMW".includes(c)) return 0.85;
+  if (/[A-Z]/.test(c)) return 0.68;
+  if (/[0-9]/.test(c)) return 0.6;
+  if (/[a-z]/.test(c)) return 0.56;
+  return 0.5;
+}
+function textBox(t, v = t.v, dy = 0) {
+  let w = 0;
+  for (const c of v) w += charW(c);
+  w *= t.s * 1.2;
+  const x0 = t.a === "m" ? t.x - w / 2 : t.a === "e" ? t.x - w : t.x;
+  return { x0, x1: x0 + w, y0: t.y + dy - 0.85 * t.s, y1: t.y + dy + 0.2 * t.s };
+}
+const boxesOverlap = (a, b, m = 0.05) => a.x0 < b.x1 - m && b.x0 < a.x1 - m && a.y0 < b.y1 - m && b.y0 < a.y1 - m;
+const HARD_TYPES = new Set(["p", "bay", "lcd", "btn", "led", "slot", "gr", "ear"]);
+
+function fitTexts(face) {
+  const hard = face.items.filter((i) => HARD_TYPES.has(i.t)).map((i) => ({ x0: i.x, x1: i.x + i.w, y0: i.y, y1: i.y + i.h }));
+  const texts = face.items.filter((i) => i.t === "tx");
+  const order = [...texts].sort((a, b) => (b.pri ?? 1) - (a.pri ?? 1));
+  const kept = new Map();
+  const placedBoxes = [];
+  // Mindestabstand: 0,8 mm zwischen Texten, 0,3 mm zu Bauteilen (die Schrift der Oberfläche streut um etwa 10 %).
+  const free = (b) =>
+    b.x0 >= 0 && b.x1 <= face.w && b.y0 >= 0 && b.y1 <= face.h &&
+    !placedBoxes.some((o) => boxesOverlap(b, o, -0.8)) && !hard.some((h) => boxesOverlap(b, h, -0.3));
+  for (const t of order) {
+    const line = t.s * 1.05;
+    const shifts = (t.pri ?? 1) >= 1 ? [0, line, -line, 2 * line, -2 * line] : [0];
+    let done = null;
+    for (const dy of shifts) {
+      const b = textBox(t, t.v, dy);
+      if (free(b)) { done = { v: t.v, dy, b }; break; }
+    }
+    // LED-Texte (Wichtigkeit 0) werden ganz gezeigt oder weggelassen — „Port-…“ sagt nichts.
+    if (!done && (t.pri ?? 1) >= 0.5) {
+      for (let n = t.v.length - 1; n >= 2 && !done; n--) {
+        const v = `${t.v.slice(0, n).trimEnd()}…`;
+        const b = textBox(t, v, 0);
+        if (free(b)) done = { v, dy: 0, b };
+      }
+    }
+    if (done) {
+      placedBoxes.push(done.b);
+      kept.set(t, { ...t, v: done.v, y: r1(t.y + done.dy) });
+    }
+  }
+  const items = [];
+  for (const i of face.items) {
+    if (i.t !== "tx") items.push(i);
+    else if (kept.has(i)) {
+      const { pri: _p, ...rest } = kept.get(i);
+      items.push(rest);
+    }
+  }
+  return { ...face, items };
+}
+const fitPanel = (p) => (p ? { front: fitTexts(p.front), rear: fitTexts(p.rear) } : p);
+
+// Gleiche Namen auf einer Seite eindeutig machen: gleiche Bauform durchnummerieren („Power 1", „Power 2"),
+// verschiedene Bauformen mit der Form unterscheiden („FON 1 (TAE)", „FON 1 (RJ11)").
+const SHAPE_WORD = { tae: "TAE", rj11: "RJ11", c13: "C13", c19: "C19", c14: "C14", c20: "C20", rj45: "RJ45", sfp: "SFP" };
+function uniqueNames(items) {
+  const byName = new Map();
+  for (const it of items) if (it.t === "p") byName.set(it.n, [...(byName.get(it.n) || []), it]);
+  for (const [name, list] of byName) {
+    if (list.length < 2) continue;
+    const shapes = new Set(list.map((p) => p.s));
+    if (shapes.size > 1) {
+      for (const p of list) {
+        p.n = `${name} (${SHAPE_WORD[p.s] || p.s.toUpperCase()})`;
+        p.sh = shortName(p.n);
+      }
+    } else {
+      list.forEach((p, i) => {
+        p.n = `${name} ${i + 1}`;
+        p.sh = shortName(p.n);
+      });
+    }
+  }
+  return items;
+}
+
+// Beschriftung unter einer Buchse (Platz knapp: der Name ohne Zusatz). Netzbuchsen heißen „Power" (mit Nummer, wenn
+// es mehrere gibt), seitliche Buchsen ohne den Zusatz — „seitlich" steht einmal darüber.
+function captionOf(p, all) {
+  if (p.s === "dc") {
+    const dcs = all.filter((q) => q.t === "p" && q.s === "dc");
+    return dcs.length > 1 ? `Power ${dcs.indexOf(p) + 1}` : "Power";
+  }
+  return p.n.replace(" (seitlich)", "");
 }
 
 // --- Modelle zusammensetzen ------------------------------------------------------------------------
@@ -426,9 +533,9 @@ function build(rec) {
     panel: null,
     desk: null,
   };
-  if (isRack) model.panel = rackPanel(rec, model, dims);
-  if (!isRack) model.desk = deskPanel(rec, model, dims);
-  if (deskRackable) model.panel = wrapDeskInRack(model.desk);
+  if (isRack) model.panel = fitPanel(rackPanel(rec, model, dims));
+  if (!isRack) model.desk = fitPanel(deskPanel(rec, model, dims));
+  if (deskRackable) model.panel = fitPanel(wrapDeskInRack(model.desk));
   return model;
 }
 
@@ -446,16 +553,18 @@ function rackPanel(rec, model, dims) {
   if (model.category === "switch") {
     front = rackSwitch(rec, face, body);
     const fanless = /lüfterlos/.test(JSON.stringify((rec.faces.front.layout || {}).fan || "")) || v === "HPE";
-    rear = rearFlow(rec, face, { ...body, x: body.x + body.w * 0.55, w: body.w * 0.45 - 4 }, {});
+    // Netzanschluss: die Recherche belegt nur „auf der Rückseite", nicht wo — dann rechts hinten (Blick auf die Rückseite).
+    rear = rearFlow(rec, face, { ...body, x: body.x + body.w * 0.55, w: body.w * 0.45 - 4 }, { align: "end" });
     if (!fanless) rear.push({ t: "gr", x: r1(body.x + 12), y: 6, w: 40, h: r1(h - 12), r: 1 }, { t: "gr", x: r1(body.x + 60), y: 6, w: 40, h: r1(h - 12), r: 1 });
-    rear.push(text(body.x + body.w * 0.55, h - 3, "Netzanschluss", 2));
+    const inlet = rear.find((i) => i.t === "p" && i.k === "power");
+    if (inlet) rear.push(text(inlet.x + inlet.w / 2, inlet.y + inlet.h + 4, "Netzanschluss", 2, "m", 1));
   } else if (model.category === "usv") {
     // Vorn: Display, Taste, LEDs, Lüftungsschlitze
     front.push({ t: "gr", x: r1(body.x + 8), y: 5, w: r1(body.w * 0.5), h: r1(h - 10) });
     front.push({ t: "lcd", x: r1(body.x + body.w * 0.62), y: r1(h / 2 - 7), w: 34, h: 14 });
     front.push({ t: "btn", x: r1(body.x + body.w * 0.62 + 40), y: r1(h / 2 - 4), w: 8, h: 8, n: "Ein/Aus" });
     front.push(...leds(["Netz", "Akku", "Fehler"], body.x + body.w * 0.62 + 54, h / 2 - 1, { pitch: 7 }));
-    front.push(text(body.x + body.w - 4, h - 3.5, rec.model, 2.4, "e"));
+    front.push(text(body.x + body.w - 4, h - 3.5, rec.model, 2.4, "e", 0.5));
     const { slots } = portItems(rec.faces.rear.ports);
     rear = rearFlow(rec, face, body, { slots, fans: model.height_u >= 2 ? 1 : 0 });
   } else if (model.category === "nas") {
@@ -473,7 +582,7 @@ function rackPanel(rec, model, dims) {
     }
     front.push(...leds(["Status", "Alert"], body.x + 5, 6, { vertical: true, pitch: 6 }));
     front.push({ t: "btn", x: r1(body.x + 5), y: r1(h - 11), w: 7, h: 7, n: "Power" });
-    front.push(text(body.x + 15, h - 5, rec.model.replace(/^RackStation\s+/, ""), 2.4));
+    front.push(text(body.x + 15, h - 5, rec.model.replace(/^RackStation\s+/, ""), 2.4, "s", 0.5));
     const { slots } = portItems(rec.faces.rear.ports);
     rear = rearFlow(rec, face, body, { slots, fans: rows, fanRound: false });
   } else {
@@ -484,7 +593,7 @@ function rackPanel(rec, model, dims) {
       for (let i = 0; i < 2; i++) front.push({ t: "bay", x: r1(body.x + body.w - 140 + i * 62), y: 6, w: 58, h: 18, n: `SSD ${i + 1}` });
     }
     front.push({ t: "gr", x: r1(body.x + body.w * 0.3), y: r1(bodyH - 14), w: r1(body.w * 0.3), h: 9 });
-    front.push(text(body.x + 30, 7, rec.model, 2.6));
+    front.push(text(body.x + 30, 7, rec.model, 2.6, "s", 0.5));
     const { items: fp } = portItems(rec.faces.front.ports);
     if (fp.length) front.push(...flow(fp, { x0: body.x + body.w - 60, y0: bodyH - 16, x1: body.x + body.w - 4, y1: bodyH - 3 }));
     const { slots } = portItems(rec.faces.rear.ports);
@@ -521,14 +630,14 @@ function deskPanel(rec, model, dims) {
     const { items: fp } = portItems(rec.faces.front.ports);
     const fpUsb = fp.filter((p) => p.k === "usb");
     if (fpUsb.length) front.push(...flow(fpUsb.map((p) => ({ ...p, w: p.h, h: p.w })), { x0: panelX + 1, y0: face.h - 42, x1: panelX + 12, y1: face.h - 25 }));
-    front.push(text(face.w / 2, face.h - 3.5, rec.model.replace(/^DiskStation\s+/, ""), 3, "m"));
+    front.push(text(face.w / 2, face.h - 3.5, rec.model.replace(/^DiskStation\s+/, ""), 3, "m", 0.5));
   } else if (model.category === "usv") {
     front.push({ t: "lcd", x: r1(face.w * 0.2), y: r1(face.h * 0.12), w: r1(face.w * 0.6), h: r1(Math.min(30, face.h * 0.12)) });
     front.push({ t: "btn", x: r1(face.w / 2 - 5), y: r1(face.h * 0.3), w: 10, h: 10, n: "Ein/Aus" });
     front.push({ t: "gr", x: r1(face.w * 0.15), y: r1(face.h * 0.45), w: r1(face.w * 0.7), h: r1(face.h * 0.45) });
     const { items: fp } = portItems(rec.faces.front.ports);
     if (fp.length) front.push(...flow(fp, { x0: face.w * 0.15, y0: face.h * 0.36, x1: face.w * 0.85, y1: face.h * 0.44 }, { align: "center" }));
-    front.push(text(face.w / 2, face.h - 4, rec.model, 2.8, "m"));
+    front.push(text(face.w / 2, face.h - 4, rec.model, 2.8, "m", 0.5));
   } else {
     const fl = featureLights(rec.faces.front.features);
     const names = fl.leds.length ? fl.leds : ["Power", "Status", "LAN"];
@@ -539,9 +648,9 @@ function deskPanel(rec, model, dims) {
     front.push(...leds(names, x0, y, { pitch, labels: face.h >= 30 }));
     fl.buttons.forEach((b, i) => {
       front.push({ t: "btn", x: r1(x0 + (names.length + i) * pitch), y: r1(y - 1), w: 4.5, h: 4.5, n: b });
-      if (face.h >= 30) front.push(text(x0 + (names.length + i) * pitch + 2.2, y + 7.2, b.slice(0, 6), 1.8, "m"));
+      if (face.h >= 30) front.push(text(x0 + (names.length + i) * pitch + 2.2, y + 7.2, b, 1.8, "m", 0));
     });
-    front.push(text(face.w / 2, face.h - 3, rec.model, Math.min(3.4, face.h / 8), "m"));
+    front.push(text(face.w / 2, face.h - 3, rec.model, Math.min(3.4, face.h / 8), "m", 0.5));
     const { items: fp } = portItems(rec.faces.front.ports);
     if (fp.length) front.push(...flow(fp, { x0: 4, y0: face.h * 0.55, x1: face.w - 4, y1: face.h - 8 }, { align: "center" }));
   }
@@ -557,7 +666,7 @@ function deskPanel(rec, model, dims) {
     r1s.forEach((p) => flowItems.push(p));
     r2s.forEach((p, i) => flowItems.push({ ...p, brk: i === 0 }));
   } else {
-    rp.forEach((p) => flowItems.push(p));
+    rp.forEach((p, i) => flowItems.push(p.s === "dc" && i > 0 && rp[i - 1].s === "dc" ? { ...p, gap: 8 } : p));
   }
   if (model.category === "nas") {
     // Lüfter oben, Buchsen darunter
@@ -571,26 +680,28 @@ function deskPanel(rec, model, dims) {
     slots.forEach((s) => flowItems.push({ ...s, gap: 5 }));
     sideItems.forEach((p, i) => flowItems.push({ ...p, gap: i === 0 ? 12 : 3 }));
     const labelRoom = !tall && face.h >= 40 ? 6 : 0;
-    const placed = flow(flowItems, { x0: 5, y0: 3, x1: face.w - 5, y1: face.h - 3 - labelRoom }, { align: v === "CyberPower" ? "center" : "start" });
+    const placed = flow(flowItems, { x0: 5, y0: 3, x1: face.w - 5, y1: face.h - 3 - labelRoom }, { align: v === "CyberPower" ? "center" : model.category === "switch" ? "end" : "start" });
     rear.push(...placed);
     if (labelRoom) {
-      for (const p of placed) if (p.t === "p") rear.push(text(p.x + p.w / 2, p.y + p.h + 4, p.sh === "DC" ? "Power" : p.n.replace(" (seitlich)", "").slice(0, 7), 1.9, "m"));
+      for (const p of placed) if (p.t === "p") rear.push(text(p.x + p.w / 2, p.y + p.h + 4, captionOf(p, placed), 1.9, "m", 1));
     }
     const firstSide = placed.find((p) => p.side);
-    if (firstSide) rear.push(text(firstSide.x, Math.max(2.6, firstSide.y - 1), "seitlich", 1.9));
+    if (firstSide) rear.push(text(firstSide.x, Math.max(2.6, firstSide.y - 1), "seitlich", 1.9, "s", 1.5));
     // USV-Ausgangsgruppen benennen
     const seen = new Set();
     for (const p of placed) {
       if (p.t !== "p" || !p.g || seen.has(p.g)) continue;
       seen.add(p.g);
-      rear.push(text(p.x, Math.max(2.6, p.y - 1), p.g === "surge" ? "nur Überspannung" : "Batterie + Überspannung", 2));
+      rear.push(text(p.x, Math.max(2.6, p.y - 1), p.g === "surge" ? "nur Überspannung" : "Batterie + Überspannung", 2, "s", 2));
     }
   }
   for (const it of rear) delete it.side;
   return { front: { w: face.w, h: face.h, items: front }, rear: { w: face.w, h: face.h, items: rear } };
 }
 
-// Tischgerät mit Rack-Option im 19"-Schrank: Gehäuse mittig, Montagewinkel bis an die Ohren.
+// Tischgerät mit Rack-Option im 19"-Schrank: Gerät mittig, beidseitig Montagewinkel — außen das Ohr mit den Löchern
+// für die Schrankschiene, dazwischen die Blechfläche des Winkels (Lochbild und Sicke zeichnet racks-panel.js) bis
+// zum Gerät. Rückseite: nur das Gerät (die Winkel liegen vorn).
 function wrapDeskInRack(desk) {
   const face = { w: RACK_W, h: U_MM };
   const dx = (RACK_W - desk.front.w) / 2;
@@ -604,9 +715,13 @@ function wrapDeskInRack(desk) {
   };
   const f = scaleIfNeeded(desk.front);
   const r = scaleIfNeeded(desk.rear);
-  const bracket = (x, w) => ({ t: "ear", x: r1(x), y: 0, w: r1(w), h: r1(U_MM), b: 1 });
+  const ear = (x) => ({ t: "ear", x: r1(x), y: 0, w: EAR_W, h: r1(U_MM) });
+  const plate = (x0, x1) => (x1 - x0 > 2 ? [{ t: "ear", x: r1(x0), y: 0, w: r1(x1 - x0), h: r1(U_MM), b: 1 }] : []);
   return {
-    front: { w: face.w, h: r1(face.h), items: [bracket(0, dx), bracket(dx + f.w, RACK_W - dx - f.w), ...shift(f.items)] },
+    front: {
+      w: face.w, h: r1(face.h),
+      items: [ear(0), ear(RACK_W - EAR_W), ...plate(EAR_W, dx), ...plate(dx + f.w, RACK_W - EAR_W), ...shift(f.items)],
+    },
     rear: { w: face.w, h: r1(face.h), items: shift(r.items) },
   };
   void dy;
@@ -660,4 +775,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { build, flow, expandNames, shortName };
+module.exports = { build, flow, expandNames, shortName, fitTexts, textBox, boxesOverlap, charW, HARD_TYPES, MIN_TEXT_MM, uniqueNames };

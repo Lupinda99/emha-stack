@@ -65,18 +65,15 @@ function rackDeskDevicesHtml(rack, devices, connections, { layouts, side, facing
   return html;
 }
 
-// Fachboden unter dem Mauszeiger (beide Seiten; die gezeigte zuerst).
-function rackShelfAt(devices, u, side) {
-  const SH = window.dokuRackShelf;
-  const hits = devices.filter((d) => SH.isShelf(d) && d.position_u <= u && u < d.position_u + d.height_u);
-  return hits.find((d) => window.dokuRackModel.sideOf(d) === side) || hits[0] || null;
-}
-
 async function rackDeskDrop(ev, rack, devices, device, rackBody) {
   const SH = window.dokuRackShelf;
   const rect = rackBody.getBoundingClientRect();
-  const u = Math.floor((ev.clientY - rect.top) / rackUnitPx()) + 1;
-  const shelf = rackShelfAt(devices, u, rackViewSide);
+  // Der Boden gilt auf seiner ganzen Höhe (Platte + Freiraum) samt halber HE Toleranz; trifft der Zeiger keinen, zählt
+  // die Mitte des gezogenen Geräts (Zeiger minus Griffabstand plus halbe Höhe).
+  const unit = rackUnitPx();
+  const el = document.querySelector(`.device[data-device-id="${device.id}"]`);
+  const boxMid = ev.clientY - rect.top - dragGrabOffsetPx + (el ? el.offsetHeight / 2 : 0);
+  const shelf = SH.shelfForDrop(devices, ev.clientY - rect.top, unit, rackViewSide) || SH.shelfForDrop(devices, boxMid, unit, rackViewSide);
   if (!shelf) {
     stackDialog.warn("Tischgeräte stehen auf einem Fachboden – bitte auf einen Boden ziehen oder „Auf Fachboden umstellen …“ im ⋯-Menü nutzen.");
     return;

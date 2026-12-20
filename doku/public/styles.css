@@ -2223,7 +2223,7 @@
 .rk-panel.tone-light { --pn-body: var(--pn-body-light); --pn-ink: var(--pn-ink-light); }
 .pn-body { fill: var(--pn-body); stroke: var(--border-strong); stroke-width: 1; }
 .pn-ear { fill: var(--pn-ear); stroke: var(--border-strong); stroke-width: 1; }
-.pn-ear.is-bracket { fill: color-mix(in srgb, var(--pn-ear) 70%, transparent); }
+.pn-ear.is-bracket { fill: color-mix(in srgb, var(--pn-ear) 82%, var(--card)); }
 .pn-sock { fill: var(--pn-sock); }
 .pn-hole { fill: var(--pn-hole); }
 .pn-bay { fill: var(--pn-bay); stroke: var(--pn-hole); stroke-width: 1; }
