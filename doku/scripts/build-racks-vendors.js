@@ -183,16 +183,18 @@ function ears(face) {
 const MIN_TEXT_MM = 2.7;
 // pri: wichtiger zuerst (Gruppenüberschrift 2, Buchsenname 1, Gerätename 0.5, LED-Text 0). Nur Texte ab 1 dürfen
 // ausweichen; alle werden bei Platzmangel gekürzt oder weggelassen (fitTexts).
+// Gerätename auf dem Typenschild (Wichtigkeit 0,5) bekommt `key`: er bleibt auch bei kleiner Darstellung stehen (racks-panel.js).
 function text(x, y, v, s = 2.6, a = "s", pri = 1) {
-  return { t: "tx", x: r1(x), y: r1(y), s: Math.max(MIN_TEXT_MM, s), v, a, pri };
+  return { t: "tx", x: r1(x), y: r1(y), s: Math.max(MIN_TEXT_MM, s), v, a, pri, ...(pri === 0.5 ? { key: 1 } : {}) };
 }
-function leds(names, x, y, { size = 2.2, pitch = 6, vertical = false, labels = true } = {}) {
+// cap: die Beschriftung bleibt auch bei kleiner Zeichnung stehen (Tischgeräte-Fronten ohne Buchsen: sonst ist es nur eine weiße Fläche).
+function leds(names, x, y, { size = 2.2, pitch = 6, vertical = false, labels = true, cap = false } = {}) {
   const out = [];
   names.forEach((n, i) => {
     const lx = vertical ? x : x + i * pitch;
     const ly = vertical ? y + i * pitch : y;
     out.push({ t: "led", x: r1(lx), y: r1(ly), w: size, h: size, n });
-    if (labels && !vertical) out.push(text(lx + size / 2, ly + size + 3, n, 1.8, "m", 0));
+    if (labels && !vertical) out.push({ ...text(lx + size / 2, ly + size + 3, n, 1.8, "m", 0), ...(cap ? { cap: 1 } : {}) });
     if (labels && vertical) out.push(text(lx + size + 1.5, ly + size * 0.8, n, 1.8, "s", 0));
   });
   return out;
@@ -205,7 +207,7 @@ function featureLights(features) {
   for (const part of after.split(/,\s*/)) {
     const p = part.trim();
     if (!p) continue;
-    const name = cleanLabel(p).replace(/\b(LEDs?|Taste|Taster)\b/gi, "").trim();
+    const name = cleanLabel(p).replace(/\b(LEDs?|Taste|Taster)\b/gi, "").replace(/^[\s:\-–]+|[\s:\-–]+$/g, "").trim();
     if (/Taste|Taster/i.test(p) && !/LED/i.test(p.replace(/\(LED\)/i, ""))) out.buttons.push(name || "Taste");
     else if (/LED/i.test(p)) out.leds.push(name || "LED");
   }
@@ -352,7 +354,8 @@ function textBox(t, v = t.v, dy = 0) {
 const boxesOverlap = (a, b, m = 0.05) => a.x0 < b.x1 - m && b.x0 < a.x1 - m && a.y0 < b.y1 - m && b.y0 < a.y1 - m;
 const HARD_TYPES = new Set(["p", "bay", "lcd", "btn", "led", "slot", "gr", "ear"]);
 
-function fitTexts(face) {
+function fitTexts(face0) {
+  const face = { ...face0, items: face0.items.filter((i) => i.t !== "plate") };
   const hard = face.items.filter((i) => HARD_TYPES.has(i.t)).map((i) => ({ x0: i.x, x1: i.x + i.w, y0: i.y, y1: i.y + i.h }));
   const texts = face.items.filter((i) => i.t === "tx");
   const order = [...texts].sort((a, b) => (b.pri ?? 1) - (a.pri ?? 1));
@@ -384,13 +387,25 @@ function fitTexts(face) {
     }
   }
   const items = [];
+  const plates = [];
   for (const i of face.items) {
     if (i.t !== "tx") items.push(i);
     else if (kept.has(i)) {
       const { pri: _p, ...rest } = kept.get(i);
       items.push(rest);
+      // Typenschild: eine leicht abgesetzte Fläche hinter dem Gerätenamen, damit auch die Front ohne Buchsen als dieses Gerät lesbar ist.
+      if (rest.key) {
+        const b = textBox(rest, rest.v, 0);
+        const x0 = Math.max(0.5, b.x0 - 1.6);
+        const y0 = Math.max(0.5, b.y0 - 1.1);
+        plates.push({ t: "plate", x: r1(x0), y: r1(y0), w: r1(Math.min(face.w - 0.5, b.x1 + 1.6) - x0), h: r1(Math.min(face.h - 0.5, b.y1 + 1.1) - y0) });
+      }
     }
   }
+  // Die Plättchen liegen unter allem anderen, direkt über Gehäuse und Ohren.
+  let at = 0;
+  while (at < items.length && (items[at].t === "ear" || items[at].t === "body" || items[at].t === "blank")) at++;
+  items.splice(at, 0, ...plates);
   return { ...face, items };
 }
 const fitPanel = (p) => (p ? { front: fitTexts(p.front), rear: fitTexts(p.rear) } : p);
@@ -471,9 +486,16 @@ function bayCount(rec) {
   return m ? Number(m[1]) : 0;
 }
 
+// Serienhandbücher heißen nach einem Modell der Reihe (die Anleitung „jl681a-acc-installation-guide.pdf“ gilt für die ganze
+// Instant-On-1930-Reihe JL680A–JL686A): der Dateiname steht in Klammern, das Modell der Quelle bleibt das eigene.
 function sourceText(rec) {
   return (rec.lage_quelle && rec.lage_quelle.length ? rec.lage_quelle : rec.sources || [])
-    .map((s) => String(s).replace(/^https?:\/\//, "").replace(/\s+/g, " "))
+    .map((s) =>
+      String(s)
+        .replace(/^https?:\/\//, "")
+        .replace(/\s+/g, " ")
+        .replace(/^(\S*?)(jl681a-acc-installation-guide\.pdf)/i, "Anleitung Instant On 1930, gilt für die Serie JL680A–JL686A: $1$2")
+    )
     .slice(0, 3);
 }
 
@@ -599,9 +621,11 @@ function rackPanel(rec, model, dims) {
     const { slots } = portItems(rec.faces.rear.ports);
     rear = rearFlow(rec, face, body, { slots, fans: 1 });
   }
+  // Gehäuse niedriger als der belegte Platz (1,5 HE in 2 HE): der Rest ist Blindblech, nicht leere Fläche.
+  const blank = bodyH < h - 0.5 ? [{ t: "blank", x: r1(EAR_W), y: r1(bodyH), w: r1(RACK_W - 2 * EAR_W), h: r1(h - bodyH) }] : [];
   return {
-    front: { w: face.w, h: face.h, items: [...ears(face), bodyEl("front"), ...front] },
-    rear: { w: face.w, h: face.h, items: [bodyEl("rear"), ...rear] },
+    front: { w: face.w, h: face.h, items: [...ears(face), bodyEl("front"), ...blank, ...front] },
+    rear: { w: face.w, h: face.h, items: [bodyEl("rear"), ...blank, ...rear] },
   };
 }
 
@@ -641,14 +665,14 @@ function deskPanel(rec, model, dims) {
   } else {
     const fl = featureLights(rec.faces.front.features);
     const names = fl.leds.length ? fl.leds : ["Power", "Status", "LAN"];
-    const pitch = Math.min(14, (face.w * 0.6) / Math.max(1, names.length + fl.buttons.length));
+    const pitch = Math.min(18, (face.w * 0.6) / Math.max(1, names.length + fl.buttons.length));
     const total = (names.length + fl.buttons.length) * pitch;
     const x0 = (face.w - total) / 2;
     const y = tall ? face.h * 0.2 : face.h * 0.38;
-    front.push(...leds(names, x0, y, { pitch, labels: face.h >= 30 }));
+    front.push(...leds(names, x0, y, { pitch, size: 3, labels: face.h >= 30, cap: true }));
     fl.buttons.forEach((b, i) => {
       front.push({ t: "btn", x: r1(x0 + (names.length + i) * pitch), y: r1(y - 1), w: 4.5, h: 4.5, n: b });
-      if (face.h >= 30) front.push(text(x0 + (names.length + i) * pitch + 2.2, y + 7.2, b, 1.8, "m", 0));
+      if (face.h >= 30) front.push({ ...text(x0 + (names.length + i) * pitch + 2.2, y + 7.2, b, 1.8, "m", 0), cap: 1 });
     });
     front.push(text(face.w / 2, face.h - 3, rec.model, Math.min(3.4, face.h / 8), "m", 0.5));
     const { items: fp } = portItems(rec.faces.front.ports);

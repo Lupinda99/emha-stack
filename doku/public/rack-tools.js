@@ -85,7 +85,7 @@ function buildRackPeerIndex(connections) {
       rack: c.rack_b_name,
       device: c.device_b_name,
       port: c.port_b_number,
-      portText: window.dokuRackModel.portKindText(c.port_b_kind, c.port_b_number, c.port_b_ordinal),
+      portText: window.dokuRackModel.peerPortText(c.port_b_kind, c.port_b_number, c.port_b_ordinal, c.device_b_model),
       label: c.port_b_label || "",
     });
     rackPeerIndex.set(c.port_b_id, {
@@ -93,7 +93,7 @@ function buildRackPeerIndex(connections) {
       rack: c.rack_a_name,
       device: c.device_a_name,
       port: c.port_a_number,
-      portText: window.dokuRackModel.portKindText(c.port_a_kind, c.port_a_number, c.port_a_ordinal),
+      portText: window.dokuRackModel.peerPortText(c.port_a_kind, c.port_a_number, c.port_a_ordinal, c.device_a_model),
       label: c.port_a_label || "",
     });
   }
@@ -109,7 +109,8 @@ function rackPeerFor(portId) {
 function rackPeerText(portId) {
   const peer = rackPeerFor(portId);
   if (!peer) return "";
-  return `${peer.rack} / ${peer.device}, ${peer.portText || `Port ${peer.port}`}${peer.label ? ` (${peer.label})` : ""}`;
+  const text = peer.portText || `Port ${peer.port}`;
+  return `${peer.rack} / ${peer.device}, ${text}${peer.label && peer.label !== text ? ` (${peer.label})` : ""}`;
 }
 
 // --- Kleines Popover am Element -----------------------------------------------------------------
@@ -334,7 +335,7 @@ async function openRackTargetPicker(customerId, opts) {
   // durchlaufenden Portnummer der Datenbank („SFP 26").
   function portName(d, p) {
     const asPort = (x) => ({ id: x.id, kind: x.kind, port_number: x.nr });
-    return window.dokuRackModel.portDisplay(asPort(p), { ports: d.all.map(asPort) });
+    return window.dokuRackModel.portDisplay(asPort(p), { library_model: d.library_model, ports: d.all.map(asPort) });
   }
   function fillPorts() {
     const r = usable[Number(rackSel.value)];
@@ -359,6 +360,12 @@ async function openRackTargetPicker(customerId, opts) {
     closeDialog();
     opts.onPick(portId, `${r.rack.name} / ${d.name}, ${port ? portName(d, port) : "Port"}`);
   });
+}
+
+// Gegenstelle einer Patchlisten-Zeile: Schrank / Gerät, Anschluss (Name am Gerät), Beschriftung nur wenn sie etwas Eigenes sagt.
+function patchPeerText(peer) {
+  const text = window.dokuRackModel.peerPortText(peer.kind, peer.port, peer.ordinal, peer.model);
+  return `${peer.rack} / ${peer.device}, ${text}${peer.label && peer.label !== text ? " (" + peer.label + ")" : ""}`;
 }
 
 // --- Patchliste als Druckblatt ------------------------------------------------------------------
@@ -403,7 +410,7 @@ async function printRackPatchlist(deviceId) {
             <td>${escapeHtml(p.label || "")}</td>
             <td>${
               p.peer
-                ? escapeHtml(`${p.peer.rack} / ${p.peer.device}, ${window.dokuRackModel.portKindText(p.peer.kind, p.peer.port, p.peer.ordinal)}${p.peer.label ? " (" + p.peer.label + ")" : ""}`)
+                ? escapeHtml(patchPeerText(p.peer))
                 : "frei"
             }</td>
             <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>

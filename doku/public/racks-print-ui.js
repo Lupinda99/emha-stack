@@ -36,8 +36,9 @@ function rackSheetElevationHtml(rack, allDevices, side) {
       const deskText = desks.length
         ? `<span class="rs-desks">darauf: ${desks.map((x) => `${escapeHtml(x.name)} (${Math.round(x.shelf_x_mm || 0)} mm)`).join(", ")}</span>`
         : "";
-      return `<div class="rs-dev${isOwn ? "" : " is-other"}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
-        <strong>${escapeHtml(d.name)}</strong> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>${deskText}
+      // Der Name steht in einer Zeile und endet bei Platzmangel mit „…“ (bei mehreren HE in zwei); der volle Name steht in der Geräteliste.
+      return `<div class="rs-dev${isOwn ? "" : " is-other"}${d.height_u > 1 ? " is-tall" : ""}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
+        <span class="rs-name"><strong>${escapeHtml(d.name)}</strong></span> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>${deskText}
         ${isOwn ? rackSheetPanelHtml(d, side) : ""}
       </div>`;
     })
@@ -46,6 +47,26 @@ function rackSheetElevationHtml(rack, allDevices, side) {
     <figcaption>${side === "rear" ? "Rückseite" : "Vorderseite"}</figcaption>
     <div class="rs-grid" style="--rows: ${rack.height_u}">${rows}${boxes}</div>
   </figure>`;
+}
+
+// Geräteliste des Blatts: der volle Name jedes Geräts (die Zeilen im Raster kürzen lange Namen), HE, Seite, Typ, Leistung.
+function rackSheetDevicesHtml(devices) {
+  const M = window.dokuRackModel;
+  const SH = window.dokuRackShelf;
+  const list = [...devices].sort((a, b) => a.position_u - b.position_u || (M.sideOf(a) === "front" ? 0 : 1) - (M.sideOf(b) === "front" ? 0 : 1) || a.name.localeCompare(b.name, "de"));
+  if (!list.length) return "";
+  const onShelf = (d) => (d.shelf_id ? devices.find((s) => s.id === d.shelf_id) : null);
+  return `<h2>Geräte</h2>
+    <table class="data-table rs-devices">
+      <thead><tr><th>HE</th><th>Seite</th><th>Gerät</th><th>Typ</th><th>Leistung</th></tr></thead>
+      <tbody>${list
+        .map((d) => {
+          const shelf = SH.isDesk(d) ? onShelf(d) : null;
+          const he = shelf ? `auf „${escapeHtml(shelf.name)}“` : d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u);
+          return `<tr><td>${he}</td><td>${M.SIDE_LABELS[M.sideOf(shelf || d)]}</td><td>${escapeHtml(d.name)}</td><td>${escapeHtml(TYPE_LABELS[d.type] || d.type)}</td><td>${Number.isInteger(d.power_w) ? `${d.power_w} W` : ""}</td></tr>`;
+        })
+        .join("")}</tbody>
+    </table>`;
 }
 
 function rackSheetHtml(rack, devices, connections) {
@@ -61,6 +82,7 @@ function rackSheetHtml(rack, devices, connections) {
       ${rackSheetElevationHtml(rack, devices, "rear")}
     </div>
     ${rackPowerHtml(devices, connections)}
+    ${rackSheetDevicesHtml(devices)}
     <h2>Kabelliste</h2>
     ${
       rows.length

@@ -926,11 +926,30 @@ module.exports = function registerRackRoutes(app, deps) {
       );
       if (belegt.length > 0) {
         const nrs = belegt.map((r) => r.port_number);
-        const named = belegt.map((r) => {
-          const p = existingPorts.find((x) => x.port_number === r.port_number);
-          return p && p.port_number >= EXTRA_BASE ? rackModel.portKindText(p.kind, p.port_number, null) + (p.label ? ` (${p.label})` : "") : String(r.port_number);
+        // Mit Gegenstelle: „An FON 1 hängt noch ein Kabel zu „RC100“ (LAN 1)“ — Namen wie am Gerät (Modell), nicht Nummern.
+        const { rows: ends } = await pool.query(
+          `SELECT p.id, pd.name AS peer_device, pp.port_number AS peer_number, pp.kind AS peer_kind, pd.library_model AS peer_model,
+                  (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal
+             FROM ports p
+             JOIN connections c ON c.port_a_id = p.id OR c.port_b_id = p.id
+             JOIN ports pp ON pp.id = CASE WHEN c.port_a_id = p.id THEN c.port_b_id ELSE c.port_a_id END
+             JOIN devices pd ON pd.id = pp.device_id
+            WHERE p.id = ANY($1)
+            ORDER BY p.port_number`,
+          [dropped.map((p) => p.id)]
+        );
+        const self = { library_model: device.library_model, ports: existingPorts };
+        const parts = ends.map((e) => {
+          const own = existingPorts.find((x) => x.id === e.id);
+          const peer = rackModel.peerPortText(e.peer_kind, e.peer_number, e.peer_ordinal, e.peer_model);
+          return { own: rackModel.portDisplay(own, self), peer: `„${e.peer_device}“ (${peer})` };
         });
-        return res.status(409).json({ error: `Ports ${named.join(", ")} haben Verbindungen`, ports: nrs });
+        const modelChange = libraryModel.value !== device.library_model;
+        const head = modelChange ? "Modell kann nicht gewechselt werden" : "Anschlüsse lassen sich nicht verringern";
+        const body = parts.length === 1
+          ? `An ${parts[0].own} hängt noch ein Kabel zu ${parts[0].peer}.`
+          : `An ${parts.map((x) => `${x.own} (zu ${x.peer})`).join(", ")} hängen noch Kabel.`;
+        return res.status(409).json({ error: `${head}: ${body} Kabel erst trennen.`, ports: nrs });
       }
     }
 
@@ -1295,7 +1314,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const { rows } = await pool.query(
       `SELECT p.port_number AS nr, p.kind, p.label,
               conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm,
-              pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind,
+              pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind, pd.library_model AS peer_model,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal,
               pd.name AS peer_device, pr.name AS peer_rack
          FROM ports p
@@ -1318,7 +1337,7 @@ module.exports = function registerRackRoutes(app, deps) {
         label: p.label,
         peer: p.peer_port === null || p.peer_port === undefined
           ? null
-          : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, kind: p.peer_kind, ordinal: p.peer_ordinal, label: p.peer_label },
+          : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, kind: p.peer_kind, ordinal: p.peer_ordinal, label: p.peer_label, model: p.peer_model },
         vlan: p.vlan === undefined ? null : p.vlan,
         speed: p.speed || "",
         cable_type: p.cable_type || "",
@@ -1372,7 +1391,7 @@ module.exports = function registerRackRoutes(app, deps) {
   app.get("/api/customers/:id/racks-ports", async (req, res) => {
     const { rows } = await pool.query(
       `SELECT r.id AS rack_id, r.name AS rack_name, COALESCE(l.name, '') AS location_name,
-              d.id AS device_id, d.name AS device_name, d.type AS device_type, d.position_u,
+              d.id AS device_id, d.name AS device_name, d.type AS device_type, d.position_u, d.library_model AS device_model,
               p.id AS port_id, p.port_number, p.kind, p.label,
               EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = p.id OR c.port_b_id = p.id) AS connected
          FROM racks r
@@ -1397,7 +1416,7 @@ module.exports = function registerRackRoutes(app, deps) {
       if (row.device_id === null) continue;
       let device = byDevice.get(row.device_id);
       if (!device) {
-        device = { id: row.device_id, name: row.device_name, type: row.device_type, position_u: row.position_u, ports: [] };
+        device = { id: row.device_id, name: row.device_name, type: row.device_type, position_u: row.position_u, library_model: row.device_model, ports: [] };
         byDevice.set(row.device_id, device);
         rack.devices.push(device);
       }
@@ -1590,10 +1609,10 @@ module.exports = function registerRackRoutes(app, deps) {
               conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm,
               pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label, pa.kind AS port_a_kind,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pa.device_id AND px.kind = pa.kind AND px.port_number <= pa.port_number) AS port_a_ordinal,
-              da.id AS device_a_id, da.name AS device_a_name, ra.id AS rack_a_id, ra.name AS rack_a_name,
+              da.id AS device_a_id, da.name AS device_a_name, da.library_model AS device_a_model, ra.id AS rack_a_id, ra.name AS rack_a_name,
               pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label, pb.kind AS port_b_kind,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pb.device_id AND px.kind = pb.kind AND px.port_number <= pb.port_number) AS port_b_ordinal,
-              db.id AS device_b_id, db.name AS device_b_name, rb.id AS rack_b_id, rb.name AS rack_b_name
+              db.id AS device_b_id, db.name AS device_b_name, db.library_model AS device_b_model, rb.id AS rack_b_id, rb.name AS rack_b_name
        FROM connections conn
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
        JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id JOIN racks rb ON rb.id = db.rack_id

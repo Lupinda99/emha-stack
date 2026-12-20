@@ -71,7 +71,7 @@ test("K3 Sonderanschlüsse: Patchliste nennt die Art (DSL, USB …) statt RJ45, 
   assert.match(tools, /window\.dokuRackModel\.kindName\(p\.kind\)/);
   assert.match(tools, /p\.nr >= window\.dokuRackLibrary\.EXTRA_BASE \? escapeHtml\(window\.dokuRackModel\.portKindText\(/);
   const racks = read("public/app-racks.js");
-  assert.match(racks, /p\.port_number < extraBase\)\.map\(\(p\) => p\.port_number\)/);
+  assert.match(racks, /p\.port_number < extraBase\)\.map\(\(p\) => RMf\.portShort\(p, entry\.device\)\)/);
   assert.match(racks, /Sonderanschlüsse frei: /);
   assert.equal(M.portKindText("dsl", 1001, 1), "DSL 1");
 });

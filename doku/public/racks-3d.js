@@ -241,6 +241,11 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
         // Mit Platte sind die Buchsen schon gezeichnet; belegte bekommen trotzdem die Farbe ihres Zwecks.
         for (const p of spec.ports) if (!spec.panel || p.purpose) drawSocket(ctx, p, tones, palette);
         const lb = spec.label;
+        // Helles Gehäuse (FRITZ!Box, STARFACE Compact): Schrift und Unterlage nach der Gehäuseart der Platte, nicht nach
+        // der Gerätefarbe — sonst steht weiße Schrift auf weißem Gehäuse.
+        const pnl = spec.panel && spec.tone === "light" ? palette.pn || DEFAULT_PALETTE.pn : null;
+        const inkBase = pnl ? pnl.inkLight : tones.ink;
+        const plateBase = pnl ? pnl.bodyLight : tones.front;
         let font = lb.fontPx;
         ctx.textBaseline = "middle";
         ctx.font = `600 ${font}px ${FONT}`;
@@ -252,13 +257,13 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
         const text = fitText(ctx, lb.text, lb.maxWidth);
         const tw = ctx.measureText(text).width;
         if (lb.overlay) {
-          ctx.fillStyle = tones.front;
+          ctx.fillStyle = plateBase;
           ctx.globalAlpha = 0.82;
           roundRectPath(ctx, lb.x - 6, lb.y - font * 0.7, tw + 12, font * 1.4, font * 0.3);
           ctx.fill();
           ctx.globalAlpha = 1;
         }
-        ctx.fillStyle = spec.mounted ? tones.ink : Lay.mixHex(tones.ink, tones.front, 0.35);
+        ctx.fillStyle = spec.mounted ? inkBase : Lay.mixHex(inkBase, plateBase, 0.35);
         ctx.fillText(text, lb.x, lb.y);
         ctx.lineWidth = 2;
         ctx.strokeStyle = tones.edge;

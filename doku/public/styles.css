@@ -305,8 +305,12 @@
    sonst zöge eine einzige Dosenbeschriftung den ganzen Schrank auseinander. Im Kompakt-Modus gibt
    es die zweite Zeile nicht, deshalb hängt die Marke an .rack-body und wird hier überschrieben. */
 .device.has-port-labels { --port-w: 44px; --port-h: 30px; }
+/* Schmale Bildschirme: der Schrank scrollt waagerecht in seiner Karte (nie die Seite); der Hinweis sagt es. */
+.rack-scroll-hint { display: none; margin: 0 0 var(--space-2); font-size: var(--fs-xs); }
+.rack-elevation { overscroll-behavior-x: contain; }
 @media (max-width: 640px) {
   .rack-body { min-width: 320px; }
+  .rack-scroll-hint { display: block; }
 }
 
 .device {
@@ -498,6 +502,8 @@
 /* Die Beschriftung unter der Portnummer (Spec Runde 3 §5.2). Sie wird gekürzt — der volle Text
    steht im `title` und in der Kabelliste. */
 .port-nr { display: block; }
+.port.is-placed .port-nr, .port.is-extra .port-nr { display: inline-block; white-space: nowrap; }
+.port.is-bare .port-nr { visibility: hidden; }
 .port-label {
   display: block;
   max-width: 100%;
@@ -1180,6 +1186,11 @@
   }
   .rs-dev.is-other { border-style: dashed; border-left-width: 1px; color: var(--muted); font-style: italic; }
   .rs-facts { color: var(--muted); }
+  /* Namen und Angaben bleiben in ihrer Zeile: erst schrumpfen die Angaben, dann der Name (mit „…“). */
+  .rs-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-facts { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-dev.is-tall .rs-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rs-dev.is-tall .rs-facts { white-space: normal; }
   /* Herstellerplatte rechts im Gerätekasten, schwarz-weiß (2026-12-20) */
   .rs-dev { position: relative; }
   .rs-dev .rk-panel.rs-panel { position: static; margin-left: auto; width: 55%; height: 100%; flex: none; filter: grayscale(1) contrast(1.2); }
@@ -2223,7 +2234,11 @@
 .rk-panel.tone-light { --pn-body: var(--pn-body-light); --pn-ink: var(--pn-ink-light); }
 .pn-body { fill: var(--pn-body); stroke: var(--border-strong); stroke-width: 1; }
 .pn-ear { fill: var(--pn-ear); stroke: var(--border-strong); stroke-width: 1; }
-.pn-ear.is-bracket { fill: color-mix(in srgb, var(--pn-ear) 82%, var(--card)); }
+.pn-ear.is-bracket { fill: color-mix(in srgb, var(--pn-ear) 55%, var(--pn-body-dark)); }
+.pn-blank { fill: color-mix(in srgb, var(--pn-ear) 70%, var(--pn-body-dark)); stroke: var(--border-strong); stroke-width: 1; }
+.pn-plate { fill: color-mix(in srgb, var(--pn-ink) 12%, var(--pn-body)); stroke: color-mix(in srgb, var(--pn-ink) 30%, var(--pn-body)); stroke-width: 1; }
+/* Helles Gehäuse auf heller Karte: kräftiger Rand, damit die Kontur des Geräts lesbar bleibt. */
+.rk-panel.tone-light .pn-body { stroke: var(--muted); stroke-width: 1.5; }
 .pn-sock { fill: var(--pn-sock); }
 .pn-hole { fill: var(--pn-hole); }
 .pn-bay { fill: var(--pn-bay); stroke: var(--pn-hole); stroke-width: 1; }
@@ -2249,9 +2264,21 @@
 }
 .pn-text.is-middle { transform: translate(-50%, -85%); }
 .pn-text.is-end { transform: translate(-100%, -85%); }
-.port-area.is-panel.tone-dark { --pn-ink: var(--pn-ink-dark); }
-.port-area.is-panel.tone-light { --pn-ink: var(--pn-ink-light); }
+.port-area.is-panel.tone-dark { --pn-ink: var(--pn-ink-dark); --pn-body: var(--pn-body-dark); }
+.port-area.is-panel.tone-light { --pn-ink: var(--pn-ink-light); --pn-body: var(--pn-body-light); }
 .rack-body.compact .pn-text, .port-area.is-panel.is-simple .pn-text, .port-area.is-panel.is-tiny .pn-text { display: none; }
+/* Der Name auf dem Typenschild bleibt auch bei kleiner Zeichnung stehen (erst unter 1,3 px je mm nicht mehr). */
+.port-area.is-panel.is-tiny:not(.is-micro) .pn-text:where(.is-key, .is-cap) { display: block; }
+.rack-body.compact .port-area.is-panel .pn-text:where(.is-key, .is-cap) { display: none; }
+/* Typenschild: der Name auf einer abgesetzten Fläche, mindestens 8 px groß. */
+.pn-text.is-key {
+  font-size: max(8px, min(12px, calc(var(--ts) * 100cqh)));
+  font-weight: 600;
+  padding: 0.15em 0.55em;
+  background: color-mix(in srgb, var(--pn-ink) 12%, var(--pn-body));
+  border: 1px solid color-mix(in srgb, var(--pn-ink) 30%, var(--pn-body));
+  border-radius: 2px;
+}
 /* Knöpfe über der Zeichnung: durchsichtig, die gezeichnete Buchse bleibt sichtbar; die Nummer hell auf der
    dunklen Mulde. Belegt/ausgewählt wie überall (Füllung + Zeichen), Sonderanschlüsse gepunktet umrandet. */
 .port-area.is-panel .port.is-placed { background: transparent; border-color: transparent; color: var(--pn-ink-dark); font-size: 8px; }

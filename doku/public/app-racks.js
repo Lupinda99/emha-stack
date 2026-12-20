@@ -59,16 +59,18 @@ function openFreePortDialog(devices, connections) {
       ${entries
         .map((entry) => {
           const extraBase = window.dokuRackLibrary.EXTRA_BASE;
-          const rj45 = entry.free.filter((p) => p.kind !== "sfp" && p.kind !== "power" && p.port_number < extraBase).map((p) => p.port_number);
+          const RMf = window.dokuRackModel;
+          const rj45 = entry.free.filter((p) => p.kind !== "sfp" && p.kind !== "power" && p.port_number < extraBase).map((p) => RMf.portShort(p, entry.device));
           const extra = entry.free.filter((p) => p.port_number >= extraBase);
           const sfp = entry.free.filter((p) => p.kind === "sfp");
           const power = entry.free.filter((p) => p.kind === "power");
           const parts = [];
-          if (rj45.length) parts.push(`${rj45.length} frei: ${rj45.join(", ")}`);
+          if (rj45.length) parts.push(`${rj45.length} frei: ${escapeHtml(rj45.join(", "))}`);
           else if (entry.device.port_count > 0) parts.push("keine RJ45 frei");
-          if (sfp.length) parts.push(`${sfp.length} SFP frei`);
-          if (power.length) parts.push(`${power.length} Stromanschl. frei`);
-          if (extra.length) parts.push(`Sonderanschlüsse frei: ${extra.map((p) => escapeHtml(p.label || window.dokuRackModel.kindName(p.kind))).join(", ")}`);
+          const named = (list) => escapeHtml(list.map((p) => RMf.portShort(p, entry.device)).join(", "));
+          if (sfp.length) parts.push(`${sfp.length} SFP frei: ${named(sfp)}`);
+          if (power.length) parts.push(`${power.length} Stromanschl. frei: ${named(power)}`);
+          if (extra.length) parts.push(`Sonderanschlüsse frei: ${named(extra)}`);
           if (!parts.length) parts.push("nichts frei");
           return `<div class="list-row">
             <div>
@@ -99,7 +101,8 @@ function openCoveredPortsDialog(ghost, ports, rack, devices, connections, templa
           const conn = connectionForPort(connections, p.id);
           const state = conn ? `verbunden${rackPeerText(p.id) ? " → " + escapeHtml(rackPeerText(p.id)) : ""}` : p.id === pendingPortId ? "Startpunkt gewählt" : "frei";
           const action = conn ? "Verbindung ansehen" : meState.canWrite ? (pendingPortId === null ? "Als Startpunkt wählen" : "Hier verbinden") : "";
-          return `<div class="list-row"><div><div class="name">${escapeHtml(RM.portDisplay(p, ghost))}${p.label ? ` <span class="muted">(${escapeHtml(p.label)})</span>` : ""}</div><div class="meta">${state}</div></div>
+          const shown = RM.portDisplay(p, ghost);
+          return `<div class="list-row"><div><div class="name">${escapeHtml(shown)}${p.label && p.label !== shown ? ` <span class="muted">(${escapeHtml(p.label)})</span>` : ""}</div><div class="meta">${state}</div></div>
             ${action ? `<button type="button" class="btn btn-secondary btn-sm" data-covered-port="${p.id}">${action}</button>` : ""}</div>`;
         })
         .join("")}
@@ -598,8 +601,9 @@ function renderRackView(rack, devices, connections, templates) {
       </div>
       <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code" width="88" height="88">
     </div>
-    ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<div class="rack-layout">
-      <div class="rack-elevation">
+    ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<p class="muted rack-scroll-hint no-print">Der Schrank ist breiter als der Bildschirm: in der Karte seitlich wischen.</p>
+    <div class="rack-layout">
+      <div class="rack-elevation" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0">
         <div class="rack-ruler" style="height:${rack.height_u * u}px">
           ${Array.from({ length: rack.height_u }, (_, i) => {
             const he = i + 1;
@@ -610,7 +614,7 @@ function renderRackView(rack, devices, connections, templates) {
     rack.height_u * u
   }px; width:${bodyWidth}px">
           ${rackSlotsHtml(rack, devices, side)}
-          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d), layout: layouts.get(d.id), face: side })).join("")}
+          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d), layout: layouts.get(d.id), face: side, simple: panelSimple })).join("")}
           ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d), layout: layouts.get(d.id), face: side, simple: panelSimple })).join("")}
           ${rackDeskDevicesHtml(rack, devices, connections, { layouts, side, facing, simple: panelSimple })}
         </div>
@@ -927,8 +931,8 @@ async function openEditDeviceDialog(device, rack) {
       <input id="rn-know" name="know_url" type="url" placeholder="${escapeHtml(knowUrlPlaceholder())}" value="${escapeHtml(
     device.know_url || ""
   )}">
-      <label for="rn-power">Stromquelle <span class="muted">(optional)</span></label>
-      <input id="rn-power" name="power_source" type="text" placeholder="z.B. USV, Steckdosenleiste A Port 3" value="${escapeHtml(
+      <label for="rn-power-source">Stromquelle <span class="muted">(optional)</span></label>
+      <input id="rn-power-source" name="power_source" type="text" placeholder="z.B. USV, Steckdosenleiste A Port 3" value="${escapeHtml(
         device.power_source || ""
       )}">
       <div id="rn-error" class="form-error field-error"></div>
@@ -1134,9 +1138,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".
     const kindWord = placed && placed.name
       ? (/^\d+$/.test(placed.name) ? `Port ${placed.name}` : placed.name)
-      : isExtra
-      ? window.dokuRackModel.portDisplay(p, device)
-      : p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : p.kind === "power" ? "Strom " + displayLabel.slice(1) : "Port " + displayLabel;
+      : window.dokuRackModel.portDisplay(p, device);
     const kindLabel = placed && placed.group ? `${kindWord} (${placed.group})` : kindWord;
     const vlanInfo = conn
       ? conn.trunk
@@ -1149,7 +1151,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     // wissen wollte, wohin das Kabel geht, musste klicken (Spec §5.3).
     const peerText = conn ? rackPeerText(p.id) : "";
     // Trägt der Port nur den Namen aus der Vorlage als Beschriftung, nicht doppelt nennen.
-    const ownLabel = p.label && !(placed && placed.name === p.label) && !(isExtra && kindWord.includes(p.label)) ? p.label : "";
+    const ownLabel = p.label && !(placed && placed.name === p.label) && p.label !== kindWord && !(isExtra && kindWord.includes(p.label)) ? p.label : "";
     const title = conn
       ? `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
           vlanInfo ? ", " + vlanInfo : ""
@@ -1167,7 +1169,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
       : "";
     return `<button type="button" class="${cls}" data-port-id="${p.id}"${style} title="${escapeHtml(
       title
-    )}"><span class="port-nr">${displayLabel}</span>${labelLine}</button>`;
+    )}" aria-label="${escapeHtml(title)}"><span class="port-nr">${displayLabel}</span>${labelLine}</button>`;
   }
 
   const rj45RowCount = rj45Ports.length > 24 ? 2 : 1;
@@ -1191,11 +1193,11 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     ? `<div class="port-row">${visiblePower.map((p) => portButton(p, `P${powerPorts.indexOf(p) + 1}`)).join("")}</div>`
     : "";
   const extraHtml = extraPorts.length
-    ? `<div class="port-row">${extraPorts.map((p) => portButton(p, escapeHtml((p.label || window.dokuRackModel.portDisplay(p, device)).slice(0, 3)))).join("")}</div>`
+    ? `<div class="port-row">${extraPorts.map((p) => portButton(p, escapeHtml(p.label || window.dokuRackModel.portDisplay(p, device)))).join("")}</div>`
     : "";
   // Herstellerplatte (racks-panel.js): Zeichnung der Seite, die zur gezeigten Schrankseite zeigt.
   const layout = opts.layout;
-  const panelFace = layout && layout.panel && !ghost ? layout.panel[opts.face === window.dokuRackModel.sideOf(device) ? "front" : "rear"] : null;
+  const panelFace = layout && layout.panel ? layout.panel[opts.face === window.dokuRackModel.sideOf(device) ? "front" : "rear"] : null;
   const panelHtml = panelFace
     ? window.dokuRackPanel.svg(panelFace, { tone: layout.tone, detail: opts.simple ? "simple" : "full" }) + (opts.simple ? "" : window.dokuRackPanel.textsHtml(panelFace))
     : "";

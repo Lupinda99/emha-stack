@@ -337,7 +337,7 @@ if (!enabled) {
     // SW-01: Port 24 (RJ45) trägt den Uplink in den zweiten Schrank.
     const res = await json("PATCH", `/api/devices/${fixture.switch}`, { port_count: 20 });
     assert.equal(res.status, 409);
-    assert.equal(res.body.error, "Ports 24 haben Verbindungen");
+    assert.match(res.body.error, /^Anschlüsse lassen sich nicht verringern: An Port 24 hängt noch ein Kabel zu „.+“ \(.+\)\. Kabel erst trennen\.$/);
     assert.deepEqual(res.body.ports, [24]);
     assert.equal((await portsOf(fixture.switch)).length, 28, "trotz Ablehnung wurden Ports gelöscht");
   });

@@ -21,13 +21,13 @@ test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten 
 
 test("Schrankansicht: andere Seite angedeutet, nur zugewandte Ports, Geräte der Seite voll", () => {
   const src = read("public/app-racks.js");
-  assert.match(src, /ghostDevices\.map\(\(d\) => renderDevice\(d, connections, rack, false, \{ ghost: true, ports: facing\(d\), layout: layouts\.get\(d\.id\), face: side \}\)\)/);
+  assert.match(src, /ghostDevices\.map\(\(d\) => renderDevice\(d, connections, rack, false, \{ ghost: true, ports: facing\(d\), layout: layouts\.get\(d\.id\), face: side, simple: panelSimple \}\)\)/);
   assert.match(src, /shownDevices\.map\(\(d\) => renderDevice\(/);
   assert.ok(src.indexOf("ghostDevices.map(") < src.indexOf("shownDevices.map("), "angedeutete Geräte liegen unter den vollen");
   // Seit Stufe 2 entscheidet portPositions (ohne Modell dieselbe Regel wie RM.portFace, getestet in racks-library.test.js).
   assert.match(src, /pl\.rackFace === side/);
   assert.match(src, /von vorn eingebaut/);
-  assert.match(src, /Strom " \+ displayLabel\.slice\(1\)/, "Stromanschluss im title als Wort");
+  assert.match(src, /: window\.dokuRackModel\.portDisplay\(p, device\);/, "Anschluss im title mit dem Namen am Gerät (Strom n, LAN 1 …)");
   const css = read("public/styles.css");
   assert.match(css, /\.device\.is-ghost \{[^}]*pointer-events: none/);
   assert.match(css, /\.device\.is-ghost :where\(\.device-name, \.device-more-btn, \.device-know-link, \.port\) \{ pointer-events: auto; \}/);

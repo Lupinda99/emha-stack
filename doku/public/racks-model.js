@@ -314,15 +314,83 @@
   };
   const EXTRA_KINDS = Object.keys(EXTRA_KIND_LABELS);
 
-  // Anzeige eines Ports: RJ45 mit Nummer, SFP als S1…, Strom als P1… (je Art ab 1 gezählt).
+  // Bibliothek (racks-library.js) erst beim Aufruf holen: sie lädt dieses Modul selbst.
+  function libraryOf() {
+    if (root.dokuRackLibrary) return root.dokuRackLibrary;
+    if (typeof module !== "undefined" && module.exports) {
+      try {
+        return require("./racks-library.js");
+      } catch (_e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // Name, den der Anschluss am Gerät trägt („LAN 1", „WAN/LAN", „FON 1", „DSL", „Power"): aus dem Herstellermodell des
+  // Geräts, je Art in Nummernreihenfolge. Leer bei Geräten ohne Modell und bei reinen Zahlen („1" … „24").
+  function modelPortName(port, device) {
+    if (!port || !device || !device.library_model || !Array.isArray(device.ports)) return "";
+    const extra = EXTRA_KINDS.includes(port.kind);
+    const kind = port.kind || "rj45";
+    const same = device.ports
+      .filter((p) => (extra ? EXTRA_KINDS.includes(p.kind) : (p.kind || "rj45") === kind))
+      .sort((a, b) => a.port_number - b.port_number);
+    const idx = same.findIndex((p) => p.id === port.id);
+    return idx < 0 ? "" : templateNameAt(device.library_model, port.kind, idx);
+  }
+
+  // Name aus dem Modell für den (idx+1)-ten Anschluss einer Art. Leer ohne Modell, bei reinen Zahlen und bei Arten ohne
+  // Namen in der Vorlage.
+  function templateNameAt(modelId, kind, idx) {
+    const L = modelId ? libraryOf() : null;
+    const m = L && L.findModel(modelId);
+    if (!m || !(idx >= 0)) return "";
+    if (EXTRA_KINDS.includes(kind)) {
+      const e = L.extraPorts(m)[idx];
+      return e && e.kind === kind ? e.label : "";
+    }
+    const names = L.coreNames(m)[kind || "rj45"];
+    return (names && names[idx]) || "";
+  }
+
+  // Gegenstelle in einem anderen Schrank: nur Art, Nummer und Nummer innerhalb der Art (`ordinal`) sind bekannt, dazu das
+  // Modell des Geräts — daraus derselbe Name wie am Gerät selbst.
+  function peerPortText(kind, portNumber, ordinal, modelId) {
+    // Sonderanschlüsse zählt der Server je Art (2. Telefonbuchse = ordinal 2), das Modell führt sie in einer Reihe: je Art suchen.
+    let n = "";
+    if (Number.isInteger(ordinal) && ordinal > 0) {
+      const L = EXTRA_KINDS.includes(kind) && modelId ? libraryOf() : null;
+      const m = L && L.findModel(modelId);
+      if (m) {
+        const e = L.extraPorts(m).filter((x) => x.kind === kind)[ordinal - 1];
+        n = e ? e.label : "";
+      } else n = EXTRA_KINDS.includes(kind) ? "" : templateNameAt(modelId, kind, ordinal - 1);
+    }
+    return n || portKindText(kind, portNumber, ordinal);
+  }
+
+  // Anzeige eines Ports überall gleich (Dialog, Kabelliste, freie Ports, Übersicht, Stummel, Patchliste): bei einem
+  // Herstellermodell der Name am Gerät („LAN 1", „FON 1", „DSL", „Power"), sonst RJ45 mit Nummer, SFP als „SFP n",
+  // Strom als „Strom n" (je Art ab 1 gezählt).
   function portDisplay(port, device) {
     if (!port) return "";
+    const named = modelPortName(port, device);
+    if (named) return named;
     if (port.kind && port.kind !== "rj45") {
       const same = ((device && device.ports) || []).filter((p) => p.kind === port.kind).sort((a, b) => a.port_number - b.port_number);
       const idx = same.findIndex((p) => p.id === port.id);
       return portKindText(port.kind, port.port_number, idx >= 0 ? idx + 1 : null);
     }
     return portKindText(port.kind, port.port_number, null);
+  }
+
+  // Kurzform für Aufzählungen („frei: …"): der Name am Gerät, sonst bei RJ45 nur die Nummer.
+  function portShort(port, device) {
+    if (!port) return "";
+    const named = modelPortName(port, device);
+    if (named) return named;
+    return !port.kind || port.kind === "rj45" ? String(port.port_number) : portDisplay(port, device);
   }
 
   // Dieselbe Benennung für Gegenstellen, deren Gerät die Oberfläche nicht kennt (anderer Schrank): der Server liefert
@@ -346,7 +414,7 @@
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
-    powerSummary, portDisplay, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
+    powerSummary, portDisplay, portShort, modelPortName, peerPortText, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

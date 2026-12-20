@@ -102,6 +102,12 @@
         const led = detail === "full" ? `<rect class="pn-led" x="${r2(it.x + 2)}" y="${r2(it.y + 2)}" width="1.8" height="1.8"/>` : "";
         return `<rect class="pn-bay" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>${handle}${led}`;
       }
+      case "blank":
+        // Blindblech: der Platz, den das Gehäuse nicht ausfüllt (1,5 HE in 2 HE).
+        return `<rect class="pn-blank" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>`;
+      case "plate":
+        // 2D: das Typenschild entsteht aus dem Text (CSS, passt sich der Schriftgröße an); die Fläche gilt für die 3D-Textur.
+        return detail === "plate" ? `<rect class="pn-plate" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>` : "";
       case "gr":
         return grilleSvg(it, detail);
       case "lcd":
@@ -132,13 +138,13 @@
   function texts(face) {
     return face.items
       .filter((it) => it.t === "tx")
-      .map((it) => ({ x: r4(it.x / face.w), y: r4(it.y / face.h), size: r4(it.s / face.h), text: it.v, align: it.a === "m" ? "middle" : it.a === "e" ? "end" : "start" }));
+      .map((it) => ({ x: r4(it.x / face.w), y: r4(it.y / face.h), size: r4(it.s / face.h), text: it.v, key: !!it.key, cap: !!it.cap, align: it.a === "m" ? "middle" : it.a === "e" ? "end" : "start" }));
   }
 
   // HTML der Beschriftungen über der Zeichnung (eigene Klasse, Lage per Marken, keine Inline-Skripte).
   function textsHtml(face) {
     return texts(face)
-      .map((t) => `<span class="pn-text is-${t.align}" style="--tx:${t.x};--ty:${t.y};--ts:${t.size}">${esc(t.text)}</span>`)
+      .map((t) => `<span class="pn-text is-${t.align}${t.key ? " is-key" : ""}${t.cap ? " is-cap" : ""}" style="--tx:${t.x};--ty:${t.y};--ts:${t.size}">${esc(t.text)}</span>`)
       .join("");
   }
 
@@ -154,8 +160,22 @@
     };
     for (const it of face.items) {
       if (it.t === "body") rect(it, tones.body);
+      else if (it.t === "blank") rect(it, tones.ear);
+      else if (it.t === "plate") {
+        // Typenschild: Gehäuseton, ein wenig zur Schriftfarbe hin.
+        rect(it, tones.body);
+        ctx.globalAlpha = 0.12;
+        rect(it, tones.ink);
+        ctx.globalAlpha = 1;
+      }
       else if (it.t === "ear") {
         rect(it, tones.ear);
+        if (it.b) {
+          // Montagewinkel dezent: zum Gehäuseton hin abgedunkelt.
+          ctx.globalAlpha = 0.45;
+          rect(it, tones.body);
+          ctx.globalAlpha = 1;
+        }
         ctx.fillStyle = tones.hole;
         if (it.b) {
           // Montagewinkel: Sicke und Schraublöcher wie in der 2D-Zeichnung.

@@ -40,8 +40,8 @@ test("Schrankblatt: vorn und hinten, Kabelliste mit Zweck, Strom", () => {
   assert.match(html, /4 HE · 800 mm tief · Stand/);
   assert.match(html, /<figcaption>Vorderseite<\/figcaption>/);
   assert.match(html, /<figcaption>Rückseite<\/figcaption>/);
-  assert.match(html, /class="rs-dev is-other"[^>]*>\s*<strong>PDU<\/strong> <span class="rs-facts">von hinten/);
-  assert.match(html, /<strong>srv<\/strong> <span class="rs-facts">Server · 250 W/);
+  assert.match(html, /class="rs-dev is-other"[^>]*>\s*<span class="rs-name"><strong>PDU<\/strong><\/span> <span class="rs-facts">von hinten/);
+  assert.match(html, /<span class="rs-name"><strong>srv<\/strong><\/span> <span class="rs-facts">Server · 250 W/);
   assert.match(html, /<table class="data-table rs-cables">/);
   assert.match(html, /<td>srv<\/td>\s*<td>Strom 1<\/td>\s*<td>PDU \(hinten\)<\/td>\s*<td>Strom 1<\/td>\s*<td>B · Strom B<\/td>/);
   assert.match(html, /<td>1 m<\/td>/);

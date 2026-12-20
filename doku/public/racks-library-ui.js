@@ -124,6 +124,13 @@ function rackPanelDetailSync(container) {
   container.querySelectorAll(".port-area.is-panel[data-mm]").forEach((el) => {
     const mm = Number(el.dataset.mm) || 0;
     el.classList.toggle("is-tiny", mm > 0 && el.clientWidth / mm < 2.6);
+    el.classList.toggle("is-micro", mm > 0 && el.clientWidth / mm < 1.3);
+  });
+  // Kurztext einer Buchse nur, wenn er ganz hineinpasst — nie auf drei Zeichen gekürzt. Sonst bleibt die Buchse ohne Text;
+  // der Name steht im Tooltip und im aria-label.
+  container.querySelectorAll(".port.is-placed, .port.is-extra").forEach((btn) => {
+    const nr = btn.querySelector(".port-nr");
+    if (nr) btn.classList.toggle("is-bare", nr.offsetWidth > btn.clientWidth - 2);
   });
 }
 
@@ -171,7 +178,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
       // Herstellermodell: Kurzname aus der Vorlage („L1", „WAN", „A1"); sonst wie bisher S1/P1/Nummer.
       const label = pl.short
         ? escapeHtml(pl.short)
-        : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml((port.label || "").slice(0, 3)) : String(pl.portNumber);
+        : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml(port.label || "") : String(pl.portNumber);
       const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
       return portButton(port, label, { place, group: pl.groupLabel, name: pl.name });
     })
