@@ -458,6 +458,11 @@ function connectionVlanText(c) {
   return c.vlan === null || c.vlan === undefined ? "" : String(c.vlan);
 }
 
+// Port einer Kundenverbindung wie überall sonst benannt („SFP 1“, „LAN 2“, „Port 5“) statt der internen Nummer.
+function connPortText(c, side) {
+  return window.dokuRackModel.peerPortText(c[`port_${side}_kind`], c[`port_${side}_number`], c[`port_${side}_ordinal`], c[`device_${side}_model`]);
+}
+
 function connectionsCsvText(connections) {
   const header = [
     "Schrank A", "Gerät A", "Port A", "Beschriftung A",
@@ -468,8 +473,8 @@ function connectionsCsvText(connections) {
   for (const c of connections) {
     lines.push(
       [
-        c.rack_a_name, c.device_a_name, c.port_a_number, c.port_a_label || "",
-        c.rack_b_name, c.device_b_name, c.port_b_number, c.port_b_label || "",
+        c.rack_a_name, c.device_a_name, connPortText(c, "a"), c.port_a_label || "",
+        c.rack_b_name, c.device_b_name, connPortText(c, "b"), c.port_b_label || "",
         connectionVlanText(c), c.speed || "", c.cable_type || "", c.note || "",
       ]
         .map(rackCsvCell)

@@ -17,6 +17,7 @@
 // ohne abschließenden Schrägstrich, `[^/]+` für die Kennung (siehe apiPath).
 const DELETE_GATED = [
   /^racks\/[^/]+$/,
+  /^rack-rooms\/[^/]+$/,
   /^devices\/[^/]+$/,
   /^general-devices\/[^/]+$/,
   /^access-credentials\/[^/]+$/,

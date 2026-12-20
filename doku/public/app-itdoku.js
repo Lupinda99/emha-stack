@@ -154,11 +154,11 @@ async function renderConnections(customerId, opts = {}) {
           <tr>
             <td>${escapeHtml(c.rack_a_name)}</td>
             <td>${escapeHtml(c.device_a_name)}</td>
-            <td class="mono">${c.port_a_number}</td>
+            <td class="mono">${escapeHtml(connPortText(c, "a"))}</td>
             <td>${escapeHtml(c.port_a_label || "")}</td>
             <td>${escapeHtml(c.rack_b_name)}</td>
             <td>${escapeHtml(c.device_b_name)}</td>
-            <td class="mono">${c.port_b_number}</td>
+            <td class="mono">${escapeHtml(connPortText(c, "b"))}</td>
             <td>${escapeHtml(c.port_b_label || "")}</td>
             <td>${
               c.trunk

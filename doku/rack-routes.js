@@ -28,6 +28,8 @@ const rackModel = require("./public/racks-model");
 // Modellbibliothek (Stufe 2): die Kennung eines Modells wird gegen die Liste geprüft, bevor sie
 // gespeichert wird; Vorlagen aus der Bibliothek bekommen ihre Felder von dort.
 const rackLibrary = require("./public/racks-library");
+const roomRules = require("./public/racks-room");
+const registerRackRoomRoutes = require("./rack-room-routes");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
@@ -94,6 +96,9 @@ module.exports = function registerRackRoutes(app, deps) {
     pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
     publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES,
   } = deps;
+
+  // Räume mit mehreren Schränken (2026-12-20) → rack-room-routes.js
+  const roomRoutes = registerRackRoomRoutes(app, { pool, logAudit, currentUser, resolveLocationId });
 
   // --- Ports anlegen ------------------------------------------------------------------------------
   //
@@ -284,7 +289,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // Summe der Gerätehöhen, nicht die Zahl der Geräte: ein 4-HE-Server belegt vier Höheneinheiten.
   async function racksForCustomer(customerId) {
     const { rows } = await pool.query(
-      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id,
+      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id, r.room_id, r.room_row, r.room_pos,
               count(d.id)::int AS device_count,
               COALESCE(sum(d.height_u) FILTER (WHERE d.shelf_id IS NULL), 0)::int AS used_u
          FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
@@ -309,21 +314,48 @@ module.exports = function registerRackRoutes(app, deps) {
     // A rack always belongs to exactly one Standort. If the caller didn't pick one: auto-use it when
     // there's only one (the common single-site case shouldn't force a dialog), auto-create a
     // "Hauptstandort" when the customer has none yet, otherwise make the frontend ask.
-    const locationId = await resolveLocationId(req.params.id, req.body.location_id);
+    // Raum (2026-12-20): „Neuer Schrank in diesem Raum“ — Ziel vorab prüfen (ablehnend), der Schrank übernimmt den
+    // Standort des Raums und kommt ans Ende der gewählten Reihe.
+    let target = null;
+    if (req.body.room_id !== undefined && req.body.room_id !== null && req.body.room_id !== "") {
+      const placed = roomRules.placementFrom({ room_id: req.body.room_id, row: req.body.room_row, pos: req.body.room_pos });
+      if (placed.error) return res.status(400).json({ error: placed.error });
+      const roomRes = await pool.query(`SELECT location_id, row_names FROM rack_rooms WHERE id = $1 AND customer_id = $2`, [placed.value.room_id, req.params.id]);
+      if (!roomRes.rows.length) return res.status(404).json({ error: "Raum nicht gefunden" });
+      if (placed.value.row > roomRes.rows[0].row_names.length) return res.status(400).json({ error: "Ungültige Reihe." });
+      target = { ...placed.value, location_id: roomRes.rows[0].location_id };
+    }
+    const locationId = target && target.location_id ? target.location_id : await resolveLocationId(req.params.id, req.body.location_id);
     if (!locationId) return res.status(400).json({ error: "Bitte einen Standort auswählen." });
 
-    const { rows } = await pool.query(
-      `INSERT INTO racks (customer_id, name, height_u, location_id, depth_mm) VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, height_u, depth_mm, created_at, location_id`,
-      [req.params.id, name, heightU, locationId, depth.value]
-    );
-    const rack = rows[0];
+    let rack;
+    let placement = null;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `INSERT INTO racks (customer_id, name, height_u, location_id, depth_mm) VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, name, height_u, depth_mm, created_at, location_id`,
+        [req.params.id, name, heightU, locationId, depth.value]
+      );
+      rack = rows[0];
+      if (target) placement = await roomRoutes.moveRackTx(client, rack.id, target);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (err instanceof roomRoutes.RoomError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (placement) Object.assign(rack, { room_id: placement.after.room.id, room_row: placement.after.row, room_pos: placement.after.pos });
     await logAudit(pool, {
       customerId: req.params.id,
       customerName: customerRes.rows[0].name,
       entityType: "rack",
       entityName: rack.name,
       action: "created",
+      detail: placement ? `Aufstellung: ${roomRoutes.placeText(placement.after)}` : "",
       actor: currentUser(req),
     });
     res.status(201).json({ rack });
@@ -333,7 +365,8 @@ module.exports = function registerRackRoutes(app, deps) {
   // rack+devices+ports+connections shape either way, only the caller differs in what it does with it.
   async function getRackFullData(rackId) {
     const rackRes = await pool.query(
-      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.customer_id, c.name AS customer_name
+      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.customer_id, r.location_id, r.room_id, r.room_row, r.room_pos,
+              c.name AS customer_name
        FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [rackId]
     );
@@ -396,6 +429,8 @@ module.exports = function registerRackRoutes(app, deps) {
   app.get("/api/racks/:id", async (req, res) => {
     const data = await getRackFullData(req.params.id);
     if (!data) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke links/rechts.
+    data.room = data.rack.room_id != null ? await roomRoutes.rackRoomContext(req.params.id) : null;
     res.json(data);
   });
 
@@ -438,6 +473,16 @@ module.exports = function registerRackRoutes(app, deps) {
       if (locked.rows.length === 0) {
         await client.query("ROLLBACK");
         return res.status(404).json({ error: "Schrank nicht gefunden" });
+      }
+      // Ein Schrank im Raum steht am Standort des Raums: einen anderen Standort lehnt der Server ab.
+      if (locationId !== before.rows[0].location_id) {
+        const inRoom = await client.query(
+          `SELECT rr.name, rr.location_id FROM racks r JOIN rack_rooms rr ON rr.id = r.room_id WHERE r.id = $1`, [req.params.id]
+        );
+        if (inRoom.rows.length && inRoom.rows[0].location_id != null && inRoom.rows[0].location_id !== locationId) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: `Der Schrank steht im Raum „${inRoom.rows[0].name}“ und damit an dessen Standort. Erst aus dem Raum nehmen oder den Standort des Raums ändern.` });
+        }
       }
       if (depth.value && depth.value !== locked.rows[0].depth_mm) {
         const problem = await depthChangeProblem(client, req.params.id, depth.value);
@@ -851,6 +896,14 @@ module.exports = function registerRackRoutes(app, deps) {
     if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
     const oldModel = rackLibrary.findModel(device.library_model);
     const newModel = rackLibrary.findModel(libraryModel.value);
+    // Modell eines anderen Gerätetyps (Switch → Patchfeld): nur mit ausdrücklicher Bestätigung (Rückfrage im Dialog),
+    // sonst zeichnet die Ansicht still ein Patchfeld, wo ein Switch eingetragen ist (Nachzug 2026-12-20).
+    if (newModel && libraryModel.value !== device.library_model && newModel.type !== type && req.body.confirm_type_mismatch !== true) {
+      return res.status(409).json({
+        error: `Das Modell „${newModel.name}“ gehört zu einem anderen Gerätetyp als „${name}“. Bitte bestätigen oder ein passendes Modell wählen.`,
+        code: "type_mismatch",
+      });
+    }
 
     // Fachboden/Tischgerät (2026-12-20): ein Tischgerät zieht mit HE und Seite seines Bodens; ein Boden, auf
     // dem Geräte stehen, bleibt ein Boden und darf nicht selbst auf einen Boden.
@@ -928,7 +981,7 @@ module.exports = function registerRackRoutes(app, deps) {
         const nrs = belegt.map((r) => r.port_number);
         // Mit Gegenstelle: „An FON 1 hängt noch ein Kabel zu „RC100“ (LAN 1)“ — Namen wie am Gerät (Modell), nicht Nummern.
         const { rows: ends } = await pool.query(
-          `SELECT p.id, pd.name AS peer_device, pp.port_number AS peer_number, pp.kind AS peer_kind, pd.library_model AS peer_model,
+          `SELECT p.id, pd.name AS peer_device, pp.port_number AS peer_number, pp.kind AS peer_kind, pd.library_model AS peer_model, pp.label AS peer_label,
                   (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal
              FROM ports p
              JOIN connections c ON c.port_a_id = p.id OR c.port_b_id = p.id
@@ -939,10 +992,12 @@ module.exports = function registerRackRoutes(app, deps) {
           [dropped.map((p) => p.id)]
         );
         const self = { library_model: device.library_model, ports: existingPorts };
+        // Wie überall: Anschlussname (portDisplay), dazu die Beschriftung, wenn sie etwas anderes sagt („Port 2 „NAS““).
+        const withLabel = (text, label) => (label && label !== text ? `${text} „${label}“` : text);
         const parts = ends.map((e) => {
           const own = existingPorts.find((x) => x.id === e.id);
           const peer = rackModel.peerPortText(e.peer_kind, e.peer_number, e.peer_ordinal, e.peer_model);
-          return { own: rackModel.portDisplay(own, self), peer: `„${e.peer_device}“ (${peer})` };
+          return { own: withLabel(rackModel.portDisplay(own, self), own && own.label), peer: `„${e.peer_device}“ (${withLabel(peer, e.peer_label)})` };
         });
         const modelChange = libraryModel.value !== device.library_model;
         const head = modelChange ? "Modell kann nicht gewechselt werden" : "Anschlüsse lassen sich nicht verringern";
@@ -1626,5 +1681,5 @@ module.exports = function registerRackRoutes(app, deps) {
   // Nur, was server.js wirklich braucht: getRackFullData für den PDF-Export,
   // racksForCustomer für GET /api/customers/:id; overlaps und createPorts für den Kunden-Starter
   // (lib/starter-commit.js legt Schrank-Geräte in seiner eigenen Transaktion an).
-  return { getRackFullData, racksForCustomer, overlaps, createPorts };
+  return { getRackFullData, racksForCustomer, overlaps, createPorts, roomsForCustomer: roomRoutes.roomsForCustomer };
 };

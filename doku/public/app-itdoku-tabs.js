@@ -357,15 +357,21 @@ function wireNetzFoldPersistence(root) {
 async function renderRacksSection(container, customerId) {
   container.innerHTML = loadingTextHtml("Lädt Schränke …");
   const tabToken = itDokuTabToken();
-  const { racks, locations } = await api(`/api/customers/${customerId}`);
+  const { racks, locations, rooms = [] } = await api(`/api/customers/${customerId}`);
   if (tabToken !== itDokuTabToken()) return;
   const redraw = () => renderRacksSection(container, customerId);
+  // Räume (2026-12-20): Vorschlag „Schränke in einen Raum legen“, sobald an einem Standort zwei Schränke ohne Raum stehen.
+  const suggestion = window.dokuRackRoom.suggestGroups(racks, locations)[0] || null;
   // D9 (Abschluss-Fixrunde): „Standort anlegen" hat genau diesen einen Ort (Reiter Standorte & Schränke).
   setItDokuTabActions({
     token: tabToken,
     primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) },
     groupLabel: "Standorte & Schränke",
-    items: [meState.canWrite && { label: "Standort anlegen", id: "itdoku-new-location-btn", run: () => openLocationDialog(customerId, null, redraw) }],
+    items: [
+      meState.canWrite && { label: "Standort anlegen", id: "itdoku-new-location-btn", run: () => openLocationDialog(customerId, null, redraw) },
+      meState.canWrite && { label: "Raum anlegen", id: "itdoku-new-room-btn", run: () => openRoomDialog(customerId, { locations, racks: racks.filter((r) => r.room_id == null), onDone: redraw }) },
+      meState.canWrite && racks.some((r) => r.room_id == null) && { label: "Schränke in einen Raum legen …", id: "itdoku-group-racks-btn", run: () => openGroupRacksDialog(customerId, racks, locations, redraw) },
+    ],
   });
   const racksByLocation = new Map(locations.map((l) => [l.id, []]));
   const unassigned = [];
@@ -383,7 +389,31 @@ async function renderRacksSection(container, customerId) {
     ].filter(Boolean);
     return parts.length ? `<p class="muted location-notes">${parts.map(escapeHtml).join(" · ")}</p>` : "";
   }
-  function rackGrid(list) {
+  // Je Standort: erst die Räume (mit ihren Schränken in Reihenfolge), dann die Schränke ohne Raum.
+  const roomsByLocation = new Map();
+  for (const room of rooms) {
+    const key = room.location_id && racksByLocation.has(room.location_id) ? room.location_id : "none";
+    if (!roomsByLocation.has(key)) roomsByLocation.set(key, []);
+    roomsByLocation.get(key).push(room);
+  }
+  const inRoom = (roomId) => racks.filter((r) => r.room_id === roomId).sort((a, b) => a.room_row - b.room_row || a.room_pos - b.room_pos);
+  function roomGroupsHtml(key, list) {
+    const own = roomsByLocation.get(key) || [];
+    const free = list.filter((r) => r.room_id == null);
+    const roomIds = new Set(own.map((x) => x.id));
+    const elsewhere = list.filter((r) => r.room_id != null && !roomIds.has(r.room_id));
+    if (!own.length) return rackGrid(list);
+    return `${own
+      .map(
+        (room) => `<div class="room-group">
+          <h3 class="room-group-title"><a href="#/raum/${room.id}">${escapeHtml(room.name)}</a> <span class="muted text-sm">Raum · ${room.rack_count} ${room.rack_count === 1 ? "Schrank" : "Schränke"}${room.row_names.length > 1 ? ` in ${room.row_names.length} Reihen` : ""}</span></h3>
+          ${inRoom(room.id).length ? rackGrid(inRoom(room.id), room) : `<p class="muted">Noch kein Schrank in diesem Raum.</p>`}
+        </div>`
+      )
+      .join("")}
+      ${free.length || elsewhere.length ? `<div class="room-group"><h3 class="room-group-title">Ohne Raum</h3>${rackGrid([...free, ...elsewhere])}</div>` : ""}`;
+  }
+  function rackGrid(list, room = null) {
     if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;
     return `<div class="rack-grid">
       ${list
@@ -391,7 +421,7 @@ async function renderRacksSection(container, customerId) {
           (r) => `
         <a class="rack-card" href="#/schrank/${r.id}">
           <div class="name">${escapeHtml(r.name)}</div>
-          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte</div>
+          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte${room ? ` · <span class="nowrap">${escapeHtml(room.row_names[r.room_row - 1] || "")}, Platz ${r.room_pos}</span>` : ""}</div>
           ${rackUsageHtml(r.used_u, r.height_u)}
         </a>`
         )
@@ -399,6 +429,12 @@ async function renderRacksSection(container, customerId) {
     </div>`;
   }
   container.innerHTML = `
+    ${
+      suggestion && meState.canWrite && !rooms.length
+        ? `<div class="callout room-suggest no-print"><p>${suggestion.racks.length} Schränke${suggestion.locationName ? ` am Standort ${escapeHtml(suggestion.locationName)}` : ""} stehen ohne Raum. In einem Raum siehst du sie nebeneinander, mit den Kabeln zwischen ihnen.</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="rack-group-suggest">Schränke in einen Raum legen …</button></div>`
+        : ""
+    }
     <div id="locations-list">
       ${
         locations.length === 0 && unassigned.length === 0
@@ -420,16 +456,17 @@ async function renderRacksSection(container, customerId) {
                 : ""
             }
           </div>
-          ${rackGrid(racksByLocation.get(l.id) || [])}
+          ${roomGroupsHtml(l.id, racksByLocation.get(l.id) || [])}
         </div>`
               )
               .join("") +
             (unassigned.length > 0
-              ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${rackGrid(unassigned)}</div>`
+              ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${roomGroupsHtml("none", unassigned)}</div>`
               : "")
       }
     </div>`;
   container.querySelector("#rack-new-empty")?.addEventListener("click", () => openNewRackDialog(customerId, locations));
+  container.querySelector("#rack-group-suggest")?.addEventListener("click", () => openGroupRacksDialog(customerId, racks, locations, redraw));
   container.querySelectorAll(".edit-location-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const loc = locations.find((l) => l.id === Number(btn.dataset.id));
@@ -472,17 +509,23 @@ async function renderRacksSection(container, customerId) {
   });
 }
 
-function openNewRackDialog(customerId, locations) {
+// `opts.room`: neuer Schrank direkt in diesem Raum (Raumansicht) — Standort kommt vom Raum, Reihe wählbar.
+function openNewRackDialog(customerId, locations, opts = {}) {
+  const room = opts.room || null;
   // Only asks for a Standort when there's a real choice to make — one location (the common
   // case, including every freshly-migrated customer's auto-created "Hauptstandort") is picked
   // silently server-side, zero locations get one auto-created too (see resolveLocationId).
   openDialog(`
-    <h2>Neuer Schrank</h2>
+    <h2>${room ? `Neuer Schrank in „${escapeHtml(room.name)}“` : "Neuer Schrank"}</h2>
     <form id="rack-form">
       <label for="r-name">Name / Standort im Gebäude</label>
       <input id="r-name" name="name" type="text" required autofocus placeholder="z.B. Serverraum EG">
       ${
-        locations.length > 1
+        room
+          ? `<label for="r-room-row">Reihe</label>
+             <select id="r-room-row" name="room_row">${room.row_names.map((n, i) => `<option value="${i + 1}">${escapeHtml(n)}</option>`).join("")}</select>
+             <span class="hint">Der Schrank kommt ans rechte Ende der Reihe und steht am Standort des Raums.</span>`
+          : locations.length > 1
           ? `<label for="r-location">Standort</label>
              <select id="r-location" name="location_id">
                ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
@@ -512,7 +555,10 @@ function openNewRackDialog(customerId, locations) {
     try {
       const { rack } = await api(`/api/customers/${customerId}/racks`, {
         method: "POST",
-        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm"), location_id: fd.get("location_id") }),
+        body: JSON.stringify({
+          name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm"), location_id: fd.get("location_id"),
+          ...(room ? { room_id: room.id, room_row: Number(fd.get("room_row")) } : {}),
+        }),
       });
       closeDialog();
       // Frischer Schrank ist leer: Er öffnet mit dem Hinweis „Freie HE anklicken …“, der Fokus liegt auf der ersten

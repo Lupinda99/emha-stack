@@ -349,7 +349,11 @@ module.exports = function register(app, deps) {
       // Alle Namen (ohne Topologie) bleiben drin: nur so erkennt das Modell, dass eine Anfrage einen
       // ANDEREN Kunden meint, statt sie auf die Schränke des geöffneten zu legen.
       pool.query(customerList),
-      pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, id),
+      pool.query(
+        `SELECT r.id, r.customer_id, r.name, r.height_u, r.room_row, r.room_pos, rr.name AS room_name
+           FROM racks r LEFT JOIN rack_rooms rr ON rr.id = r.room_id WHERE r.customer_id = $1 ORDER BY r.name`,
+        id
+      ),
       pool.query(
         `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u, d.shelf_id
        FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u`,
@@ -402,7 +406,8 @@ module.exports = function register(app, deps) {
       for (const r of racks.rows.filter((r) => r.customer_id === c.id)) {
         const rackDevices = devices.rows.filter((d) => d.rack_id === r.id);
         const free = freeSlots(rackDevices, r.height_u);
-        text += `  Schrank "${r.name}" (rack_id=${r.id}, ${r.height_u} HE, freie Positionen: ${
+        const where = r.room_name ? `, steht im Raum "${r.room_name}" Reihe ${r.room_row} Platz ${r.room_pos}` : "";
+        text += `  Schrank "${r.name}" (rack_id=${r.id}, ${r.height_u} HE${where}, freie Positionen: ${
         free.length > 0 ? free.join(", ") : "keine"
       }):\n`;
         for (const d of rackDevices) {

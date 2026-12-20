@@ -16,6 +16,7 @@
 const LOOKUPS = {
   customers: "SELECT id AS customer_id FROM customers WHERE id = $1",
   racks: "SELECT customer_id FROM racks WHERE id = $1",
+  "rack-rooms": "SELECT customer_id FROM rack_rooms WHERE id = $1",
   devices: "SELECT r.customer_id FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = $1",
   ports: "SELECT r.customer_id FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id WHERE p.id = $1",
   locations: "SELECT customer_id FROM locations WHERE id = $1",

@@ -584,6 +584,9 @@
   top: calc(var(--py) * 100%);
   width: min(var(--port-w, 22px), calc(var(--pw) * 100%));
   height: min(var(--port-h, 22px), calc(var(--ph) * 100%));
+  /* Flache Buchsen (USB seitlich, 5 mm hoch) blieben sonst ein Strich von 3 px — mindestens klickbar groß. */
+  min-width: 10px;
+  min-height: 9px;
   transform: translate(-50%, -50%);
 }
 .rack-lib-filter { margin-top: var(--space-2); }
@@ -627,7 +630,10 @@
    blieb „Serversch…" übrig, also genau das, was man wissen wollte, nicht. Jetzt umbrechen sie
    (Spec §5.3). */
 .summary-row span:nth-child(1),
-.summary-row span:nth-child(3) { overflow-wrap: anywhere; min-width: 0; }
+.summary-row span:nth-child(3) { overflow-wrap: break-word; flex: 1 1 6rem; }
+/* Nachzug 2026-12-20: `anywhere` + min-width 0 brach in der schmalen Spalte mitten im Wort („Firew/all“). Jetzt
+   umbrechen nur die Zeilen zwischen den Wörtern; reicht der Platz nicht, rutscht die Gegenstelle in die nächste Zeile. */
+.summary-row { flex-wrap: wrap; }
 /* Gegenstelle in einem ANDEREN Schrank: kein Knopf, weil der Paardialog nur Geräte dieses
    Schranks kennt. */
 .summary-row.is-external { cursor: default; }
@@ -2313,3 +2319,61 @@
 }
 .device.is-desk .device-header { padding-inline: 4px; }
 .device.is-desk .device-type { display: none; }
+
+/* ---- Räume mit mehreren Schränken (2026-12-20, racks-room-ui.js) ---------------------------------------------- */
+.rack-neighbours { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
+.room-notes { margin: 0 0 var(--space-3); }
+.room-group + .room-group { margin-top: var(--space-4); }
+.room-group-title { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; margin: 0 0 var(--space-2); font-size: var(--fs-base); }
+.room-suggest { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; justify-content: space-between; margin-bottom: var(--space-4); }
+.room-suggest p { margin: 0; flex: 1 1 20rem; }
+.room-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
+.room-metric { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.room-metric-value { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.room-metric-label { color: var(--muted); font-size: var(--fs-xs); }
+.room-row { margin-bottom: var(--space-3); }
+.room-row.is-drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.room-row-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
+.room-row-head h2 { margin: 0; font-size: var(--fs-md); }
+.room-row-scroll { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.room-row-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.room-row-svg { display: block; max-width: none; }
+.room-row-svg .rr-rack { cursor: pointer; }
+.room-row-svg .rr-rack:focus-visible { outline: none; }
+.room-row-svg .rr-rack:focus-visible .rr-frame,
+.room-row-svg .rr-rack:hover .rr-frame { stroke: var(--accent); stroke-width: 2.5; }
+.room-row-svg .rr-rack.is-dragging { opacity: 0.55; cursor: grabbing; }
+.rr-frame { fill: var(--surface-subtle); stroke: var(--border-strong); stroke-width: 1.5; }
+.rr-body { fill: var(--card); stroke: var(--border); stroke-width: 1; }
+.rr-rack-name { fill: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-anchor: middle; }
+.rr-dev-box { fill: var(--rr-type, var(--type-other)); fill-opacity: 0.22; stroke: var(--rr-type, var(--type-other)); stroke-width: 1; }
+.rr-dev.is-shelf .rr-dev-box { fill-opacity: 0.08; }
+.rr-dev.is-other .rr-dev-box { fill: none; stroke: var(--muted); stroke-dasharray: 3 2; }
+.rr-dev-name { fill: var(--text); font-size: var(--fs-3xs); dominant-baseline: middle; pointer-events: none; }
+.rr-panel { pointer-events: none; }
+.room-drop-mark { stroke: var(--accent); stroke-width: 3; }
+.room-row-empty { margin: 0; padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-md); }
+.room-lower { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 40rem), 1fr)); gap: var(--space-3); align-items: start; }
+.room-lower > * { min-width: 0; }
+.room-lower h2 { margin-top: 0; font-size: var(--fs-md); }
+.room-cable-detail:empty { display: none; }
+.room-cable-detail { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.room-cable-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0; }
+.room-cable-facts dt { color: var(--muted); }
+.room-cable-facts dd { margin: 0; overflow-wrap: anywhere; }
+.room-rack-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.room-3d-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin-bottom: var(--space-2); }
+.room-3d-into { display: inline-flex; gap: var(--space-2); align-items: center; }
+.room-3d-stage { height: clamp(22rem, 66vh, 48rem); }
+.room-pick { display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+@media print {
+  .room-sheet .rs-room-row { margin: 0 0 4mm; break-inside: avoid; }
+  .room-sheet .rs-room-row figcaption { font-weight: 700; font-size: 10pt; margin-bottom: 1.5mm; }
+  .rs-room-frame { fill: none; stroke: var(--text); stroke-width: 1; }
+  .rs-room-dev { fill: none; stroke: var(--muted); stroke-width: 0.6; }
+  .rs-room-name { font-size: 8px; font-weight: 700; text-anchor: middle; }
+  .rs-room-dev-name { font-size: 5.5px; dominant-baseline: middle; }
+  .rs-room-cable { fill: none; stroke: var(--text); stroke-width: 0.9; }
+  .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
+}
+.rack-card .meta .nowrap { white-space: nowrap; }

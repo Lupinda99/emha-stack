@@ -1158,6 +1158,7 @@ function dryRunReport(customers) {
   lines.push("");
   lines.push(schrankDemoLine());
   lines.push(bodenDemoLine());
+  lines.push(raumDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1632,6 +1633,7 @@ async function run() {
     await runBereitschaft(pool);
     await runSchrankDemo(pool);
     await runBodenDemo(pool);
+    await runRaumDemo(pool);
   } finally {
     await pool.end();
   }
@@ -1796,6 +1798,85 @@ async function runBodenDemo(pool) {
     }
     await client.query("COMMIT");
     console.log(`Fachboden angelegt: "${sh.name}" mit ${DEMO_BODEN.desks.length} Tischgeräten und ${cables} Kabeln.`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Raum mit mehreren Schränken (2026-12-20): der Serverschrank aus MUSTERBAU und der Demo-Schrank vorn/hinten stehen
+// nebeneinander in einem Raum, zwei Kabel laufen zwischen ihnen. Nur für den Demo-Kunden (ACTOR-Probe wie oben);
+// gibt es den Raum schon, bleibt alles unverändert. Ein Schrank, der schon in einem anderen Raum steht, bleibt dort.
+const DEMO_RAUM = {
+  name: "Serverraum Zentrale Ulm",
+  notes: "Demo: zwei Schränke nebeneinander, Uplink und Management über die Kabeltrasse.",
+  row_names: ["Reihe 1"],
+  racks: [MUSTERBAU.racks[0].name, DEMO_SCHRANK.name],
+  connections: [
+    { a: [MUSTERBAU.racks[0].name, "Switch Core (48 Port PoE)", 48], b: [DEMO_SCHRANK.name, "Switch Büro 1. OG", 3], purpose: "uplink", cable_type: "Cat6a", length_cm: 500, note: "Uplink Bürotrakt" },
+    { a: [MUSTERBAU.racks[0].name, "Switch Core (48 Port PoE)", 44], b: [DEMO_SCHRANK.name, "Switch Management", 2], purpose: "management", cable_type: "Cat6a", length_cm: 400, note: "Management-Netz" },
+  ],
+};
+
+function raumDemoLine() {
+  return `Zusätzlich bei ${MUSTERBAU.name}: Raum "${DEMO_RAUM.name}" mit ${DEMO_RAUM.racks.length} Schränken nebeneinander (Serverschrank und Demo-Schrank vorn/hinten) und ${DEMO_RAUM.connections.length} Kabeln zwischen ihnen.`;
+}
+
+async function runRaumDemo(pool) {
+  const cust = await pool.query(
+    `SELECT c.id FROM customers c WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR]);
+  if (!cust.rows.length) return;
+  const customerId = cust.rows[0].id;
+  const have = await pool.query(`SELECT 1 FROM rack_rooms WHERE customer_id = $1 AND name = $2`, [customerId, DEMO_RAUM.name]);
+  if (have.rows.length) {
+    console.log(`Raum: "${DEMO_RAUM.name}" gibt es schon (unverändert).`);
+    return;
+  }
+  const racks = [];
+  for (const name of DEMO_RAUM.racks) {
+    const r = await pool.query(`SELECT id, location_id, room_id FROM racks WHERE customer_id = $1 AND name = $2 ORDER BY id LIMIT 1`, [customerId, name]);
+    if (r.rows.length && r.rows[0].room_id == null) racks.push(r.rows[0]);
+  }
+  if (racks.length < 2) {
+    console.log(`Raum: weniger als zwei freie Demo-Schränke bei ${MUSTERBAU.name} – übersprungen.`);
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const room = await client.query(
+      `INSERT INTO rack_rooms (customer_id, location_id, name, notes, row_names) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [customerId, racks[0].location_id, DEMO_RAUM.name, DEMO_RAUM.notes, DEMO_RAUM.row_names]);
+    const roomId = room.rows[0].id;
+    for (const [i, r] of racks.entries()) {
+      await client.query(`UPDATE racks SET room_id = $1, room_row = 1, room_pos = $2, location_id = COALESCE($3, location_id) WHERE id = $4`,
+        [roomId, i + 1, racks[0].location_id, r.id]);
+    }
+    let cables = 0;
+    for (const conn of DEMO_RAUM.connections) {
+      const portOf = async ([rackName, deviceName, n]) => {
+        const q = await client.query(
+          `SELECT p.id FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+            WHERE r.customer_id = $1 AND r.name = $2 AND d.name = $3 AND p.port_number = $4 ORDER BY p.id LIMIT 1`,
+          [customerId, rackName, deviceName, n]);
+        return q.rows.length ? q.rows[0].id : null;
+      };
+      const a = await portOf(conn.a);
+      const b = await portOf(conn.b);
+      if (!a || !b) continue;
+      const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id IN ($1, $2) OR port_b_id IN ($1, $2)`, [a, b]);
+      if (busy.rows.length) continue;
+      await client.query(
+        `INSERT INTO connections (port_a_id, port_b_id, cable_type, note, created_by, purpose, length_cm) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [a, b, conn.cable_type, conn.note, ACTOR, conn.purpose, conn.length_cm]);
+      cables += 1;
+    }
+    await client.query("COMMIT");
+    console.log(`Raum angelegt: "${DEMO_RAUM.name}" mit ${racks.length} Schränken und ${cables} Kabeln zwischen ihnen.`);
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
@@ -2758,4 +2839,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { DEMO_SCHRANK, DEMO_BODEN, demoBodenPorts, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
+module.exports = { DEMO_SCHRANK, DEMO_BODEN, DEMO_RAUM, raumDemoLine, runRaumDemo, demoBodenPorts, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };

@@ -165,6 +165,16 @@ function rackLibraryModelFieldHtml(p, device) {
     <div id="${p}-model-note" role="status" aria-live="polite">${rackLibraryModelNoteHtml(known)}</div>`;
 }
 
+// Kurzname auf dem Port-Kästchen (Nachzug 2026-12-20): nur, was man ohne Nachschlagen versteht — Nummern („L1“, „U2“,
+// „A1“) und gängige Wörter („WAN“, „DSL“, „USB“). Abgeschnittene Kürzel aus der Vorlage („CRIT“, „NONC“, „RS23“, „EPO“)
+// bleiben weg: das Kästchen zeigt dann nur die Buchse, der volle Name steht im Tooltip und in der Kabelliste.
+const RACK_CHIP_WORDS = new Set(["USB", "USBC", "USBA", "DC", "AC", "WAN", "DSL", "LAN", "FON", "HDMI", "SFP", "LTE", "NETZ", "RJ11", "TAE", "ISDN", "SAT"]);
+function rackChipShort(short) {
+  const s = String(short || "").toUpperCase();
+  if (/^[A-Z]{1,2}\d{1,2}$/.test(s) || RACK_CHIP_WORDS.has(s)) return short;
+  return "";
+}
+
 // Die Ports einer Gerätefläche an ihren Plätzen (2D, Gerät mit Bibliotheksmodell): ein Rechteck, auf
 // dem jeder Port per Prozentwert sitzt. `portButton(port, label)` kommt aus renderDevice (app-racks.js).
 // `layout` = portPositions(device); `face` = gezeigte Schrankseite.
@@ -177,7 +187,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
       if (!port) return "";
       // Herstellermodell: Kurzname aus der Vorlage („L1", „WAN", „A1"); sonst wie bisher S1/P1/Nummer.
       const label = pl.short
-        ? escapeHtml(pl.short)
+        ? escapeHtml(rackChipShort(pl.short))
         : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml(port.label || "") : String(pl.portNumber);
       const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
       return portButton(port, label, { place, group: pl.groupLabel, name: pl.name });

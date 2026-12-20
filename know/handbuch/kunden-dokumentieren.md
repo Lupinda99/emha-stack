@@ -375,7 +375,13 @@ Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower**
   ISDN, USB, Konsole, Kabel-TV …), legt das Modell als eigene Anschlüsse an; auch sie lassen sich
   verkabeln. Buchsen an der Geräteseite stehen auf der Rückseite mit dem Zusatz „(seitlich)“.
   Wechselst du das Modell, wechseln diese Anschlüsse mit — ist einer davon verkabelt, lehnt doku die
-  Änderung ab und nennt ihn.
+  Änderung ab und nennt ihn mit Namen und Beschriftung („Port 2 „NAS““). Gehört das neue Modell zu
+  einem anderen Gerätetyp (z. B. ein Patchfeld-Modell für einen Switch), fragt doku vorher nach; Typ
+  und Portanzahl bleiben, wie sie im Dialog stehen.
+- **Kürzel auf den Buchsen**: Auf den Kästchen steht nur, was man ohne Nachschlagen versteht
+  („L1“, „WAN“, „DSL“, „USB“). Andere Anschlüsse (USV-Ausgänge, serielle Schnittstelle, Not-Aus)
+  zeigen nur die Buchse; der volle Name steht im Tooltip und in der Kabelliste. Flache Buchsen wie
+  „USB (seitlich)“ haben eine Mindestgröße und lassen sich anklicken.
 - **„! Anordnung ungeprüft“**: Steht dieser Vermerk am Modell, ist die Lage der Buchsen aus einem
   Schwestermodell der Baureihe bzw. aus der Bauart der Reihe abgeleitet, nicht aus dem Handbuch.
   Die Anzahl stimmt, die genaue Reihenfolge an der Platte kann abweichen. Die **Quelle** steht als
@@ -461,9 +467,60 @@ auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
 ## Schrankblatt drucken
 
 Werkzeuge › **Schrankblatt drucken** gibt ein Blatt mit Vorder- und Rückseite nebeneinander, der
-Stromsumme und der Kabelliste (von, nach, Port, Zweck, Typ, Länge, VLAN) aus. Als PDF speichern
-geht über den Druckdialog des Browsers. **Drucken** im selben Menü druckt wie bisher die gezeigte
-Ansicht, die Patchliste eines Geräts steht im Menü „⋯“ des Geräts.
+Stromsumme, der **Geräteliste** (voller Name, Höheneinheit, Seite, Typ, Leistung; im Raster stehen
+lange Namen gekürzt) und der Kabelliste (von, nach, Port, Zweck, Typ, Länge, VLAN) aus. Teilen sich
+ein vorn und ein hinten eingebautes Gerät eine Höheneinheit, steht jedes nur auf der Ansicht seiner
+eigenen Seite. Als PDF speichern geht über den Druckdialog des Browsers. **Drucken** im selben Menü
+druckt wie bisher die gezeigte Ansicht, die Patchliste eines Geräts steht im Menü „⋯“ des Geräts.
+
+Tischgeräte auf Fachböden zeigen einen kurzen Namen ohne Hersteller („Black Dwarf“ statt
+„Securepoint Black Dwarf“); der volle Name steht im Tooltip. In der Verbindungsübersicht neben dem
+Schrank brechen lange Namen nur zwischen Wörtern um.
+
+## Räume mit mehreren Schränken
+
+Stehen mehrere Schränke nebeneinander (Serverraum, Technikraum), legst du einen **Raum** an. Ein Raum
+gehört zu einem Standort, hat einen Namen, eine Notiz und eine oder mehrere **Reihen**. Jeder Schrank
+steht in höchstens einem Raum, in einer Reihe an einem **Platz** (Platz 1 = ganz links, von vorn
+gesehen). Schränke ohne Raum bleiben, wie sie sind.
+
+- **Anlegen**: IT-Doku › Standorte & Schränke › **Raum anlegen**, dabei gleich die Schränke ankreuzen.
+  Stehen an einem Standort zwei oder mehr Schränke ohne Raum, schlägt doku **Schränke in einen Raum
+  legen …** vor: der Dialog hat die Schränke dieses Standorts schon angekreuzt, ein Klick legt den
+  Raum an. Rückgängig machen geht über den Papierkorb des Raums.
+- **Schrankliste**: Je Standort stehen erst die Räume mit ihren Schränken in Reihenfolge, dann die
+  Schränke „Ohne Raum“.
+- **Raumansicht** (`#/raum/<Nummer>`): alle Schränke einer Reihe nebeneinander im selben Maßstab,
+  unten bündig, mit den Geräten in derselben Zeichnung wie im Schrank. **Vorderseite**, **Rückseite**
+  (von hinten ist die Reihenfolge gespiegelt) und **3D**; der Maßstab lässt sich mit Klein/Mittel/Groß
+  wählen, auf dem Handy wischt du in der Karte seitlich. Ein Klick auf einen Schrank öffnet ihn.
+- **Kabel zwischen Schränken** laufen über eine Trasse oberhalb der Reihe, mit Farbe, Strichmuster
+  und Kurzzeichen ihres Zwecks. Klick auf ein Kabel (oder in der Liste darunter) zeigt Von, Nach,
+  Kabel, Länge und Notiz. Kabel zu Schränken in anderen Reihen oder Räumen enden als Stummel mit der
+  Gegenstelle im Tooltip.
+- **Kennzahlen**: Schränke, belegte und freie Höheneinheiten, Leistung gesamt und je Schrank, Kabel
+  zwischen Schränken.
+- **Umstellen**: Schrank in der Reihe greifen und an den neuen Platz ziehen, auch in eine andere
+  Reihe. Per Tastatur: Fokus auf den Schrank, **Alt + Pfeil links/rechts** verschiebt um einen Platz.
+  Oder **Verschieben …** in der Tabelle „Schränke im Raum“ bzw. im Schrank unter Mehr › **Im Raum
+  verschieben …**: Raum, Reihe und Platz wählen, auch „Ohne Raum“. Die Nachbarn rücken nach.
+- **Neuer Schrank im Raum**: **+ Schrank in diesem Raum** legt ihn am rechten Ende der gewählten Reihe
+  an. **Vorhandenen Schrank hineinstellen …** holt einen Schrank aus einem anderen Raum oder ohne Raum.
+- **Standort**: Ein Schrank im Raum steht am Standort des Raums. Kommt er aus einem anderen Standort,
+  übernimmt er den des Raums (der Dialog sagt es vorher, der Verlauf hält es fest); seinen Standort
+  einzeln zu ändern lehnt doku ab, solange er im Raum steht.
+- **Im Schrank** steht der Raum im Pfad (Kunde › Schränke › Raum › Schrank), darunter die
+  **Nachbarschränke** links und rechts als Links.
+- **3D**: der ganze Raum mit Boden, Reihen und Namensschildern über den Türen. **Raum** und **Vorn**
+  wählen den Blick, **Hinein in** fährt vor einen Schrank. Klick auf ein Namensschild öffnet den
+  Schrank. Weit entfernte Schränke zeigen ihre Geräte ohne Frontzeichnung, damit die Ansicht flüssig
+  bleibt.
+- **Raumblatt drucken** (Mehr): die Reihen von vorn, die Schränke mit Belegung und Leistung und die
+  Liste der Kabel zwischen Schränken.
+- **Papierkorb**: Mehr › **Raum in den Papierkorb** (Recht „Löschen“). Die Schränke bleiben mit allen
+  Geräten und stehen danach ohne Raum. Wiederherstellen stellt sie an ihren Platz zurück, soweit sie
+  inzwischen in keinem anderen Raum stehen.
+- Lesende sehen Räume, Reihen und Kabel, können aber nichts umstellen.
 
 # Fristen im Blick
 

@@ -490,7 +490,9 @@ module.exports = function register(app, deps) {
      WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.name`,
       [req.params.id]
     );
-    res.json({ customer: customerRes.rows[0], racks, locations: locationsRes.rows });
+    // Räume (2026-12-20): die Schrankliste gruppiert danach.
+    const rooms = await deps.roomsForCustomer(req.params.id);
+    res.json({ customer: customerRes.rows[0], racks, rooms, locations: locationsRes.rows });
   });
 
   app.patch("/api/customers/:id", async (req, res) => {

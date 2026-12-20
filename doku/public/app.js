@@ -829,6 +829,7 @@ function route() {
   window.opsAssistantContext = null;
   // Offene 3D-Szene des Schranks freigeben (racks-3d-ui.js), bevor irgendeine andere Ansicht gezeichnet wird.
   if (typeof rack3dClose === "function") rack3dClose();
+  if (typeof room3dClose === "function") room3dClose();
   // Scan-Token aus der Adresse (Paket P11): go leitet auf …/?scan=<token>#/scan/<token>. Bei der Anmeldung geht
   // der #-Teil verloren, die Query kommt mit zurück — fehlt der Hash, wird daraus wieder #/scan/<token>.
   {
@@ -1049,6 +1050,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
     const seite = query.get("seite");
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front", view3d: query.get("blick") || undefined }));
+  }
+  // Raum mit mehreren Schränken (2026-12-20): ?seite=hinten Rückseite der Reihen, ?seite=3d Raum in 3D (racks-room-ui.js).
+  if (parts[0] === "raum" && parts.length === 2 && /^\d+$/.test(parts[1])) {
+    const seite = query.get("seite");
+    return dispatchRoute(renderRoomView(parts[1], { side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front" }));
   }
   // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).
   stackShell.unknownRoute({ home: "#/" });

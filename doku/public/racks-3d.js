@@ -363,7 +363,8 @@ function geometryFromMesh(m) {
 
 // model = { scene: buildScene(...), devices, connections }. `textures` = createCanvasTextures(...) oder null
 // (dann einfarbige Flächen). Rückgabe siehe Ende der Funktion.
-export function buildSceneGraph(model, palette, textures) {
+// opts.floor === false: ohne eigene Bodenplatte (die Raumansicht legt einen gemeinsamen Boden unter alle Schränke).
+export function buildSceneGraph(model, palette, textures, opts = {}) {
   const Lay = layout();
   const S = Lay.MM_TO_SCENE;
   const { scene, devices } = model;
@@ -414,7 +415,7 @@ export function buildSceneGraph(model, palette, textures) {
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1;
-  add(floor);
+  if (opts.floor !== false) add(floor);
   if (textures) {
     // Lochraster auf allen vier Schienen, HE-Zahlen vorn links und hinten (von hinten gesehen links)
     const railTex = trackT(textures.rail(frame.heightU));
@@ -639,6 +640,30 @@ export function buildSceneGraph(model, palette, textures) {
 
 // ------------------------------------------------------------------ Öffnen / Schließen
 
+// Ein Bild je Anforderung (keine Dauerschleife): höchstens eine offene Anforderung, das Zeichnen fordert kein weiteres
+// Bild an. Die einzige Stelle, die beim Browser ein Bild bestellt — Schrank- und Raumansicht teilen sie.
+function renderLoop(win, draw) {
+  let frameId = 0;
+  let disposed = false;
+  function renderNow() {
+    frameId = 0;
+    if (disposed) return;
+    draw();
+  }
+  function requestRender() {
+    if (disposed || frameId) return;
+    frameId = win.requestAnimationFrame(renderNow);
+  }
+  return {
+    request: requestRender,
+    stop() {
+      disposed = true;
+      if (frameId) win.cancelAnimationFrame(frameId);
+      frameId = 0;
+    },
+  };
+}
+
 export function webglAvailable(doc) {
   try {
     const canvas = doc.createElement("canvas");
@@ -684,19 +709,11 @@ export function open3d(host, data, opts = {}) {
   let hidden = new Set(data.hidden || []);
   let selection = data.selection || null;
   let viewKey = data.view || "iso";
-  let frameId = 0;
   let disposed = false;
   let palette = null;
 
-  function requestRender() {
-    if (disposed || frameId) return;
-    frameId = win.requestAnimationFrame(renderNow);
-  }
-  function renderNow() {
-    frameId = 0;
-    if (disposed) return;
-    renderer.render(scene, camera);
-  }
+  const loop = renderLoop(win, () => renderer.render(scene, camera));
+  const requestRender = loop.request;
 
   function build() {
     if (graph) {
@@ -875,8 +892,7 @@ export function open3d(host, data, opts = {}) {
     dispose() {
       if (disposed) return;
       disposed = true;
-      if (frameId) win.cancelAnimationFrame(frameId);
-      frameId = 0;
+      loop.stop();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointermove", onMove);
@@ -890,6 +906,387 @@ export function open3d(host, data, opts = {}) {
       else win.removeEventListener("resize", size);
       controls.dispose();
       if (graph) graph.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      canvas.remove();
+    },
+  };
+}
+
+// ------------------------------------------------------------------ Raum (2026-12-20)
+
+// Texturen, die in jedem Schrank gleich aussehen (Lochraster, HE-Zahlen je Höhe, Kabelmarken), nur einmal zeichnen.
+function sharedTextures(base) {
+  const cache = new Map();
+  const memo = (key, make) => {
+    if (!cache.has(key)) cache.set(key, make());
+    return cache.get(key);
+  };
+  return {
+    face: base.face,
+    top: base.top,
+    rail: (h) => memo(`rail:${h}`, () => base.rail(h)),
+    scale: (h) => memo(`scale:${h}`, () => base.scale(h)),
+    marker: (mark, hex) => memo(`mark:${mark}:${hex}`, () => base.marker(mark, hex)),
+    get size() {
+      return cache.size;
+    },
+  };
+}
+
+// Namensschild eines Schranks (über der Tür, vorn und hinten lesbar).
+function plateTexture(doc, text, palette) {
+  const canvas = doc.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = palette.card;
+  ctx.fillRect(0, 0, 512, 96);
+  ctx.strokeStyle = palette.borderStrong;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 508, 92);
+  ctx.fillStyle = palette.text;
+  ctx.font = `600 44px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(fitText(ctx, text, 480), 256, 50);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Mehrere Schränke eines Raums in einer Szene: Reihen mit Gang, gemeinsamer Boden, Kabel zwischen Schränken über eine
+// Trasse oberhalb der Schränke. Jeder Schrank ist derselbe Baustein wie in der Schrankansicht (buildSceneGraph); Texturen
+// für Schienen, Zahlen und Marken teilen sich alle Schränke. Detailstufe nach Abstand: weit entfernte Schränke zeigen ihre
+// Geräte ohne Frontzeichnung (dieselbe Umschaltung wie die Ansicht „Oben"), umgeschaltet wird nur bei einem Wechsel.
+// data: { room, racks (mit devices/ports), connections, view: "raum" | "vorn" | "rack:<id>" }
+// opts: { onSelect(sel|null), onView(key), onError(msg) } — sel: { type: "device"|"cable"|"rack", id }
+export function open3dRoom(host, data, opts = {}) {
+  const Lay = layout();
+  const R = globalThis.dokuRackRoom;
+  const S = Lay.MM_TO_SCENE;
+  const doc = host.ownerDocument;
+  const win = doc.defaultView;
+  if (!webglAvailable(doc)) throw new Error("WebGL 2 ist in diesem Browser nicht verfügbar.");
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const canvas = renderer.domElement;
+  canvas.classList.add("rack-3d-canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", "3D-Ansicht des Raums. Alle Angaben stehen auch in der Reihenansicht und der Kabelliste.");
+  host.appendChild(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1.5, 0.05, 80);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xa4acb8, 0.95));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+  sun.position.set(1.2, 2.4, 3);
+  scene.add(sun);
+  const controls = new THREE.OrbitControls(camera, canvas);
+  controls.enableDamping = false;
+  controls.screenSpacePanning = true;
+  controls.minDistance = 0.4;
+  controls.maxDistance = 40;
+
+  // --- Aufstellung und Modelle (einmal; ändern sich die Daten, baut die Oberfläche die Ansicht neu)
+  const rows = R.rowsOf(data.room, data.racks);
+  const frames = new Map(data.racks.map((r) => [r.id, Lay.rackFrame(r)]));
+  const place = R.roomPlacement(rows, { depthOf: (r) => frames.get(r.id).depthMm, heightOf: (r) => frames.get(r.id).heightMm });
+  const placeOf = new Map(place.racks.map((p) => [p.id, p]));
+  const cls = R.classify(data.racks, data.connections);
+  const betweenIds = new Set(cls.between.map((b) => b.conn.id));
+  const parts = data.racks.filter((r) => placeOf.has(r.id)).map((r) => {
+    const portIds = new Set(r.devices.flatMap((d) => d.ports.map((p) => p.id)));
+    const conns = data.connections.filter((c) => !betweenIds.has(c.id) && (portIds.has(c.port_a_id) || portIds.has(c.port_b_id)));
+    return { rack: r, place: placeOf.get(r.id), model: { scene: Lay.buildScene(r, r.devices, conns), devices: r.devices, connections: conns }, graph: null, far: false };
+  });
+  const portPoint = new Map();
+  for (const p of parts) for (const pp of p.model.scene.ports) portPoint.set(pp.portId, { x: pp.x + p.place.x, y: pp.y, z: pp.z + p.place.z, normalZ: pp.normalZ });
+  const topY = Math.max(0, ...place.racks.map((p) => p.heightMm));
+  const crossing = cls.between
+    .map(({ conn }, i) => {
+      const a = portPoint.get(conn.port_a_id);
+      const b = portPoint.get(conn.port_b_id);
+      if (!a || !b) return null;
+      return { id: conn.id, purpose: globalThis.dokuRackModel.effectivePurpose(conn), points: R.roomCablePoints(a, b, { trayY: topY + 70 + (i % 10) * 18 }), portA: conn.port_a_id, portB: conn.port_b_id };
+    })
+    .filter(Boolean);
+
+  let roomRoot = null;
+  let roomTrash = [];
+  // Alles, was der Raum selbst anlegt (Boden, Schilder, Kabel zwischen Schränken), wird beim Neubau freigegeben.
+  const trackG = (x) => (roomTrash.push(x), x);
+  const trackM = trackG;
+  const trackT = trackG;
+  let palette = null;
+  let selection = null;
+  let viewKey = data.view || "raum";
+  let disposed = false;
+  const crossMeshes = new Map();
+  const plates = [];
+
+  const loop = renderLoop(win, () => renderer.render(scene, camera));
+  const requestRender = loop.request;
+
+  function clear() {
+    for (const p of parts) {
+      if (p.graph) p.graph.dispose();
+      p.graph = null;
+      p.far = false;
+    }
+    roomTrash.forEach((x) => x.dispose());
+    roomTrash = [];
+    crossMeshes.clear();
+    plates.length = 0;
+    if (roomRoot) scene.remove(roomRoot);
+    roomRoot = null;
+  }
+
+  function build() {
+    clear();
+    palette = readPalette(host);
+    const textures = sharedTextures(createCanvasTextures(doc, palette, renderer.capabilities.getMaxAnisotropy()));
+    roomRoot = new THREE.Group();
+    for (const p of parts) {
+      p.graph = buildSceneGraph(p.model, palette, textures, { floor: false });
+      p.graph.root.position.set(p.place.x * S, 0, p.place.z * S);
+      roomRoot.add(p.graph.root);
+      // Namensschild über der Tür, vorn und hinten
+      const tex = trackT(plateTexture(doc, p.rack.name, palette));
+      const mat = trackM(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+      const geo = trackG(new THREE.PlaneGeometry(560 * S, 105 * S));
+      for (const sz of [1, -1]) {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(p.place.x * S, (p.place.heightMm + 70) * S, (p.place.z + sz * p.place.depthMm / 2) * S);
+        if (sz < 0) m.rotation.y = Math.PI;
+        m.userData = { kind: "rack", id: p.rack.id };
+        roomRoot.add(m);
+        plates.push(m);
+      }
+    }
+    // Gemeinsamer Boden mit etwas Rand
+    const b = place.bounds;
+    const floor = new THREE.Mesh(
+      trackG(new THREE.PlaneGeometry((b.max.x - b.min.x + 1200) * S, (b.max.z - b.min.z + 1600) * S)),
+      trackM(new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.ground), transparent: true, opacity: Lay.luminance(palette.body) < 0.2 ? 0.4 : 0.32, side: THREE.DoubleSide }))
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(((b.min.x + b.max.x) / 2) * S, -0.001, ((b.min.z + b.max.z) / 2 + 200) * S);
+    roomRoot.add(floor);
+    // Kabel zwischen Schränken
+    const PD = globalThis.dokuRackModel.PURPOSE_DASH;
+    const mats = new Map();
+    const matOf = (purpose) => {
+      if (!mats.has(purpose)) mats.set(purpose, trackM(new THREE.MeshLambertMaterial({ color: new THREE.Color(palette.purposes[purpose] || palette.muted) })));
+      return mats.get(purpose);
+    };
+    const hiMat = trackM(new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.accent), transparent: true, opacity: 0.5, depthWrite: false }));
+    for (const k of crossing) {
+      const geo = trackG(geometryFromMesh(Lay.cableTubes(k.points, { dash: PD[k.purpose] || "" })));
+      const visible = new THREE.Mesh(geo, matOf(k.purpose));
+      visible.scale.setScalar(S);
+      visible.userData = { kind: "cable", id: k.id };
+      const hitGeo = trackG(geometryFromMesh(Lay.cableTubes(k.points, { radius: Lay.PICK_R_MM, bend: Lay.TUBE_BEND_MM })));
+      const hit = new THREE.Mesh(hitGeo, hiMat);
+      hit.scale.setScalar(S);
+      hit.visible = false;
+      hit.userData = { kind: "cable", id: k.id };
+      roomRoot.add(visible, hit);
+      crossMeshes.set(k.id, { visible, hit });
+    }
+    scene.add(roomRoot);
+    applySelection();
+    updateLod();
+    requestRender();
+  }
+
+  function applySelection() {
+    for (const p of parts) {
+      const own = selection && selection.type === "device" && p.rack.devices.some((d) => d.id === selection.id);
+      const ownCable = selection && selection.type === "cable" && p.graph && p.graph.cables.has(selection.id);
+      if (p.graph) p.graph.setSelection(own || ownCable ? selection : null);
+    }
+    for (const [id, m] of crossMeshes) m.hit.visible = !!selection && selection.type === "cable" && selection.id === id;
+  }
+
+  // Detailstufe: Schränke weiter als LOD_M Meter von der Kamera zeigen keine Frontzeichnung.
+  const LOD_M = 4.5;
+  function updateLod() {
+    const cam = camera.position;
+    for (const p of parts) {
+      if (!p.graph) continue;
+      const dx = cam.x - p.place.x * S;
+      const dy = cam.y - (p.place.heightMm / 2) * S;
+      const dz = cam.z - p.place.z * S;
+      const far = Math.hypot(dx, dy, dz) > LOD_M;
+      if (far === p.far) continue;
+      p.far = far;
+      for (const m of p.graph.deviceMeshes.values()) m.material = far ? m.userData.flat : m.userData.live;
+    }
+  }
+
+  function size() {
+    const w = Math.max(1, host.clientWidth);
+    const h = Math.max(1, host.clientHeight);
+    renderer.setPixelRatio(Math.min(2, win.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    requestRender();
+  }
+
+  // Ansichten: „raum" (schräg von vorn auf alles), „vorn" (gerade auf die vorderste Reihe), „rack:<id>" (hinein: gerade vor den Schrank).
+  function setView(key) {
+    let box = place.bounds;
+    let dir = [0.7, 0.55, 1];
+    let k = key;
+    const m = /^rack:(\d+)$/.exec(String(key));
+    const target = m ? placeOf.get(Number(m[1])) : null;
+    if (target) {
+      box = { min: { x: target.x - 330, y: 0, z: target.z - target.depthMm / 2 }, max: { x: target.x + 330, y: target.heightMm + 140, z: target.z + target.depthMm / 2 } };
+      dir = [0.12, 0.1, 1];
+    } else if (key === "vorn") {
+      dir = [0, 0.12, 1];
+    } else {
+      k = "raum";
+    }
+    const f = Lay.fitPose(box, dir, [0, 1, 0], camera.fov, camera.aspect);
+    camera.position.set(f.position.x * S, f.position.y * S, f.position.z * S);
+    controls.target.set(f.target.x * S, f.target.y * S, f.target.z * S);
+    controls.update();
+    viewKey = target ? key : k;
+    updateLod();
+    if (opts.onView) opts.onView(viewKey);
+    requestRender();
+  }
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  function pickables() {
+    const out = [...plates];
+    for (const p of parts) if (p.graph) out.push(...p.graph.pickables());
+    for (const m of crossMeshes.values()) out.push(m.visible);
+    return out;
+  }
+  function pickAt(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects(pickables(), false)[0];
+    return hit ? { type: hit.object.userData.kind, id: hit.object.userData.id } : null;
+  }
+
+  let down = null;
+  const onDown = (ev) => {
+    down = { x: ev.clientX, y: ev.clientY };
+    if (doc.activeElement !== host && typeof host.focus === "function") host.focus({ preventScroll: true });
+  };
+  const onUp = (ev) => {
+    if (!down) return;
+    const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+    down = null;
+    if (moved > 5 || ev.button !== 0) return;
+    selection = pickAt(ev.clientX, ev.clientY);
+    applySelection();
+    requestRender();
+    if (opts.onSelect) opts.onSelect(selection);
+  };
+  const onMove = (ev) => {
+    if (ev.buttons) return;
+    host.classList.toggle("is-pick", !!pickAt(ev.clientX, ev.clientY));
+  };
+  const onLeave = () => host.classList.remove("is-pick");
+  const Y = new THREE.Vector3(0, 1, 0);
+  const rotate = (dAz) => {
+    const off = camera.position.clone().sub(controls.target).applyAxisAngle(Y, dAz);
+    camera.position.copy(controls.target).add(off);
+    controls.update();
+  };
+  const zoom = (f) => {
+    const off = camera.position.clone().sub(controls.target).multiplyScalar(f);
+    if (off.length() < controls.minDistance || off.length() > controls.maxDistance) return;
+    camera.position.copy(controls.target).add(off);
+    controls.update();
+  };
+  const onKey = (ev) => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const keys = { ArrowLeft: () => rotate(Math.PI / 14), ArrowRight: () => rotate(-Math.PI / 14), "+": () => zoom(0.85), "=": () => zoom(0.85), "-": () => zoom(1.18), _: () => zoom(1.18), 1: () => setView("raum"), 2: () => setView("vorn") };
+    const fn = keys[ev.key];
+    if (!fn) return;
+    ev.preventDefault();
+    fn();
+  };
+  const onTheme = () => build();
+  const onLost = (ev) => {
+    ev.preventDefault();
+    if (opts.onError) opts.onError("Die Grafikverbindung wurde vom Browser getrennt. Lade die Seite neu, um die 3D-Ansicht wieder zu sehen.");
+  };
+  const onControls = () => {
+    updateLod();
+    requestRender();
+  };
+  canvas.addEventListener("pointerdown", onDown);
+  canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerleave", onLeave);
+  canvas.addEventListener("webglcontextlost", onLost);
+  canvas.addEventListener("webglcontextrestored", build);
+  host.addEventListener("keydown", onKey);
+  doc.addEventListener("stack:theme", onTheme);
+  controls.addEventListener("change", onControls);
+  let observer = null;
+  if (typeof win.ResizeObserver === "function") {
+    observer = new win.ResizeObserver(() => size());
+    observer.observe(host);
+  } else win.addEventListener("resize", size);
+
+  size();
+  build();
+  setView(viewKey);
+
+  return {
+    setView,
+    select(sel) {
+      selection = sel || null;
+      applySelection();
+      requestRender();
+    },
+    get view() {
+      return viewKey;
+    },
+    stats: () => {
+      const sum = { racks: parts.length, devices: 0, cables: crossMeshes.size, far: parts.filter((p) => p.far).length, textures: 0 };
+      for (const p of parts) if (p.graph) {
+        const s = p.graph.stats();
+        sum.devices += s.devices;
+        sum.cables += s.cables;
+        sum.textures += s.textures;
+      }
+      return sum;
+    },
+    get disposed() {
+      return disposed;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      loop.stop();
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerleave", onLeave);
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", build);
+      host.removeEventListener("keydown", onKey);
+      doc.removeEventListener("stack:theme", onTheme);
+      controls.removeEventListener("change", onControls);
+      if (observer) observer.disconnect();
+      else win.removeEventListener("resize", size);
+      controls.dispose();
+      clear();
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();

@@ -17,6 +17,7 @@
 //                 deren location_id per SET NULL geleert wird — Schränke, Geräte, Agenten …)
 //   racks       → devices (je Gerät Zeile, Ports, Anhänge, Kanten, Dokument-Links), connections
 //   devices     → dasselbe für ein einzelnes Rack-Gerät
+//   rack_rooms  → placements (Schrank, Reihe, Platz); die Schränke selbst bleiben und stehen „ohne Raum“
 // Die verschlüsselten Werte bleiben Chiffrat mit ihrer AAD (Kunde), sie werden nie entschlüsselt;
 // eine Kundenübernahme schlüsselt sie über encryptedSlots() mit um (central-customers.js).
 //
@@ -109,7 +110,12 @@ const TABLE_META = {
   },
   racks: {
     nameField: "name", relationType: null, taggable: null, attachmentType: "rack",
-    fkRefs: [{ column: "location_id", table: "locations" }], textRefs: [],
+    // Raum (2026-12-20): fehlt er beim Wiederherstellen, steht der Schrank „ohne Raum“ (preflight räumt Reihe/Platz mit).
+    fkRefs: [{ column: "location_id", table: "locations" }, { column: "room_id", table: "rack_rooms" }], textRefs: [],
+  },
+  // Räume (2026-12-20): Kinder sind nur die Aufstellungen (Schrank, Reihe, Platz) — die Schränke bleiben stehen.
+  rack_rooms: {
+    nameField: "name", relationType: null, taggable: null, fkRefs: [{ column: "location_id", table: "locations" }], textRefs: [],
   },
   devices: {
     nameField: "name", relationType: "device", documentLinkType: "device", taggable: null, attachmentType: "device", fkRefs: [], textRefs: [],
@@ -153,6 +159,7 @@ const TABLE_BY_RELATION_TYPE = {
 // Zwischenzeit einen anderen Standort gesetzt hat (location_id IS NULL).
 const LOCATION_BACKREF_TABLES = [
   "racks",
+  "rack_rooms",
   "general_devices",
   "rmm_agents",
   "rmm_agent_reenrollments",
@@ -310,8 +317,60 @@ const CHILDREN = {
     },
   },
 
-  racks: {
+  rack_rooms: {
+    // Schränke heraus (Raum, Reihe, Platz zusammen auf NULL) und die Aufstellung merken.
     async collect(client, id) {
+      const { rows } = await client.query(
+        `SELECT id, room_row, room_pos FROM racks WHERE room_id = $1 ORDER BY room_row, room_pos, id FOR UPDATE`, [id]
+      );
+      await client.query(`UPDATE racks SET room_id = NULL, room_row = NULL, room_pos = NULL WHERE room_id = $1`, [id]);
+      return { placements: rows.map((r) => ({ rack_id: r.id, row: r.room_row, pos: r.room_pos })) };
+    },
+    // Zurück stellt nur, was noch da ist und inzwischen in keinem anderen Raum steht; Reihen, die es nicht mehr gibt,
+    // und Lücken (ein Schrank fehlt) werden zusammengeschoben — die Plätze bleiben lückenlos 1 … n.
+    async restore(client, children, { recordId }) {
+      const skipped = [];
+      const room = (await client.query(`SELECT row_names FROM rack_rooms WHERE id = $1`, [recordId])).rows[0];
+      const rowCount = room ? room.row_names.length : 1;
+      const byRow = new Map();
+      for (const p of [...(children.placements || [])].sort((a, b) => a.row - b.row || a.pos - b.pos)) {
+        const cur = await client.query(`SELECT name, room_id FROM racks WHERE id = $1 FOR UPDATE`, [p.rack_id]);
+        if (!cur.rows.length) {
+          skipped.push(`Ein Schrank (#${p.rack_id}) existiert nicht mehr.`);
+          continue;
+        }
+        if (cur.rows[0].room_id != null) {
+          skipped.push(`„${cur.rows[0].name}“ steht inzwischen in einem anderen Raum und bleibt dort.`);
+          continue;
+        }
+        const row = Math.min(Math.max(1, p.row || 1), rowCount);
+        if (!byRow.has(row)) byRow.set(row, []);
+        byRow.get(row).push(p.rack_id);
+      }
+      for (const [row, ids] of byRow) {
+        await client.query(
+          `UPDATE racks r SET room_id = $1, room_row = $2, room_pos = v.pos
+             FROM unnest($3::int[]) WITH ORDINALITY AS v(id, pos) WHERE r.id = v.id`,
+          [recordId, row, ids]
+        );
+      }
+      return skipped;
+    },
+    counts(children) {
+      return { racks: (children.placements || []).length };
+    },
+  },
+
+  racks: {
+    async collect(client, id, row) {
+      // Raum (2026-12-20): die Nachbarn in der Reihe rücken auf (Plätze bleiben lückenlos; geprüft beim COMMIT).
+      if (row && row.room_id != null) {
+        await client.query(`SELECT id FROM rack_rooms WHERE id = $1 FOR UPDATE`, [row.room_id]);
+        await client.query(
+          `UPDATE racks SET room_pos = room_pos - 1 WHERE room_id = $1 AND room_row = $2 AND room_pos > $3`,
+          [row.room_id, row.room_row, row.room_pos]
+        );
+      }
       // Fachböden vor ihren Tischgeräten (die beim Wiederherstellen auf den Boden verweisen).
       const { rows } = await client.query(`SELECT * FROM devices WHERE rack_id = $1 ORDER BY (shelf_id IS NOT NULL), position_u, id`, [id]);
       const devices = [];
@@ -580,6 +639,22 @@ async function restoreSequence(client, table) {
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
 // still falschen Zustands).
 async function preflight(client, table, row) {
+  if (table === "racks") {
+    // Raum (2026-12-20): ohne Raum keine Reihe und kein Platz. Mit Raum ans Ende der Reihe (der alte Platz ist
+    // inzwischen meist von den aufgerückten Nachbarn belegt); gibt es die Reihe nicht mehr, in die letzte.
+    if (row.room_id == null) {
+      row.room_row = null;
+      row.room_pos = null;
+    } else {
+      const room = await client.query(`SELECT row_names FROM rack_rooms WHERE id = $1 FOR UPDATE`, [row.room_id]);
+      const rows = room.rows.length ? room.rows[0].row_names.length : 1;
+      row.room_row = Math.min(Math.max(1, Number(row.room_row) || 1), rows);
+      const { rows: n } = await client.query(
+        `SELECT count(*)::int AS n FROM racks WHERE room_id = $1 AND room_row = $2`, [row.room_id, row.room_row]
+      );
+      row.room_pos = n[0].n + 1;
+    }
+  }
   if (table === "devices" && row.shelf_id != null) {
     // Tischgerät: Platz auf dem Boden prüfen (gleiche Regeln wie beim Abstellen).
     // Der Boden muss im selben Schrank stehen (Abwehr in der Tiefe) und selbst ein Boden sein, kein Tischgerät.
@@ -857,6 +932,7 @@ const EXTRA_REGISTRY = [
   { table: "locations", entityType: "location", entityLabel: "Standort" },
   { table: "wlans", entityType: "wlan", entityLabel: "WLAN" },
   { table: "racks", entityType: "rack", entityLabel: "Schrank" },
+  { table: "rack_rooms", entityType: "rack_room", entityLabel: "Raum" },
   { table: "devices", entityType: "device", entityLabel: "Schrankgerät" },
   { table: "connections", entityType: "connection", entityLabel: "Verbindung" },
 ];

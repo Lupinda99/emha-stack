@@ -367,7 +367,7 @@ function remoteActivity(r, now = new Date()) {
 // Doku-Verlauf (audit_log) auf Deutsch. Vollständigkeit ist nicht möglich — was unbekannt ist,
 // heißt „geändert" und behält den Klartext-Vermerk des Eintrags als Detail.
 const AUDIT_ENTITY = {
-  customer: "Kunde", rack: "Schrank", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
+  customer: "Kunde", rack: "Schrank", rack_room: "Raum", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
   general_device: "Gerät", general_devices: "Gerät", user: "Benutzer", it_user: "Benutzer", it_users: "Benutzer",
   provider: "Provider", access_credential: "Zugang", access_credentials: "Zugang", license: "Lizenz", vlan: "VLAN",
   location: "Standort", wlan: "WLAN", note: "Notiz", tag: "Tag", document: "Dokument", document_template: "Dokumentvorlage",
@@ -426,7 +426,7 @@ const AUDIT_ACTION = {
 // (TX-12) – wiederherstellbar ist es, endgültig weg erst nach der Frist (purged: „endgültig gelöscht“). Alles andere (Dokumentvorlage,
 // Asset-Typ, Beziehung, Regeln …) ist wirklich weg und heißt weiter „gelöscht“.
 const AUDIT_TRASHED_ENTITIES = new Set([
-  "customer", "rack", "device", "connection", "general_device", "general_devices", "user", "it_user", "it_users", "access_credential",
+  "customer", "rack", "rack_room", "device", "connection", "general_device", "general_devices", "user", "it_user", "it_users", "access_credential",
   "access_credentials", "license", "vlan", "location", "wlan", "asset", "document",
 ]);
 // Aktionen mit Vorsilbe: rejected-<Grund> (abgelehnte Agent-Anfrage).
@@ -459,7 +459,7 @@ function auditActionHeading(action, entityType) {
 
 // Auswahl der Filter auf der Verlaufsseite: Gegenstände und Handlungen mit denselben Wörtern wie im Feed (eine Quelle, kein
 // Abbild im Browser). „deleted“ steht hier für beides, weil der Filter nach dem Schlüssel sucht.
-const AUDIT_FILTER_ENTITIES = ["customer", "rack", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
+const AUDIT_FILTER_ENTITIES = ["customer", "rack", "rack_room", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
   "location", "wlan", "note", "tag", "document", "asset", "network_overview"];
 const AUDIT_FILTER_ACTIONS = ["created", "updated", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
   "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked", "revoke-agents"];
@@ -667,7 +667,7 @@ function deviceEventActivity(r) {
 // „Gerät anlegen“ statt Methode und Pfad. Das Ergebnis (abgelehnt/Fehler) trägt die Pille bzw. der Zusatz „— abgelehnt“, nicht der Text.
 // Unbekannter Pfad: nur „Zugriff“ bzw. „Anfrage“ – der Pfad bleibt als title an der Zeile (public/app-audit.js).
 const REQUEST_NOUN = {
-  customers: "Kunde", "general-devices": "Gerät", devices: "Gerät", racks: "Schrank", users: "Benutzer", "access-credentials": "Zugang",
+  customers: "Kunde", "general-devices": "Gerät", devices: "Gerät", racks: "Schrank", "rack-rooms": "Raum", users: "Benutzer", "access-credentials": "Zugang",
   licenses: "Lizenz", vlans: "VLAN", locations: "Standort", wlans: "WLAN", assets: "Asset", "asset-types": "Asset-Typ", documents: "Dokument",
   "document-templates": "Dokumentvorlage", connections: "Verbindung", providers: "Provider", agents: "Agent", checks: "Check", scripts: "Skript",
   me: "Profil", "audit-log": "Verlauf", offboarding: "Ausscheiden", fristen: "Frist", deadlines: "Frist",

@@ -298,10 +298,12 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d } = 
     if (view3d !== undefined) rack3dViewKey = rack3dViewFrom(view3d);
   }
   view.innerHTML = loadingHtml("Lädt Schrank …");
-  const [{ rack, devices, connections }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections, room }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
   ]);
+  // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke (racks-room-ui.js).
+  rackRoomContext = room || null;
   rackVlansCache = (await api(`/api/customers/${rack.customer_id}/vlans`)).items;
   // Gegenstellen mit Namen statt „anderer Schrank" (Spec §5.3): die Schrankantwort kennt nur
   // Port-Kennungen, die Kundenliste der Verbindungen kennt zu jedem Port Schrank, Gerät und
@@ -564,10 +566,10 @@ function renderRackView(rack, devices, connections, templates) {
   view.innerHTML = `
     ${rackSkipHtml(rack, devices, side)}
     ${pageHeadHtml({
-      crumbs: [["Kunden", "#/kunden"], [rack.customer_name, `#/kunden/${rack.customer_id}/it-doku`], ["Schränke", `#/kunden/${rack.customer_id}/it-doku?tab=racks`], rack.name],
+      crumbs: rackCrumbs(rack, rackRoomContext),
       title: rack.name,
       titleHtml: `${escapeHtml(rack.name)} <span class="muted text-base fw-normal">· ${rack.height_u} HE</span>`,
-      belowHtml: rackUsageHtml(usedU, rack.height_u),
+      belowHtml: rackUsageHtml(usedU, rack.height_u) + rackNeighboursHtml(rackRoomContext),
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
@@ -578,6 +580,8 @@ function renderRackView(rack, devices, connections, templates) {
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Drucken", id: "print-btn" },
           { label: "Schrankblatt drucken (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
+          ...(rackRoomContext ? [{ label: `Raum „${rackRoomContext.name}“ öffnen`, href: `#/raum/${rackRoomContext.id}` }] : []),
+          ...(meState.canWrite ? [{ label: rackRoomContext ? "Im Raum verschieben …" : "In einen Raum stellen …", id: "rack-room-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
         ])}
@@ -863,6 +867,8 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
   document.getElementById("print-btn").addEventListener("click", () => window.print());
   document.getElementById("rack-sheet-btn")?.addEventListener("click", () => printRackSheet(rack, devices, connections));
+  document.getElementById("rack-room-btn")?.addEventListener("click", () =>
+    openPlaceRackDialog(rack, rackRoomContext, () => renderRackEditor(rack.id)));
   document.getElementById("vlan-mode-btn").addEventListener("click", () => {
     vlanColorMode = !vlanColorMode;
     localStorage.setItem("doku_vlan_mode", vlanColorMode ? "1" : "0");
@@ -957,6 +963,17 @@ async function openEditDeviceDialog(device, rack) {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     const errorEl = document.getElementById("rn-error");
+    // Modell eines anderen Gerätetyps (z.B. Patchfeld für einen Switch): erst nachfragen, der Server lehnt es sonst ab.
+    const chosen = window.dokuRackLibrary.findModel(fd.get("library_model") || "");
+    const typeMismatch = !!chosen && (fd.get("library_model") || "") !== (device.library_model || "") && chosen.type !== fd.get("type");
+    if (typeMismatch) {
+      const ok = await stackDialog.confirm(
+        `„${chosen.name}“ ist ein Modell für ${TYPE_LABELS[chosen.type] || chosen.type}, das Gerät ist als ${TYPE_LABELS[fd.get("type")] || fd.get("type")} eingetragen. ` +
+          "Die Ansicht zeichnet danach die Front dieses Modells; Typ und Portanzahl bleiben, wie sie oben stehen. Trotzdem zuordnen?",
+        { title: "Modell eines anderen Gerätetyps?", confirmLabel: "Trotzdem zuordnen" }
+      );
+      if (!ok) return;
+    }
     try {
       await api(`/api/devices/${device.id}`, {
         method: "PATCH",
@@ -971,6 +988,7 @@ async function openEditDeviceDialog(device, rack) {
           know_url: fd.get("know_url"),
           power_source: fd.get("power_source"),
           library_model: fd.get("library_model") || "",
+          ...(typeMismatch ? { confirm_type_mismatch: true } : {}),
           ...rackDeviceExtraValues(fd),
         }),
       });
@@ -1112,6 +1130,16 @@ async function printDeviceLabel(deviceId) {
 // `opts.ghost`: Gerät der anderen Seite, nur angedeutet (nicht ziehbar, nur seine Ports klickbar);
 // `opts.layout` + `opts.face`: Port-Plätze (racks-library.js portPositions) und gezeigte Schrankseite —
 // hat das Gerät ein Bibliotheksmodell, sitzen die Ports an ihren Plätzen statt in Reihen (Stufe 2).
+// Tischgeräte sind schmal: der Herstellername vorn fällt weg („Securepoint Black Dwarf G5“ → „Black Dwarf G5“), der Rest
+// kürzt das CSS mit „…“. Der volle Name steht im Tooltip des Namens und im Dialog (Nachzug 2026-12-20).
+function rackDeskShortName(device) {
+  const m = window.dokuRackLibrary.findModel(device.library_model);
+  const vendor = m && m.vendor ? String(m.vendor) : "";
+  const name = String(device.name || "");
+  if (vendor && name.toLowerCase().startsWith(vendor.toLowerCase() + " ") && name.length > vendor.length + 3) return name.slice(vendor.length + 1);
+  return name;
+}
+
 function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const u = rackUnitPx();
   const top = (device.position_u - 1) * u;
@@ -1223,8 +1251,8 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
           ghost
             ? `<span class="device-name${meState.canWrite ? "" : " is-static"}" title="${escapeHtml(`${device.name} — eingebaut ${sideWord}${meState.canWrite ? "; Klick zum Bearbeiten" : ""}`)}">${escapeHtml(device.name)}</span>
                <span class="device-side-mark">${sideWord === "vorn" ? "von vorn eingebaut" : "von hinten eingebaut"}</span>`
-            : `<span class="device-name ${meState.canWrite ? "device-handle" : "is-static"}"${meState.canWrite ? ` draggable="true"` : ""} title="${escapeHtml(meState.canWrite ? `Ziehen zum Verschieben, Klick zum Bearbeiten · ${titleBits}` : `${device.name} · ${titleBits}`)}">${escapeHtml(
-                device.name
+            : `<span class="device-name ${meState.canWrite ? "device-handle" : "is-static"}"${meState.canWrite ? ` draggable="true"` : ""} title="${escapeHtml(meState.canWrite ? `Ziehen zum Verschieben, Klick zum Bearbeiten · ${device.name} · ${titleBits}` : `${device.name} · ${titleBits}`)}">${escapeHtml(
+                opts.desk ? rackDeskShortName(device) : device.name
               )}</span>
         <span class="device-type">${facts.join(" · ")}</span>`
         }

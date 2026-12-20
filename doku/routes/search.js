@@ -58,6 +58,25 @@ module.exports = function register(app, deps) {
       })
     );
 
+    // Schränke und Räume (2026-12-20): Name oder Notiz des Raums.
+    const rackRows = await pool.query(
+      `SELECT 'Schrank' AS kind, r.id, r.name, r.customer_id, c.name AS customer_name
+         FROM racks r JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
+        WHERE ${inScope("r.customer_id")} AND r.name ILIKE $1
+       UNION ALL
+       SELECT 'Raum' AS kind, rr.id, rr.name, rr.customer_id, c.name AS customer_name
+         FROM rack_rooms rr JOIN customers c ON c.id = rr.customer_id AND c.deleted_at IS NULL
+        WHERE ${inScope("rr.customer_id")} AND (rr.name ILIKE $1 OR rr.notes ILIKE $1)
+       LIMIT 10`,
+      [like]
+    );
+    rackRows.rows.forEach((r) =>
+      results.push({
+        type: r.kind, label: r.name, customerId: r.customer_id, customerName: r.customer_name,
+        link: r.kind === "Raum" ? `/raum/${r.id}` : `/schrank/${r.id}`,
+      })
+    );
+
     for (const rt of RECORD_TYPE_REGISTRY) {
       // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against
       // one is a Postgres type error that would take the whole search down — they carry no
