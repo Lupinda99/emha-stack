@@ -333,7 +333,7 @@ Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüp
 
 ## Modellbibliothek und Port-Raster
 
-Die Bibliothek bringt rund 40 gängige, bewusst **generische** Modelle mit (Switch 8 bis 48 Port mit und
+Die Bibliothek bringt rund 40 gängige **generische** Modelle mit (Switch 8 bis 48 Port mit und
 ohne PoE, Firewall, Router, Server 1 bis 4 HE, NAS, USV, Steckdosenleisten, Patchfelder,
 Kabelführung, Fachböden, Blindblenden), jeweils mit Höhe, Breite (19 Zoll oder halbe Breite),
 Einbautiefe, typischer Leistung und der Lage der Anschlüsse an Front und Rückseite. Maße und Leistung
@@ -354,6 +354,55 @@ ihn am Gerät ein.
   Beschriftung eines Ports steht bei Geräten mit Modell nur im Tooltip und in der Kabelliste.
 - **Belegt**: Ein belegter Port ist gefüllt und trägt zusätzlich ein „•“; im Tooltip steht „verbunden“
   mit der Gegenstelle.
+
+## Herstellermodelle
+
+Neben den generischen Modellen kennt die Bibliothek gut 90 Geräte der Hersteller, die wir draußen
+haben: **AVM** FRITZ!Box (von der 7490 bis zur 7690, auch Kabel- und Glasfaser-Modelle), **Aruba**
+Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower** USV bis 2200 VA,
+**Synology** DiskStation und RackStation bis 8 Einschübe, **Securepoint** (Black Dwarf, RC100) und
+**STARFACE**-Anlagen. Namen stehen nur als Text da, es gibt keine Logos.
+
+- **Finden**: Filter **Hersteller** im Dialog „Gerät einbauen“, oder einfach die Modell- bzw.
+  Artikelnummer tippen („7690“, „JL682A“, „DS224+“, „1500 VA“).
+- **Zeichnung**: Ein Herstellermodell zeigt vorn und hinten seine echte Frontplatte: Buchsen in
+  ihrer Form (RJ45, SFP, DSL, TAE, USB, Kaltgeräte, Schuko …), Schächte, Lüftergitter, Display, LEDs,
+  Tasten und die Beschriftung der Ports (ab normaler Größe; im Kompaktmodus und in großen Schränken
+  nur Gehäuse, Schächte und Buchsen). Dieselbe Zeichnung steht in der 3D-Ansicht und schwarz-weiß
+  auf dem Schrankblatt.
+- **Ports mit Namen**: Beim Einbau bekommen die Ports die Namen aus der Vorlage („WAN“, „LAN 1“,
+  „Batterie + Überspannung 3“). Anschlüsse, die keine Netzwerk- oder Stromports sind (DSL, Telefon,
+  ISDN, USB, Konsole, Kabel-TV …), legt das Modell als eigene Anschlüsse an; auch sie lassen sich
+  verkabeln. Buchsen an der Geräteseite stehen auf der Rückseite mit dem Zusatz „(seitlich)“.
+  Wechselst du das Modell, wechseln diese Anschlüsse mit — ist einer davon verkabelt, lehnt doku die
+  Änderung ab und nennt ihn.
+- **„! Anordnung ungeprüft“**: Steht dieser Vermerk am Modell, ist die Lage der Buchsen aus einem
+  Schwestermodell der Baureihe bzw. aus der Bauart der Reihe abgeleitet, nicht aus dem Handbuch.
+  Die Anzahl stimmt, die genaue Reihenfolge an der Platte kann abweichen. Die **Quelle** steht als
+  Text am Modell.
+
+## Fachböden und Tischgeräte
+
+Geräte ohne 19-Zoll-Winkel (FRITZ!Box, kleine NAS, Tower-USV, Black Dwarf) stehen auf einem
+**Fachboden**. Ein Boden belegt Höheneinheiten wie jedes Gerät: unten die Platte, darüber der
+Freiraum (bei 2 HE rund 85 mm). Die Geräte darauf belegen **keine eigene Höheneinheit**; sie stehen
+nebeneinander, ihre Lage zählt in Millimetern von links (Blick von vorn), die Nutzbreite ist 450 mm.
+
+- **Abstellen**: Im Dialog „Gerät einbauen“ wählst du unter **Platz** einen vorhandenen Boden oder
+  **Auf einen neuen Fachboden ab dieser HE** — dann legt doku den Boden in passender Höhe gleich mit an.
+  Ein reines Tischgerät schlägt den Boden von selbst vor. Lässt du die Lage leer, kommt das Gerät
+  auf den ersten freien Platz von links. Breite und Höhe kommen vom Modell, ohne Modell trägst du sie ein.
+  Im Menü „⋯“ eines Bodens stellt **Tischgerät auf diesen Boden stellen …** direkt dorthin.
+- **Prüfung**: Zu breit, zu hoch für den Freiraum, zu tief für den Boden oder überlappend mit einem
+  Nachbarn lehnt doku ab und sagt warum (die Vorschau zeigt es vorher mit ✓ bzw. ✕).
+- **Umstellen**: Gerät am Griff auf einen Boden ziehen, oder ohne Maus „⋯“ › **Auf Fachboden
+  umstellen …** (Boden wählen, Lage in mm oder leer für den ersten freien Platz). Verschiebst du den
+  Boden selbst, ziehen seine Geräte mit; niedriger machen geht nur, solange sie noch darunter passen.
+- **Ausbauen**: Ein leerer Boden geht wie jedes Gerät in den Papierkorb. Stehen Geräte darauf, nennt
+  die Rückfrage sie, und sie gehen zusammen mit dem Boden in den Papierkorb. Zurückholen: erst den
+  Boden, dann die Geräte.
+- Tischgeräte erscheinen in Kabelliste, Stromsumme, Patchliste, Suche, Schrank-PDF („auf Fachboden“)
+  und auf dem Schrankblatt im Kasten ihres Bodens; in 3D stehen sie als eigene Körper auf der Platte.
 
 ## Kabel und Kabelzweck
 

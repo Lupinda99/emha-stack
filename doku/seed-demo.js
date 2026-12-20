@@ -1128,6 +1128,12 @@ function formatCounts(counts, indent) {
     .join("\n");
 }
 
+// Fachboden im Demo-Schrank (runBodenDemo), ebenfalls einmalig und außerhalb der Zählwerke.
+function bodenDemoLine() {
+  const names = DEMO_BODEN.desks.map((d) => `${d.name} (${d.library_model})`).join(", ");
+  return `Zusätzlich im Demo-Schrank vorn/hinten: Fachboden "${DEMO_BODEN.shelf.name}" (${DEMO_BODEN.shelf.height_u} HE ab HE ${DEMO_BODEN.shelf.position_u}, hinten) mit ${names} und ${DEMO_BODEN.connections.length} Kabeln.`;
+}
+
 // Der Demo-Schrank vorn/hinten kommt einmalig bei Musterbau dazu (runSchrankDemo) und steht nicht in den Zählwerken je Kunde.
 function schrankDemoLine() {
   const rear = DEMO_SCHRANK.devices.filter((d) => d.mount_side === "rear").length;
@@ -1151,6 +1157,7 @@ function dryRunReport(customers) {
   lines.push(formatCounts(totals(customers), "  "));
   lines.push("");
   lines.push(schrankDemoLine());
+  lines.push(bodenDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1624,6 +1631,7 @@ async function run() {
     await runHardwareAge(pool);
     await runBereitschaft(pool);
     await runSchrankDemo(pool);
+    await runBodenDemo(pool);
   } finally {
     await pool.end();
   }
@@ -1694,6 +1702,107 @@ const DEMO_SCHRANK = {
     { a: ["NAS-02 (Replikat)", 3], b: ["Steckdosenleiste A", 3], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
   ],
 };
+
+// Fachboden mit Tischgeräten (Herstellervorlagen + Böden, 2026-12-20): hinten in HE 7–10, 300 mm tief — vorn
+// stecken dort nur das NAS (500 mm) und freie HE, zusammen passen sie in die 800 mm des Schranks. Darauf eine
+// FRITZ!Box 7690 und eine Synology DS224+ (Herstellermodelle, Ports mit Namen und Sonderanschlüssen wie die Route).
+const DEMO_BODEN = {
+  shelf: { name: "Fachboden Router/NAS", type: "other", position_u: 7, height_u: 4, mount_side: "rear", depth_mm: 300, library_model: "generic-fachboden-1u-400" },
+  desks: [
+    { name: "FRITZ!Box 7690 (Internet)", type: "router", shelf_x_mm: 0, library_model: "fritzbox-7690" },
+    { name: "NAS-03 Büro (DS224+)", type: "server", shelf_x_mm: 270, library_model: "synology-ds224p" },
+  ],
+  connections: [
+    { a: ["FRITZ!Box 7690 (Internet)", 2], b: ["Switch Büro 1. OG", 24], purpose: "uplink", cable_type: "Cat6a", length_cm: 150, note: "Internet" },
+    { a: ["NAS-03 Büro (DS224+)", 1], b: ["Switch Büro 1. OG", 23], purpose: "storage", cable_type: "Cat6a", length_cm: 150 },
+    { a: ["FRITZ!Box 7690 (Internet)", 5], b: ["Steckdosenleiste A", 4], purpose: "strom_a", cable_type: "Netzteil", length_cm: 100 },
+    { a: ["NAS-03 Büro (DS224+)", 3], b: ["Steckdosenleiste B", 3], purpose: "strom_b", cable_type: "Netzteil", length_cm: 100 },
+  ],
+};
+
+// Ports eines Tischgeräts nach seinem Herstellermodell: zählende Ports mit Namen, dann Sonderanschlüsse ab EXTRA_BASE.
+function demoBodenPorts(modelId) {
+  const LIB = require("./public/racks-library");
+  const m = LIB.findModel(modelId);
+  const c = LIB.modelCounts(m);
+  const names = LIB.coreNames(m);
+  const out = [];
+  const label = (v) => (v && !/^\d+$/.test(v) ? v : null);
+  for (let n = 1; n <= c.port_count; n++) out.push({ port_number: n, kind: "rj45", label: label(names.rj45[n - 1]) });
+  for (let n = 1; n <= c.sfp_port_count; n++) out.push({ port_number: c.port_count + n, kind: "sfp", label: label(names.sfp[n - 1]) });
+  for (let n = 1; n <= c.power_port_count; n++) out.push({ port_number: c.port_count + c.sfp_port_count + n, kind: "power", label: label(names.power[n - 1]) });
+  LIB.extraPorts(m).forEach((e, i) => out.push({ port_number: LIB.EXTRA_BASE + i, kind: e.kind, label: e.label }));
+  return { model: m, counts: c, ports: out };
+}
+
+async function runBodenDemo(pool) {
+  const rack = await pool.query(
+    `SELECT r.id FROM racks r JOIN customers c ON c.id = r.customer_id
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL AND r.name = $2
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $3 AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY r.id LIMIT 1`, [MUSTERBAU.name, DEMO_SCHRANK.name, ACTOR]);
+  if (!rack.rows.length) return;
+  const rackId = rack.rows[0].id;
+  const have = await pool.query(`SELECT 1 FROM devices WHERE rack_id = $1 AND name = $2`, [rackId, DEMO_BODEN.shelf.name]);
+  if (have.rows.length) {
+    console.log(`Fachboden: "${DEMO_BODEN.shelf.name}" gibt es schon (unverändert).`);
+    return;
+  }
+  const sh = DEMO_BODEN.shelf;
+  const busy = await pool.query(
+    `SELECT name FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND mount_side = $2
+        AND position_u < $3::int + $4::int AND $3::int < position_u + height_u`, [rackId, sh.mount_side, sh.position_u, sh.height_u]);
+  if (busy.rows.length) {
+    console.log(`Fachboden: HE ${sh.position_u}–${sh.position_u + sh.height_u - 1} hinten ist belegt (${busy.rows.map((r) => r.name).join(", ")}) – übersprungen.`);
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const shelfRes = await client.query(
+      `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source, scan_token, mount_side, depth_mm, library_model)
+       VALUES ($1, $2, $3, $4, $5, 0, 0, false, '', '', $6, $7, $8, $9) RETURNING id`,
+      [rackId, sh.name, sh.type, sh.position_u, sh.height_u, demoScanToken(MUSTERBAU.name, sh.name, "rack"), sh.mount_side, sh.depth_mm, sh.library_model]);
+    const shelfId = shelfRes.rows[0].id;
+    const portIds = new Map();
+    const existing = await client.query(
+      `SELECT d.name, p.port_number, p.id FROM ports p JOIN devices d ON d.id = p.device_id WHERE d.rack_id = $1`, [rackId]);
+    for (const r of existing.rows) portIds.set(`${r.name}#${r.port_number}`, r.id);
+    for (const d of DEMO_BODEN.desks) {
+      const { model, counts, ports } = demoBodenPorts(d.library_model);
+      const devRes = await client.query(
+        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source, scan_token,
+                              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm)
+         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, '', '', $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+        [rackId, d.name, d.type, sh.position_u, counts.port_count, counts.sfp_port_count, !!model.poe, demoScanToken(MUSTERBAU.name, d.name, "rack"),
+         sh.mount_side, model.depth_mm ?? null, model.power_w ?? null, counts.power_port_count, d.library_model, shelfId, d.shelf_x_mm]);
+      const deviceId = devRes.rows[0].id;
+      for (const p of ports) {
+        const pr = await client.query(`INSERT INTO ports (device_id, port_number, kind, label) VALUES ($1, $2, $3, $4) RETURNING id`, [deviceId, p.port_number, p.kind, p.label]);
+        portIds.set(`${d.name}#${p.port_number}`, pr.rows[0].id);
+      }
+    }
+    let cables = 0;
+    for (const conn of DEMO_BODEN.connections) {
+      const a = portIds.get(`${conn.a[0]}#${conn.a[1]}`);
+      const b = portIds.get(`${conn.b[0]}#${conn.b[1]}`);
+      if (!a || !b) continue; // Port von Hand entfernt: Kabel auslassen statt scheitern
+      const busyPort = await client.query(`SELECT 1 FROM connections WHERE port_a_id IN ($1, $2) OR port_b_id IN ($1, $2)`, [a, b]);
+      if (busyPort.rows.length) continue;
+      await client.query(
+        `INSERT INTO connections (port_a_id, port_b_id, cable_type, note, created_by, purpose, length_cm) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [a, b, conn.cable_type || "", conn.note || "", ACTOR, conn.purpose || "", conn.length_cm ?? null]);
+      cables += 1;
+    }
+    await client.query("COMMIT");
+    console.log(`Fachboden angelegt: "${sh.name}" mit ${DEMO_BODEN.desks.length} Tischgeräten und ${cables} Kabeln.`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 
 // Portnummern eines Demo-Schrankgeräts mit Art (wie die Route sie anlegt).
 function demoSchrankPorts(d) {
@@ -2649,4 +2758,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { DEMO_SCHRANK, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
+module.exports = { DEMO_SCHRANK, DEMO_BODEN, demoBodenPorts, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };

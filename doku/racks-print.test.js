@@ -10,7 +10,7 @@ const vm = require("node:vm");
 const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
 
 function load() {
-  const window = { dokuRackModel: require("./public/racks-model.js"), dokuRackCables: require("./public/racks-cables.js") };
+  const window = { dokuRackModel: require("./public/racks-model.js"), dokuRackCables: require("./public/racks-cables.js"), dokuRackShelf: require("./public/racks-shelf.js"), dokuRackLibrary: require("./public/racks-library.js"), dokuRackPanel: require("./public/racks-panel.js") };
   const ctx = {
     window,
     document: {},

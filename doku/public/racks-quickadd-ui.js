@@ -6,9 +6,23 @@
 // Bedienbar ohne Maus: das Suchfeld hat den Fokus, Enter nimmt den ersten Treffer, Tab erreicht
 // jeden Treffer und jedes Feld, die Vorschau meldet sich über role="status".
 
-async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
+async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfId = null }) {
   const Q = window.dokuRackQuickAdd;
   const M = window.dokuRackModel;
+  const SH = window.dokuRackShelf;
+  // Fachböden (2026-12-20): ein Tischgerät kommt auf einen vorhandenen Boden oder auf einen neuen, der im
+  // selben Schritt an der gewählten HE angelegt wird.
+  const shelves = devices.filter((d) => SH.isShelf(d)).sort((a, b) => a.position_u - b.position_u);
+  const presetShelf = shelfId ? shelves.find((d) => d.id === shelfId) : null;
+  if (presetShelf) {
+    positionU = presetShelf.position_u;
+    side = M.sideOf(presetShelf);
+  }
+  const placeOptions = [
+    `<option value="rack">In den Schrank einbauen (HE)</option>`,
+    ...shelves.map((d) => `<option value="shelf:${d.id}"${presetShelf && presetShelf.id === d.id ? " selected" : ""}>Auf Fachboden „${escapeHtml(d.name)}“ (HE ${d.position_u}, ${M.SIDE_LABELS[M.sideOf(d)]})</option>`),
+    `<option value="new">Auf einen neuen Fachboden ab dieser HE</option>`,
+  ].join("");
   let sources = { templates: [], inventory: [], library: window.dokuRackLibrary.MODELS };
   let loadError = "";
   try {
@@ -40,6 +54,23 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
           <div class="field">
             <label for="qa-type">Typ</label>
             <select id="qa-type" name="type">${typeOptions("other")}</select>
+          </div>
+          <div class="field">
+            <label for="qa-place">Platz</label>
+            <select id="qa-place" name="place" aria-describedby="qa-place-hint">${placeOptions}</select>
+            <span class="hint" id="qa-place-hint">Tischgeräte (FRITZ!Box, kleine NAS, Tower-USV) stehen auf einem Fachboden und belegen keine eigene HE.</span>
+          </div>
+          <div class="field qa-desk-field" hidden>
+            <label for="qa-x">Lage auf dem Boden (mm von links) <span class="muted">(leer = erster freier Platz)</span></label>
+            <input id="qa-x" name="shelf_x_mm" type="number" min="0" max="2000" step="1">
+          </div>
+          <div class="field qa-desk-field" hidden>
+            <label for="qa-w">Breite (mm)</label>
+            <input id="qa-w" name="width_mm" type="number" min="10" max="2000" step="1">
+          </div>
+          <div class="field qa-desk-field" hidden>
+            <label for="qa-h">Gerätehöhe (mm)</label>
+            <input id="qa-h" name="height_mm" type="number" min="5" max="2000" step="1">
           </div>
           <div class="field">
             <label for="qa-position">Position (HE, von oben)</label>
@@ -76,6 +107,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
   const posInput = document.getElementById("qa-position");
   const heightInput = document.getElementById("qa-height");
   const sideSelect = document.getElementById("qa-side");
+  const placeSelect = document.getElementById("qa-place");
+  const xInput = document.getElementById("qa-x");
+  const wInput = document.getElementById("qa-w");
+  const hInput = document.getElementById("qa-h");
+  const num = (el) => (el.value.trim() === "" ? null : parseInt(el.value, 10));
   const preview = document.getElementById("qa-preview");
   const windowEl = document.getElementById("qa-window");
   const submit = document.getElementById("qa-submit");
@@ -105,21 +141,42 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
     nameInput.value = hit.name;
     typeSelect.value = hit.type;
     heightInput.value = hit.height_u || 1;
+    wInput.value = hit.dims ? Math.round(hit.dims.w) : "";
+    hInput.value = hit.dims ? Math.round(hit.dims.h) : "";
+    // Reines Tischgerät: Platz auf einen Boden umstellen (vorhandener Boden zuerst, sonst neuer).
+    if (Q.standsOnShelf(hit) && placeSelect.value === "rack") placeSelect.value = shelves.length ? `shelf:${shelves[0].id}` : "new";
+    if (!Q.canStand(hit) && hit.kind === "library" && placeSelect.value !== "rack") placeSelect.value = "rack";
     renderHits();
     updatePreview();
   }
 
   function current() {
+    const place = placeSelect.value;
+    const shelf = place.startsWith("shelf:") ? shelves.find((d) => d.id === Number(place.slice(6))) : null;
     return {
-      positionU: parseInt(posInput.value, 10),
+      positionU: shelf ? shelf.position_u : parseInt(posInput.value, 10),
       heightU: parseInt(heightInput.value, 10),
-      side: sideSelect.value === "rear" ? "rear" : "front",
+      side: shelf ? M.sideOf(shelf) : sideSelect.value === "rear" ? "rear" : "front",
+      place: shelf ? "shelf" : place === "new" ? "new" : "rack",
+      shelf,
+      x: num(xInput),
     };
+  }
+
+  function syncPlaceFields(c) {
+    const onShelf = c.place !== "rack";
+    document.querySelectorAll(".qa-desk-field").forEach((el) => (el.hidden = !onShelf));
+    heightInput.closest(".field").hidden = onShelf;
+    posInput.disabled = c.place === "shelf";
+    sideSelect.disabled = c.place === "shelf";
   }
 
   function updatePreview() {
     const c = current();
-    document.getElementById("qa-target").textContent = `Ziel: HE ${Number.isInteger(c.positionU) ? c.positionU : "?"}, ${M.SIDE_LABELS[c.side]}`;
+    syncPlaceFields(c);
+    document.getElementById("qa-target").textContent = c.shelf
+      ? `Ziel: Fachboden „${c.shelf.name}“ (HE ${c.shelf.position_u}, ${M.SIDE_LABELS[c.side]})`
+      : `Ziel: HE ${Number.isInteger(c.positionU) ? c.positionU : "?"}, ${M.SIDE_LABELS[c.side]}${c.place === "new" ? ", neuer Fachboden" : ""}`;
     if (!chosen) {
       preview.textContent = "Erst ein Gerät wählen.";
       preview.className = "rack-qa-preview";
@@ -128,6 +185,28 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
       return;
     }
     const cand = { ...chosen, height_u: c.heightU };
+    if (c.place !== "rack" && chosen.kind === "library" && !Q.canStand(chosen)) {
+      preview.textContent = `✕ „${chosen.name}“ ist ein 19-Zoll-Gerät und wird in den Schrank eingebaut.`;
+      preview.className = "rack-qa-preview st-text st-crit";
+      submit.disabled = true;
+      windowEl.innerHTML = "";
+      return;
+    }
+    if (c.place === "rack" && Q.standsOnShelf(chosen)) {
+      preview.textContent = `✕ „${chosen.name}“ ist ein Tischgerät – bitte einen Fachboden als Platz wählen.`;
+      preview.className = "rack-qa-preview st-text st-crit";
+      submit.disabled = true;
+      windowEl.innerHTML = "";
+      return;
+    }
+    if (c.place !== "rack") {
+      const dp = Q.deskPreviewAt({ ...chosen, name: nameInput.value || chosen.name, width_mm: num(wInput), height_mm: num(hInput) }, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, shelf: c.shelf, positionU: c.positionU, x: c.x });
+      preview.textContent = `${dp.fits ? "✓" : "✕"} ${dp.message}`;
+      preview.className = `rack-qa-preview st-text ${dp.fits ? "st-ok" : "st-crit"}`;
+      submit.disabled = !dp.fits || !nameInput.value.trim();
+      windowEl.innerHTML = "";
+      return;
+    }
     const p = Q.previewAt(cand, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, positionU: c.positionU, heightU: c.heightU });
     preview.textContent = `${p.fits ? "✓" : "✕"} ${p.message}`;
     preview.className = `rack-qa-preview st-text ${p.fits ? "st-ok" : "st-crit"}`;
@@ -177,20 +256,37 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
     if (ev.key === "ArrowUp" && i === 0) search.focus();
     else all[Math.max(0, Math.min(all.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)))].focus();
   });
-  [nameInput, posInput, heightInput].forEach((el) => el.addEventListener("input", updatePreview));
-  [typeSelect, sideSelect].forEach((el) => el.addEventListener("change", updatePreview));
+  [nameInput, posInput, heightInput, xInput, wInput, hInput].forEach((el) => el.addEventListener("input", updatePreview));
+  [typeSelect, sideSelect, placeSelect].forEach((el) => el.addEventListener("change", updatePreview));
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (!chosen || submit.disabled) return;
     const c = current();
+    let shelfIdToUse = c.shelf ? c.shelf.id : null;
+    if (c.place === "new") {
+      // Erst den Boden anlegen (Höhe nach dem Gerät), dann das Gerät daraufstellen.
+      const dp = Q.deskPreviewAt({ ...chosen, width_mm: num(wInput), height_mm: num(hInput) }, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, positionU: c.positionU, x: c.x });
+      try {
+        const shelf = await api(`/api/racks/${rack.id}/devices`, {
+          method: "POST",
+          body: JSON.stringify(Q.shelfRequestBody({ positionU: c.positionU, heightU: dp.shelfU || 1, side: c.side })),
+        });
+        shelfIdToUse = shelf.device.id;
+      } catch (err) {
+        stackDialog.fieldError(errorScope(document.getElementById("qa-error")), `Fachboden: ${err.message}`);
+        return;
+      }
+    }
     try {
       await api(`/api/racks/${rack.id}/devices`, {
         method: "POST",
-        body: JSON.stringify(Q.requestBody(chosen, { name: nameInput.value, type: typeSelect.value, positionU: c.positionU, heightU: c.heightU, side: c.side })),
+        body: JSON.stringify(Q.requestBody({ ...chosen, width_mm: num(wInput), height_mm: num(hInput) }, { name: nameInput.value, type: typeSelect.value, positionU: c.positionU, heightU: c.heightU, side: c.side, shelfId: shelfIdToUse, shelfX: c.x })),
       });
     } catch (err) {
-      stackDialog.fieldError(errorScope(document.getElementById("qa-error")), err.message);
+      const extra = c.place === "new" ? " Der neue Fachboden ist angelegt und steht leer im Schrank." : "";
+      stackDialog.fieldError(errorScope(document.getElementById("qa-error")), err.message + extra);
+      if (c.place === "new" && onDone) onDone(c.side);
       return;
     }
     closeDialog();

@@ -28,6 +28,10 @@ const rackModel = require("./public/racks-model");
 // Modellbibliothek (Stufe 2): die Kennung eines Modells wird gegen die Liste geprüft, bevor sie
 // gespeichert wird; Vorlagen aus der Bibliothek bekommen ihre Felder von dort.
 const rackLibrary = require("./public/racks-library");
+// Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
+// dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
+const rackShelf = require("./public/racks-shelf");
+const EXTRA_BASE = rackLibrary.EXTRA_BASE;
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -60,6 +64,10 @@ const DEVICE_FIELD_LABELS = {
   power_w: "Leistung",
   power_port_count: "Stromanschlüsse",
   library_model: "Bibliotheksmodell",
+  shelf_id: "Fachboden",
+  shelf_x_mm: "Lage auf dem Fachboden",
+  width_mm: "Breite",
+  height_mm: "Gerätehöhe",
 };
 
 const CONNECTION_FIELD_LABELS = {
@@ -118,6 +126,71 @@ module.exports = function registerRackRoutes(app, deps) {
     }
   }
 
+  // Herstellermodelle (2026-12-20): Sonderanschlüsse (DSL, TAE, USB …) als eigene Ports ab EXTRA_BASE, mit
+  // dem Namen aus der Vorlage im Label. Ihre Nummern liegen über allen zählenden Ports (höchstens 512 + 64 +
+  // 96), das Umnummerieren von RJ45/SFP/Strom berührt sie deshalb nie.
+  async function insertExtraPorts(client, deviceId, extras) {
+    if (!extras.length) return;
+    await client.query(
+      `INSERT INTO ports (device_id, port_number, kind, label)
+       SELECT $1, $2::int + (u.o - 1)::int, u.k, u.l FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS u(k, l, o)`,
+      [deviceId, EXTRA_BASE, extras.map((e) => e.kind), extras.map((e) => e.label)]
+    );
+  }
+
+  // Namen der zählenden Ports („LAN 1", „WAN", „Batterie + Überspannung 3" …) ins Label: nur dort, wo das
+  // Label leer ist oder noch den Namen des alten Modells trägt — eine eigene Beschriftung bleibt.
+  async function relabelCorePorts(client, deviceId, oldModel, newModel, counts) {
+    const oldNames = rackLibrary.coreNames(oldModel);
+    const newNames = rackLibrary.coreNames(newModel);
+    const nrs = [];
+    const from = [];
+    const to = [];
+    const offsets = { rj45: 0, sfp: counts.rj45, power: counts.rj45 + counts.sfp };
+    for (const kind of ["rj45", "sfp", "power"]) {
+      const n = kind === "rj45" ? counts.rj45 : kind === "sfp" ? counts.sfp : counts.power;
+      for (let i = 0; i < n; i++) {
+        const a = oldNames[kind][i] || "";
+        const b = newNames[kind][i] || "";
+        if (a === b) continue;
+        nrs.push(offsets[kind] + i + 1);
+        from.push(a);
+        to.push(b);
+      }
+    }
+    if (!nrs.length) return;
+    await client.query(
+      `UPDATE ports p SET label = v.b FROM unnest($2::int[], $3::text[], $4::text[]) AS v(nr, a, b)
+        WHERE p.device_id = $1 AND p.port_number = v.nr AND COALESCE(p.label, '') = v.a`,
+      [deviceId, nrs, from, to]
+    );
+  }
+
+  const sameExtras = (have, want) =>
+    have.length === want.length && have.every((p, i) => p.kind === want[i].kind && (p.label || "") === want[i].label);
+
+  // Platz eines Tischgeräts unter der Schranksperre prüfen (frischer Schnappschuss von Boden und Nachbarn).
+  // Rückgabe { problem } oder { shelf, x } mit der endgültigen Lage (fehlt sie, erster freier Platz).
+  async function lockedDeskPlacement(client, rackId, cand) {
+    const { rows: rk } = await client.query(`SELECT depth_mm FROM racks WHERE id = $1 FOR UPDATE`, [rackId]);
+    if (rk.length === 0) return { problem: "Schrank nicht gefunden" };
+    const { rows: sh } = await client.query(`SELECT * FROM devices WHERE id = $1 AND rack_id = $2`, [cand.shelf_id, rackId]);
+    if (sh.length === 0) return { problem: "Fachboden nicht gefunden" };
+    const { rows: others } = await client.query(
+      `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1 AND id <> COALESCE($2::int, 0)`,
+      [cand.shelf_id, cand.id || null]
+    );
+    let x = cand.shelf_x_mm;
+    // Ohne Maße gibt es keinen freien Platz zu suchen — die Prüfung nennt, was fehlt.
+    if ((x === null || x === undefined) && !rackShelf.deskDims(cand).w) x = 0;
+    if (x === null || x === undefined) {
+      x = rackShelf.nextFreeX(sh[0], others, rackShelf.deskDims(cand).w, { rackDepthMm: rk[0].depth_mm });
+      if (x === null) return { problem: `Auf dem Fachboden „${sh[0].name}“ ist kein Platz mehr für „${cand.name}“.` };
+    }
+    const problem = rackShelf.placementProblem({ ...cand, shelf_x_mm: x }, sh[0], others, rk[0].depth_mm);
+    return problem ? { problem } : { shelf: sh[0], x };
+  }
+
   // Die EINE Gestalt, in der ein verknüpftes Inventargerät die Schrank-Welt verlässt — von
   // GET /api/racks/:id und von PATCH /api/devices/:id/inventory. Bewusst eine feste Feldliste
   // statt {...row}: `general_devices` trägt unter anderem `passwort`, und ein neues Feld dort darf
@@ -141,7 +214,7 @@ module.exports = function registerRackRoutes(app, deps) {
   async function slotConflictMessage(rackId, rackDepthMm, cand, db = pool) {
     const { rows } = await db.query(
       `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices
-        WHERE rack_id = $1::int AND id <> COALESCE($2::int, 0)
+        WHERE rack_id = $1::int AND id <> COALESCE($2::int, 0) AND shelf_id IS NULL
           AND position_u < ($3::int + $4::int) AND $3::int < position_u + height_u`,
       [rackId, cand.id || null, cand.position_u, cand.height_u]
     );
@@ -166,7 +239,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // Rückgabe: deutsche Meldung oder "".
   async function depthChangeProblem(db, rackId, depthMm) {
     const { rows } = await db.query(
-      `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices WHERE rack_id = $1 ORDER BY position_u, id`,
+      `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices WHERE rack_id = $1 AND shelf_id IS NULL ORDER BY position_u, id`,
       [rackId]
     );
     const problems = rackModel.rackDepthProblems(rows, depthMm);
@@ -193,7 +266,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const { rows } = await pool.query(
       `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id,
               count(d.id)::int AS device_count,
-              COALESCE(sum(d.height_u), 0)::int AS used_u
+              COALESCE(sum(d.height_u) FILTER (WHERE d.shelf_id IS NULL), 0)::int AS used_u
          FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
         WHERE r.customer_id = $1 GROUP BY r.id ORDER BY r.name`,
       [customerId]
@@ -248,8 +321,8 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const devicesRes = await pool.query(
       `SELECT id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-              mount_side, depth_mm, power_w, power_port_count, library_model
-         FROM devices WHERE rack_id = $1 ORDER BY position_u, mount_side`,
+              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm
+         FROM devices WHERE rack_id = $1 ORDER BY position_u, mount_side, shelf_x_mm NULLS FIRST`,
       [rackId]
     );
     const deviceIds = devicesRes.rows.map((d) => d.id);
@@ -513,8 +586,8 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const name = (req.body.name || "").trim();
     const type = req.body.type;
-    const positionU = parseInt(req.body.position_u, 10);
-    const heightU = parseInt(req.body.height_u, 10) || 1;
+    let positionU = parseInt(req.body.position_u, 10);
+    let heightU = parseInt(req.body.height_u, 10) || 1;
     const portCount = parseInt(req.body.port_count, 10) || 0;
     const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
     const poe = !!req.body.poe;
@@ -523,23 +596,51 @@ module.exports = function registerRackRoutes(app, deps) {
 
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
-    if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
-    // Audit 2026-09-23: "|| 1" fängt nur 0/NaN ab — eine negative Höhe lief bis ins INSERT durch.
-    if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige Höhe" });
     const portError = portCountError(portCount, sfpPortCount);
     if (portError) return res.status(400).json({ error: portError });
-    if (positionU + heightU - 1 > rackHeight) {
-      return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
-    }
     const extras = rackModel.deviceExtrasFrom(req.body);
     if (extras.error) return res.status(400).json({ error: extras.error });
     const libraryModel = rackLibrary.modelIdFrom(req.body);
     if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
-    const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
-    if (tooDeep) return res.status(400).json({ error: tooDeep });
+    const model = rackLibrary.findModel(libraryModel.value);
+    // Tischgerät auf einem Fachboden (2026-12-20): Lage und Maße statt HE. Der Boden muss im selben Schrank
+    // stehen und ein Fachboden sein; HE und Einbauseite übernimmt das Gerät vom Boden.
+    const desk = rackShelf.deskFieldsFrom(req.body);
+    if (desk.error) return res.status(400).json({ error: desk.error });
+    let shelfRow = null;
+    if (desk.shelf_id) {
+      if (rackLibrary.isShelfModel(model)) return res.status(400).json({ error: "Ein Fachboden steht nicht auf einem Fachboden." });
+      if (model && !rackLibrary.canStandOnShelf(model)) {
+        return res.status(400).json({ error: `„${model.name}“ ist ein 19-Zoll-Gerät und wird in den Schrank eingebaut, nicht auf einen Fachboden gestellt.` });
+      }
+      const { rows: sh } = await pool.query(`SELECT * FROM devices WHERE id = $1 AND rack_id = $2`, [desk.shelf_id, req.params.id]);
+      if (sh.length === 0) return res.status(404).json({ error: "Fachboden nicht gefunden" });
+      if (!rackShelf.isShelf(sh[0])) return res.status(400).json({ error: "Das gewählte Gerät ist kein Fachboden." });
+      shelfRow = sh[0];
+      positionU = shelfRow.position_u;
+      heightU = 1;
+      extras.mount_side = shelfRow.mount_side;
+    } else if (model && !rackLibrary.canMountInRack(model)) {
+      return res.status(400).json({ error: `„${model.name}“ ist ein Tischgerät – bitte auf einen Fachboden stellen.` });
+    }
+    if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+    // Audit 2026-09-23: "|| 1" fängt nur 0/NaN ab — eine negative Höhe lief bis ins INSERT durch.
+    if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige Höhe" });
+    if (positionU + heightU - 1 > rackHeight) {
+      return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
+    }
     const cand = { name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm };
-    const conflict = await slotConflictMessage(req.params.id, rackCtx.depth_mm, cand);
-    if (conflict) return res.status(409).json({ error: conflict });
+    const deskCand = shelfRow ? { name, shelf_id: shelfRow.id, shelf_x_mm: desk.shelf_x_mm, width_mm: desk.width_mm, height_mm: desk.height_mm, depth_mm: extras.depth_mm, library_model: libraryModel.value } : null;
+    if (!shelfRow) {
+      const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
+      if (tooDeep) return res.status(400).json({ error: tooDeep });
+      const conflict = await slotConflictMessage(req.params.id, rackCtx.depth_mm, cand);
+      if (conflict) return res.status(409).json({ error: conflict });
+    } else if (desk.shelf_x_mm !== null) {
+      const { rows: others } = await pool.query(`SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1`, [shelfRow.id]);
+      const problem = rackShelf.placementProblem(deskCand, shelfRow, others, rackCtx.depth_mm);
+      if (problem) return res.status(409).json({ error: problem });
+    }
 
     // Schnell-Hinzufügen aus dem Inventar (Stufe 1): das neue Schrankgerät wird in derselben
     // Transaktion mit dem Inventargerät verknüpft. Nur ein noch nicht eingebautes Gerät desselben
@@ -561,10 +662,20 @@ module.exports = function registerRackRoutes(app, deps) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const lateConflict = await lockedSlotConflict(client, req.params.id, cand);
-      if (lateConflict) {
-        await client.query("ROLLBACK");
-        return res.status(409).json({ error: lateConflict });
+      if (deskCand) {
+        // Unter der Schranksperre: Boden und Nachbarn frisch lesen, Platz prüfen (fehlt die Lage: erster freier).
+        const placed = await lockedDeskPlacement(client, req.params.id, deskCand);
+        if (placed.problem) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: placed.problem });
+        }
+        deskCand.shelf_x_mm = placed.x;
+      } else {
+        const lateConflict = await lockedSlotConflict(client, req.params.id, cand);
+        if (lateConflict) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: lateConflict });
+        }
       }
       if (inventoryId) {
         // Dasselbe für das Inventargerät: Zeile sperren, dann mit frischem Schnappschuss prüfen,
@@ -582,10 +693,11 @@ module.exports = function registerRackRoutes(app, deps) {
       }
       const deviceRes = await client.query(
         `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-                              mount_side, depth_mm, power_w, power_port_count, library_model)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+                              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
         [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
-          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value]
+          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value,
+          deskCand ? deskCand.shelf_id : null, deskCand ? deskCand.shelf_x_mm : null, desk.width_mm, desk.height_mm]
       );
       const device = deviceRes.rows[0];
       await createPorts(client, device.id, {
@@ -593,6 +705,11 @@ module.exports = function registerRackRoutes(app, deps) {
         sfpFrom: portCount + 1, sfpTo: portCount + sfpPortCount,
         powerFrom: portCount + sfpPortCount + 1, powerTo: portCount + sfpPortCount + extras.power_port_count,
       });
+      // Herstellermodell: Sonderanschlüsse anlegen, Namen der Ports übernehmen.
+      if (model) {
+        await insertExtraPorts(client, device.id, rackLibrary.extraPorts(model));
+        await relabelCorePorts(client, device.id, null, model, { rj45: portCount, sfp: sfpPortCount, power: extras.power_port_count });
+      }
       if (inventoryId) {
         await client.query(`UPDATE general_devices SET linked_device_id = $1 WHERE id = $2`, [String(device.id), inventoryId]);
       }
@@ -604,7 +721,7 @@ module.exports = function registerRackRoutes(app, deps) {
         entityName: device.name,
         action: "created",
         detail: viaAssistant(req, [
-          `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`,
+          shelfRow ? rackShelf.placeText(device, shelfRow) : `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`,
           inventoryId ? "aus dem Inventar eingebaut" : "",
         ].filter(Boolean).join(" · ")),
         actor: currentUser(req),
@@ -631,8 +748,8 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const name = req.body.name !== undefined ? String(req.body.name).trim() : device.name;
     const type = req.body.type !== undefined ? req.body.type : device.type;
-    const positionU = req.body.position_u !== undefined ? parseInt(req.body.position_u, 10) : device.position_u;
-    const heightU = req.body.height_u !== undefined ? parseInt(req.body.height_u, 10) : device.height_u;
+    let positionU = req.body.position_u !== undefined ? parseInt(req.body.position_u, 10) : device.position_u;
+    let heightU = req.body.height_u !== undefined ? parseInt(req.body.height_u, 10) : device.height_u;
     const portCount = req.body.port_count !== undefined ? parseInt(req.body.port_count, 10) : device.port_count;
     const sfpPortCount = req.body.sfp_port_count !== undefined ? parseInt(req.body.sfp_port_count, 10) : device.sfp_port_count;
     const poe = req.body.poe !== undefined ? !!req.body.poe : device.poe;
@@ -651,30 +768,73 @@ module.exports = function registerRackRoutes(app, deps) {
     // Fehlt das Feld, bleibt das Modell; leer löst es (dann Ersatzraster).
     const libraryModel = rackLibrary.modelIdFrom(req.body, device.library_model);
     if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
+    const oldModel = rackLibrary.findModel(device.library_model);
+    const newModel = rackLibrary.findModel(libraryModel.value);
+
+    // Fachboden/Tischgerät (2026-12-20): ein Tischgerät zieht mit HE und Seite seines Bodens; ein Boden, auf
+    // dem Geräte stehen, bleibt ein Boden und darf nicht selbst auf einen Boden.
+    const desk = rackShelf.deskFieldsFrom(req.body, device);
+    if (desk.error) return res.status(400).json({ error: desk.error });
+    const { rows: onShelf } = await pool.query(`SELECT id, name, height_mm, library_model FROM devices WHERE shelf_id = $1`, [device.id]);
+    let shelfRow = null;
+    if (desk.shelf_id) {
+      if (desk.shelf_id === device.id) return res.status(400).json({ error: "Ein Gerät kann nicht auf sich selbst stehen." });
+      if (onShelf.length || rackLibrary.isShelfModel(newModel)) return res.status(400).json({ error: "Ein Fachboden steht nicht auf einem Fachboden." });
+      if (newModel && !rackLibrary.canStandOnShelf(newModel)) {
+        return res.status(400).json({ error: `„${newModel.name}“ ist ein 19-Zoll-Gerät und wird in den Schrank eingebaut, nicht auf einen Fachboden gestellt.` });
+      }
+      const { rows: sh } = await pool.query(`SELECT * FROM devices WHERE id = $1 AND rack_id = $2`, [desk.shelf_id, device.rack_id]);
+      if (sh.length === 0) return res.status(404).json({ error: "Fachboden nicht gefunden" });
+      if (!rackShelf.isShelf(sh[0])) return res.status(400).json({ error: "Das gewählte Gerät ist kein Fachboden." });
+      shelfRow = sh[0];
+      positionU = shelfRow.position_u;
+      heightU = 1;
+      extras.mount_side = shelfRow.mount_side;
+      // Neuer Boden ohne Lage: erster freier Platz (unter der Sperre unten)
+      if (desk.shelf_id !== device.shelf_id && req.body.shelf_x_mm === undefined) desk.shelf_x_mm = null;
+    } else {
+      if (newModel && !rackLibrary.canMountInRack(newModel)) {
+        return res.status(400).json({ error: `„${newModel.name}“ ist ein Tischgerät – bitte auf einen Fachboden stellen.` });
+      }
+      if (onShelf.length && !rackLibrary.isShelfModel(newModel)) {
+        return res.status(409).json({ error: `Auf „${device.name}“ stehen ${onShelf.length} Geräte – erst umstellen, dann ist es kein Fachboden mehr.` });
+      }
+      // Kam das Gerät vom Boden in den Schrank zurück, braucht es eine echte HE.
+      if (device.shelf_id && req.body.position_u === undefined) return res.status(400).json({ error: "Bitte die Höheneinheit für den Einbau angeben." });
+    }
 
     const rackCtx = await rackCustomerContext(device.rack_id);
     if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+    if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige Höhe" });
     if (positionU + heightU - 1 > rackCtx.height_u) {
       return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
     }
-    const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
-    if (tooDeep) return res.status(400).json({ error: tooDeep });
-    const conflict = await slotConflictMessage(device.rack_id, rackCtx.depth_mm, {
-      id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
-    });
-    if (conflict) return res.status(409).json({ error: conflict });
+    if (!shelfRow) {
+      const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
+      if (tooDeep) return res.status(400).json({ error: tooDeep });
+      const conflict = await slotConflictMessage(device.rack_id, rackCtx.depth_mm, {
+        id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
+      });
+      if (conflict) return res.status(409).json({ error: conflict });
+    }
 
     // Wegfallende Ports: die obersten Nummern je Art. Ist einer davon verkabelt, wird nichts
     // geändert — die Verbindung ist die Dokumentation, die hier auf dem Spiel steht, und ein
     // stilles Löschen wäre genau der Datenverlust, den diese Route verhindern soll.
     // Arten: 'rj45', 'power' (Stromanschluss, Stufe 1), alles andere zählt wie bisher als SFP.
     const existingPorts = (await pool.query(
-      `SELECT id, port_number, kind FROM ports WHERE device_id = $1 ORDER BY port_number`, [device.id]
+      `SELECT id, port_number, kind, label FROM ports WHERE device_id = $1 ORDER BY port_number`, [device.id]
     )).rows;
-    const rj45 = existingPorts.filter((p) => p.kind === "rj45");
-    const power = existingPorts.filter((p) => p.kind === "power");
-    const sfp = existingPorts.filter((p) => p.kind !== "rj45" && p.kind !== "power");
-    const dropped = [...rj45.slice(portCount), ...sfp.slice(sfpPortCount), ...power.slice(powerPortCount)];
+    // Sonderanschlüsse (Nummern ab EXTRA_BASE) gehören zum Modell, nicht zu den Portanzahlen.
+    const counted = existingPorts.filter((p) => p.port_number < EXTRA_BASE);
+    const extraPorts = existingPorts.filter((p) => p.port_number >= EXTRA_BASE);
+    const rj45 = counted.filter((p) => p.kind === "rj45");
+    const power = counted.filter((p) => p.kind === "power");
+    const sfp = counted.filter((p) => p.kind !== "rj45" && p.kind !== "power");
+    // Wechselt das Modell, wechseln seine Sonderanschlüsse mit — verkabelte werden nie still entfernt.
+    const wantExtras = libraryModel.value !== device.library_model ? rackLibrary.extraPorts(newModel) : null;
+    const extrasChange = wantExtras && !sameExtras(extraPorts, wantExtras);
+    const dropped = [...rj45.slice(portCount), ...sfp.slice(sfpPortCount), ...power.slice(powerPortCount), ...(extrasChange ? extraPorts : [])];
     if (dropped.length > 0) {
       const { rows: belegt } = await pool.query(
         `SELECT p.port_number FROM ports p
@@ -685,7 +845,11 @@ module.exports = function registerRackRoutes(app, deps) {
       );
       if (belegt.length > 0) {
         const nrs = belegt.map((r) => r.port_number);
-        return res.status(409).json({ error: `Ports ${nrs.join(", ")} haben Verbindungen`, ports: nrs });
+        const named = belegt.map((r) => {
+          const p = existingPorts.find((x) => x.port_number === r.port_number);
+          return p && p.port_number >= EXTRA_BASE ? rackModel.portKindText(p.kind, p.port_number, null) + (p.label ? ` (${p.label})` : "") : String(r.port_number);
+        });
+        return res.status(409).json({ error: `Ports ${named.join(", ")} haben Verbindungen`, ports: nrs });
       }
     }
 
@@ -697,23 +861,52 @@ module.exports = function registerRackRoutes(app, deps) {
     let updated;
     try {
       await client.query("BEGIN");
-      const lateConflict = await lockedSlotConflict(client, device.rack_id, {
-        id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
-      });
-      if (lateConflict) {
-        await client.query("ROLLBACK");
-        return res.status(409).json({ error: lateConflict });
+      if (shelfRow) {
+        const placed = await lockedDeskPlacement(client, device.rack_id, {
+          id: device.id, name, shelf_id: shelfRow.id, shelf_x_mm: desk.shelf_x_mm, width_mm: desk.width_mm, height_mm: desk.height_mm,
+          depth_mm: extras.depth_mm, library_model: libraryModel.value,
+        });
+        if (placed.problem) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: placed.problem });
+        }
+        desk.shelf_x_mm = placed.x;
+        positionU = placed.shelf.position_u;
+        extras.mount_side = placed.shelf.mount_side;
+      } else {
+        const lateConflict = await lockedSlotConflict(client, device.rack_id, {
+          id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
+        });
+        if (lateConflict) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: lateConflict });
+        }
+        // Ein Boden wird niedriger: passen die Geräte darauf noch unter den Freiraum?
+        if (heightU < device.height_u) {
+          const { rows: still } = await client.query(`SELECT id, name, height_mm, library_model FROM devices WHERE shelf_id = $1`, [device.id]);
+          const clear = rackShelf.shelfGeometry({ ...device, height_u: heightU, library_model: libraryModel.value }).clearMm;
+          const tooHigh = still.filter((d) => (rackShelf.deskDims(d).h || 0) > clear);
+          if (tooHigh.length) {
+            await client.query("ROLLBACK");
+            return res.status(409).json({ error: `Bei ${heightU} HE bleiben ${clear} mm Freiraum – zu wenig für ${tooHigh.map((d) => `„${d.name}“`).join(", ")}.` });
+          }
+        }
       }
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
                             sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,
                             mount_side = $10, depth_mm = $11, power_w = $12, power_port_count = $13,
-                            library_model = $14
-          WHERE id = $15 RETURNING *`,
+                            library_model = $14, shelf_id = $15, shelf_x_mm = $16, width_mm = $17, height_mm = $18
+          WHERE id = $19 RETURNING *`,
         [name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
-          extras.mount_side, extras.depth_mm, extras.power_w, powerPortCount, libraryModel.value, device.id]
+          extras.mount_side, extras.depth_mm, extras.power_w, powerPortCount, libraryModel.value,
+          shelfRow ? shelfRow.id : null, shelfRow ? desk.shelf_x_mm : null, desk.width_mm, desk.height_mm, device.id]
       );
       updated = rows[0];
+      // Ein Boden zieht seine Tischgeräte mit (HE und Seite).
+      if (onShelf.length && (updated.position_u !== device.position_u || updated.mount_side !== device.mount_side)) {
+        await client.query(`UPDATE devices SET position_u = $1, mount_side = $2 WHERE shelf_id = $3`, [updated.position_u, updated.mount_side, device.id]);
+      }
 
       if (dropped.length > 0) {
         // Die Prüfung oben lief vor der Transaktion. Entstünde in der Zwischenzeit eine Verbindung
@@ -743,13 +936,13 @@ module.exports = function registerRackRoutes(app, deps) {
         // port_number) sofort und zeilenweise prüft: ohne ihn kollidierte 25 → 49 mit einem noch
         // nicht verschobenen Nachbarn. Verbindungen und Beschriftungen hängen an der Port-Kennung
         // und überleben das Umnummerieren unverändert.
-        await client.query(`UPDATE ports SET port_number = -port_number WHERE device_id = $1 AND kind <> 'rj45'`, [device.id]);
+        await client.query(`UPDATE ports SET port_number = -port_number WHERE device_id = $1 AND kind <> 'rj45' AND port_number < $2`, [device.id, EXTRA_BASE]);
         if (keptSfp > 0) {
           // Muss zum Negativ-Schritt gehören: ohne ihn stünden die Nummern negativ in der Tabelle.
           await client.query(
             `UPDATE ports p SET port_number = $2::int + o.rn
                FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
-                       FROM ports WHERE device_id = $1 AND kind <> 'rj45' AND kind <> 'power') o
+                       FROM ports WHERE device_id = $1 AND kind <> 'rj45' AND kind <> 'power' AND port_number < 0) o
               WHERE p.id = o.id`,
             [device.id, portCount]
           );
@@ -759,7 +952,7 @@ module.exports = function registerRackRoutes(app, deps) {
           await client.query(
             `UPDATE ports p SET port_number = $2::int + o.rn
                FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
-                       FROM ports WHERE device_id = $1 AND kind = 'power') o
+                       FROM ports WHERE device_id = $1 AND kind = 'power' AND port_number < 0) o
               WHERE p.id = o.id`,
             [device.id, portCount + sfpPortCount]
           );
@@ -775,6 +968,10 @@ module.exports = function registerRackRoutes(app, deps) {
       await createPorts(client, device.id, {
         powerFrom: portCount + sfpPortCount + keptPower + 1, powerTo: portCount + sfpPortCount + powerPortCount,
       });
+      if (extrasChange) await insertExtraPorts(client, device.id, wantExtras);
+      if (libraryModel.value !== device.library_model) {
+        await relabelCorePorts(client, device.id, oldModel, newModel, { rj45: portCount, sfp: sfpPortCount, power: powerPortCount });
+      }
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -810,12 +1007,57 @@ module.exports = function registerRackRoutes(app, deps) {
     const rackCtx = await rackCustomerContext(device.rack_id);
     if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
     const rackName = await pool.query(`SELECT name FROM racks WHERE id = $1`, [device.rack_id]).then((r) => (r.rows[0] ? r.rows[0].name : ""));
+    // Fachboden mit Geräten darauf (2026-12-20): nur nach Rückfrage (?samt_geraeten=1). Dann wandert jedes
+    // Tischgerät einzeln in den Papierkorb (dort einzeln wiederherstellbar, nach dem Boden), danach der Boden.
+    const { rows: onShelf } = await pool.query(`SELECT id, name FROM devices WHERE shelf_id = $1 ORDER BY shelf_x_mm, id`, [device.id]);
+    if (onShelf.length && req.query.samt_geraeten !== "1") {
+      return res.status(409).json({
+        error: `Auf dem Fachboden „${device.name}“ stehen ${onShelf.length} Geräte (${onShelf.map((d) => d.name).join(", ")}). Erst umstellen oder samt Geräten in den Papierkorb legen.`,
+        devices: onShelf.length,
+      });
+    }
+    if (onShelf.length) {
+      // Alles oder nichts: Tischgeräte und Boden in einer Transaktion.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        for (const d of onShelf) {
+          await trash.moveToTrash(client, {
+            table: "devices", id: d.id, customerId: rackCtx.customer_id, actor: currentUser(req),
+            displayName: `${d.name} (auf Fachboden ${device.name}${rackName ? ", " + rackName : ""})`,
+          });
+        }
+        await trash.moveToTrash(client, {
+          table: "devices", id: device.id, customerId: rackCtx.customer_id, actor: currentUser(req),
+          displayName: rackName ? `${device.name} (${rackName})` : device.name,
+        });
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+    for (const d of onShelf) {
+      await logAudit(pool, {
+        customerId: rackCtx.customer_id,
+        customerName: rackCtx.customer_name,
+        entityType: "device",
+        entityName: d.name,
+        action: "deleted",
+        detail: `Mit dem Fachboden „${device.name}“ in den Papierkorb verschoben`,
+        actor: currentUser(req),
+      });
+    }
     // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 5): Ports, Verbindungen, Anhänge, Kanten
     // und Dokument-Links des Geräts wandern mit, Anhang-Dateien bleiben bis zum Ablauf liegen.
-    await trash.moveToTrashTx(pool, {
-      table: "devices", id: req.params.id, customerId: rackCtx.customer_id, actor: currentUser(req),
-      displayName: rackName ? `${device.name} (${rackName})` : device.name,
-    });
+    if (!onShelf.length) {
+      await trash.moveToTrashTx(pool, {
+        table: "devices", id: req.params.id, customerId: rackCtx.customer_id, actor: currentUser(req),
+        displayName: rackName ? `${device.name} (${rackName})` : device.name,
+      });
+    }
     await logAudit(pool, {
       customerId: rackCtx.customer_id,
       customerName: rackCtx.customer_name,

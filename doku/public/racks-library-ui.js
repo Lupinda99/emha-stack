@@ -41,7 +41,7 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   openDialog(
     `
     <h2>Vorlage aus der Bibliothek</h2>
-    <p class="muted">Gängige, generische Geräte mit Maßen, Leistung und Port-Raster. Richtwerte — die Vorlage lässt sich beim Einbau anpassen.</p>
+    <p class="muted">Generische Geräte und Herstellermodelle mit Maßen, Leistung und Lage der Anschlüsse. Suche auch nach Modell- oder Artikelnummer. Die Vorlage lässt sich beim Einbau anpassen.</p>
     <div class="field">
       <label for="lib-search">Suche</label>
       <input id="lib-search" type="search" autocomplete="off" placeholder="z.B. Switch 48 PoE" aria-controls="lib-results">
@@ -69,7 +69,8 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
             return `<div class="list-row">
               <div>
                 <div class="name">${escapeHtml(m.name)}</div>
-                <div class="meta">${escapeHtml([m.vendor, L.categoryLabel(m.category), L.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", `${m.depth_mm} mm tief`].filter(Boolean).join(" · "))}</div>
+                <div class="meta">${escapeHtml([m.vendor, L.categoryLabel(m.category), L.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : ""].filter(Boolean).join(" · "))}</div>
+                ${rackLibraryModelNoteHtml(m)}
               </div>
               <div class="actions">${
                 have
@@ -106,6 +107,36 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   search.focus();
 }
 
+// Vermerk zur Anordnung und Quelle eines Herstellermodells (Wort + Zeichen, nie nur Farbe). Generische
+// Modelle haben keinen.
+function rackLibraryModelNoteHtml(m) {
+  const L = window.dokuRackLibrary;
+  if (!m || !m.quelle || m.vendor === L.VENDOR) return "";
+  const lage = L.lageText(m);
+  const cls = L.lageUnchecked(m) ? "st-text st-warn" : "muted";
+  return `<div class="rack-lib-lage"><span class="${cls}">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
+}
+
+// Beschriftung der Herstellerplatten nur, wo sie lesbar ist: unter 2,6 Bildpunkten je mm (schmale Tischgeräte,
+// schmal gezeichneter Schrank) wäre die Schrift breiter als der Abstand der Buchsen. Einmal nach dem Zeichnen
+// gemessen (eine Breite je Gerät), nicht bei jeder Bewegung.
+function rackPanelDetailSync(container) {
+  container.querySelectorAll(".port-area.is-panel[data-mm]").forEach((el) => {
+    const mm = Number(el.dataset.mm) || 0;
+    el.classList.toggle("is-tiny", mm > 0 && el.clientWidth / mm < 2.6);
+  });
+}
+
+// Hinweis unter dem Modellfeld beim Wechsel des Modells nachziehen.
+function wireRackLibraryModelField(p) {
+  const sel = document.getElementById(`${p}-model`);
+  const note = document.getElementById(`${p}-model-note`);
+  if (!sel || !note) return;
+  sel.addEventListener("change", () => {
+    note.innerHTML = rackLibraryModelNoteHtml(window.dokuRackLibrary.findModel(sel.value));
+  });
+}
+
 // Feld „Modell" im Dialog Gerät bearbeiten: ordnet einem Gerät ein Bibliotheksmodell zu (oder löst es).
 // Das Modell bestimmt nur, wo die Ports in der Ansicht sitzen; Höhe, Tiefe und Portanzahlen bleiben
 // die Werte des Geräts. Passende Modelle (Typ des Geräts) stehen zuerst.
@@ -123,7 +154,8 @@ function rackLibraryModelFieldHtml(p, device) {
       ${same.length ? `<optgroup label="Passend zum Typ">${same.map(opt).join("")}</optgroup>` : ""}
       ${other.length ? `<optgroup label="Weitere">${other.map(opt).join("")}</optgroup>` : ""}
     </select>
-    <span class="hint" id="${p}-model-hint">Bestimmt, wo die Ports an der Gerätefront und -rückseite sitzen. Höhe, Tiefe und Portanzahl bleiben, wie sie oben stehen; Ports ohne Platz im Modell bekommen ein gleichmäßiges Raster.</span>`;
+    <span class="hint" id="${p}-model-hint">Bestimmt, wo die Ports an der Gerätefront und -rückseite sitzen. Höhe, Tiefe und Portanzahl bleiben, wie sie oben stehen; Ports ohne Platz im Modell bekommen ein gleichmäßiges Raster.</span>
+    <div id="${p}-model-note" role="status" aria-live="polite">${rackLibraryModelNoteHtml(known)}</div>`;
 }
 
 // Die Ports einer Gerätefläche an ihren Plätzen (2D, Gerät mit Bibliotheksmodell): ein Rechteck, auf
@@ -136,9 +168,12 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
     .map((pl) => {
       const port = byId.get(pl.portId);
       if (!port) return "";
-      const label = pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : String(pl.portNumber);
+      // Herstellermodell: Kurzname aus der Vorlage („L1", „WAN", „A1"); sonst wie bisher S1/P1/Nummer.
+      const label = pl.short
+        ? escapeHtml(pl.short)
+        : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml((port.label || "").slice(0, 3)) : String(pl.portNumber);
       const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
-      return portButton(port, label, { place, group: pl.groupLabel });
+      return portButton(port, label, { place, group: pl.groupLabel, name: pl.name });
     })
     .join("");
 }

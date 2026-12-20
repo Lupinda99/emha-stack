@@ -6,8 +6,21 @@
 // Patchliste in rack-tools.js: eigener Druckbereich am body, #view während des Drucks .no-print.
 // „Als PDF speichern" bietet der Druckdialog des Browsers.
 
-function rackSheetElevationHtml(rack, devices, side) {
+// Zeichnung der Herstellerplatte für das Blatt (Detailstufe „simple", schwarz-weiß über das Druck-CSS).
+function rackSheetPanelHtml(d, side) {
+  const LIB = window.dokuRackLibrary;
+  const lay = LIB.portPositions(d);
+  if (!lay.panel) return "";
+  const face = lay.panel[side === window.dokuRackModel.sideOf(d) ? "front" : "rear"];
+  return face ? window.dokuRackPanel.svg(face, { tone: "light", detail: "simple", cls: "rs-panel" }) : "";
+}
+
+function rackSheetElevationHtml(rack, allDevices, side) {
   const M = window.dokuRackModel;
+  const SH = window.dokuRackShelf;
+  // Tischgeräte stehen im Kasten ihres Fachbodens (Name, Lage), nicht als eigene HE.
+  const devices = allDevices.filter((d) => !SH.isDesk(d));
+  const desksOf = SH.devicesByShelf(allDevices);
   const rows = Array.from({ length: rack.height_u }, (_, i) => `<span class="rs-u" style="--row: ${i + 1}">${i + 1}</span>`).join("");
   // Geräte der anderen Seite zuerst. Teilt sich eines eine HE mit einem Gerät dieser Seite (vorn + hinten
   // auf derselben HE), bleibt es hier weg — sonst stehen zwei Namen übereinander; es steht auf der
@@ -19,8 +32,13 @@ function rackSheetElevationHtml(rack, devices, side) {
     .map((d) => {
       const isOwn = M.sideOf(d) === side;
       const facts = [TYPE_LABELS[d.type] || d.type, Number.isInteger(d.power_w) ? `${d.power_w} W` : ""].filter(Boolean).join(" · ");
+      const desks = desksOf.get(d.id) || [];
+      const deskText = desks.length
+        ? `<span class="rs-desks">darauf: ${desks.map((x) => `${escapeHtml(x.name)} (${Math.round(x.shelf_x_mm || 0)} mm)`).join(", ")}</span>`
+        : "";
       return `<div class="rs-dev${isOwn ? "" : " is-other"}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
-        <strong>${escapeHtml(d.name)}</strong> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>
+        <strong>${escapeHtml(d.name)}</strong> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>${deskText}
+        ${isOwn ? rackSheetPanelHtml(d, side) : ""}
       </div>`;
     })
     .join("");

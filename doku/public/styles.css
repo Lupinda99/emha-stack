@@ -1180,6 +1180,10 @@
   }
   .rs-dev.is-other { border-style: dashed; border-left-width: 1px; color: var(--muted); font-style: italic; }
   .rs-facts { color: var(--muted); }
+  /* Herstellerplatte rechts im Gerätekasten, schwarz-weiß (2026-12-20) */
+  .rs-dev { position: relative; }
+  .rs-dev .rk-panel.rs-panel { position: static; margin-left: auto; width: 55%; height: 100%; flex: none; filter: grayscale(1) contrast(1.2); }
+  .rs-desks { color: var(--muted); font-size: 7pt; }
   .rack-sheet .rack-power { break-inside: avoid; border-bottom: 0; }
   .patchlist-sheet h1 { font-size: 16pt; margin: 0 0 2mm; }
   .pl-head { font-size: 10pt; color: var(--muted); margin-bottom: 4mm; }
@@ -2180,3 +2184,105 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* ============================================================================
+   Frontplatten der Herstellermodelle (racks-panel.js, 2026-12-20)
+   ----------------------------------------------------------------------------
+   Die Zeichnung liegt unter den Port-Knöpfen (.port-area.is-panel), gestreckt auf die Blende
+   (preserveAspectRatio none, Linien mit non-scaling-stroke). Gehäuse „dunkel"/„hell" ist die Art des
+   Geräts, keine Markenfarbe. Alle Farben aus vorhandenen Marken gemischt, je Thema eigene Mischung,
+   damit Gehäuse, Buchsen und Schrift hell wie dunkel unterscheidbar bleiben. Text steht als HTML
+   darüber (.pn-text), damit er nicht mitgezerrt wird, und nur ab der normalen HE-Höhe (nicht kompakt).
+   ========================================================================= */
+:root {
+  --pn-body-dark: color-mix(in srgb, var(--text) 70%, var(--card));
+  --pn-body-light: var(--card);
+  --pn-ear: color-mix(in srgb, var(--muted) 45%, var(--card));
+  --pn-sock: color-mix(in srgb, var(--text) 45%, var(--card));
+  --pn-hole: color-mix(in srgb, var(--text) 92%, var(--card));
+  --pn-bay: color-mix(in srgb, var(--text) 58%, var(--card));
+  --pn-lcd: color-mix(in srgb, var(--info) 35%, var(--text));
+  --pn-led: var(--ok);
+  --pn-ink-dark: var(--card);
+  --pn-ink-light: var(--text);
+}
+:root[data-theme="dark"] {
+  --pn-body-dark: color-mix(in srgb, var(--muted) 22%, var(--bg));
+  --pn-body-light: color-mix(in srgb, var(--text) 72%, var(--bg));
+  --pn-ear: color-mix(in srgb, var(--muted) 45%, var(--bg));
+  --pn-sock: color-mix(in srgb, var(--muted) 60%, var(--bg));
+  --pn-hole: var(--bg);
+  --pn-bay: color-mix(in srgb, var(--muted) 38%, var(--bg));
+  --pn-lcd: color-mix(in srgb, var(--info) 45%, var(--bg));
+  --pn-ink-dark: var(--text);
+  --pn-ink-light: var(--bg);
+}
+.rk-panel { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
+.rk-panel :where(rect, path) { vector-effect: non-scaling-stroke; }
+.rk-panel.tone-dark { --pn-body: var(--pn-body-dark); --pn-ink: var(--pn-ink-dark); }
+.rk-panel.tone-light { --pn-body: var(--pn-body-light); --pn-ink: var(--pn-ink-light); }
+.pn-body { fill: var(--pn-body); stroke: var(--border-strong); stroke-width: 1; }
+.pn-ear { fill: var(--pn-ear); stroke: var(--border-strong); stroke-width: 1; }
+.pn-ear.is-bracket { fill: color-mix(in srgb, var(--pn-ear) 70%, transparent); }
+.pn-sock { fill: var(--pn-sock); }
+.pn-hole { fill: var(--pn-hole); }
+.pn-bay { fill: var(--pn-bay); stroke: var(--pn-hole); stroke-width: 1; }
+.pn-handle, .pn-slit { fill: var(--pn-hole); }
+.pn-ring { fill: none; stroke: var(--pn-hole); stroke-width: 1; }
+.pn-grille { fill: var(--pn-sock); }
+.pn-lcd { fill: var(--pn-lcd); stroke: var(--pn-hole); stroke-width: 1; }
+.pn-led { fill: var(--pn-led); }
+.pn-btn { fill: var(--pn-sock); stroke: var(--pn-hole); stroke-width: 1; }
+.pn-slot { fill: var(--pn-hole); stroke: var(--pn-sock); stroke-width: 1; }
+.pn-poe { fill: var(--warn); }
+.port-area.is-panel { container-type: size; }
+.pn-text {
+  position: absolute;
+  left: calc(var(--tx) * 100%);
+  top: calc(var(--ty) * 100%);
+  font-size: max(7px, min(11px, calc(var(--ts) * 100cqh)));
+  line-height: 1;
+  transform: translateY(-85%);
+  white-space: nowrap;
+  color: var(--pn-ink);
+  pointer-events: none;
+}
+.pn-text.is-middle { transform: translate(-50%, -85%); }
+.pn-text.is-end { transform: translate(-100%, -85%); }
+.port-area.is-panel.tone-dark { --pn-ink: var(--pn-ink-dark); }
+.port-area.is-panel.tone-light { --pn-ink: var(--pn-ink-light); }
+.rack-body.compact .pn-text, .port-area.is-panel.is-simple .pn-text, .port-area.is-panel.is-tiny .pn-text { display: none; }
+/* Knöpfe über der Zeichnung: durchsichtig, die gezeichnete Buchse bleibt sichtbar; die Nummer hell auf der
+   dunklen Mulde. Belegt/ausgewählt wie überall (Füllung + Zeichen), Sonderanschlüsse gepunktet umrandet. */
+.port-area.is-panel .port.is-placed { background: transparent; border-color: transparent; color: var(--pn-ink-dark); font-size: 8px; }
+.port-area.is-panel .port.is-placed:hover, .port-area.is-panel .port.is-placed:focus-visible { border-color: var(--accent-solid); }
+.port-area.is-panel .port.is-placed.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
+.port-area.is-panel .port.is-placed.pending { background: var(--accent); color: var(--on-accent); }
+.port.is-extra { border-style: dotted; }
+.rack-lib-lage { font-size: var(--fs-xs); }
+
+/* Fachböden und Tischgeräte (2026-12-20, racks-shelf-ui.js). Ein Boden ist ein Gerät über seine HE: oben frei
+   (gestrichelter Rahmen, durchsichtig), unten die Platte — die Kopfzeile des Bodens. Tischgeräte stehen als eigene
+   Geräte darauf: Lage und Breite als Anteil der Bodenbreite (--dl, --dw), Höhe nach mm. */
+.device.is-shelf {
+  background: transparent;
+  border-style: dashed;
+  border-left-style: solid;
+  justify-content: flex-end;
+}
+.device.is-shelf .device-header {
+  min-height: 18px;
+  background: color-mix(in srgb, var(--muted) 22%, var(--card));
+  border-top: 2px solid var(--border-strong);
+  border-bottom: 0;
+}
+.rack-body.compact .device.is-shelf .device-header { min-height: 12px; }
+.device.is-desk {
+  left: calc(var(--dl) * 100%);
+  right: auto;
+  width: calc(var(--dw) * 100%);
+  z-index: 2;
+  border-left-width: 3px;
+}
+.device.is-desk .device-header { padding-inline: 4px; }
+.device.is-desk .device-type { display: none; }

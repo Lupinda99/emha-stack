@@ -9,6 +9,7 @@
 (function (root) {
   const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
   const LIB = typeof module !== "undefined" && module.exports ? require("./racks-library.js") : root.dokuRackLibrary;
+  const SH = typeof module !== "undefined" && module.exports ? require("./racks-shelf.js") : root.dokuRackShelf;
 
   // Gerätetyp im Schrank (server.js DEVICE_TYPES) aus dem Freitext „Gerätetyp" bzw. dem Namen eines
   // Inventargeräts. Nur ein Vorschlag — im Dialog änderbar.
@@ -83,6 +84,8 @@
         sfp_port_count: t.sfp_port_count || 0,
         poe: !!t.poe,
         library_model: lib ? lib.id : null,
+        mount: lib ? lib.mount || "rack" : "rack",
+        dims: lib ? lib.dims || null : null,
         category: lib ? lib.category : CATEGORY_OF_TYPE[t.type] || "",
         vendor: lib ? lib.vendor : "",
         sub: ["Vorlage", TYPE_WORDS[t.type] || t.type, heOf(t.height_u || 1), t.power_w != null ? `${t.power_w} W` : ""].filter(Boolean).join(" · "),
@@ -107,7 +110,13 @@
         library_model: m.id,
         category: m.category,
         vendor: m.vendor,
-        sub: ["Bibliothek", m.vendor, LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : ""].filter(Boolean).join(" · "),
+        mount: m.mount || "rack",
+        dims: m.dims || null,
+        lage: m.lage || "",
+        // Suche auch nach Artikelnummer und Baureihe („JL682A", „DS224+", „CP1500").
+        search: LIB.searchText(m),
+        sub: ["Bibliothek", m.vendor, LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : "",
+          LIB.lageUnchecked(m) ? "! Anordnung ungeprüft" : ""].filter(Boolean).join(" · "),
       });
     }
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -125,7 +134,7 @@
       .filter((it) => !wantVendor || (wantVendor === OWN_VENDOR ? it.vendor === "" : it.vendor === wantVendor))
       .filter((it) => {
         if (!tokens.length) return true;
-        const hay = `${it.name} ${it.sub} ${TYPE_WORDS[it.type] || ""}`.toLowerCase();
+        const hay = `${it.name} ${it.sub} ${TYPE_WORDS[it.type] || ""} ${it.search || ""}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       })
       .map((it) => ({ it, r: rank(it) }))
@@ -188,8 +197,49 @@
     return rows;
   }
 
+  // Tischgerät oder Schrankgerät? Herstellermodelle sagen es (mount), alles andere ist ein Schrankgerät.
+  function standsOnShelf(cand) {
+    return !!cand && cand.mount === "desk";
+  }
+  function canStand(cand) {
+    return !!cand && (cand.mount === "desk" || cand.mount === "both");
+  }
+
+  // Vorschau für ein Tischgerät auf einem vorhandenen Boden (`shelf`) bzw. einem neuen Boden ab `positionU`.
+  // `x` leer = erster freier Platz. Rückgabe { fits, message, x, shelfU } — dieselben Regeln wie der Server.
+  function deskPreviewAt(cand, ctx) {
+    const { devices = [], rackHeight, rackDepth = null, side = "front", shelf = null, positionU, x = null } = ctx || {};
+    const d = { name: cand.name, width_mm: cand.width_mm ?? (cand.dims ? Math.round(cand.dims.w) : null), height_mm: cand.height_mm ?? (cand.dims ? Math.round(cand.dims.h) : null), depth_mm: cand.depth_mm, library_model: cand.library_model };
+    if (!d.width_mm || !d.height_mm) return { fits: false, message: "Für ein Tischgerät braucht es Breite und Höhe in mm." };
+    let theShelf = shelf;
+    let shelfU = null;
+    if (!theShelf) {
+      shelfU = SH.shelfUnitsFor(d.height_mm);
+      const room = previewAt({ name: "Fachboden", depth_mm: null, height_u: shelfU }, { devices, rackHeight, rackDepth, side, positionU, heightU: shelfU });
+      if (!room.fits) return { fits: false, message: `Neuer Fachboden (${shelfU} HE): ${room.message}` };
+      theShelf = { id: -1, name: "neuer Fachboden", library_model: SHELF_MODEL, height_u: shelfU, position_u: positionU, mount_side: side };
+    }
+    const others = devices.filter((o) => o.shelf_id === theShelf.id);
+    const pos = x === null || x === "" || x === undefined ? SH.nextFreeX(theShelf, others, d.width_mm, { rackDepthMm: rackDepth }) : Number(x);
+    if (pos === null) return { fits: false, message: `Auf „${theShelf.name}“ ist kein Platz mehr für ${d.width_mm} mm Breite.` };
+    const problem = SH.placementProblem({ ...d, shelf_x_mm: pos }, theShelf, others, rackDepth);
+    if (problem) return { fits: false, message: `Passt nicht: ${problem}` };
+    return {
+      fits: true, x: pos, shelfU,
+      message: shelf
+        ? `Passt: auf „${shelf.name}“, ${pos} mm von links (${d.width_mm} × ${d.height_mm} mm).`
+        : `Passt: neuer Fachboden mit ${shelfU} HE ab HE ${positionU}, ${M.SIDE_LABELS[side]}; Gerät ${pos} mm von links.`,
+    };
+  }
+  const SHELF_MODEL = "generic-fachboden-1u-600";
+
+  // Rumpf für einen neuen Fachboden (Schnell-Hinzufügen „Boden gleich mit anlegen").
+  function shelfRequestBody({ positionU, heightU, side }) {
+    return { name: "Fachboden", type: "other", position_u: positionU, height_u: heightU, mount_side: side || "front", port_count: 0, sfp_port_count: 0, poe: false, power_port_count: 0, library_model: SHELF_MODEL };
+  }
+
   // Rumpf für POST /api/racks/:id/devices.
-  function requestBody(cand, { name, type, positionU, heightU, side }) {
+  function requestBody(cand, { name, type, positionU, heightU, side, shelfId = null, shelfX = null }) {
     const body = {
       name: String(name || cand.name || "").trim(),
       type: type || cand.type,
@@ -205,10 +255,16 @@
     if (cand.power_w != null) body.power_w = cand.power_w;
     if (cand.kind === "inventory") body.general_device_id = cand.id;
     if (cand.library_model) body.library_model = cand.library_model;
+    if (shelfId) {
+      body.shelf_id = shelfId;
+      if (shelfX !== null && shelfX !== "" && shelfX !== undefined) body.shelf_x_mm = Number(shelfX);
+      if (cand.width_mm) body.width_mm = cand.width_mm;
+      if (cand.height_mm) body.height_mm = cand.height_mm;
+    }
     return body;
   }
 
-  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, TYPE_WORDS, OWN_VENDOR };
+  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, standsOnShelf, canStand, deskPreviewAt, shelfRequestBody, SHELF_MODEL, TYPE_WORDS, OWN_VENDOR };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackQuickAdd = api;
 })(typeof window !== "undefined" ? window : globalThis);

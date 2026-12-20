@@ -518,9 +518,12 @@ module.exports = function register(app, deps) {
       ],
       rows: devices.map((d) => ({
         cells: [
-          (d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u)) +
+          // Tischgerät (2026-12-20): steht auf einem Fachboden statt eine HE zu belegen.
+          d.shelf_id
+            ? `${d.position_u} Boden, ${Math.round(d.shelf_x_mm || 0)} mm`
+            : (d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u)) +
             (d.mount_side === "rear" ? " hinten" : ""),
-          d.name,
+          d.shelf_id ? `${d.name} (auf Fachboden ${(devices.find((x) => x.id === d.shelf_id) || {}).name || ""})` : d.name,
           d.type,
           String(d.port_count || 0) + (d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""),
         ],

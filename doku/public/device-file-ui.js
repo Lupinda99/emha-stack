@@ -212,7 +212,12 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         <dl class="def-list">
           ${defRow("Typ", typeLabel(d.type))}
           ${defRow("Schrank", `<a href="#/schrank/${d.rack_id}">${escapeHtml(d.rack_name)}</a>`, true)}
-          ${defRow("Position", `HE ${d.position_u}–${d.position_u + d.height_u - 1} von ${d.rack_height_u}`)}
+          ${defRow("Position", d.shelf_id ? `auf einem Fachboden in HE ${d.position_u}, ${Math.round(d.shelf_x_mm || 0)} mm von links` : `HE ${d.position_u}–${d.position_u + d.height_u - 1} von ${d.rack_height_u}`)}
+          ${(() => {
+            // Bibliotheksmodell mit Hersteller, Vermerk zur Anordnung und Quelle (Herstellervorlagen 2026-12-20).
+            const m = window.dokuRackLibrary && d.library_model ? window.dokuRackLibrary.findModel(d.library_model) : null;
+            return m ? defRow("Modell", `${escapeHtml(m.vendor === window.dokuRackLibrary.VENDOR ? m.name : `${m.name} (${m.vendor})`)}${rackLibraryModelNoteHtml(m)}`, true) : "";
+          })()}
           ${defRow("Ports", `${d.port_count} RJ45${d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""} — Belegung/Verkabelung im Schrank`)}
           ${defRow("Stromquelle", d.power_source)}
           ${defRow("Anleitung", d.know_url ? `<a href="${escapeHtml(d.know_url)}" target="_blank" rel="noopener">Öffnen</a>` : null, true)}

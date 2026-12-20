@@ -487,8 +487,12 @@ function renderRackView(rack, devices, connections, templates) {
   // eingebauten Servers erscheinen hinten). Angedeutete Geräte liegen im DOM vor den vollen, damit
   // ein Gerät auf derselben HE sie überdeckt.
   const side = rackViewSide;
-  const shownDevices = devices.filter((d) => RM.sideOf(d) === side);
-  const ghostDevices = devices.filter((d) => RM.sideOf(d) !== side);
+  // Tischgeräte auf Fachböden (2026-12-20) belegen keine HE: sie werden im Boden gezeichnet (racks-shelf-ui.js),
+  // in beiden Ansichten voll — von vorn ihre Vorderseite, von hinten ihre Rückseite.
+  const SH = window.dokuRackShelf;
+  const rackDevices = devices.filter((d) => !SH.isDesk(d));
+  const shownDevices = rackDevices.filter((d) => RM.sideOf(d) === side);
+  const ghostDevices = rackDevices.filter((d) => RM.sideOf(d) !== side);
   // Port-Plätze (Stufe 2): jedes Gerät bekommt seine Lage je Port — nach Bibliotheksmodell, sonst als
   // Ersatzraster (racks-library.js). Welche Ports auf die gezeigte Seite zeigen, entscheidet dasselbe
   // Ergebnis; ohne Modell ist das genau die Regel aus Stufe 1 (portFace in racks-model.js).
@@ -514,6 +518,9 @@ function renderRackView(rack, devices, connections, templates) {
   // Beschriftung nur im `title` — dort ist keine zweite Zeile mehr übrig. Die Zahlen hier und die
   // in styles.css (--port-w) gehören zusammen.
   const compact = rackCompactEnabled();
+  // Herstellerplatten: volle Zeichnung (Gitter, LEDs, Beschriftung) nur in normaler Größe und bis 30 Geräte,
+  // sonst die einfache Stufe (Gehäuse, Schächte, Buchsen) — der große Schrank bleibt flüssig.
+  const panelSimple = compact || devices.length > 30;
   // Geräte mit Modell zeigen die Beschriftung nur im Tooltip und in der Kabelliste: ihre zwei Portreihen
   // haben in einer HE keine Zeile für den Text.
   const deviceHasLabels = (d) => !compact && !isLayout(d) && d.ports.some((p) => p.label);
@@ -531,7 +538,7 @@ function renderRackView(rack, devices, connections, templates) {
       (n("sfp") > 0 ? 16 + Math.ceil(n("sfp") / sfpRows(d)) * portStepFor(d) : 0) +
       (n("power") > 0 ? 16 + n("power") * portStepFor(d) : 0);
   };
-  const widest = (f) => Math.max(280, devices.reduce((max, d) => Math.max(max, rowWidth(d, f)), 0));
+  const widest = (f) => Math.max(280, rackDevices.reduce((max, d) => Math.max(max, rowWidth(d, f)), 0), rackShelfMinWidth(devices, layouts, side));
   // Passt der Schrank samt Kabelwegen und Zielangaben nicht in die Breite der Seite, wird er (bis auf drei Viertel)
   // schmaler gezeichnet, statt waagerecht zu scrollen. Die Zielangaben der Stummel brauchen 190 px, die Kabelwege ca. 60.
   const portIds = new Set(devices.flatMap((d) => d.ports.map((p) => p.id)));
@@ -542,7 +549,7 @@ function renderRackView(rack, devices, connections, templates) {
   const bodyWidth = widest(fitFactor);
   // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt.
   const occupied = new Set();
-  for (const d of devices) for (let i = 0; i < (d.height_u || 0); i++) occupied.add(d.position_u + i);
+  for (const d of rackDevices) for (let i = 0; i < (d.height_u || 0); i++) occupied.add(d.position_u + i);
   const usedU = occupied.size;
   const pairs = devicePairSummary(devices, connections);
   const vlansInUse = usedVlans(connections);
@@ -601,7 +608,8 @@ function renderRackView(rack, devices, connections, templates) {
   }px; width:${bodyWidth}px">
           ${rackSlotsHtml(rack, devices, side)}
           ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d), layout: layouts.get(d.id), face: side })).join("")}
-          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d), layout: layouts.get(d.id), face: side })).join("")}
+          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d), layout: layouts.get(d.id), face: side, simple: panelSimple })).join("")}
+          ${rackDeskDevicesHtml(rack, devices, connections, { layouts, side, facing, simple: panelSimple })}
         </div>
       </div>
       <div class="device-summary">
@@ -725,6 +733,12 @@ function renderRackView(rack, devices, connections, templates) {
         if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, rack, devices, connections, templates) });
       }
       if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
+      if (meState.canWrite && window.dokuRackShelf.isDesk(device)) {
+        items.push({ label: "Auf Fachboden umstellen …", onClick: () => openDeskMoveDialog(device, rack, devices) });
+      }
+      if (meState.canWrite && window.dokuRackShelf.isShelf(device)) {
+        items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: rackViewSide, onDone: () => renderRackEditor(rack.id) }) });
+      }
       if (device.ports.length > 0) {
         items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
       }
@@ -740,9 +754,14 @@ function renderRackView(rack, devices, connections, templates) {
           label: "Gerät löschen",
           danger: true,
           onClick: async () => {
-            if (!await stackDialog.confirm(`„${device.name}“ samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
+            // Fachboden mit Geräten: die Rückfrage nennt sie, dann gehen sie mit (einzeln wiederherstellbar).
+            const onShelf = devices.filter((d) => d.shelf_id === device.id);
+            const question = onShelf.length
+              ? `Auf dem Fachboden „${device.name}“ stehen ${onShelf.length === 1 ? "ein Gerät" : `${onShelf.length} Geräte`}: ${onShelf.map((d) => `„${d.name}“`).join(", ")}. Boden samt ${onShelf.length === 1 ? "diesem Gerät" : "diesen Geräten"}, Ports und Verbindungen in den Papierkorb legen? Alles lässt sich 30 Tage lang wiederherstellen (erst den Boden, dann die Geräte).`
+              : `„${device.name}“ samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`;
+            if (!await stackDialog.confirm(question, onShelf.length ? { title: "Fachboden ausbauen", confirmLabel: "Samt Geräten in den Papierkorb" } : undefined)) return;
             try {
-              await api(`/api/devices/${device.id}`, { method: "DELETE" });
+              await api(`/api/devices/${device.id}${onShelf.length ? "?samt_geraeten=1" : ""}`, { method: "DELETE" });
               showTrashToast();
               renderRackEditor(rack.id);
             } catch (err) {
@@ -774,6 +793,7 @@ function renderRackView(rack, devices, connections, templates) {
   });
   // Kabel in 2D (Stufe 1): nach dem Zeichnen ausmessen. Klick auf ein Kabel oder eine Zeile der
   // Kabelliste öffnet die Verbindung über ihr Ende in diesem Schrank.
+  if (!rackView3d) rackPanelDetailSync(view);
   if (!rackView3d) wireRackCables(view, rack, devices, connections, {
     onOpen: (connId) => {
       const c = connections.find((x) => x.id === connId);
@@ -924,6 +944,7 @@ async function openEditDeviceDialog(device, rack) {
   const portsFieldset = document.getElementById("rn-ports-fieldset");
   togglePortlessFields(typeSelect, portsFieldset);
   typeSelect.addEventListener("change", () => togglePortlessFields(typeSelect, portsFieldset));
+  wireRackLibraryModelField("rn");
   document.getElementById("rn-cancel").addEventListener("click", closeDialog);
   document.getElementById("rename-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -992,6 +1013,7 @@ function setupDragAndDrop(rack, devices) {
     handle.addEventListener("dragstart", (ev) => {
       draggedDeviceId = Number(el.dataset.deviceId);
       dragGrabOffsetPx = ev.clientY - el.getBoundingClientRect().top;
+      rackDeskGrabX = ev.clientX - el.getBoundingClientRect().left;
       el.classList.add("dragging");
       ev.dataTransfer.effectAllowed = "move";
       ev.dataTransfer.setDragImage(handle, 10, 10);
@@ -1011,6 +1033,12 @@ function setupDragAndDrop(rack, devices) {
     if (draggedDeviceId === null) return;
     const device = devices.find((d) => d.id === draggedDeviceId);
     if (!device) return;
+    // Tischgerät: auf einen Fachboden fallen lassen (racks-shelf-ui.js) statt auf eine HE.
+    if (window.dokuRackShelf.isDesk(device)) {
+      draggedDeviceId = null;
+      await rackDeskDrop(ev, rack, devices, device, rackBody);
+      return;
+    }
     const rackTop = rackBody.getBoundingClientRect().top;
     const offsetPx = ev.clientY - rackTop - dragGrabOffsetPx;
     let newPositionU = Math.round(offsetPx / rackUnitPx()) + 1;
@@ -1083,7 +1111,10 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const height = device.height_u * u - 1;
   const ghost = !!opts.ghost;
   const visiblePorts = opts.ports || device.ports;
-  const rj45Ports = visiblePorts.filter((p) => p.kind !== "sfp" && p.kind !== "power");
+  const EXTRA_BASE = window.dokuRackLibrary.EXTRA_BASE;
+  // Sonderanschlüsse (DSL, TAE, USB …) eines Herstellermodells ohne Platte (Modell gelöst): eigene Reihe.
+  const extraPorts = visiblePorts.filter((p) => p.port_number >= EXTRA_BASE);
+  const rj45Ports = visiblePorts.filter((p) => p.kind !== "sfp" && p.kind !== "power" && p.port_number < EXTRA_BASE);
   const sfpPorts = device.ports.filter((p) => p.kind === "sfp");
   const powerPorts = device.ports.filter((p) => p.kind === "power");
   const visibleSfp = sfpPorts.filter((p) => visiblePorts.includes(p));
@@ -1093,11 +1124,16 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   function portButton(p, displayLabel, placed) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
     const isPending = !conn && p.id === pendingPortId;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", placed ? "is-placed" : "", conn ? "connected" : isPending ? "pending" : ""]
+    const isExtra = p.port_number >= EXTRA_BASE;
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
-    const kindWord =
-      p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : p.kind === "power" ? "Strom " + displayLabel.slice(1) : "Port " + displayLabel;
+    // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".
+    const kindWord = placed && placed.name
+      ? (/^\d+$/.test(placed.name) ? `Port ${placed.name}` : placed.name)
+      : isExtra
+      ? window.dokuRackModel.portDisplay(p, device)
+      : p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : p.kind === "power" ? "Strom " + displayLabel.slice(1) : "Port " + displayLabel;
     const kindLabel = placed && placed.group ? `${kindWord} (${placed.group})` : kindWord;
     const vlanInfo = conn
       ? conn.trunk
@@ -1109,13 +1145,15 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     // Die Gegenstelle steht seit Runde 3 mit im title — vorher stand da nur „verbunden", und wer
     // wissen wollte, wohin das Kabel geht, musste klicken (Spec §5.3).
     const peerText = conn ? rackPeerText(p.id) : "";
+    // Trägt der Port nur den Namen aus der Vorlage als Beschriftung, nicht doppelt nennen.
+    const ownLabel = p.label && !(placed && placed.name === p.label) && !(isExtra && kindWord.includes(p.label)) ? p.label : "";
     const title = conn
-      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
+      ? `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
           vlanInfo ? ", " + vlanInfo : ""
         }${conn.speed ? ", " + conn.speed : ""}`
       : isPending
-      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — Startpunkt, jetzt Zielport wählen (Esc bricht ab)`
-      : `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — frei`;
+      ? `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — Startpunkt, jetzt Zielport wählen (Esc bricht ab)`
+      : `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — frei`;
     const vlanStyle = vlanColorMode && conn && conn.vlan ? `background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}` : "";
     const styleAttr = [placed ? placed.place : "", vlanStyle].filter(Boolean).join(";");
     const style = styleAttr ? ` style="${styleAttr}"` : "";
@@ -1149,6 +1187,20 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const powerHtml = visiblePower.length
     ? `<div class="port-row">${visiblePower.map((p) => portButton(p, `P${powerPorts.indexOf(p) + 1}`)).join("")}</div>`
     : "";
+  const extraHtml = extraPorts.length
+    ? `<div class="port-row">${extraPorts.map((p) => portButton(p, escapeHtml((p.label || window.dokuRackModel.portDisplay(p, device)).slice(0, 3)))).join("")}</div>`
+    : "";
+  // Herstellerplatte (racks-panel.js): Zeichnung der Seite, die zur gezeigten Schrankseite zeigt.
+  const layout = opts.layout;
+  const panelFace = layout && layout.panel && !ghost ? layout.panel[opts.face === window.dokuRackModel.sideOf(device) ? "front" : "rear"] : null;
+  const panelHtml = panelFace
+    ? window.dokuRackPanel.svg(panelFace, { tone: layout.tone, detail: opts.simple ? "simple" : "full" }) + (opts.simple ? "" : window.dokuRackPanel.textsHtml(panelFace))
+    : "";
+  // Tischgerät: Lage im Fachboden (Anteile, von racks-shelf-ui.js berechnet) statt über die ganze Breite.
+  const deskStyle = opts.desk
+    ? `top:${opts.desk.top}px; height:${opts.desk.height}px; --dl:${opts.desk.left}; --dw:${opts.desk.width}`
+    : `top:${top}px; height:${height}px`;
+  const shelfCls = window.dokuRackShelf.isShelf(device) ? " is-shelf" : "";
   const facts = [
     TYPE_LABELS[device.type] || device.type,
     device.poe ? "PoE" : "",
@@ -1158,9 +1210,9 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const titleBits = [`Einbau ${sideWord}`, device.depth_mm ? `${device.depth_mm} mm tief` : ""].filter(Boolean).join(", ");
 
   return `
-    <div class="device${showPortLabels ? " has-port-labels" : ""}${ghost ? " is-ghost" : ""}" data-device-id="${
+    <div class="device${showPortLabels ? " has-port-labels" : ""}${ghost ? " is-ghost" : ""}${opts.desk ? " is-desk" : ""}${shelfCls}" data-device-id="${
     device.id
-  }" style="top:${top}px; height:${height}px; --type-color:var(--type-${device.type})">
+  }" style="${deskStyle}; --type-color:var(--type-${device.type})">
       <div class="device-header">
         ${
           ghost
@@ -1193,13 +1245,16 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
         }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen">${stackIcon("more", 13)}</button>
       </div>
       ${
-        visiblePorts.length > 0 && opts.layout && opts.layout.source === "library"
+        panelFace
+          ? `<div class="port-area is-layout is-panel tone-${layout.tone === "light" ? "light" : "dark"}${opts.simple ? " is-simple" : ""}" data-mm="${panelFace.w}">${panelHtml}${rackLibraryPortsHtml(device, layout, opts.face, portButton)}</div>`
+          : visiblePorts.length > 0 && opts.layout && opts.layout.source === "library"
           ? `<div class="port-area is-layout">${rackLibraryPortsHtml(device, opts.layout, opts.face, portButton)}</div>`
           : visiblePorts.length > 0
           ? `<div class="port-area">
                ${rj45Html ? `<div class="port-rows">${rj45Html}</div>` : ""}
                ${sfpHtml ? `${rj45Html ? `<div class="port-divider"></div>` : ""}<div class="port-rows">${sfpHtml}</div>` : ""}
                ${powerHtml ? `<div class="port-divider"></div><div class="port-rows port-rows-power">${powerHtml}</div>` : ""}
+               ${extraHtml ? `<div class="port-divider"></div><div class="port-rows">${extraHtml}</div>` : ""}
              </div>`
           : ""
       }

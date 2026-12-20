@@ -27,7 +27,11 @@
 "use strict";
 
 (function (root) {
-  const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
+  const NODE = typeof module !== "undefined" && module.exports;
+  const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
+  // Herstellermodelle (erzeugt aus der Recherche, scripts/build-racks-vendors.js). Fehlt die Datei im
+  // Browser (nicht geladen), bleibt es bei den generischen Modellen.
+  const VENDOR_DATA = NODE ? require("./racks-vendors.js") : root.dokuRackVendors || { VENDOR_MODELS: [] };
 
   const VENDOR = "Generisch";
   const RACK_WIDTH_MM = 482.6;
@@ -48,6 +52,7 @@
     { id: "kabelfuehrung", label: "Kabelführung", type: "other" },
     { id: "fachboden", label: "Fachboden", type: "other" },
     { id: "blindblende", label: "Blindblende", type: "other" },
+    { id: "telefonie", label: "Telefonanlage", type: "server" },
   ];
   const CATEGORY_BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
@@ -60,7 +65,11 @@
     schuko: [38, 38],
   };
   const KIND_SHAPE = { rj45: "rj45", sfp: "sfp", power: "c14" };
-  const KINDS = ["rj45", "sfp", "power"];
+  // Zählende Arten (Portanzahlen am Gerät) und „extra" = Sonderanschlüsse der Herstellermodelle (DSL, TAE,
+  // USB …, eigene ports.kind, Nummern ab EXTRA_BASE).
+  const KINDS = ["rj45", "sfp", "power", "extra"];
+  const CORE_KINDS = ["rj45", "sfp", "power"];
+  const EXTRA_BASE = 1001;
 
   // --- Gruppen-Bausteine (Raster eines Ports-Blocks) ----------------------------------------
   // x0 = linke Kante des Blocks, yc = Mitte (beides Anteil der Fläche), px = Rasterbreite,
@@ -91,6 +100,7 @@
       id, vendor: VENDOR, category, name, type: cat.type,
       height_u: o.h, width: o.width || "full", depth_mm: o.depth,
       power_w: o.w ?? null, poe: !!o.poe, ports: o.ports || [], note: o.note || "",
+      mount: "rack", lage: "", quelle: [], hinweis: "", article: [], panel: null, desk: null,
     };
   }
 
@@ -164,7 +174,70 @@
     model("generic-blind-1u", "blindblende", "Blindblende 1 HE", { h: 1, depth: 10 }),
     model("generic-blind-2u", "blindblende", "Blindblende 2 HE", { h: 2, depth: 10 }),
   ];
+  // Herstellermodelle in dieselbe Gestalt bringen (Ports stehen dort in der Frontplatte, nicht als Raster).
+  for (const v of VENDOR_DATA.VENDOR_MODELS || []) {
+    const cat = CATEGORY_BY_ID.get(v.category) || CATEGORY_BY_ID.get("server");
+    MODELS.push({
+      id: v.id, vendor: v.vendor, category: cat.id, name: v.name, type: cat.type,
+      height_u: v.height_u || 1, width: v.width || "full", depth_mm: v.depth_mm, power_w: v.power_w ?? null, poe: !!v.poe,
+      ports: [], note: v.hinweis || "", series: v.series || "", article: v.article || [], mount: v.mount,
+      dims: v.dims, dimsEstimated: !!v.dimsEstimated, lage: v.lage, quelle: v.quelle || [], hinweis: v.hinweis || "",
+      tone: v.tone, src: v.src, panel: v.panel, desk: v.desk, ups_va: v.ups_va || null,
+    });
+  }
   const BY_ID = new Map(MODELS.map((m) => [m.id, m]));
+
+  // Wie verlässlich ist die Lage der Anschlüsse? Wort + Zeichen (nie nur Farbe).
+  const LAGE_TEXT = {
+    handbuch: "Anordnung nach Handbuch",
+    baureihe: "! Anordnung ungeprüft (nach Schwestermodell der Baureihe)",
+    unbelegt: "! Anordnung ungeprüft (nach Bauart der Reihe)",
+  };
+  function lageText(m) {
+    return m && LAGE_TEXT[m.lage] ? LAGE_TEXT[m.lage] : "";
+  }
+  function lageUnchecked(m) {
+    return !!m && (m.lage === "baureihe" || m.lage === "unbelegt");
+  }
+  // Steht das Modell auf einem Fachboden (Tischgerät), passt es in den Schrank, oder beides?
+  function canStandOnShelf(m) {
+    return !!m && (m.mount === "desk" || m.mount === "both");
+  }
+  function canMountInRack(m) {
+    return !m || m.mount !== "desk";
+  }
+  function isShelfModel(m) {
+    return !!m && m.category === "fachboden";
+  }
+  // Die Platte, die ein eingebautes Gerät zeigt: auf dem Fachboden die Tischplatte, sonst die 19"-Platte.
+  function panelFor(m, device) {
+    if (!m || (!m.panel && !m.desk)) return null;
+    if (device && device.shelf_id && m.desk) return m.desk;
+    return m.panel || m.desk;
+  }
+  // Ports der Platte je Art in Nummernreihenfolge (vorn vor hinten, innerhalb der Platte in Listenfolge).
+  function panelPorts(panel) {
+    const out = [];
+    for (const face of ["front", "rear"]) {
+      for (const it of panel[face].items) if (it.t === "p") out.push({ face, it });
+    }
+    return out;
+  }
+  // Sonderanschlüsse eines Modells (werden beim Einbau als Ports mit eigener Art und Namen angelegt).
+  function extraPorts(m) {
+    const panel = m && (m.panel || m.desk);
+    if (!panel) return [];
+    return panelPorts(panel).filter((x) => !CORE_KINDS.includes(x.it.k)).map((x) => ({ kind: x.it.k, label: x.it.n }));
+  }
+  // Namen der zählenden Ports eines Modells (je Art in Nummernreihenfolge) — „LAN 1", „WAN" … Reine
+  // Zahlen („1" … „24") gelten nicht als Name.
+  function coreNames(m) {
+    const panel = m && (m.panel || m.desk);
+    const out = { rj45: [], sfp: [], power: [] };
+    if (!panel) return out;
+    for (const x of panelPorts(panel)) if (CORE_KINDS.includes(x.it.k)) out[x.it.k].push(/^\d+$/.test(x.it.n) ? "" : x.it.n);
+    return out;
+  }
 
   // --- Zugriff und Suche ---------------------------------------------------------------------
   function findModel(id) {
@@ -178,6 +251,11 @@
 
   // Portanzahlen je Art, wie sie in devices/device_templates stehen.
   function modelCounts(m) {
+    const panel = m.panel || m.desk;
+    if (panel) {
+      const n = (k) => panelPorts(panel).filter((x) => x.it.k === k).length;
+      return { port_count: n("rj45"), sfp_port_count: n("sfp"), power_port_count: n("power") };
+    }
     const sum = (kind) => m.ports.filter((g) => g.kind === kind).reduce((s, g) => s + g.count, 0);
     return { port_count: sum("rj45"), sfp_port_count: sum("sfp"), power_port_count: sum("power") };
   }
@@ -188,14 +266,17 @@
   }
 
   function sizeText(m) {
-    return `${m.height_u} HE${m.width === "half" ? ", halbe Breite" : ""}`;
+    const dims = m.dims ? `${Math.round(m.dims.w)} × ${Math.round(m.dims.h)} × ${Math.round(m.dims.d)} mm` : "";
+    if (m.mount === "desk") return `Tischgerät${dims ? ", " + dims : ""}`;
+    const he = `${m.height_u} HE${m.width === "half" ? ", halbe Breite" : ""}`;
+    return m.mount === "both" ? `${he} oder Tischgerät` : he;
   }
 
   // Suchtext eines Modells (Name, Hersteller, Art, Maße, Besonderheiten).
   function searchText(m) {
     const counts = modelCounts(m);
-    return [m.vendor, m.name, categoryLabel(m.category), sizeText(m), m.poe ? "PoE" : "", m.power_w != null ? `${m.power_w} W` : "",
-      m.depth_mm ? `${m.depth_mm} mm` : "", counts.sfp_port_count ? "SFP" : ""].join(" ").toLowerCase();
+    return [m.vendor, m.name, m.series || "", (m.article || []).join(" "), categoryLabel(m.category), sizeText(m), m.poe ? "PoE" : "", m.power_w != null ? `${m.power_w} W` : "",
+      m.depth_mm ? `${m.depth_mm} mm` : "", counts.sfp_port_count ? "SFP" : "", m.ups_va ? `${m.ups_va} VA` : ""].join(" ").toLowerCase();
   }
 
   // Treffer: jedes Wort der Suche muss vorkommen; Filter nach Art (category) und Hersteller (vendor).
@@ -265,10 +346,30 @@
 
   // Plätze eines Modells je Port-Art, in Nummernreihenfolge (Gruppen in der Reihenfolge der Liste).
   const slotCache = new Map();
-  function modelSlots(m) {
+  const round3 = (n) => Math.round(n * 10000) / 10000;
+  function panelSlots(panel) {
+    const slots = { rj45: [], sfp: [], power: [], extra: [] };
+    for (const { face, it } of panelPorts(panel)) {
+      const F = panel[face];
+      const kind = CORE_KINDS.includes(it.k) ? it.k : "extra";
+      slots[kind].push({
+        x: round3((it.x + it.w / 2) / F.w), y: round3((it.y + it.h / 2) / F.h), w: round3(it.w / F.w), h: round3(it.h / F.h),
+        row: 0, col: 0, face, shape: it.s, group: 0, groupLabel: it.g === "surge" ? "nur Überspannung" : it.g ? "Batterie + Überspannung" : "",
+        name: it.n, short: it.sh, poe: !!it.poe, extraKind: kind === "extra" ? it.k : null,
+      });
+    }
+    return slots;
+  }
+  function modelSlots(m, device) {
+    const panel = panelFor(m, device);
+    if (panel) {
+      const key = `${m.id}:${panel === m.desk ? "desk" : "rack"}`;
+      if (!slotCache.has(key)) slotCache.set(key, panelSlots(panel));
+      return slotCache.get(key);
+    }
     if (slotCache.has(m.id)) return slotCache.get(m.id);
     const dims = faceDims(m.height_u, m.width);
-    const slots = { rj45: [], sfp: [], power: [] };
+    const slots = { rj45: [], sfp: [], power: [], extra: [] };
     m.ports.forEach((g, gi) => {
       for (const c of cellsOf(g, dims)) slots[g.kind].push({ ...c, face: g.face, shape: g.shape, group: gi, groupLabel: g.label });
     });
@@ -283,7 +384,7 @@
     const dims = faceDims(heightU, "full");
     const maxRows = Math.max(1, Math.floor(dims.heightMm / 14));
     const rowsFor = (n, per) => Math.max(1, Math.min(maxRows, Math.ceil(n / per)));
-    const slots = { rj45: [], sfp: [], power: [] };
+    const slots = { rj45: [], sfp: [], power: [], extra: [] };
     const hasSfp = counts.sfp > 0;
     if (counts.rj45 > 0) {
       const rows = rowsFor(counts.rj45, 24);
@@ -309,11 +410,20 @@
       const g = group("power", face, counts.power, { rows, x0, px: Math.min(pdu ? 0.11 : 0.1, avail / cols) });
       slots.power = cellsOf(g, dims).map((c) => ({ ...c, face, shape: g.shape, group: 2, groupLabel: "" }));
     }
+    if (counts.extra > 0) {
+      // Sonderanschlüsse ohne Modell (Modell gelöst): eine Reihe links auf der Rückseite.
+      const rows = rowsFor(counts.extra, 12);
+      const cols = Math.ceil(counts.extra / rows);
+      const g = group("rj45", "rear", counts.extra, { rows, x0: 0.04, px: Math.min(0.035, 0.44 / cols) });
+      slots.extra = cellsOf(g, dims).map((c) => ({ ...c, face: "rear", shape: "rj45", group: 3, groupLabel: "" }));
+    }
     return { slots, dims };
   }
 
   function kindOf(port) {
-    return port && port.kind === "sfp" ? "sfp" : port && port.kind === "power" ? "power" : "rj45";
+    if (!port || !port.kind || port.kind === "rj45") return "rj45";
+    if (port.kind === "sfp" || port.kind === "power") return port.kind;
+    return "extra";
   }
 
   function oppositeSide(side) {
@@ -334,25 +444,27 @@
   function portPositions(device, modelArg) {
     const m = modelArg === undefined ? findModel(device && device.library_model) : modelArg;
     const ports = [...((device && device.ports) || [])].sort((a, b) => a.port_number - b.port_number);
-    const byKind = { rj45: [], sfp: [], power: [] };
+    const byKind = { rj45: [], sfp: [], power: [], extra: [] };
     for (const p of ports) byKind[kindOf(p)].push(p);
     const side = M.sideOf(device);
 
     let slots = null;
     let dims;
+    let panel = null;
     let source = "library";
     if (m) {
-      const ms = modelSlots(m);
+      const ms = modelSlots(m, device);
       if (KINDS.every((k) => byKind[k].length <= ms[k].length)) {
         slots = ms;
-        dims = faceDims(m.height_u, m.width);
+        panel = panelFor(m, device);
+        dims = panel ? { widthMm: panel.front.w, heightMm: panel.front.h } : faceDims(m.height_u, m.width);
       }
     }
     if (!slots) {
       source = "fallback";
       const dataPorts = (device.port_count ?? byKind.rj45.length) + (device.sfp_port_count ?? byKind.sfp.length);
       const fb = fallbackSlots(
-        { rj45: byKind.rj45.length, sfp: byKind.sfp.length, power: byKind.power.length },
+        { rj45: byKind.rj45.length, sfp: byKind.sfp.length, power: byKind.power.length, extra: byKind.extra.length },
         { heightU: device.height_u || (m && m.height_u) || 1, pdu: device.type === "other" && dataPorts === 0 }
       );
       slots = fb.slots;
@@ -368,11 +480,15 @@
           face: s.face, rackFace: s.face === "front" ? side : oppositeSide(side),
           x: s.x, y: s.y, w: s.w, h: s.h, row: s.row, col: s.col,
           group: s.group, groupLabel: s.groupLabel, shape: s.shape,
+          name: s.name || "", short: s.short || "", poe: !!s.poe,
         });
       });
     }
     out.sort((a, b) => a.portNumber - b.portNumber);
-    return { source, modelId: m ? m.id : null, widthMm: dims.widthMm, heightMm: dims.heightMm, ports: out };
+    return {
+      source, modelId: m ? m.id : null, widthMm: dims.widthMm, heightMm: dims.heightMm, ports: out,
+      panel, tone: panel && m ? m.tone || "dark" : null, lage: m ? m.lage || "" : "",
+    };
   }
 
   // Die Ports, die auf einer Schrankseite zu sehen sind (Vorder-/Rückansicht).
@@ -412,9 +528,10 @@
   }
 
   const api = {
-    MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM,
+    MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,
+    lageText, lageUnchecked, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackLibrary = api;

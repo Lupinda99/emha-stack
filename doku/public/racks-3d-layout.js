@@ -19,6 +19,7 @@
   const isNode = typeof module !== "undefined" && module.exports;
   const M = isNode ? require("./racks-model.js") : root.dokuRackModel;
   const L = isNode ? require("./racks-library.js") : root.dokuRackLibrary;
+  const SH = isNode ? require("./racks-shelf.js") : root.dokuRackShelf;
 
   const UNIT_MM = 44.45; // 1 HE
   const FACE_W_MM = 482.6; // 19"-Blende
@@ -87,7 +88,43 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
 
   // ---------------------------------------------------------------- Geräte
 
-  function deviceBox(device, frame) {
+  // Fachboden (2026-12-20): in 3D nur die Platte unten in seinen HE, über die Nutzbreite und seine Tiefe.
+  // Tischgerät: eigener Körper auf der Platte, Lage in mm von links (Blick von vorn), an der Bodenvorderkante.
+  function shelfBox(device, frame) {
+    const box = deviceBox({ ...device, shelf_id: null }, frame, null, true);
+    const plate = SH.PLATE_MM;
+    const yMin = box.yMin;
+    const widthMm = SH.shelfGeometry(device).widthMm;
+    return {
+      ...box, shelf: true, widthMm, heightMm: plate, xMin: r2(-widthMm / 2), xMax: r2(widthMm / 2),
+      yMax: r2(yMin + plate), center: pt(0, yMin + plate / 2, box.center.z), plateTop: r2(yMin + plate),
+    };
+  }
+
+  function deskBox(device, frame, shelfBx) {
+    const lay = L.portPositions(device);
+    const dims = SH.deskDims(device);
+    const widthMm = dims.w || 200;
+    const heightMm = Math.min(dims.h || 40, Math.max(10, shelfBx.heightU * UNIT_MM - SH.PLATE_MM - GAP_MM));
+    const depthMm = Math.min(dims.d || 150, shelfBx.depthMm);
+    const xMin = -shelfBx.widthMm / 2 + (Number(device.shelf_x_mm) || 0);
+    const yMin = shelfBx.plateTop;
+    const side = shelfBx.side;
+    // Tischgerät steht vorn an der Kante des Bodens (Einbauseite des Bodens)
+    const zMax = side === "rear" ? shelfBx.zMin + depthMm : shelfBx.zMax;
+    const zMin = zMax - depthMm;
+    return {
+      id: device.id, name: device.name, type: device.type, side, heightU: shelfBx.heightU, positionU: shelfBx.positionU,
+      widthMm, heightMm, depthMm, depthKnown: !!dims.d, clamped: false, half: true, desk: true,
+      xMin: r2(xMin), xMax: r2(xMin + widthMm), yMin: r2(yMin), yMax: r2(yMin + heightMm), zMin: r2(zMin), zMax: r2(zMax),
+      center: pt(xMin + widthMm / 2, yMin + heightMm / 2, (zMin + zMax) / 2),
+      faceZ: { front: r2(zMax), rear: r2(zMin) },
+      layout: lay,
+    };
+  }
+
+  function deviceBox(device, frame, _shelf = null, raw = false) {
+    if (!raw && SH && SH.isShelf(device)) return shelfBox(device, frame);
     const side = M.sideOf(device);
     const lay = L.portPositions(device);
     const model = device.library_model ? L.findModel(device.library_model) : null;
@@ -777,8 +814,13 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     const frame = rackFrame(rack);
     const boxes = [];
     const ports = [];
-    for (const d of devices || []) {
-      const box = deviceBox(d, frame);
+    // Böden vor ihren Tischgeräten (die auf der Platte stehen).
+    const ordered = [...(devices || [])].sort((a, b) => (a.shelf_id != null) - (b.shelf_id != null));
+    const boxById = new Map();
+    for (const d of ordered) {
+      const shelfBx = d.shelf_id != null ? boxById.get(d.shelf_id) : null;
+      const box = shelfBx ? deskBox(d, frame, shelfBx) : deviceBox(d, frame);
+      boxById.set(d.id, box);
       boxes.push(box);
       ports.push(...devicePortPoints(d, box));
     }
@@ -898,7 +940,9 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     const minFontPx = Math.max(12, Math.round(height * 0.22));
     label.minFontPx = Math.min(minFontPx, fontPx);
     label.fontPx = Math.max(label.minFontPx, Math.min(fontPx, Math.floor(label.maxWidth / Math.max(1, label.text.length * 0.6))));
-    return { width, height, ports: list, label, mounted: box.side === face };
+    // Herstellerplatte der Fläche (Gerätevorderseite zeigt zur Einbauseite).
+    const panel = box.layout && box.layout.panel ? box.layout.panel[face === box.side ? "front" : "rear"] : null;
+    return { width, height, ports: list, label, mounted: box.side === face, panel, tone: box.layout ? box.layout.tone : null };
   }
 
   // Namensschild auf der Oberseite (Ansicht „Oben“): Streifen über die Gerätebreite, höchstens 90 mm tief,
@@ -915,6 +959,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
   // ---------------------------------------------------------------- Texte
 
   function hePart(box) {
+    if (box.desk) return `auf Fachboden, HE ${box.positionU}`;
     const top = box.positionU + box.heightU - 1;
     return box.heightU > 1 ? `HE ${box.positionU}–${top}` : `HE ${box.positionU}`;
   }

@@ -75,7 +75,16 @@ function wireRackSideSwitch(container, rack, onSwitch) {
 // Stromanschlüsse. `p` = Präfix der Feldkennungen, `d` = Gerät (oder Vorgaben).
 function rackDeviceExtraFieldsHtml(p, d, rack) {
   const v = (x) => (x === null || x === undefined ? "" : String(x));
-  return `
+  // Tischgerät auf einem Fachboden (2026-12-20): eigene Maße; HE und Seite kommen vom Boden.
+  const desk = d.shelf_id
+    ? `
+    <p class="hint">Steht auf einem Fachboden: Höheneinheit und Einbauseite kommen vom Boden. Umstellen über „Auf Fachboden umstellen …“ im ⋯-Menü.</p>
+    <label for="${p}-wmm">Breite in mm <span class="muted">(leer = laut Modell)</span></label>
+    <input id="${p}-wmm" name="width_mm" type="number" min="10" max="2000" step="1" value="${v(d.width_mm)}">
+    <label for="${p}-hmm">Gerätehöhe in mm <span class="muted">(leer = laut Modell)</span></label>
+    <input id="${p}-hmm" name="height_mm" type="number" min="5" max="2000" step="1" value="${v(d.height_mm)}">`
+    : "";
+  return `${desk}
     <label for="${p}-side">Einbauseite</label>
     <select id="${p}-side" name="mount_side">
       <option value="front" ${d.mount_side !== "rear" ? "selected" : ""}>vorn</option>
@@ -98,6 +107,7 @@ function rackDeviceExtraValues(fd) {
     depth_mm: fd.get("depth_mm"),
     power_w: fd.get("power_w"),
     power_port_count: fd.get("power_port_count"),
+    ...(fd.has("width_mm") ? { width_mm: fd.get("width_mm"), height_mm: fd.get("height_mm") } : {}),
   };
 }
 

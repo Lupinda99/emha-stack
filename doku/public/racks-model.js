@@ -152,6 +152,8 @@
   function slotConflict(cand, others, rackDepthMm) {
     for (const o of others || []) {
       if (cand.id != null && o.id === cand.id) continue;
+      // Tischgeräte auf einem Fachboden belegen keine HE (racks-shelf.js).
+      if (o.shelf_id != null) continue;
       if (!overlapsU(cand, o)) continue;
       if (sideOf(cand) === sideOf(o)) return { device: o, reason: "same-side" };
       if (rackDepthMm && cand.depth_mm && o.depth_mm && cand.depth_mm + o.depth_mm > rackDepthMm) {
@@ -196,7 +198,7 @@
   // eine Zeile). Für die Meldung beim Ändern der Schranktiefe: wer kollidiert, steht darin mit Namen.
   function rackDepthProblems(devices, rackDepthMm) {
     if (!rackDepthMm) return [];
-    const list = devices || [];
+    const list = (devices || []).filter((d) => d.shelf_id == null);
     const out = [];
     const tooDeep = new Set();
     for (const d of list) {
@@ -305,10 +307,17 @@
     return side === "front" ? "rear" : "front";
   }
 
+  // Sonderanschlüsse der Herstellermodelle (eigene ports.kind, Nummern ab 1001, Name im Port-Label).
+  const EXTRA_KIND_LABELS = {
+    dsl: "DSL", fiber: "Glasfaser", tae: "Telefon", isdn: "ISDN", coax: "Kabel-TV", antenna: "Antenne", usb: "USB",
+    hdmi: "HDMI", console: "Konsole", serial: "Seriell", epo: "Not-Aus", esata: "eSATA",
+  };
+  const EXTRA_KINDS = Object.keys(EXTRA_KIND_LABELS);
+
   // Anzeige eines Ports: RJ45 mit Nummer, SFP als S1…, Strom als P1… (je Art ab 1 gezählt).
   function portDisplay(port, device) {
     if (!port) return "";
-    if (port.kind === "sfp" || port.kind === "power") {
+    if (port.kind && port.kind !== "rj45") {
       const same = ((device && device.ports) || []).filter((p) => p.kind === port.kind).sort((a, b) => a.port_number - b.port_number);
       const idx = same.findIndex((p) => p.id === port.id);
       return portKindText(port.kind, port.port_number, idx >= 0 ? idx + 1 : null);
@@ -322,6 +331,7 @@
     const n = ordinal || portNumber;
     if (kind === "sfp") return `SFP ${n}`;
     if (kind === "power") return `Strom ${n}`;
+    if (EXTRA_KIND_LABELS[kind]) return `${EXTRA_KIND_LABELS[kind]} ${ordinal || ""}`.trim();
     return `Port ${portNumber}`;
   }
 
@@ -329,7 +339,7 @@
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
-    powerSummary, portDisplay, portFace,
+    powerSummary, portDisplay, portFace, EXTRA_KIND_LABELS, EXTRA_KINDS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

@@ -65,12 +65,20 @@ test("Bibliothek: Umfang, Kennungen, Felder und Grenzen aller Modelle", () => {
     assert.equal(m.type, L.CATEGORIES.find((c) => c.id === m.category).type, `${m.id}: Typ passt nicht zur Art`);
     assert.ok(Number.isInteger(m.height_u) && m.height_u >= 1 && m.height_u <= 20, `${m.id}: Höhe`);
     assert.ok(["full", "half"].includes(m.width), `${m.id}: Breite`);
-    assert.ok(Number.isInteger(m.depth_mm), `${m.id}: Tiefe fehlt`);
-    assert.ok(m.depth_mm >= M.LIMITS.deviceDepth[0] && m.depth_mm <= M.LIMITS.deviceDepth[1], `${m.id}: Tiefe ${m.depth_mm}`);
     if (m.power_w !== null) assert.ok(Number.isInteger(m.power_w) && m.power_w >= M.LIMITS.powerW[0] && m.power_w <= M.LIMITS.powerW[1], `${m.id}: Leistung`);
     const c = L.modelCounts(m);
     assert.ok(c.port_count <= 96 && c.sfp_port_count <= 64 && c.power_port_count <= M.LIMITS.powerPorts[1], `${m.id}: Portanzahl liegt über den Grenzen der Route`);
-    assert.equal(m.vendor, L.VENDOR, "keine Herstellermodelle ohne gesicherte Daten");
+    // Tiefe: generische Modelle immer; Herstellermodelle nur, wo das Datenblatt sie nennt.
+    if (m.vendor === L.VENDOR || m.depth_mm !== null) {
+      assert.ok(Number.isInteger(m.depth_mm), `${m.id}: Tiefe fehlt`);
+      assert.ok(m.depth_mm >= M.LIMITS.deviceDepth[0] && m.depth_mm <= M.LIMITS.deviceDepth[1], `${m.id}: Tiefe ${m.depth_mm}`);
+    }
+    // Herstellermodelle (2026-12-20) kommen aus racks-vendors.js mit Quelle und Platte; ihre Prüfung steht in
+    // racks-vendors.test.js. Generische Modelle tragen den Hersteller „Generisch".
+    if (m.vendor !== L.VENDOR) {
+      assert.ok((m.panel || m.desk) && m.quelle, `${m.id}: Herstellermodell ohne Platte oder Quelle`);
+      continue;
+    }
     assert.doesNotMatch(m.name, /[®™©]/, `${m.id}: keine Markenzeichen im Namen`);
     for (const g of m.ports) {
       assert.ok(["rj45", "sfp", "power"].includes(g.kind), `${m.id}: Port-Art ${g.kind}`);
@@ -217,16 +225,18 @@ test("Port-Layout: Größe folgt der Bauform, Mindestbreite und Raster-Kennzahle
 test("Suche und Filter: Wörter, Art, Hersteller; Anbindung an Vorlage und Gerät", () => {
   const names = (q, f) => L.searchModels(q, f).map((m) => m.id);
   assert.equal(names("").length, L.MODELS.length);
-  assert.ok(names("switch").every((id) => id.startsWith("generic-switch")));
+  const G = { vendor: L.VENDOR };
+  assert.ok(names("switch", G).every((id) => id.startsWith("generic-switch")));
   assert.ok(names("poe").includes("generic-switch-24-poe"));
   assert.ok(names("poe").every((id) => L.findModel(id).poe || /poe/i.test(L.findModel(id).name)));
-  assert.deepEqual(names("48 sfp").sort(), ["generic-switch-48", "generic-switch-48-poe"].sort());
+  assert.deepEqual(names("48 sfp", G).sort(), ["generic-switch-48", "generic-switch-48-poe"].sort());
   assert.ok(names("", { category: "usv" }).length >= 3);
   assert.ok(names("", { category: "usv" }).every((id) => L.findModel(id).category === "usv"));
   assert.deepEqual(names("", { vendor: "Gibt es nicht" }), []);
-  assert.equal(names("", { vendor: L.VENDOR }).length, L.MODELS.length);
+  assert.equal(names("", { vendor: L.VENDOR }).length, L.MODELS.filter((m) => m.vendor === L.VENDOR).length);
   assert.deepEqual(names("xyz-nichts"), []);
-  assert.deepEqual(L.vendors(), [L.VENDOR]);
+  assert.ok(L.vendors().includes(L.VENDOR));
+  for (const v of ["AVM", "Aruba", "HPE", "CyberPower", "Synology", "Securepoint", "STARFACE"]) assert.ok(L.vendors().includes(v), v);
   assert.equal(L.categoriesUsed().length, L.CATEGORIES.length);
   // Sortierung: beginnt der Name mit dem Suchwort, steht er vorn.
   assert.ok(L.searchModels("usv")[0].category === "usv");
@@ -281,15 +291,15 @@ test("Schnell-Hinzufügen: Bibliothek erscheint nur, wenn sie übergeben wird; R
 
 test("Schnell-Hinzufügen: Filter nach Art und Hersteller, Suche über Maße und Besonderheiten", () => {
   const keys = (q, filter) => Q.candidates(quickSources, q, 200, filter).map((c) => c.key);
-  assert.ok(keys("", { category: "usv" }).every((k) => k.startsWith("lgeneric-usv")));
+  assert.ok(keys("", { category: "usv", vendor: L.VENDOR }).every((k) => k.startsWith("lgeneric-usv")));
   assert.deepEqual(keys("", { category: "firewall" })[0], "g10", "Inventar-Firewall (Typ geraten) kommt mit");
   assert.ok(keys("", { category: "switch" }).includes("t1"), "Vorlage mit Modell hat die Art des Modells");
   assert.ok(keys("", { category: "server" }).includes("t2"), "Vorlage ohne Modell: Art aus dem Typ");
   assert.deepEqual(keys("", { vendor: Q.OWN_VENDOR }), ["g10", "t2"], "Eigene = nicht aus der Bibliothek");
   assert.ok(!keys("", { vendor: L.VENDOR }).includes("g10"));
   assert.ok(keys("", { vendor: L.VENDOR }).includes("t1"), "Vorlage aus der Bibliothek zählt zum Hersteller des Modells");
-  assert.deepEqual(keys("48 poe", { category: "switch" }), ["lgeneric-switch-48-poe"]);
-  assert.deepEqual(keys("halbe breite", { category: "router" }), ["lgeneric-router-lte-half"]);
+  assert.deepEqual(keys("48 poe", { category: "switch", vendor: L.VENDOR }), ["lgeneric-switch-48-poe"]);
+  assert.deepEqual(keys("halbe breite", { category: "router", vendor: L.VENDOR }), ["lgeneric-router-lte-half"]);
   assert.deepEqual(keys("gibtsnicht"), []);
 });
 
@@ -411,7 +421,7 @@ test("Ladeprobe: renderDevice zeichnet ein Gerät mit Modell an Port-Plätzen, o
     rackUnitPx: () => 76, TYPE_LABELS: { switch: "Switch", server: "Server", other: "Sonstiges" },
     stackIcon: () => "<svg></svg>", rackPeerText: () => "", inventoryTitle: () => "",
   });
-  for (const f of ["public/racks-model.js", "public/racks-library.js", "public/racks-library-ui.js"]) {
+  for (const f of ["public/racks-model.js", "public/racks-vendors.js", "public/racks-library.js", "public/racks-panel.js", "public/racks-shelf.js", "public/racks-library-ui.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace('typeof window !== "undefined" ? window : globalThis', "window"), ctx, { filename: f });
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "public/app-racks.js"), "utf8"), ctx, { filename: "app-racks.js" });

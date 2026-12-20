@@ -351,7 +351,7 @@ module.exports = function register(app, deps) {
       pool.query(customerList),
       pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, id),
       pool.query(
-        `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u
+        `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u, d.shelf_id
        FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u`,
         id
       ),
@@ -380,7 +380,8 @@ module.exports = function register(app, deps) {
     function freeSlots(rackDevices, rackHeight) {
       const occupied = new Array(rackHeight + 1).fill(false);
       for (const d of rackDevices) {
-        for (let u = d.position_u; u < d.position_u + d.height_u; u++) occupied[u] = true;
+        // Tischgeräte auf Fachböden belegen keine HE (der Boden tut es).
+        if (d.shelf_id == null) for (let u = d.position_u; u < d.position_u + d.height_u; u++) occupied[u] = true;
       }
       const ranges = [];
       let start = null;
@@ -405,7 +406,9 @@ module.exports = function register(app, deps) {
         free.length > 0 ? free.join(", ") : "keine"
       }):\n`;
         for (const d of rackDevices) {
-          text += `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, HE ${d.position_u}-${d.position_u + d.height_u - 1}):\n`;
+          text += d.shelf_id != null
+            ? `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, steht auf dem Fachboden in HE ${d.position_u}):\n`
+            : `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, HE ${d.position_u}-${d.position_u + d.height_u - 1}):\n`;
           for (const p of ports.rows.filter((p) => p.device_id === d.id)) {
             text += `      Port ${p.port_number} (port_id=${p.id}, ${p.kind}, ${connectedPortIds.has(p.id) ? "belegt" : "frei"})\n`;
           }

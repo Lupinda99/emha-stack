@@ -327,7 +327,7 @@ async function openRackTargetPicker(customerId, opts) {
   function fillDevices() {
     const r = usable[Number(rackSel.value)];
     deviceSel.innerHTML = r.devices
-      .map((d, i) => `<option value="${i}">${escapeHtml(d.name)} · HE ${d.position_u}</option>`).join("");
+      .map((d, i) => `<option value="${i}">${escapeHtml(d.name)} · HE ${d.position_u}${d.shelf_id ? " (auf Fachboden)" : ""}</option>`).join("");
     fillPorts();
   }
   // Wie in der Schrankansicht: SFP und Strom je Art ab 1 gezählt („SFP 2", „Strom 1"), nicht mit der

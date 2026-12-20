@@ -45,7 +45,10 @@ export const DEFAULT_PALETTE = {
     strom_b: "#c2410c",
     sonstiges: "#6b7280",
   },
+  // Herstellerplatten (racks-panel.js, Marken --pn-* in styles.css)
+  pn: { bodyDark: "#3a4048", bodyLight: "#f4f5f6", ear: "#b8bec5", sock: "#6b7480", hole: "#16191d", bay: "#5b636d", lcd: "#2f5566", led: "#2f8f5b", inkDark: "#f4f5f6", inkLight: "#171b20" },
 };
+const PN_TOKENS = { bodyDark: "--pn-body-dark", bodyLight: "--pn-body-light", ear: "--pn-ear", sock: "--pn-sock", hole: "--pn-hole", bay: "--pn-bay", lcd: "--pn-lcd", led: "--pn-led", inkDark: "--pn-ink-dark", inkLight: "--pn-ink-light" };
 
 const TOKENS = { card: "--card", body: "--surface-subtle", ground: "--border", text: "--text", muted: "--muted", border: "--border", borderStrong: "--border-strong", accent: "--accent" };
 
@@ -94,7 +97,8 @@ export function readPalette(host) {
     return parseCssColor(computed) || viaCanvas(computed) || fallback;
   };
   try {
-    const pal = { types: {}, purposes: {} };
+    const pal = { types: {}, purposes: {}, pn: {} };
+    for (const [key, name] of Object.entries(PN_TOKENS)) pal.pn[key] = color(name, DEFAULT_PALETTE.pn[key]);
     for (const [key, name] of Object.entries(TOKENS)) pal[key] = color(name, DEFAULT_PALETTE[key]);
     for (const t of Object.keys(DEFAULT_PALETTE.types)) pal.types[t] = color(`--type-${t}`, DEFAULT_PALETTE.types[t]);
     for (const p of Object.keys(DEFAULT_PALETTE.purposes)) pal.purposes[p] = color(`--cable-${p.replace(/_/g, "-")}`, DEFAULT_PALETTE.purposes[p]);
@@ -220,11 +224,22 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
         grad.addColorStop(1, tones.front);
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
+        // Herstellermodell: dieselbe Zeichnung wie in 2D (racks-panel.js), auf die Fläche gestreckt.
+        const P = typeof window !== "undefined" ? window.dokuRackPanel : null;
+        if (spec.panel && P) {
+          const pn = palette.pn || DEFAULT_PALETTE.pn;
+          const light = spec.tone === "light";
+          P.drawCanvas(ctx, spec.panel, { x: 0, y: 0, w, h }, {
+            body: light ? pn.bodyLight : pn.bodyDark, ear: pn.ear, socket: pn.sock, hole: pn.hole, grille: pn.sock,
+            bay: pn.bay, lcd: pn.lcd, led: pn.led, ink: light ? pn.inkLight : pn.inkDark,
+          });
+        }
         if (spec.mounted) {
           ctx.fillStyle = typeColor;
           ctx.fillRect(0, 0, Math.max(6, Math.round(h * 0.05)), h);
         }
-        for (const p of spec.ports) drawSocket(ctx, p, tones, palette);
+        // Mit Platte sind die Buchsen schon gezeichnet; belegte bekommen trotzdem die Farbe ihres Zwecks.
+        for (const p of spec.ports) if (!spec.panel || p.purpose) drawSocket(ctx, p, tones, palette);
         const lb = spec.label;
         let font = lb.fontPx;
         ctx.textBaseline = "middle";

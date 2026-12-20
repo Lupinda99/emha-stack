@@ -1,0 +1,178 @@
+// racks-panel.js — Frontplatten der Herstellermodelle zeichnen (Schrank: Herstellervorlagen, 2026-12-20).
+//
+// Ein Modul für Browser UND Node (Tests), ohne DOM. Eine Platte ist { w, h, items } in Millimetern
+// (racks-vendors.js); hier entsteht daraus
+//   - svg(face, opts)      → SVG-Zeichnung für die 2D-Ansicht und das Schrankblatt (Druck). Die Buchsen
+//                            selbst sind dort Knöpfe über der Zeichnung (app-racks.js), die Zeichnung
+//                            liefert Gehäuse, Ohren, Schächte, Gitter, Display, LEDs, Tasten, Buchsen-
+//                            gehäuse. Farben nur über Klassen → Marken in styles.css (hell UND dunkel).
+//   - texts(face)          → Beschriftungen als Liste (Anteil der Fläche), damit sie als HTML über einer
+//                            gestreckten Zeichnung stehen und nicht mitgezerrt werden.
+//   - drawCanvas(ctx, face, box, tones) → dieselbe Platte auf einen Canvas (3D-Textur).
+// Detailstufe „simple" (kleine Darstellung, großer Schrank): nur Gehäuse, Ohren, Schächte, Buchsen.
+"use strict";
+
+(function (root) {
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // Bauformen, die als „rund" gezeichnet werden (Kontaktbild statt Raste).
+  const ROUND = new Set(["dc", "coax", "sma", "schuko", "schuko-in"]);
+
+  function socketSvg(p) {
+    const x = p.x, y = p.y, w = p.w, h = p.h;
+    const out = [];
+    const cls = `pn-sock s-${p.s}`;
+    if (ROUND.has(p.s)) {
+      out.push(`<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r2(w / 2)}" ry="${r2(h / 2)}"/>`);
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.35)}" y="${r2(y + h * 0.35)}" width="${r2(w * 0.3)}" height="${r2(h * 0.3)}" rx="${r2(w * 0.15)}"/>`);
+      return out.join("");
+    }
+    if (p.s === "c13" || p.s === "c14" || p.s === "c19" || p.s === "c20") {
+      // Kaltgerätebuchse: oben schmaler (abgeschrägte Ecken)
+      const c = Math.min(w, h) * 0.28;
+      out.push(`<path class="${cls}" d="M${r2(x + c)} ${y}H${r2(x + w - c)}L${r2(x + w)} ${r2(y + c)}V${r2(y + h)}H${x}V${r2(y + c)}Z"/>`);
+      for (const dx of p.s === "c19" || p.s === "c20" ? [0.3, 0.5, 0.7] : [0.28, 0.5, 0.72]) {
+        out.push(`<rect class="pn-hole" x="${r2(x + w * dx - w * 0.04)}" y="${r2(y + h * (dx === 0.5 ? 0.3 : 0.5))}" width="${r2(w * 0.08)}" height="${r2(h * 0.28)}"/>`);
+      }
+      return out.join("");
+    }
+    out.push(`<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r2(Math.min(w, h) * 0.08)}"/>`);
+    if (p.s === "rj45" || p.s === "rj11") {
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.12)}" y="${r2(y + h * 0.18)}" width="${r2(w * 0.76)}" height="${r2(h * 0.6)}"/>`);
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.34)}" y="${r2(y + h * 0.72)}" width="${r2(w * 0.32)}" height="${r2(h * 0.2)}"/>`);
+    } else if (p.s === "sfp") {
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.1)}" y="${r2(y + h * 0.25)}" width="${r2(w * 0.8)}" height="${r2(h * 0.5)}"/>`);
+    } else if (p.s === "tae") {
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.2)}" y="${r2(y + h * 0.3)}" width="${r2(w * 0.6)}" height="${r2(h * 0.4)}"/>`);
+    } else {
+      out.push(`<rect class="pn-hole" x="${r2(x + w * 0.15)}" y="${r2(y + h * 0.3)}" width="${r2(w * 0.7)}" height="${r2(h * 0.4)}"/>`);
+    }
+    return out.join("");
+  }
+
+  function grilleSvg(g, detail) {
+    const out = [`<rect class="pn-grille" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="${g.r ? r2(Math.min(g.w, g.h) * 0.2) : 0.6}"/>`];
+    if (detail !== "full") return out.join("");
+    // Schlitze waagerecht (rund: Kreuz + Ring angedeutet)
+    if (g.r) {
+      out.push(`<rect class="pn-slit" x="${r2(g.x + g.w * 0.48)}" y="${r2(g.y + 1)}" width="${r2(g.w * 0.04)}" height="${r2(g.h - 2)}"/>`);
+      out.push(`<rect class="pn-slit" x="${r2(g.x + 1)}" y="${r2(g.y + g.h * 0.48)}" width="${r2(g.w - 2)}" height="${r2(g.h * 0.04)}"/>`);
+      out.push(`<rect class="pn-ring" x="${r2(g.x + g.w * 0.2)}" y="${r2(g.y + g.h * 0.2)}" width="${r2(g.w * 0.6)}" height="${r2(g.h * 0.6)}" rx="${r2(g.w * 0.3)}" ry="${r2(g.h * 0.3)}"/>`);
+      return out.join("");
+    }
+    const n = Math.max(2, Math.min(24, Math.floor(g.h / 2.2)));
+    for (let i = 1; i < n; i++) {
+      out.push(`<rect class="pn-slit" x="${r2(g.x + 1)}" y="${r2(g.y + (g.h * i) / n - 0.35)}" width="${r2(g.w - 2)}" height="0.7"/>`);
+    }
+    return out.join("");
+  }
+
+  // Ein Bauteil (ohne Text) als SVG.
+  function itemSvg(it, detail) {
+    switch (it.t) {
+      case "body":
+        return `<rect class="pn-body" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="1"/>`;
+      case "ear": {
+        const holes = it.b || detail !== "full" ? "" : [0.25, 0.75].map((f) => `<rect class="pn-hole" x="${r2(it.x + it.w / 2 - 2.5)}" y="${r2(it.y + it.h * f - 3)}" width="5" height="6" rx="2"/>`).join("");
+        return `<rect class="pn-ear${it.b ? " is-bracket" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>${holes}`;
+      }
+      case "bay": {
+        const handle = it.v
+          ? `<rect class="pn-handle" x="${r2(it.x + it.w * 0.2)}" y="${r2(it.y + it.h * 0.82)}" width="${r2(it.w * 0.6)}" height="${r2(Math.min(4, it.h * 0.05))}"/>`
+          : `<rect class="pn-handle" x="${r2(it.x + it.w * 0.82)}" y="${r2(it.y + it.h * 0.2)}" width="${r2(Math.min(4, it.w * 0.05))}" height="${r2(it.h * 0.6)}"/>`;
+        const led = detail === "full" ? `<rect class="pn-led" x="${r2(it.x + 2)}" y="${r2(it.y + 2)}" width="1.8" height="1.8"/>` : "";
+        return `<rect class="pn-bay" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>${handle}${led}`;
+      }
+      case "gr":
+        return grilleSvg(it, detail);
+      case "lcd":
+        return `<rect class="pn-lcd" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>`;
+      case "led":
+        return detail === "full" ? `<rect class="pn-led" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>` : "";
+      case "btn":
+        return `<rect class="pn-btn" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>`;
+      case "slot":
+        return `<rect class="pn-slot" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.5"/>`;
+      case "p":
+        return socketSvg(it) + (it.poe && detail === "full" ? `<rect class="pn-poe" x="${r2(it.x)}" y="${r2(it.y + it.h + 0.3)}" width="${r2(it.w)}" height="0.8"/>` : "");
+      default:
+        return "";
+    }
+  }
+
+  // SVG einer Platte. opts: { detail: 'full'|'simple', tone: 'dark'|'light', cls, mirror (Blick von hinten
+  // auf eine Platte, die nach vorn zeigt — kommt hier nicht vor, Rückseiten haben ihre eigene Platte) }.
+  function svg(face, opts = {}) {
+    const detail = opts.detail || "full";
+    const tone = opts.tone === "light" ? "tone-light" : "tone-dark";
+    const body = face.items.map((it) => itemSvg(it, detail)).join("");
+    return `<svg class="rk-panel ${tone}${opts.cls ? " " + opts.cls : ""}" viewBox="0 0 ${face.w} ${face.h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${body}</svg>`;
+  }
+
+  // Beschriftungen als Anteil der Fläche: { x, y (Grundlinie), size (Anteil der Höhe), text, align }.
+  function texts(face) {
+    return face.items
+      .filter((it) => it.t === "tx")
+      .map((it) => ({ x: r2(it.x / face.w), y: r2(it.y / face.h), size: r2(it.s / face.h), text: it.v, align: it.a === "m" ? "middle" : it.a === "e" ? "end" : "start" }));
+  }
+
+  // HTML der Beschriftungen über der Zeichnung (eigene Klasse, Lage per Marken, keine Inline-Skripte).
+  function textsHtml(face) {
+    return texts(face)
+      .map((t) => `<span class="pn-text is-${t.align}" style="--tx:${t.x};--ty:${t.y};--ts:${t.size}">${esc(t.text)}</span>`)
+      .join("");
+  }
+
+  // Canvas: box = { x, y, w, h } in Bildpunkten, tones = { body, ear, hole, socket, grille, lcd, led, ink, edge }.
+  function drawCanvas(ctx, face, box, tones) {
+    const sx = box.w / face.w;
+    const sy = box.h / face.h;
+    const X = (mm) => box.x + mm * sx;
+    const Y = (mm) => box.y + mm * sy;
+    const rect = (it, fill, inset = 0) => {
+      ctx.fillStyle = fill;
+      ctx.fillRect(X(it.x) + inset, Y(it.y) + inset, it.w * sx - 2 * inset, it.h * sy - 2 * inset);
+    };
+    for (const it of face.items) {
+      if (it.t === "body") rect(it, tones.body);
+      else if (it.t === "ear") {
+        rect(it, tones.ear);
+        if (!it.b) {
+          ctx.fillStyle = tones.hole;
+          for (const f of [0.25, 0.75]) ctx.fillRect(X(it.x + it.w / 2 - 2.5), Y(it.y + it.h * f - 3), 5 * sx, 6 * sy);
+        }
+      } else if (it.t === "bay") {
+        rect(it, tones.socket);
+        rect(it, tones.body, Math.max(1, Math.min(it.w * sx, it.h * sy) * 0.06));
+        ctx.fillStyle = tones.socket;
+        if (it.v) ctx.fillRect(X(it.x + it.w * 0.2), Y(it.y + it.h * 0.82), it.w * 0.6 * sx, Math.max(2, it.h * 0.04 * sy));
+        else ctx.fillRect(X(it.x + it.w * 0.82), Y(it.y + it.h * 0.2), Math.max(2, it.w * 0.04 * sx), it.h * 0.6 * sy);
+      } else if (it.t === "gr") {
+        rect(it, tones.grille);
+        ctx.fillStyle = tones.hole;
+        const n = Math.max(2, Math.min(24, Math.floor(it.h / 2.2)));
+        for (let i = 1; i < n; i++) ctx.fillRect(X(it.x + 1), Y(it.y + (it.h * i) / n) - 0.5, (it.w - 2) * sx, Math.max(1, 0.7 * sy));
+      } else if (it.t === "lcd") rect(it, tones.lcd);
+      else if (it.t === "led") rect(it, tones.led);
+      else if (it.t === "btn" || it.t === "slot") rect(it, tones.socket);
+      else if (it.t === "p") {
+        rect(it, tones.socket);
+        rect(it, tones.hole, Math.max(1, Math.min(it.w * sx, it.h * sy) * 0.14));
+      } else if (it.t === "tx") {
+        const px = Math.max(8, it.s * sy);
+        if (px < 9) continue;
+        ctx.font = `600 ${px}px system-ui, sans-serif`;
+        ctx.fillStyle = tones.ink;
+        ctx.textAlign = it.a === "m" ? "center" : it.a === "e" ? "right" : "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(it.v, X(it.x), Y(it.y));
+        ctx.textAlign = "left";
+      }
+    }
+  }
+
+  const api = { svg, texts, textsHtml, drawCanvas, itemSvg };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.dokuRackPanel = api;
+})(typeof window !== "undefined" ? window : globalThis);

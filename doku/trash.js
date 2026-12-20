@@ -52,6 +52,7 @@
 const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
+const rackShelf = require("./public/racks-shelf");
 
 // Tabellenname → Tabellenwissen. Ausschließlich diese Tabellen — nie aus der Anfrage übernommen
 // (weder table_name aus record_trash noch ein Pfadparameter fließt ungeprüft in SQL-Text ein; jede
@@ -112,7 +113,11 @@ const TABLE_META = {
   },
   devices: {
     nameField: "name", relationType: "device", documentLinkType: "device", taggable: null, attachmentType: "device", fkRefs: [], textRefs: [],
-    requiredRefs: [{ column: "rack_id", table: "racks", message: "Der Schrank dieses Geräts liegt im Papierkorb oder fehlt. Bitte zuerst den Schrank wiederherstellen." }],
+    requiredRefs: [
+      { column: "rack_id", table: "racks", message: "Der Schrank dieses Geräts liegt im Papierkorb oder fehlt. Bitte zuerst den Schrank wiederherstellen." },
+      // Tischgerät (2026-12-20): sein Fachboden muss wieder stehen. `nullable`: normale Geräte haben keinen.
+      { column: "shelf_id", table: "devices", nullable: true, message: "Der Fachboden dieses Geräts liegt im Papierkorb oder fehlt. Bitte zuerst den Fachboden wiederherstellen." },
+    ],
   },
   connections: {
     nameField: null, relationType: null, taggable: null, fkRefs: [], textRefs: [],
@@ -307,7 +312,8 @@ const CHILDREN = {
 
   racks: {
     async collect(client, id) {
-      const { rows } = await client.query(`SELECT * FROM devices WHERE rack_id = $1 ORDER BY position_u`, [id]);
+      // Fachböden vor ihren Tischgeräten (die beim Wiederherstellen auf den Boden verweisen).
+      const { rows } = await client.query(`SELECT * FROM devices WHERE rack_id = $1 ORDER BY (shelf_id IS NOT NULL), position_u, id`, [id]);
       const devices = [];
       for (const d of rows) devices.push(await collectRackDevice(client, d));
       const connections = await connectionsForDevices(client, rows.map((d) => d.id));
@@ -319,8 +325,15 @@ const CHILDREN = {
       // Erst alle Geräte, dann ihre Kanten: eine Kante zwischen zwei Geräten desselben Schranks
       // fände ihre Gegenstelle sonst noch nicht vor.
       const newIds = [];
-      for (const bundle of children.devices || []) newIds.push(await restoreRackDeviceBundle(client, bundle, portMap));
-      for (const [i, bundle] of (children.devices || []).entries()) {
+      const idMap = new Map();
+      const bundles = [...(children.devices || [])].sort((a, b) => (a.row.shelf_id != null) - (b.row.shelf_id != null));
+      for (const bundle of bundles) {
+        const row = bundle.row.shelf_id != null ? { ...bundle.row, shelf_id: idMap.get(Number(bundle.row.shelf_id)) ?? bundle.row.shelf_id } : bundle.row;
+        const newId = await restoreRackDeviceBundle(client, { ...bundle, row }, portMap);
+        idMap.set(Number(bundle.row.id), newId);
+        newIds.push(newId);
+      }
+      for (const [i, bundle] of bundles.entries()) {
         await restoreRelations(client, bundle.relations || [], "device", Number(bundle.row.id), newIds[i], customerId);
         await restoreDocumentLinks(client, bundle.documentLinks || [], "device", newIds[i]);
       }
@@ -567,9 +580,17 @@ async function restoreSequence(client, table) {
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
 // still falschen Zustands).
 async function preflight(client, table, row) {
-  if (table === "devices") {
+  if (table === "devices" && row.shelf_id != null) {
+    // Tischgerät: Platz auf dem Boden prüfen (gleiche Regeln wie beim Abstellen).
+    const shelfRes = await client.query(`SELECT * FROM devices WHERE id = $1`, [row.shelf_id]);
+    const others = await client.query(
+      `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1`, [row.shelf_id]
+    );
+    const problem = shelfRes.rows[0] ? rackShelf.placementProblem(row, shelfRes.rows[0], others.rows, null) : "";
+    if (problem) throw new TrashConflictError(`Der Platz auf dem Fachboden ist inzwischen belegt oder passt nicht mehr: ${problem}`);
+  } else if (table === "devices") {
     const { rows } = await client.query(
-      `SELECT 1 FROM devices WHERE rack_id = $1 AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
+      `SELECT 1 FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
       [row.rack_id, row.position_u, row.height_u]
     );
     if (rows.length > 0) throw new TrashConflictError("Der Platz im Schrank ist inzwischen belegt. Bitte erst dort Platz schaffen.");
@@ -621,6 +642,7 @@ async function restoreFromTrash(client, trashId) {
   }
 
   for (const ref of meta.requiredRefs || []) {
+    if (ref.nullable && (row[ref.column] === null || row[ref.column] === undefined)) continue;
     const exists = await client.query(`SELECT 1 FROM ${ref.table} WHERE id = $1`, [row[ref.column]]);
     if (exists.rows.length === 0) throw new TrashConflictError(ref.message);
   }
