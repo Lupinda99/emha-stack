@@ -54,6 +54,7 @@ const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
 const rackShelf = require("./public/racks-shelf");
+const R = require("./public/racks-room");
 
 // Tabellenname → Tabellenwissen. Ausschließlich diese Tabellen — nie aus der Anfrage übernommen
 // (weder table_name aus record_trash noch ein Pfadparameter fließt ungeprüft in SQL-Text ein; jede
@@ -330,17 +331,23 @@ const CHILDREN = {
     // und Lücken (ein Schrank fehlt) werden zusammengeschoben — die Plätze bleiben lückenlos 1 … n.
     async restore(client, children, { recordId }) {
       const skipped = [];
-      const room = (await client.query(`SELECT row_names FROM rack_rooms WHERE id = $1`, [recordId])).rows[0];
+      const room = (await client.query(`SELECT row_names, location_id FROM rack_rooms WHERE id = $1`, [recordId])).rows[0];
       const rowCount = room ? room.row_names.length : 1;
       const byRow = new Map();
       for (const p of [...(children.placements || [])].sort((a, b) => a.row - b.row || a.pos - b.pos)) {
-        const cur = await client.query(`SELECT name, room_id FROM racks WHERE id = $1 FOR UPDATE`, [p.rack_id]);
+        const cur = await client.query(`SELECT name, room_id, location_id FROM racks WHERE id = $1 FOR UPDATE`, [p.rack_id]);
         if (!cur.rows.length) {
           skipped.push(`Ein Schrank (#${p.rack_id}) existiert nicht mehr.`);
           continue;
         }
         if (cur.rows[0].room_id != null) {
           skipped.push(`„${cur.rows[0].name}“ steht inzwischen in einem anderen Raum und bleibt dort.`);
+          continue;
+        }
+        // Ein Raum nimmt nur Schränke seines Standorts auf (wie rack-routes.js beim Standortwechsel): wurde der Standort
+        // des Schranks inzwischen geändert, bleibt er ohne Raum, statt still an einem anderen Standort im Raum zu stehen.
+        if (room && R.locationChange(cur.rows[0], room) != null) {
+          skipped.push(`„${cur.rows[0].name}“ steht inzwischen an einem anderen Standort als der Raum und bleibt ohne Raum.`);
           continue;
         }
         const row = Math.min(Math.max(1, p.row || 1), rowCount);
@@ -545,6 +552,14 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
   const tagType = taggable === undefined ? meta.taggable : taggable;
   const attType = entityType || meta.attachmentType || null;
 
+  // Sperrreihenfolge wie in rack-room-routes.js: erst der Raum, dann der Schrank (sonst Deadlock mit einer Verschiebung
+  // in derselben Reihe). Steht der Schrank inzwischen woanders, sperrt collect() den neuen Raum danach.
+  if (table === "racks") {
+    const pre = await client.query(`SELECT room_id FROM racks WHERE id = $1`, [id]);
+    if (pre.rows.length && pre.rows[0].room_id != null) {
+      await client.query(`SELECT id FROM rack_rooms WHERE id = $1 FOR UPDATE`, [pre.rows[0].room_id]);
+    }
+  }
   const { rows } = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
   if (rows.length === 0) return null;
   const row = rows[0];
@@ -638,7 +653,9 @@ async function restoreSequence(client, table) {
 
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
 // still falschen Zustands).
+// Gibt Hinweise zurück (Liste), die als „nicht wiederhergestellt“ gemeldet werden.
 async function preflight(client, table, row) {
+  const notes = [];
   if (table === "racks") {
     // Raum (2026-12-20): ohne Raum keine Reihe und kein Platz. Mit Raum ans Ende der Reihe (der alte Platz ist
     // inzwischen meist von den aufgerückten Nachbarn belegt); gibt es die Reihe nicht mehr, in die letzte.
@@ -646,13 +663,21 @@ async function preflight(client, table, row) {
       row.room_row = null;
       row.room_pos = null;
     } else {
-      const room = await client.query(`SELECT row_names FROM rack_rooms WHERE id = $1 FOR UPDATE`, [row.room_id]);
-      const rows = room.rows.length ? room.rows[0].row_names.length : 1;
-      row.room_row = Math.min(Math.max(1, Number(row.room_row) || 1), rows);
-      const { rows: n } = await client.query(
-        `SELECT count(*)::int AS n FROM racks WHERE room_id = $1 AND room_row = $2`, [row.room_id, row.room_row]
-      );
-      row.room_pos = n[0].n + 1;
+      const room = await client.query(`SELECT name, row_names, location_id FROM rack_rooms WHERE id = $1 FOR UPDATE`, [row.room_id]);
+      // Standort des Schranks weicht vom Standort des Raums ab (Raum inzwischen verlegt): ohne Raum zurück, nicht still umziehen.
+      if (room.rows.length && R.locationChange(row, room.rows[0]) != null) {
+        notes.push(`Raum „${room.rows[0].name}“ (der Raum steht inzwischen an einem anderen Standort)`);
+        row.room_id = null;
+        row.room_row = null;
+        row.room_pos = null;
+      } else {
+        const rows = room.rows.length ? room.rows[0].row_names.length : 1;
+        row.room_row = Math.min(Math.max(1, Number(row.room_row) || 1), rows);
+        const { rows: n } = await client.query(
+          `SELECT count(*)::int AS n FROM racks WHERE room_id = $1 AND room_row = $2`, [row.room_id, row.room_row]
+        );
+        row.room_pos = n[0].n + 1;
+      }
     }
   }
   if (table === "devices" && row.shelf_id != null) {
@@ -684,6 +709,7 @@ async function preflight(client, table, row) {
     );
     if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
   }
+  return notes;
 }
 
 // Stellt einen Papierkorb-Eintrag wieder her — INSERT mit derselben id (SERIAL erlaubt das ohne
@@ -749,7 +775,7 @@ async function restoreFromTrash(client, trashId) {
     if (exists.rows.length === 0) row[ref.column] = "";
   }
 
-  await preflight(client, table, row);
+  const preflightNotes = await preflight(client, table, row);
 
   await insertRow(client, table, row);
   await restoreSequence(client, table);
@@ -808,9 +834,9 @@ async function restoreFromTrash(client, trashId) {
     );
   }
 
-  let skipped = [];
+  let skipped = [...preflightNotes];
   if (CHILDREN[table] && payload.children) {
-    skipped = (await CHILDREN[table].restore(client, payload.children, { recordId: Number(recordId), customerId: trashRow.customer_id })) || [];
+    skipped.push(...((await CHILDREN[table].restore(client, payload.children, { recordId: Number(recordId), customerId: trashRow.customer_id })) || []));
   }
 
   await client.query(`DELETE FROM record_trash WHERE id = $1`, [trashId]);
@@ -981,6 +1007,10 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof TrashNotFoundError) return res.status(404).json({ error: err.message });
       if (err instanceof TrashConflictError) return res.status(409).json({ error: err.message });
+      // Eindeutigkeit beim COMMIT (z. B. Schrankplatz im Raum, während der Ausrollphase auch mit altem Stand) und Deadlock:
+      // als Konflikt melden, nichts ist halb wiederhergestellt (ROLLBACK oben).
+      if (err && err.code === "23505") return res.status(409).json({ error: "Der Platz oder Name ist inzwischen belegt. Bitte die Ansicht neu laden und noch einmal versuchen." });
+      if (err && err.code === "40P01") return res.status(409).json({ error: "Gerade hat jemand anderes am selben Datensatz gearbeitet. Bitte noch einmal versuchen." });
       throw err;
     } finally {
       client.release();
@@ -1028,4 +1058,6 @@ module.exports = {
   customerIdHolders,
   childCounts: (table, children) => (CHILDREN[table] && children ? CHILDREN[table].counts(children) : {}),
   registerTrashRoutes,
+  // nur für Tests ohne Datenbank (Sperrreihenfolge, Standort beim Wiederherstellen)
+  _test: { preflight, CHILDREN },
 };

@@ -124,7 +124,7 @@
     rmm_snmp_profiles: "SNMP-Profil", rmm_oncall_plans: "Bereitschaftsplan", offboarding: "Ausscheiden", request: "Anfrage",
     run: "Durchlauf", monitor: "Monitor", domain: "Domain", scope: "Kundenkreis",
     // doku (doku/lib/rmm-overview-text.js AUDIT_ENTITY; Abgleich in scripts/test/design-w3-protokoll.test.js)
-    rack: "Schrank", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
+    rack: "Schrank", rack_room: "Raum", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
     general_devices: "Gerät", it_user: "Benutzer", it_users: "Benutzer", provider: "Provider", access_credentials: "Zugang",
     license: "Lizenz", vlan: "VLAN", location: "Standort", wlan: "WLAN", note: "Notiz", tag: "Tag", document_template: "Dokumentvorlage",
     // Ältere Kennwort-Abrufe in doku trugen den Tabellennamen als Typ (licenses, wlans …), nie „Licenses“ in der Spalte.

@@ -193,6 +193,43 @@ if (!enabled) {
     }
   });
 
+  test("Standort: PATCH lehnt leer/ungültig ab; Wiederherstellen stellt keinen Schrank an einen anderen Standort in den Raum", async () => {
+    const restoreOf = async (table, recordId) => {
+      const t = (await db.pool.query(`SELECT id FROM record_trash WHERE table_name = $1 AND record_id = $2`, [table, recordId])).rows[0];
+      const client = await db.pool.connect();
+      try {
+        await client.query("BEGIN");
+        const res = await trash.restoreFromTrash(client, t.id);
+        await client.query("COMMIT");
+        return res;
+      } finally {
+        client.release();
+      }
+    };
+    const a = await newRack("W1");
+    const b = await newRack("W2");
+    const mk = await json("POST", `/api/customers/${f.kunde}/rack-rooms`, { name: "Standortraum", location_id: f.locA, rack_ids: [a, b] });
+    assert.equal(mk.status, 201, JSON.stringify(mk.body));
+    const roomId = mk.body.room.id;
+    for (const bad of ["", "abc", null, 999999]) {
+      assert.equal((await json("PATCH", `/api/rack-rooms/${roomId}`, { location_id: bad })).status, 400, `Standort ${JSON.stringify(bad)}`);
+    }
+    assert.equal((await db.pool.query(`SELECT location_id FROM rack_rooms WHERE id = $1`, [roomId])).rows[0].location_id, f.locA, "Standort unverändert");
+    // Raum im Papierkorb, Standort von b ändert sich, Raum zurück: b bleibt ohne Raum
+    await json("DELETE", `/api/rack-rooms/${roomId}`);
+    await db.pool.query(`UPDATE racks SET location_id = $1 WHERE id = $2`, [f.locB, b]);
+    const res = await restoreOf("rack_rooms", roomId);
+    assert.match(JSON.stringify(res.skipped), /anderen Standort/);
+    assert.deepEqual(await place(roomId), [[a, 1, 1]]);
+    // Schrank im Papierkorb, Raum zieht um, Schrank zurück: ohne Raum, eigener Standort bleibt
+    await json("DELETE", `/api/racks/${a}`);
+    assert.equal((await json("PATCH", `/api/rack-rooms/${roomId}`, { location_id: f.locB })).status, 200);
+    const res2 = await restoreOf("racks", a);
+    assert.match(JSON.stringify(res2.skipped), /anderen Standort/);
+    const back = (await db.pool.query(`SELECT room_id, room_row, room_pos, location_id FROM racks WHERE id = $1`, [a])).rows[0];
+    assert.deepEqual([back.room_id, back.room_row, back.room_pos, back.location_id], [null, null, null, f.locA]);
+  });
+
   test("Modell eines anderen Gerätetyps nur mit Bestätigung; Ablehnung nennt Beschriftung", async () => {
     const dev = await json("POST", `/api/racks/${f.r1}/devices`, { name: "Switch", type: "switch", position_u: 1, port_count: 8 });
     assert.equal(dev.status, 201, JSON.stringify(dev.body));

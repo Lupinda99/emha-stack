@@ -60,6 +60,9 @@ function roomHash(roomId, side) {
 }
 
 function drawRoomView(data) {
+  // Jede neue Zeichnung (Kabel-Chips, Maßstab, Seitenwechsel) gibt die alte 3D-Szene frei: sonst bleiben Renderer,
+  // WebGL-Kontext und der stack:theme-Listener liegen und der Browser verliert nach etwa 16 Umschaltungen Kontexte.
+  room3dClose();
   const RR = window.dokuRackRoom;
   const M = window.dokuRackModel;
   const { room, racks, connections } = data;
@@ -203,16 +206,23 @@ function roomRowHtml(row, data) {
   const fontPx = Math.max(9, Math.min(12, roomUnitPx * 0.75));
   const racksSvg = dr.racks
     .map((r) => {
+      // Der Name eines Fachbodens liegt in einem eigenen Durchgang zuoberst, am oberen Rand des Bodens: Tischgeräte
+      // (später gezeichnet, auf dem Boden stehend) verdecken ihn sonst. Zusätzlich nennt ihr Tooltip den Boden.
+      const shelfNames = r.boxes
+        .filter((b) => b.shelf && b.own && b.h >= fontPx + 2)
+        .map((b) => `<text class="rr-dev-name rr-shelf-name" x="${b.x + 4}" y="${b.y + fontPx / 2 + 1}">${escapeHtml(roomFitName(b.device.name, b.w - 8, fontPx))}</text>`)
+        .join("");
+      const shelfOf = new Map(r.boxes.filter((b) => b.shelf).map((b) => [b.device.id, b.device.name]));
       const devs = r.boxes
         .map((b) => {
           const d = b.device;
           // Eingebautes Gerät der gezeigten Seite: seine Blende („front“ des Modells). Tischgerät: von hinten seine Rückseite.
           const panel = b.own && b.h >= 6 ? roomPanelSvg(d, b.desk && side === "rear" ? "rear" : "front", b) : "";
-          const label = !panel && b.own && b.h >= fontPx + 2 ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
-          const where = b.desk ? "auf Fachboden" : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
+          const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
+          const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
           return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}" style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
         })
-        .join("");
+        .join("") + shelfNames;
       const name = roomFitName(r.rack.name, r.w, fontPx + 1);
       return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}" aria-label="Schrank ${escapeHtml(r.rack.name)}, Platz ${r.rack.room_pos}, öffnen${meState.canWrite ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
         <title>${escapeHtml(r.rack.name)} · ${r.rack.height_u} HE · Platz ${r.rack.room_pos}</title>

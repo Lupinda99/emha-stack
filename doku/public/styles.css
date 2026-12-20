@@ -2350,6 +2350,7 @@
 .rr-dev.is-shelf .rr-dev-box { fill-opacity: 0.08; }
 .rr-dev.is-other .rr-dev-box { fill: none; stroke: var(--muted); stroke-dasharray: 3 2; }
 .rr-dev-name { fill: var(--text); font-size: var(--fs-3xs); dominant-baseline: middle; pointer-events: none; }
+.rr-shelf-name { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .rr-panel { pointer-events: none; }
 .room-drop-mark { stroke: var(--accent); stroke-width: 3; }
 .room-row-empty { margin: 0; padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-md); }

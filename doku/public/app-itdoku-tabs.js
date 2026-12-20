@@ -437,7 +437,7 @@ async function renderRacksSection(container, customerId) {
     }
     <div id="locations-list">
       ${
-        locations.length === 0 && unassigned.length === 0
+        locations.length === 0 && unassigned.length === 0 && !rooms.length
           ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Ein Schrank hält fest, welche Geräte wo im Rack stehen.</p>${meState.canWrite ? `<button type="button" class="btn btn-primary" id="rack-new-empty">Schrank anlegen</button>` : ""}</div>`
           : locations
               .map(
@@ -460,7 +460,7 @@ async function renderRacksSection(container, customerId) {
         </div>`
               )
               .join("") +
-            (unassigned.length > 0
+            (unassigned.length > 0 || roomsByLocation.has("none")
               ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${roomGroupsHtml("none", unassigned)}</div>`
               : "")
       }

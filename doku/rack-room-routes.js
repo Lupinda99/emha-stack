@@ -24,7 +24,8 @@ const ROOM_COLUMNS = "id, customer_id, location_id, name, notes, row_names, crea
 
 // Ein Schrank in Raum/Reihe/Platz oder heraus — in der Transaktion des Aufrufers. `target` aus R.placementFrom.
 // Rückgabe { rack, before, after, room, locationChanged } für den Verlauf; wirft RoomError.
-async function moveRackTx(client, rackId, target) {
+// opts.requireFree: der Schrank darf (unter der Sperre geprüft) noch in keinem Raum stehen, sonst 409.
+async function moveRackTx(client, rackId, target, opts = {}) {
   const first = await client.query(`SELECT id, room_id FROM racks WHERE id = $1`, [rackId]);
   if (!first.rows.length) throw new RoomError(404, "Schrank nicht gefunden");
   const roomIds = [...new Set([first.rows[0].room_id, target.room_id].filter((x) => x != null))].sort((a, b) => a - b);
@@ -37,8 +38,14 @@ async function moveRackTx(client, rackId, target) {
     `SELECT id, name, customer_id, location_id, room_id, room_row, room_pos FROM racks WHERE id = $1 FOR UPDATE`, [rackId]
   );
   const rack = rk[0];
+  // Zwischen erstem Lesen und Sperre in den Papierkorb gelegt oder gelöscht.
+  if (!rack) throw new RoomError(404, "Schrank nicht gefunden");
   // Inzwischen von jemand anderem umgestellt (anderer Raum als eben gesperrt): nicht raten, neu versuchen lassen.
   if (rack.room_id !== first.rows[0].room_id) throw new RoomError(409, "Der Schrank wurde gerade woanders hingestellt. Bitte die Ansicht neu laden.");
+  if (opts.requireFree && rack.room_id != null) {
+    const at = rooms.get(rack.room_id);
+    throw new RoomError(409, `„${rack.name}“ steht schon in einem Raum${at ? ` (${at.name})` : ""}. Erst dort herausnehmen oder im Raum verschieben.`);
+  }
   const room = target.room_id != null ? rooms.get(target.room_id) : null;
   if (target.room_id != null) {
     if (!room || room.customer_id !== rack.customer_id) throw new RoomError(404, "Raum nicht gefunden");
@@ -102,6 +109,8 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     if (err instanceof RoomError) return res.status(err.status).json({ error: err.message });
     // Eindeutigkeit beim COMMIT verletzt (sollte die Sperre verhindern): als Konflikt melden, nicht als 500.
     if (err && err.code === "23505") return res.status(409).json({ error: "Der Platz wurde gerade belegt. Bitte die Ansicht neu laden." });
+    // Deadlock (zwei Änderungen am selben Raum gleichzeitig): Postgres hat eine abgebrochen, nichts ist halb gespeichert.
+    if (err && err.code === "40P01") return res.status(409).json({ error: "Gerade hat jemand anderes am selben Raum gearbeitet. Bitte die Ansicht neu laden und noch einmal versuchen." });
     throw err;
   };
 
@@ -254,7 +263,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
           [customerId, locationId, fields.value.name, fields.value.notes, fields.value.row_names]
         );
         // Reihenfolge der Auswahl = Reihenfolge von links nach rechts in Reihe 1.
-        for (const id of rackIds) moved.push(await moveRackTx(client, id, { room_id: rows[0].id, row: 1, pos: null }));
+        for (const id of rackIds) moved.push(await moveRackTx(client, id, { room_id: rows[0].id, row: 1, pos: null }, { requireFree: true }));
         return rows[0];
       });
     } catch (err) {
@@ -295,11 +304,11 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     if (fields.error) return res.status(400).json({ error: fields.error });
     let locationId = before.location_id;
     if (req.body.location_id !== undefined) {
-      const wanted = parseInt(req.body.location_id, 10) || null;
-      if (wanted) {
-        const check = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [wanted, before.customer_id]);
-        if (!check.rows.length) return res.status(400).json({ error: "Ungültiger Standort." });
-      }
+      // Ein Raum steht an einem Standort: leer oder ungültig wird abgelehnt, nicht still geleert (sonst fehlt er in der Schrankliste).
+      const wanted = /^\d+$/.test(String(req.body.location_id)) ? parseInt(req.body.location_id, 10) : 0;
+      if (!wanted) return res.status(400).json({ error: "Ungültiger Standort." });
+      const check = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [wanted, before.customer_id]);
+      if (!check.rows.length) return res.status(400).json({ error: "Ungültiger Standort." });
       locationId = wanted;
     }
     let room;
