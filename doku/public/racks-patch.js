@@ -165,6 +165,7 @@
   // ------------------------------------------------------------------ Dosen
 
   const str = (v) => (v === null || v === undefined ? "" : String(v));
+  const MAX_ID = 2147483647;
 
   // Felder einer Dose aus dem Rumpf prüfen. Rückgabe { error } oder { label, room, location_id, note }.
   function outletFieldsFrom(b) {
@@ -178,7 +179,8 @@
     let loc = null;
     if (b && b.location_id !== undefined && b.location_id !== null && b.location_id !== "") {
       loc = Number(b.location_id);
-      if (!Number.isInteger(loc) || loc < 1) return { error: "Ungültiger Standort." };
+      // Obergrenze wie die INTEGER-Spalte (Review 3, K4: sonst 500 statt 400).
+      if (!Number.isInteger(loc) || loc < 1 || loc > MAX_ID) return { error: "Ungültiger Standort." };
     }
     return { label, room, location_id: loc, note };
   }
@@ -374,7 +376,8 @@
   // CSV mit Semikolon (Excel, deutsch); Felder in Anführungszeichen, Formel-Anfänge entschärft.
   function csvCell(v) {
     let s = str(v);
-    if (/^[=+\-@]/.test(s)) s = `'${s}`;
+    // Auch führendes Tab/Zeilenende (OWASP CSV-Injection; Review 3, K2).
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return `"${s.replace(/"/g, '""')}"`;
   }
 

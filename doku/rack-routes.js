@@ -89,8 +89,10 @@ const CONNECTION_FIELD_LABELS = {
 };
 
 // Gemeinsame Prüfung für VLAN-Angaben (Anlegen und Ändern einer Verbindung).
+// Nur ganze Zahlen – „12abc“ ist kein VLAN 12 (Review 3, K1; gilt auch für den Patch-Modus).
 function vlanFrom(raw) {
-  const vlan = raw === "" || raw == null ? null : parseInt(raw, 10);
+  const s = raw === "" || raw == null ? null : String(raw).trim();
+  const vlan = s === null ? null : /^\d{1,4}$/.test(s) ? Number(s) : NaN;
   if (vlan !== null && (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094)) return { error: "VLAN muss eine Zahl zwischen 1 und 4094 sein" };
   return { value: vlan };
 }
@@ -103,7 +105,9 @@ module.exports = function registerRackRoutes(app, deps) {
 
   // Räume mit mehreren Schränken (2026-12-20) → rack-room-routes.js
   const roomRoutes = registerRackRoomRoutes(app, { pool, logAudit, currentUser, resolveLocationId });
-  const patchRoutes = registerRackPatchRoutes(app, { pool, logAudit, currentUser });
+  const patchRoutes = registerRackPatchRoutes(app, {
+    pool, logAudit, currentUser, vlanFrom, parseVlanList, hasPermission: deps.hasPermission, requirePermission: deps.requirePermission,
+  });
 
   // --- Ports anlegen ------------------------------------------------------------------------------
   //

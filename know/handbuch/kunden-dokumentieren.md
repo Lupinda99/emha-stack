@@ -541,9 +541,14 @@ Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das 
 - Über **Vorderseite/Rückseite** hinweg steckst du einfach weiter (der Startpunkt bleibt gewählt), im
   **Raum** auch von Schrank zu Schrank: dort Gerät anklicken, dann den Anschluss in der Auswahl.
 - **Belegter Anschluss**: zeigt Gegenstelle und Weg, mit **Trennen** (Papierkorb) und **Umstecken**
-  (danach den neuen Anschluss anklicken).
-- **Rückgängig** (Knopf oder **Strg+Z**) nimmt die letzten Schritte zurück; ein eben selbst gestecktes
-  Kabel verschwindet dabei ganz, alles andere geht in den Papierkorb. **Esc** bricht die Auswahl ab.
+  (danach den neuen Anschluss anklicken). Beides braucht wie das Löschen einer Verbindung das Recht
+  „Einträge in den Papierkorb legen“; ohne das Recht steht dort ein Hinweis statt der Knöpfe.
+- **Rückgängig** (Knopf oder **Strg+Z**) nimmt die letzten Schritte zurück; ein zurückgenommenes Kabel
+  liegt danach im Papierkorb. Ein Kabel, das du in diesem Patch-Modus selbst gesteckt hast, nimmst du
+  auch ohne Löschrecht zurück. Hat es inzwischen jemand umgesteckt oder bearbeitet, lehnt doku das
+  Rückgängig mit einem Hinweis ab (nichts wird überschrieben); ein getrenntes Kabel kommt nur zurück,
+  wenn beide Anschlüsse noch frei sind. Nach einem Neuladen der Seite beginnt der Stapel neu.
+  **Esc** bricht die Auswahl ab.
   Ohne Maus: Tab auf den Anschluss, Enter wählt. **Zoom** 1,5× oder 2× macht die Anschlüsse auf dem
   Handy groß genug für den Finger.
 - **Reihe patchen …**: von Gerät und Anschluss, nach Gerät und Anschluss, Anzahl und Schritt (jeder
@@ -573,9 +578,17 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
 - **Strecke zu einem anderen Patchfeld**: Ports von–bis auf ein zweites Patchfeld ab einem Port legen
   (z. B. Glasfaser zwischen zwei Verteilern); der Weg läuft dann durch beide Patchfelder.
 - **Dosenliste** (Mehr im Schrank oder im Raum): alle Dosen des Kunden, suchbar, druckbar und als CSV.
-- Dosen stehen im Verlauf, gehen mit Patchfeld oder Schrank in den Papierkorb und kommen mit ihm zurück,
-  stehen im Gesamtexport (Dosenliste.csv) und verschwinden mit dem Kunden. Eine einzelne Dose leerst du,
-  indem du ihre Bezeichnung löschst (ohne Papierkorb; der Verlauf hält es fest).
+- **Dosenliste** als CSV braucht das Recht „Alles exportieren“ (wie die übrigen Exporte); Ansehen und
+  Drucken gehen ohne.
+- **Rechte**: neue Dosen und Strecken anlegen und Texte ändern geht mit Schreibrecht. Eine vorhandene
+  Dose oder Strecke abnehmen (Bezeichnung leeren, **Strecke lösen**) oder durch etwas anderes ersetzen
+  braucht „Einträge in den Papierkorb legen“. Ersetzt das Speichern etwas, das du nicht ausdrücklich
+  abgenommen hast – etwa eine Dose am anderen Patchfeld einer neuen Strecke –, fragt doku vorher nach.
+- Abgenommenes geht in den **Papierkorb** (Eintrag „Dose/Strecke“) und kommt von dort zurück; eine
+  Strecke nur als Ganzes, also nur, wenn hinten an beiden Enden noch nichts Neues aufliegt.
+- Dosen stehen im Verlauf, gehen mit Patchfeld oder Schrank in den Papierkorb und kommen mit ihm zurück
+  (Strecken auch dort nur mit beiden Enden), stehen im Gesamtexport (Dosenliste.csv) und verschwinden
+  mit dem Kunden.
 
 ## Patchliste und Kabel-Beschriftung
 

@@ -1,6 +1,8 @@
 // Patchen und Gebäudeverkabelung gegen eine Wegwerf-Datenbank (2026-12-21): Migration 202612211000_schrank_dosen.sql,
 // Patch-Schritte unter Sperre (stecken, Hinweis mit „trotzdem“, belegt, gleiches Gerät, fremder Kunde, Reihe als ein
 // Schritt, Rückgängig, Umstecken), Dosen und Strecken am Patchfeld, Papierkorb samt Dosen, Dosenliste als CSV.
+// Review 3 (2026-12-21): Rechte (B1/W1, Kopfzeile x-no-delete = ohne doku.delete), Rückgängig nur mit gültigem
+// Nachweis und unverändertem Stand (W3, Kopfzeile x-user = anderer Benutzer), Strecken nur als Ganzes zurück (W4).
 // Aufbau wie rack-raum-db.test.js; läuft nur mit TEST_DB=1.
 "use strict";
 
@@ -30,7 +32,13 @@ if (!enabled) {
     registerRackRoutes(app, {
       pool: db.pool,
       logAudit: async () => {},
-      currentUser: () => "tester",
+      currentUser: (req) => req.headers["x-user"] || "tester",
+      hasPermission: (req, perm) => !(perm === "doku.delete" && req.headers["x-no-delete"]),
+      requirePermission: (req, res, perm) => {
+        if (!(perm === "doku.delete" && req.headers["x-no-delete"])) return true;
+        res.status(403).json({ error: "Dafür fehlt das Recht.", permission: perm });
+        return false;
+      },
       isAdminReq: () => true,
       viaAssistant: (_req, detail) => detail,
       safeUrl: (v) => String(v || ""),
@@ -61,6 +69,7 @@ if (!enabled) {
     f.pf2 = await add(f.rack2, { name: "PF2", type: "patchpanel", position_u: 1, height_u: 1, port_count: 12 });
     f.sw2 = await add(f.rack2, { name: "SW2", type: "switch", position_u: 2, height_u: 1, port_count: 8 });
     f.fsw = await add(f.fremdRack, { name: "FSW", type: "switch", position_u: 1, height_u: 1, port_count: 8 });
+    f.pf3 = await add(f.rack2, { name: "PF3", type: "patchpanel", position_u: 4, height_u: 1, port_count: 4, power_port_count: 1 });
   });
 
   after(async () => {
@@ -68,8 +77,8 @@ if (!enabled) {
     await db.drop();
   });
 
-  async function json(method, path, body) {
-    const res = await fetch(base + path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  async function json(method, path, body, headers = {}) {
+    const res = await fetch(base + path, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
     let parsed = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = text; }
@@ -77,7 +86,10 @@ if (!enabled) {
   }
   const port = async (deviceId, n) => (await db.pool.query(`SELECT id FROM ports WHERE device_id = $1 AND port_number = $2`, [deviceId, n])).rows[0].id;
   const connCount = async () => Number((await db.pool.query(`SELECT COUNT(*) FROM connections`)).rows[0].count);
-  const patch = (ops, extra = {}) => json("POST", `/api/customers/${f.kunde}/patch`, { ops, ...extra });
+  const SESSION = "sitzung-tester-1";
+  const patch = (ops, extra = {}, headers = {}) => json("POST", `/api/customers/${f.kunde}/patch`, { session: SESSION, ops, ...extra }, headers);
+  const NO_DELETE = { "x-no-delete": "1" };
+  const trashCount = async (table, id) => Number((await db.pool.query(`SELECT COUNT(*) FROM record_trash WHERE table_name = $1 AND record_id = $2`, [table, id])).rows[0].count);
 
   test("Migration: Kabelfarbe mit Werteliste, Dose oder Strecke, je Port höchstens eine Rückseite", async () => {
     const a = await port(f.pf, 23);
@@ -94,17 +106,18 @@ if (!enabled) {
     await db.pool.query(`DELETE FROM patch_outlets WHERE port_id = $1`, [a]);
   });
 
-  test("Stecken: Vorgaben werden gespeichert, Rückgängig löscht das eigene frische Kabel wirklich", async () => {
+  test("Stecken: Vorgaben werden gespeichert; Rückgängig mit Nachweis auch ohne Löschrecht, aber in den Papierkorb (B1)", async () => {
     const a = await port(f.pf, 1);
     const b = await port(f.sw, 1);
-    const r = await patch([{ op: "connect", port_a_id: a, port_b_id: b, purpose: "", cable_color: "blau", cable_type: "Cat6a", length_cm: 50 }], { label: "x" });
+    const r = await patch([{ op: "connect", port_a_id: a, port_b_id: b, purpose: "", cable_color: "blau", cable_type: "Cat6a", length_cm: 50 }], { label: "x" }, NO_DELETE);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const c = r.body.results[0].connection;
     assert.deepEqual([c.cable_color, c.cable_type, c.length_cm, c.created_by], ["blau", "Cat6a", 50, "tester"]);
-    assert.deepEqual(r.body.undo, [{ op: "disconnect", id: c.id, undo: true }]);
-    const u = await patch(r.body.undo);
-    assert.equal(u.status, 200);
-    assert.equal((await db.pool.query(`SELECT COUNT(*) FROM record_trash WHERE table_name = 'connections' AND record_id = $1`, [c.id])).rows[0].count, "0", "kein Papierkorb-Eintrag für einen Fehlklick");
+    assert.equal(r.body.undo.length, 1);
+    assert.deepEqual([r.body.undo[0].op, r.body.undo[0].id, typeof r.body.undo[0].undo_token], ["disconnect", c.id, "string"]);
+    const u = await patch(r.body.undo, {}, NO_DELETE);
+    assert.equal(u.status, 200, JSON.stringify(u.body));
+    assert.equal(await trashCount("connections", c.id), 1, "auch Rückgängig geht in den Papierkorb, nie endgültig");
     assert.equal(await connCount(), 0);
     // Rückgängig des Rückgängig steckt wieder
     const again = await patch(u.body.undo);
@@ -170,7 +183,9 @@ if (!enabled) {
     assert.equal(mv.status, 200, JSON.stringify(mv.body));
     const moved = (await db.pool.query(`SELECT * FROM connections WHERE id = $1`, [c.id])).rows[0];
     assert.ok(moved.port_a_id === to || moved.port_b_id === to);
-    assert.deepEqual(mv.body.undo, [{ op: "move", id: c.id, from_port_id: to, to_port_id: from }]);
+    const { undo_token: moveToken, ...moveBack } = mv.body.undo[0];
+    assert.deepEqual(moveBack, { op: "move", id: c.id, from_port_id: to, to_port_id: from });
+    assert.equal(typeof moveToken, "string");
     assert.equal((await patch(mv.body.undo)).status, 200);
     const cut = await patch([{ op: "disconnect", id: c.id }]);
     assert.equal(cut.status, 200);
@@ -179,7 +194,7 @@ if (!enabled) {
     const back = await patch(cut.body.undo);
     assert.equal(back.status, 200);
     const again = await patch([{ op: "disconnect", id: c.id }]);
-    assert.equal(again.status, 409, "die getrennte Verbindung gibt es nicht mehr");
+    assert.equal(again.status, 404, "die getrennte Verbindung gibt es nicht mehr – wie eine fremde (K3)");
   });
 
   test("Dosen: Massenpflege, Strecke zwischen zwei Patchfeldern (zwei Zeilen), nur an Patchfeldern, Löschen", async () => {
@@ -200,9 +215,13 @@ if (!enabled) {
     const fremdLoc = (await db.pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'F') RETURNING id`, [f.fremd])).rows[0].id;
     assert.notEqual((await json("PUT", `/api/customers/${f.kunde}/outlets`, { items: [{ port_id: await port(f.pf, 5), label: "x", location_id: fremdLoc }] })).status, 200);
     assert.equal((await json("PUT", `/api/customers/${f.kunde}/outlets`, { items: [{ port_id: await port(f.pf, 5), label: "x".repeat(41) }] })).status, 400);
-    // Strecke neu belegen: altes Gegenende wird mit entfernt
-    const t2 = await json("PUT", `/api/customers/${f.kunde}/outlets`, { items: [{ port_id: await port(f.pf, 10), peer_port_id: await port(f.pf2, 2) }] });
-    assert.equal(t2.status, 200);
+    // Strecke neu belegen: altes Gegenende wird mit entfernt – erst nach Rückfrage (K6), dann in den Papierkorb
+    const t2body = { items: [{ port_id: await port(f.pf, 10), peer_port_id: await port(f.pf2, 2) }] };
+    const ask = await json("PUT", `/api/customers/${f.kunde}/outlets`, t2body);
+    assert.equal(ask.status, 409);
+    assert.equal(ask.body.needs_confirm, true);
+    const t2 = await json("PUT", `/api/customers/${f.kunde}/outlets`, { ...t2body, confirm: true });
+    assert.equal(t2.status, 200, JSON.stringify(t2.body));
     const link2 = (await db.pool.query(`SELECT port_id FROM patch_outlets WHERE peer_port_id IS NOT NULL ORDER BY port_id`)).rows.map((x) => x.port_id);
     assert.deepEqual(link2.sort((x, y) => x - y), [await port(f.pf, 10), await port(f.pf2, 2)].sort((x, y) => x - y));
     // Leeren
@@ -242,5 +261,129 @@ if (!enabled) {
     }
     const after = (await db.pool.query(`SELECT port_id, label, peer_port_id FROM patch_outlets ORDER BY port_id`)).rows;
     assert.deepEqual(after, before);
+  });
+  const restoreTrash = async (table, recordId) => {
+    const t = (await db.pool.query(`SELECT id FROM record_trash WHERE table_name = $1 AND record_id = $2 ORDER BY id DESC LIMIT 1`, [table, recordId])).rows[0];
+    assert.ok(t, `Papierkorb-Eintrag ${table}/${recordId}`);
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await trash.restoreFromTrash(client, t.id);
+      await client.query("COMMIT");
+      return { ok: true, ...r };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      return { ok: false, error: err };
+    } finally {
+      client.release();
+    }
+  };
+  const outletAt = async (portId) => (await db.pool.query(`SELECT * FROM patch_outlets WHERE port_id = $1`, [portId])).rows[0];
+  const putOutlets = (body, headers) => json("PUT", `/api/customers/${f.kunde}/outlets`, body, headers);
+
+  test("B1: ohne doku.delete kein Trennen, kein Umstecken; fremde Verbindung antwortet wie eine unbekannte (K3)", async () => {
+    const r = await patch([{ op: "connect", port_a_id: await port(f.pf, 12), port_b_id: await port(f.sw, 12) }]);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const c = r.body.results[0].connection;
+    const cut = await patch([{ op: "disconnect", id: c.id }], {}, NO_DELETE);
+    assert.equal(cut.status, 403);
+    assert.equal(cut.body.permission, "doku.delete");
+    const flag = await patch([{ op: "disconnect", id: c.id, undo: true }], {}, NO_DELETE);
+    assert.equal(flag.status, 403, "der alte Client-Schalter öffnet nichts");
+    const mv = await patch([{ op: "move", id: c.id, from_port_id: await port(f.sw, 12), to_port_id: await port(f.sw, 21) }], {}, NO_DELETE);
+    assert.equal(mv.status, 403);
+    const still = (await db.pool.query(`SELECT port_a_id, port_b_id FROM connections WHERE id = $1`, [c.id])).rows[0];
+    assert.deepEqual(still, { port_a_id: c.port_a_id, port_b_id: c.port_b_id });
+    // Fremde Verbindung: 404 wie eine, die es nicht gibt; ihre Ports bleiben unberührt.
+    const fc = (await db.pool.query(`INSERT INTO connections (port_a_id, port_b_id) VALUES ($1, $2) RETURNING id`, [await port(f.fsw, 1), await port(f.fsw, 2)])).rows[0].id;
+    const fremd = await patch([{ op: "disconnect", id: fc }]);
+    const unbekannt = await patch([{ op: "disconnect", id: 2147483000 }]);
+    assert.equal(fremd.status, 404);
+    assert.deepEqual(fremd.body, unbekannt.body);
+    assert.equal((await patch([{ op: "disconnect", id: "99999999999" }])).status, 400, "zu große Kennung → 400, nicht 500 (K4)");
+    await db.pool.query(`DELETE FROM connections WHERE id = $1`, [fc]);
+    assert.equal((await patch([{ op: "disconnect", id: c.id }])).status, 200);
+  });
+
+  test("W3: Rückgängig nach fremder Änderung, aus anderer Sitzung oder von anderem Benutzer wird abgelehnt", async () => {
+    const r = await patch([{ op: "connect", port_a_id: await port(f.pf, 13), port_b_id: await port(f.sw, 13) }], {}, NO_DELETE);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const c = r.body.results[0].connection;
+    assert.equal((await patch(r.body.undo, { session: "andere-sitzung-9" }, NO_DELETE)).status, 409);
+    assert.equal((await patch(r.body.undo, {}, { ...NO_DELETE, "x-user": "bert" })).status, 409);
+    // Jemand bearbeitet die Verbindung (wie PUT /api/connections/:id): Rückgängig würde das überschreiben.
+    await db.pool.query(`UPDATE connections SET note = 'von Bert' WHERE id = $1`, [c.id]);
+    const late = await patch(r.body.undo, {}, NO_DELETE);
+    assert.equal(late.status, 409);
+    assert.match(late.body.error, /inzwischen geändert/);
+    assert.equal((await patch(r.body.undo)).status, 409, "auch mit Löschrecht nicht über fremde Änderungen hinweg");
+    assert.ok((await db.pool.query(`SELECT 1 FROM connections WHERE id = $1`, [c.id])).rows.length, "Verbindung steht noch");
+    // Umstecken zurück, nachdem jemand anders umgesteckt hat: abgelehnt.
+    const mv = await patch([{ op: "move", id: c.id, from_port_id: await port(f.sw, 13), to_port_id: await port(f.sw, 14) }]);
+    assert.equal(mv.status, 200, JSON.stringify(mv.body));
+    await db.pool.query(`UPDATE connections SET port_b_id = $2 WHERE id = $1 AND port_b_id = $3`, [c.id, await port(f.sw, 15), await port(f.sw, 14)]);
+    await db.pool.query(`UPDATE connections SET port_a_id = $2 WHERE id = $1 AND port_a_id = $3`, [c.id, await port(f.sw, 15), await port(f.sw, 14)]);
+    assert.equal((await patch(mv.body.undo)).status, 409);
+    assert.equal((await patch([{ op: "disconnect", id: c.id }])).status, 200);
+  });
+
+  test("W1/K6/K7: Dosen – Text ändern ohne Löschrecht, Abnehmen/Ersetzen nur mit Recht, nach Rückfrage und in den Papierkorb", async () => {
+    const p15 = await port(f.pf, 15);
+    assert.equal((await putOutlets({ items: [{ port_id: p15, label: "3.15", room: "Lager" }] }, NO_DELETE)).status, 200);
+    const before = await outletAt(p15);
+    const txt = await putOutlets({ items: [{ port_id: p15, label: "3.15", room: "Büro 3" }] }, NO_DELETE);
+    assert.equal(txt.status, 200, JSON.stringify(txt.body));
+    const after = await outletAt(p15);
+    assert.deepEqual([after.id, after.room], [before.id, "Büro 3"], "Text ändern = dieselbe Zeile");
+    assert.equal((await putOutlets({ items: [], clear: [p15] }, NO_DELETE)).status, 403);
+    assert.equal((await putOutlets({ items: [{ port_id: p15, peer_port_id: await port(f.pf2, 7) }] }, NO_DELETE)).status, 403);
+    assert.equal((await outletAt(p15)).label, "3.15", "nichts geändert");
+    // Strecke auf einen Gegen-Port mit Dose: Rückfrage, dann Dose in den Papierkorb.
+    const q7 = await port(f.pf2, 7);
+    assert.equal((await putOutlets({ items: [{ port_id: q7, label: "4.07" }] })).status, 200);
+    const dose = await outletAt(q7);
+    const p16 = await port(f.pf, 16);
+    const body = { items: [{ port_id: p16, peer_port_id: q7 }] };
+    const ask = await putOutlets(body);
+    assert.equal(ask.status, 409);
+    assert.equal(ask.body.needs_confirm, true);
+    assert.match(ask.body.warnings.join(" "), /4\.07/);
+    const ok = await putOutlets({ ...body, confirm: true });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(await trashCount("patch_outlets", dose.id), 1);
+    // Doppelt gesendet: keine Änderung, kein weiterer Papierkorb-Eintrag.
+    const twice = await putOutlets({ ...body, confirm: true });
+    assert.deepEqual([twice.status, twice.body.changed, twice.body.removed], [200, 0, 0]);
+    // Die Dose kommt nicht zurück, solange die Strecke dort aufliegt.
+    const blocked = await restoreTrash("patch_outlets", dose.id);
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.error instanceof trash.TrashConflictError);
+    // Strecke abnehmen: beide Zeilen in einem Papierkorb-Eintrag, zurück nur als Ganzes.
+    const main = await outletAt(p16);
+    assert.equal((await putOutlets({ items: [], clear: [p16] })).status, 200);
+    assert.equal(await outletAt(p16), undefined);
+    assert.equal(await outletAt(q7), undefined);
+    const back = await restoreTrash("patch_outlets", main.id);
+    assert.equal(back.ok, true, back.error && back.error.message);
+    assert.equal((await outletAt(p16)).peer_port_id, q7);
+    assert.equal((await outletAt(q7)).peer_port_id, p16);
+    // K7: Strom-Port eines Patchfelds trägt keine Strecke.
+    const power = (await db.pool.query(`SELECT id FROM ports WHERE device_id = $1 AND kind = 'power'`, [f.pf3])).rows[0].id;
+    assert.equal((await putOutlets({ items: [{ port_id: await port(f.pf, 17), peer_port_id: power }] })).status, 400);
+  });
+
+  test("W4: Strecke kommt mit dem Gerät nur als Ganzes zurück, nie halb", async () => {
+    const p18 = await port(f.pf, 18);
+    const q9 = await port(f.pf2, 9);
+    assert.equal((await putOutlets({ items: [{ port_id: p18, peer_port_id: q9 }] })).status, 200);
+    const del = await json("DELETE", `/api/devices/${f.pf2}`);
+    assert.ok(del.status === 200 || del.status === 204, JSON.stringify(del.body));
+    assert.equal(await outletAt(p18), undefined, "Gegen-Zeile per CASCADE weg");
+    assert.equal((await putOutlets({ items: [{ port_id: p18, label: "5.18" }] })).status, 200);
+    const r = await restoreTrash("devices", f.pf2);
+    assert.equal(r.ok, true, r.error && r.error.message);
+    assert.ok(r.skipped.some((t) => /Strecke hinten/.test(t)), JSON.stringify(r.skipped));
+    assert.equal((await outletAt(p18)).label, "5.18");
+    assert.equal(await outletAt(q9), undefined, "keine halbe Strecke am wiederhergestellten Patchfeld");
   });
 }

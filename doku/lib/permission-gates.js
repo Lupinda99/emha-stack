@@ -45,12 +45,32 @@ const DELETE_GATED_OTHER = [
   { method: "POST", pattern: /^customers\/[^/]+\/general-devices\/merge$/ },
 ];
 
+// Sammelrouten, die je nach Rumpf auch entfernen (Review 3 zum Patchen, B1/W1, 2026-12-21). Hier entscheidet der
+// Rumpf (express.json läuft vor dieser Sperre); die Route prüft dasselbe noch einmal, dort auch das, was nur unter
+// Sperre der Datenbank sichtbar ist (Ersetzen einer vorhandenen Dose, gültiger Rückgängig-Nachweis).
+//  - Patch-Modus: Trennen und Umstecken eines bestehenden Kabels = wie DELETE /api/connections/:id. Ausgenommen ist
+//    nur der Rückgängig-Schritt mit Server-Nachweis (`undo_token`) – ob der gilt, entscheidet die Route.
+//  - Dosen/Strecken: Abnehmen (`clear`).
+function patchRemovesConnection(body) {
+  const ops = body && Array.isArray(body.ops) ? body.ops : [];
+  return ops.some((o) => !o || typeof o !== "object" || o.op === "move" || (o.op === "disconnect" && !(typeof o.undo_token === "string" && o.undo_token)));
+}
+function outletsRemove(body) {
+  return !!(body && Array.isArray(body.clear) && body.clear.length > 0);
+}
+const DELETE_GATED_BODY = [
+  { method: "POST", pattern: /^customers\/[^/]+\/patch$/, when: patchRemovesConnection },
+  { method: "PUT", pattern: /^customers\/[^/]+\/outlets$/, when: outletsRemove },
+];
+
 // GET-Pfade, die Daten als Datei aus der App herausgeben und deshalb `doku.export` brauchen.
 const EXPORT_GATED = [
   /^customers\/[^/]+\/export-all$/,
   /^customers\/[^/]+\/notfallblatt$/,
   /^customers\/[^/]+\/network-plan\/export\.(svg|pdf)$/,
   /^customers\/[^/]+\/assets\/export\.csv$/,
+  // Dosenliste der Gebäudeverkabelung (Review 3, W2).
+  /^customers\/[^/]+\/outlets\.csv$/,
   /^documents\/[^/]+\/export\.(md|pdf)$/,
 ];
 
@@ -73,12 +93,13 @@ function apiPath(reqPath) {
   return p.startsWith("/api/") ? p.slice(5) : null;
 }
 
-function needsDeletePermission(method, reqPath) {
+function needsDeletePermission(method, reqPath, body) {
   const p = apiPath(reqPath);
   if (p === null) return false;
   if (p === BAD_PATH) return true;
   const m = String(method || "").toUpperCase();
   if (m === "DELETE") return DELETE_GATED.some((re) => re.test(p));
+  if (DELETE_GATED_BODY.some((g) => g.method === m && g.pattern.test(p) && g.when(body))) return true;
   return DELETE_GATED_OTHER.some((g) => g.method === m && g.pattern.test(p));
 }
 
@@ -97,7 +118,7 @@ function permissionGates(requirePermission) {
     if (String(req.path || "").startsWith("/api/") && apiPath(req.path) === BAD_PATH) {
       return res.status(400).json({ error: "Ungültige Adresse." });
     }
-    if (needsDeletePermission(req.method, req.path) && !requirePermission(req, res, "doku.delete")) return;
+    if (needsDeletePermission(req.method, req.path, req.body) && !requirePermission(req, res, "doku.delete")) return;
     if (needsExportPermission(req.method, req.path) && !requirePermission(req, res, "doku.export")) return;
     next();
   };
@@ -106,7 +127,9 @@ function permissionGates(requirePermission) {
 module.exports = {
   DELETE_GATED,
   DELETE_GATED_OTHER,
+  DELETE_GATED_BODY,
   EXPORT_GATED,
+  patchRemovesConnection,
   needsDeletePermission,
   needsExportPermission,
   permissionGates,

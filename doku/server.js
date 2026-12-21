@@ -989,7 +989,7 @@ require("./routes/locations")(app, deps);
 // kommen zurück, weil der PDF-Export und GET /api/customers/:id sie brauchen.
 const { getRackFullData, racksForCustomer, roomsForCustomer, overlaps: rackOverlaps, createPorts: createRackPorts } = registerRackRoutes(app, {
   pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
-  publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES,
+  publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES, hasPermission, requirePermission,
 });
 
 // --- Geräteakte (Paket T, 2026-09-24) ------------------------------------------------------------

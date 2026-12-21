@@ -6,13 +6,22 @@
 // Registriert von rack-routes.js. Alle Routen hängen unter /api/customers/:id/…: Kundenkreis und Papierkorb-Riegel
 // lösen den Kunden aus dem Pfad (lib/trashed-customer-guard.js, lib/scope-map.js), Schreiben braucht doku.write
 // (server.js). Zusätzlich muss jeder genannte Port und jede genannte Verbindung zu genau diesem Kunden gehören – sonst
-// 404, ohne zu verraten, ob es die Kennung woanders gibt.
+// 404, ohne zu verraten, ob es die Kennung woanders gibt (unbekannt und fremd gleich, Review 3 K3).
+//
+// Rechte (Review 3, B1/W1/W3): Trennen und Umstecken eines bestehenden Kabels sowie Abnehmen oder Ersetzen einer
+// vorhandenen Dose/Strecke brauchen `doku.delete` – wie DELETE /api/connections/:id. Geprüft in lib/permission-gates.js
+// (aus dem Rumpf) UND hier (auch, was erst unter Sperre sichtbar ist). Entferntes geht immer in den Papierkorb.
+// Rückgängig entscheidet der Server: Ein Gegen-Schritt trägt einen signierten Nachweis (`undo_token`: Verbindung, beide
+// Enden, Stand der Felder, Benutzer, Sitzung des Patch-Modus). Ohne `doku.delete` darf nur ein Kabel zurückgenommen
+// werden, das derselbe Benutzer in derselben Sitzung gesteckt hat und das seitdem unverändert ist; abweichender Stand
+// → 409 für alle. Der Schlüssel lebt nur im Prozess: nach einem Neustart gibt es kein Rückgängig mehr.
 //
 // Sperren: wie beim Einbau erst sperren, dann mit frischem Schnappschuss prüfen. Gesperrt werden alle beteiligten Ports
 // (FOR UPDATE, aufsteigende id); POST /api/connections sperrt seine beiden Ports genauso, zwei gleichzeitige Stecker auf
 // denselben Port laufen also nacheinander, der zweite sieht den ersten.
 "use strict";
 
+const crypto = require("crypto");
 const trash = require("./trash");
 const rackModel = require("./public/racks-model");
 const P = require("./public/racks-patch");
@@ -25,14 +34,57 @@ class PatchError extends Error {
   }
 }
 
+// Kennungen: nur ganze Zahlen im Bereich der INTEGER-Spalten (Review 3, K4: sonst 500 aus Postgres).
+const MAX_ID = 2147483647;
 const intOf = (v) => {
-  const n = typeof v === "number" ? v : Number.parseInt(String(v ?? ""), 10);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  const n = typeof v === "number" ? v : /^\d{1,10}$/.test(String(v ?? "").trim()) ? Number(String(v).trim()) : NaN;
+  return Number.isInteger(n) && n > 0 && n <= MAX_ID ? n : null;
 };
 
 const CONN_FIELDS = ["port_a_id", "port_b_id", "vlan", "cable_type", "speed", "note", "trunk", "tagged_vlans", "purpose", "length_cm", "cable_color"];
 
-module.exports = function registerRackPatchRoutes(app, { pool, logAudit, currentUser }) {
+// --- Rückgängig-Nachweis --------------------------------------------------------------------------------------------
+const UNDO_KEY = crypto.randomBytes(32);
+const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const connState = (c) => crypto.createHash("sha256").update(JSON.stringify(CONN_FIELDS.map((f) => (c[f] === undefined ? null : c[f])))).digest("base64url");
+const sign = (data) => crypto.createHmac("sha256", UNDO_KEY).update(data).digest("base64url");
+function undoToken(kind, conn, actor, session) {
+  if (!session) return undefined;
+  const data = Buffer.from(JSON.stringify({ k: kind, c: conn.id, a: conn.port_a_id, b: conn.port_b_id, h: connState(conn), u: actor, s: session })).toString("base64url");
+  return `${data}.${sign(data)}`;
+}
+function readUndoToken(token) {
+  const [data, mac] = String(token || "").split(".");
+  if (!data || !mac) return null;
+  const want = Buffer.from(sign(data));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  try {
+    return JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+module.exports = function registerRackPatchRoutes(app, deps) {
+  const { pool, logAudit, currentUser } = deps;
+  // Fehlen die Rechte-Helfer (Tests ohne server.js), gilt „kein Löschrecht“ – nie still erlaubt.
+  const hasPermission = typeof deps.hasPermission === "function" ? deps.hasPermission : () => false;
+  const requirePermission = typeof deps.requirePermission === "function"
+    ? deps.requirePermission
+    : (req, res, name) => {
+      if (hasPermission(req, name)) return true;
+      res.status(403).json({ error: "Dafür fehlt das Recht.", permission: name });
+      return false;
+    };
+  // VLAN-Prüfung wie beim Verbinden per Dialog (Review 3, K1).
+  const vlanFrom = typeof deps.vlanFrom === "function" ? deps.vlanFrom : (raw) => {
+    const t = raw === "" || raw == null ? null : String(raw).trim();
+    const v = t === null ? null : /^\d{1,4}$/.test(t) ? Number(t) : NaN;
+    return v !== null && (!Number.isInteger(v) || v < 1 || v > 4094) ? { error: "VLAN muss eine Zahl zwischen 1 und 4094 sein" } : { value: v };
+  };
+  const parseVlanList = typeof deps.parseVlanList === "function" ? deps.parseVlanList : (v) => String(v || "").trim();
+
   // Alle Daten, die Weg, Patchliste, Dosenliste und „Reihe patchen" brauchen – ohne jedes Zugangsdaten-Feld.
   async function patchData(db, customerId) {
     const [racks, devices, ports, connections, outlets, locations] = await Promise.all([
@@ -82,15 +134,16 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
     res.json(await patchData(pool, customerId));
   });
 
-  // Ports sperren und beschreiben (Gerät, Art, Patchfeld, Kunde); Name wie am Gerät für Meldungen.
-  async function lockPorts(client, portIds) {
+  // Ports dieses Kunden sperren und beschreiben (Gerät, Art, Patchfeld); Name wie am Gerät für Meldungen. Fremde Ports
+  // werden weder gesperrt noch geliefert (Review 3, K3). `lock: false` nur beschreiben.
+  async function lockPorts(client, customerId, portIds, { lock = true } = {}) {
     const ids = [...new Set(portIds)].sort((a, b) => a - b);
     if (!ids.length) return new Map();
     const { rows } = await client.query(
       `SELECT p.id, p.kind, p.port_number, p.device_id, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id
          FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
-        WHERE p.id = ANY($1::int[]) ORDER BY p.id FOR UPDATE OF p`,
-      [ids]
+        WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id${lock ? " FOR UPDATE OF p" : ""}`,
+      [ids, customerId]
     );
     const deviceIds = [...new Set(rows.map((r) => r.device_id))];
     const { rows: siblings } = deviceIds.length
@@ -114,25 +167,25 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
       if (!a || !b) throw new PatchError(400, `${at}Ungültige Ports.`);
       const defaults = P.cableDefaultsFrom(o);
       if (defaults.error) throw new PatchError(400, at + defaults.error);
-      const vlan = o.vlan === undefined || o.vlan === null || o.vlan === "" ? null : Number.parseInt(o.vlan, 10);
-      if (vlan !== null && (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094)) throw new PatchError(400, `${at}VLAN muss eine Zahl zwischen 1 und 4094 sein.`);
+      const vlanRes = vlanFrom(o.vlan);
+      if (vlanRes.error) throw new PatchError(400, `${at}${vlanRes.error}.`);
       const text = (v, max) => String(v || "").trim().slice(0, max);
       return {
-        op: "connect", a, b, raw: o, vlan, ...defaults,
-        speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? text(o.tagged_vlans, 500) : "",
+        op: "connect", a, b, raw: o, vlan: vlanRes.value, ...defaults,
+        speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? parseVlanList(o.tagged_vlans).slice(0, 500) : "",
       };
     }
     if (o.op === "disconnect") {
       const id = intOf(o.id);
       if (!id) throw new PatchError(400, `${at}Ungültige Verbindung.`);
-      return { op: "disconnect", id, undo: !!o.undo };
+      return { op: "disconnect", id, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null };
     }
     if (o.op === "move") {
       const id = intOf(o.id);
       const from = intOf(o.from_port_id);
       const to = intOf(o.to_port_id);
       if (!id || !from || !to) throw new PatchError(400, `${at}Umstecken braucht Verbindung, alten und neuen Port.`);
-      return { op: "move", id, from, to };
+      return { op: "move", id, from, to, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null };
     }
     throw new PatchError(400, `${at}Unbekannter Schritt.`);
   }
@@ -152,6 +205,10 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
     } catch (err) {
       return res.status(err.status || 400).json({ error: err.message });
     }
+    // Trennen/Umstecken eines bestehenden Kabels = Löschen (B1). Ausgenommen nur der Rückgängig-Schritt mit Nachweis;
+    // ob der gilt, wird unten unter Sperre geprüft.
+    if (ops.some((o) => o.op === "move" || (o.op === "disconnect" && !o.token)) && !requirePermission(req, res, "doku.delete")) return;
+    const session = typeof body.session === "string" && SESSION_RE.test(body.session) ? body.session : "";
     const actor = currentUser(req);
     const client = await pool.connect();
     const audits = [];
@@ -159,16 +216,24 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
     let undo;
     try {
       await client.query("BEGIN");
-      // Verbindungen der Schritte (Trennen/Umstecken) zuerst lesen, um ihre Ports mitzusperren.
+      // Verbindungen der Schritte (Trennen/Umstecken) zuerst lesen, um ihre Ports mitzusperren – nur die dieses Kunden;
+      // unbekannt und fremd sind gleich „nicht gefunden“ (K3).
       const connIds = [...new Set(ops.filter((o) => o.op !== "connect").map((o) => o.id))];
-      const { rows: connRows } = connIds.length ? await client.query(`SELECT * FROM connections WHERE id = ANY($1::int[])`, [connIds]) : { rows: [] };
+      const { rows: connRows } = connIds.length
+        ? await client.query(
+          `SELECT c.* FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+            WHERE c.id = ANY($1::int[]) AND r.customer_id = $2`,
+          [connIds, customerId]
+        )
+        : { rows: [] };
+      if (connRows.length !== connIds.length) throw new PatchError(404, "Verbindung nicht gefunden (inzwischen getrennt?). Bitte neu laden.");
       const portIds = [];
       for (const o of ops) {
         if (o.op === "connect") portIds.push(o.a, o.b);
         if (o.op === "move") portIds.push(o.from, o.to);
       }
       for (const c of connRows) portIds.push(c.port_a_id, c.port_b_id);
-      const ports = await lockPorts(client, portIds);
+      const ports = await lockPorts(client, customerId, portIds);
       // Verbindungen nach der Sperre frisch lesen (zwischen erstem Lesen und Sperre getrennt?).
       const { rows: fresh } = await client.query(
         `SELECT * FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[]) OR id = ANY($2::int[])`,
@@ -215,12 +280,31 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
           }
         } else {
           const c = conns.get(o.id);
-          if (!c || busy.get(c.port_a_id) !== c.id) {
-            problems.push(`${at}Die Verbindung gibt es nicht mehr (inzwischen getrennt?). Bitte neu laden.`);
+          if (!c) throw new PatchError(404, "Verbindung nicht gefunden (inzwischen getrennt?). Bitte neu laden.");
+          // Zwischen erstem Lesen und Sperre umgesteckt: der neue Port ist nicht gesperrt (K5).
+          if (!ports.has(c.port_a_id) || !ports.has(c.port_b_id)) {
+            throw new PatchError(409, "Die Verbindung wurde gerade umgesteckt. Bitte neu laden.");
+          }
+          if (busy.get(c.port_a_id) !== c.id) {
+            problems.push(`${at}Die Verbindung kommt in mehreren Schritten vor oder ist schon getrennt. Bitte neu laden.`);
             return;
           }
           portOf(c.port_a_id);
           portOf(c.port_b_id);
+          // Rückgängig (W3): nur mit gültigem Nachweis aus dieser Sitzung und nur, solange die Verbindung unverändert ist.
+          if (o.token) {
+            const t = readUndoToken(o.token);
+            const kind = o.op === "disconnect" ? "created" : "moved";
+            if (!t || t.k !== kind || t.c !== c.id || t.u !== actor || !session || t.s !== session || (kind === "created" && c.created_by !== actor)) {
+              problems.push(`${at}Rückgängig geht hier nicht mehr (andere Sitzung oder anderer Benutzer). Bitte neu laden.`);
+              return;
+            }
+            if (t.a !== c.port_a_id || t.b !== c.port_b_id || t.h !== connState(c)) {
+              problems.push(`${at}Die Verbindung ${ports.get(c.port_a_id).text} ↔ ${ports.get(c.port_b_id).text} wurde inzwischen geändert (umgesteckt oder bearbeitet, siehe Verlauf). Rückgängig würde diese Änderung überschreiben und ist deshalb gesperrt.`);
+              return;
+            }
+            o.undoOk = true;
+          }
           if (o.op === "disconnect") {
             busy.delete(c.port_a_id);
             busy.delete(c.port_b_id);
@@ -259,19 +343,15 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
             [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color]
           );
           results.push({ op: "connect", connection: rows[0] });
-          undo.unshift({ op: "disconnect", id: rows[0].id, undo: true });
+          undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session) });
           audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: "Im Patch-Modus gesteckt" });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
-          // Rückgängig eines eben selbst gesteckten Kabels: wirklich weg (kein Papierkorb-Eintrag für einen Fehlklick).
-          // Alles andere geht wie „Trennen" in den Papierkorb.
-          const fresh = o.undo && c.created_by === actor && Date.now() - new Date(c.created_at).getTime() < 12 * 3600 * 1000;
-          if (fresh) await client.query(`DELETE FROM connections WHERE id = $1`, [c.id]);
-          else {
-            await trash.moveToTrash(client, {
-              table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id),
-            });
-          }
+          // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
+          await trash.moveToTrash(client, {
+            table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id),
+          });
+          const fresh = !!o.undoOk;
           results.push({ op: "disconnect", id: c.id });
           const back = { op: "connect" };
           for (const f of CONN_FIELDS) back[f] = c[f];
@@ -282,7 +362,7 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
           const { rows } = await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2 RETURNING *`, [o.to, c.id]);
           results.push({ op: "move", connection: rows[0] });
-          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from });
+          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session) });
           audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: `Umgesteckt: ${ports.get(o.from).text} → ${ports.get(o.to).text}` });
         }
       }
@@ -340,35 +420,103 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
       return res.status(400).json({ error: "Ein Port kommt mehrfach vor." });
     }
     const actor = currentUser(req);
+    const mayDelete = hasPermission(req, "doku.delete");
     const client = await pool.connect();
     const changedByDevice = new Map();
+    const removedTexts = [];
+    let changed = 0;
     try {
       await client.query("BEGIN");
-      const ports = await lockPorts(client, [...touched]);
+      const ports = await lockPorts(client, customerId, [...touched]);
+      const itemPorts = new Set([...norm.map((n) => n.port), ...norm.filter((n) => n.peer).map((n) => n.peer)]);
       for (const id of touched) {
         const p = ports.get(id);
-        if (!p || p.customer_id !== customerId) throw new PatchError(404, "Port nicht gefunden");
+        if (!p) throw new PatchError(404, "Port nicht gefunden");
         if (p.type !== "patchpanel") throw new PatchError(400, `${p.text}: Dosen und Strecken gibt es nur an Patchfeld-Ports.`);
+        // Strom-Ports eines Patchfelds tragen weder Dose noch Strecke (Review 3, K7; die Oberfläche filtert sie auch).
+        if (itemPorts.has(id) && p.kind === "power") throw new PatchError(400, `${p.text}: Dosen und Strecken gibt es nur an Daten-Ports.`);
       }
       const locIds = [...new Set(norm.filter((n) => n.location_id).map((n) => n.location_id))];
       if (locIds.length) {
         const { rows } = await client.query(`SELECT id FROM locations WHERE id = ANY($1::int[]) AND customer_id = $2`, [locIds, customerId]);
         if (rows.length !== locIds.length) throw new PatchError(400, "Standort nicht gefunden.");
       }
-      // Was bisher an den Ports hing (auch das Gegenende einer alten Strecke) – alles davon wird ersetzt.
+      // Was bisher an den Ports hing (auch das Gegenende einer alten Strecke).
       const { rows: old } = await client.query(
-        `SELECT * FROM patch_outlets WHERE port_id = ANY($1::int[]) OR peer_port_id = ANY($1::int[]) FOR UPDATE`, [[...touched]]
+        `SELECT * FROM patch_outlets WHERE customer_id = $2 AND (port_id = ANY($1::int[]) OR peer_port_id = ANY($1::int[])) ORDER BY id FOR UPDATE`,
+        [[...touched], customerId]
       );
-      // Eine alte Strecke zu einem NICHT genannten Port endet mit: dessen Seite muss mit (sonst bliebe eine halbe Strecke).
-      const orphanEnds = old.filter((o) => o.peer_port_id && !touched.has(o.port_id)).map((o) => o.port_id);
-      if (old.length) await client.query(`DELETE FROM patch_outlets WHERE id = ANY($1::int[])`, [old.map((o) => o.id)]);
+      const oldByPort = new Map(old.map((o) => [o.port_id, o]));
+      // Gegenenden alter Strecken an nicht genannten Ports nur beschreiben (für Meldungen), nicht sperren.
+      const farIds = old.filter((o) => !ports.has(o.port_id)).map((o) => o.port_id);
+      const far = farIds.length ? await lockPorts(client, customerId, farIds, { lock: false }) : new Map();
+      const portText = (id) => (ports.get(id) || far.get(id) || { text: "anderes Patchfeld" }).text;
+
+      // Plan: was bleibt (gleich), was nur Text ändert (doku.write), was entfernt wird (doku.delete, Papierkorb).
+      // Eine Strecke wird nur als Ganzes entfernt; ihr Eintrag im Papierkorb trägt beide Zeilen (trash.js).
+      const removals = new Map(); // id der Hauptzeile → { row, text, implicit }
+      const removedIds = new Set();
+      const removeAt = (portId, implicit) => {
+        const row = oldByPort.get(portId);
+        if (!row || removedIds.has(row.id)) return;
+        removedIds.add(row.id);
+        const partner = row.peer_port_id ? oldByPort.get(row.peer_port_id) : null;
+        if (partner && partner.peer_port_id === row.port_id) removedIds.add(partner.id);
+        const text = row.peer_port_id ? `Strecke ${portText(row.port_id)} ↔ ${portText(row.peer_port_id)}` : `Dose ${row.label} an ${portText(row.port_id)}`;
+        removals.set(row.id, { row, text, implicit });
+      };
+      const updates = [];
+      const inserts = [];
+      for (const id of clear) removeAt(id, false);
+      for (const n of norm) {
+        if (n.peer) {
+          const rp = oldByPort.get(n.port);
+          const rq = oldByPort.get(n.peer);
+          // Gleiche Strecke schon da: nichts tun (doppelt gesendet = keine Änderung, K6).
+          if (rp && rq && rp.peer_port_id === n.peer && rq.peer_port_id === n.port) continue;
+          removeAt(n.port, true);
+          removeAt(n.peer, true);
+          inserts.push(n);
+          continue;
+        }
+        const row = oldByPort.get(n.port);
+        if (row && !row.peer_port_id) {
+          const same = row.label === n.label && row.room === n.room && (row.location_id || null) === (n.location_id || null) && row.note === n.note;
+          if (!same) updates.push({ id: row.id, ...n });
+          continue;
+        }
+        if (row) removeAt(n.port, true);
+        inserts.push(n);
+      }
+      if (removals.size && !mayDelete) {
+        throw new PatchError(403, "Dafür fehlt das Recht.", { needPermission: "doku.delete" });
+      }
+      // Was nicht ausdrücklich abgenommen wird, aber beim Ersetzen wegfällt (auch am Gegen-Port): erst nachfragen (K6).
+      const implicit = [...removals.values()].filter((r) => r.implicit).map((r) => r.text);
+      if (implicit.length && !b.confirm) {
+        throw new PatchError(409, implicit.length === 1 ? `Wird ersetzt: ${implicit[0]}.` : `${implicit.length} Einträge werden ersetzt: ${implicit.slice(0, 3).join(", ")}${implicit.length > 3 ? " …" : ""}.`, {
+          needs_confirm: true, warnings: implicit.map((t) => `Wird ersetzt (Papierkorb): ${t}`),
+        });
+      }
       const note = (portId, text) => {
         const p = ports.get(portId);
         if (!p) return;
         if (!changedByDevice.has(p.device_name)) changedByDevice.set(p.device_name, []);
         changedByDevice.get(p.device_name).push(text);
       };
-      for (const n of norm) {
+      // Entfernen = Papierkorb (W1), mit dem vollständigen Vorher-Stand im Eintrag.
+      for (const { row, text } of removals.values()) {
+        await trash.moveToTrash(client, { table: "patch_outlets", id: row.id, customerId, actor, displayName: text });
+        removedTexts.push(text);
+      }
+      for (const u of updates) {
+        await client.query(
+          `UPDATE patch_outlets SET label = $2, room = $3, location_id = $4, note = $5 WHERE id = $1`,
+          [u.id, u.label, u.room, u.location_id, u.note]
+        );
+        note(u.port, `Dose ${u.label}`);
+      }
+      for (const n of inserts) {
         if (n.peer) {
           await client.query(
             `INSERT INTO patch_outlets (customer_id, port_id, peer_port_id, created_by) VALUES ($1, $2, $3, $4), ($1, $3, $2, $4)`,
@@ -383,12 +531,14 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
           note(n.port, `Dose ${n.label}`);
         }
       }
-      for (const id of clear) note(id, "Rückseite frei");
-      if (orphanEnds.length) changedByDevice.set("(Gegenende)", [`${orphanEnds.length} Strecke(n) am Gegenende mit entfernt`]);
+      changed = updates.length + inserts.length;
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      if (err instanceof PatchError) return res.status(err.status).json({ error: err.message });
+      if (err instanceof PatchError) {
+        if (err.extra.needPermission) return requirePermission(req, res, err.extra.needPermission);
+        return res.status(err.status).json({ error: err.message, ...err.extra });
+      }
       throw err;
     } finally {
       client.release();
@@ -399,7 +549,13 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
         detail: `Gebäudeverkabelung: ${list.length > 4 ? `${list.slice(0, 4).join(", ")} … (${list.length} Ports)` : list.join(", ")}`, actor,
       });
     }
-    res.json({ ok: true, changed: norm.length, cleared: clear.length });
+    for (const text of removedTexts) {
+      await logAudit(pool, {
+        customerId, customerName: name, entityType: "device", entityName: text, action: "deleted",
+        detail: "Gebäudeverkabelung abgenommen (liegt im Papierkorb)", actor,
+      });
+    }
+    res.json({ ok: true, changed, removed: removedTexts.length });
   });
 
   // Dosenliste als CSV (Semikolon, UTF-8 mit BOM für Excel): Dose, Raum/Ort, Standort, Patchfeld, Port, Schrank, Weg.
@@ -432,3 +588,6 @@ module.exports = function registerRackPatchRoutes(app, { pool, logAudit, current
 
   return { patchData };
 };
+
+// Nur für Tests ohne Datenbank (Rückgängig-Nachweis, Kennungen).
+module.exports._test = { undoToken, readUndoToken, connState, intOf };

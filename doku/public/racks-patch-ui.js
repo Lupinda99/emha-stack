@@ -24,7 +24,20 @@ const patchUi = {
   pathPortId: null,
   status: "",
   ctx: null,
+  // Sitzung des Patch-Modus: der Server bindet seine Rückgängig-Nachweise daran (nur hier gesteckte Kabel lassen sich
+  // ohne Löschrecht zurücknehmen). Neu je Seitenaufruf und je Kunde.
+  session: "",
 };
+
+function patchNewSession() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  patchUi.session = [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// Trennen, Umstecken und Abnehmen brauchen „Einträge in den Papierkorb legen“ (wie Löschen); nur fürs Anzeigen.
+const patchMayDelete = () => meState.canWrite && can("doku.delete");
+const PATCH_NO_DELETE = "Trennen, Umstecken und Abnehmen brauchen das Recht „Einträge in den Papierkorb legen“.";
 
 const PATCH_DEFAULTS_KEY = "doku_patch_defaults";
 const PATCH_LENGTHS = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000];
@@ -67,6 +80,7 @@ async function patchLoadGraph(customerId) {
     patchUi.pending = null;
     patchUi.moving = null;
     patchUi.undo = [];
+    patchNewSession();
   }
   patchUi.customerId = customerId;
   patchUi.graph = window.dokuRackPatch.buildGraph(patchUi.data);
@@ -352,7 +366,8 @@ function patchConnectOp(aId, bId) {
 
 // Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null.
 async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
-  const send = (confirm) => api(`/api/customers/${customerId}/patch`, { method: "POST", body: JSON.stringify({ ops, confirm, label }) });
+  if (!patchUi.session) patchNewSession();
+  const send = (confirm) => api(`/api/customers/${customerId}/patch`, { method: "POST", body: JSON.stringify({ ops, confirm, label, session: patchUi.session }) });
   try {
     const res = await send(confirmed);
     if (label) {
@@ -442,8 +457,9 @@ function patchShowConnection(portId, ctx) {
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="pc-close">Schließen</button>
       ${ctx.openDetails ? `<button type="button" class="btn btn-ghost" id="pc-details">Details und Beschriftung …</button>` : ""}
-      ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="pc-move">Umstecken</button><button type="button" class="btn btn-danger" id="pc-cut">Trennen</button>` : ""}
-    </div>`);
+      ${patchMayDelete() ? `<button type="button" class="btn btn-secondary" id="pc-move">Umstecken</button><button type="button" class="btn btn-danger" id="pc-cut">Trennen</button>` : ""}
+    </div>
+    ${meState.canWrite && !patchMayDelete() ? `<p class="muted text-sm">${PATCH_NO_DELETE}</p>` : ""}`);
   patchWirePortBlock(dialogContent, ctx);
   document.getElementById("pc-close").addEventListener("click", closeDialog);
   document.getElementById("pc-details")?.addEventListener("click", () => {
@@ -615,6 +631,7 @@ function openPatchOutletDialog(deviceId, ctx) {
   const ports = [...dev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
   const locs = (patchUi.data.locations || []).map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("");
   const otherPanels = [...g.devices.values()].filter((d) => d.type === "patchpanel" && d.id !== dev.id);
+  const mayDelete = patchMayDelete();
   const rowHtml = (p) => {
     const o = g.outletByPort.get(p.id);
     const peer = o && o.peer_port_id ? P.hopPortText(g, o.peer_port_id) : "";
@@ -623,12 +640,13 @@ function openPatchOutletDialog(deviceId, ctx) {
       <td>${peer ? `<span class="muted" data-peer="${o.peer_port_id}">Strecke → ${escapeHtml(peer)}</span>` : `<input type="text" name="label" maxlength="${P.LIMITS.outletLabel}" value="${escapeHtml(o ? o.label : "")}" aria-label="Dose an ${escapeHtml(M.portShort(p, dev))}">`}</td>
       <td>${peer ? "" : `<input type="text" name="room" maxlength="${P.LIMITS.outletRoom}" value="${escapeHtml(o ? o.room : "")}" aria-label="Raum/Ort">`}</td>
       <td>${peer ? "" : `<select name="location_id" aria-label="Standort"><option value="">—</option>${locs}</select>`}</td>
-      <td>${peer ? `<button type="button" class="btn btn-ghost btn-sm" data-unlink="${p.id}">Strecke lösen</button>` : `<input type="text" name="note" maxlength="${P.LIMITS.outletNote}" value="${escapeHtml(o ? o.note : "")}" aria-label="Notiz">`}</td>
+      <td>${peer ? (mayDelete ? `<button type="button" class="btn btn-ghost btn-sm" data-unlink="${p.id}">Strecke lösen</button>` : "") : `<input type="text" name="note" maxlength="${P.LIMITS.outletNote}" value="${escapeHtml(o ? o.note : "")}" aria-label="Notiz">`}</td>
     </tr>`;
   };
   openDialog(`
     <h2>${escapeHtml(dev.name)}: Dosen und Rückseite</h2>
     <p class="muted">Was hinten an den Ports aufliegt (Gebäudeverkabelung, freiwillig): eine Dose mit Bezeichnung und Raum, oder eine Strecke zu einem anderen Patchfeld. Der Port gilt als durchgehend — vorn gesteckt, hinten aufgelegt.</p>
+    ${mayDelete ? "" : `<p class="muted text-sm">Neue Dosen anlegen und Texte ändern geht. Vorhandene Dosen oder Strecken abnehmen oder ersetzen braucht das Recht „Einträge in den Papierkorb legen“.</p>`}
     <fieldset class="patch-outlet-fill">
       <legend>Mehrere auf einmal</legend>
       <div class="form-grid">
@@ -681,19 +699,23 @@ function openPatchOutletDialog(deviceId, ctx) {
       if (loc) tr.querySelector('select[name="location_id"]').value = loc;
     });
   });
-  const trunkItems = [];
+  // Je Port höchstens eine neue Strecke: ein zweiter Klick ersetzt die Vormerkung statt sie doppelt anzuhängen (K6).
+  const trunkByPort = new Map();
   document.getElementById("po-trunk")?.addEventListener("click", () => {
     const peerDev = g.devices.get(Number(document.getElementById("po-peer-dev").value));
     const peerPorts = [...peerDev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
     const from = Math.max(1, Number(document.getElementById("po-peer-from").value) || 1);
     const list = range();
-    list.forEach((p, i) => {
-      const q = peerPorts[from - 1 + i];
-      if (!q) return;
-      trunkItems.push({ port_id: p.id, peer_port_id: q.id });
+    const planned = list.map((p, i) => [p, peerPorts[from - 1 + i]]).filter(([, q]) => q);
+    // Ohne Löschrecht nur auf freie Rückseiten (beide Enden) – sonst gleich erklären statt später abgelehnt zu werden.
+    if (!mayDelete && planned.some(([p, q]) => g.outletByPort.has(p.id) || g.outletByPort.has(q.id))) {
+      return stackDialog.fieldError(errorScope(errEl), `Mindestens ein Port ist hinten schon belegt. ${PATCH_NO_DELETE}`);
+    }
+    for (const [p, q] of planned) {
+      trunkByPort.set(p.id, { port_id: p.id, peer_port_id: q.id });
       const tr = scope.querySelector(`tr[data-port="${p.id}"]`);
       tr.innerHTML = `<th scope="row">${escapeHtml(M.portShort(p, dev))}</th><td colspan="4"><span class="muted" data-peer="${q.id}">Strecke → ${escapeHtml(P.hopPortText(g, q.id))} (neu)</span></td>`;
-    });
+    }
   });
   scope.querySelectorAll("[data-unlink]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -703,7 +725,10 @@ function openPatchOutletDialog(deviceId, ctx) {
     })
   );
   document.getElementById("po-cancel").addEventListener("click", closeDialog);
-  document.getElementById("po-save").addEventListener("click", async () => {
+  const saveBtn = document.getElementById("po-save");
+  saveBtn.addEventListener("click", async () => {
+    if (saveBtn.disabled) return; // Doppelklick (K6)
+    const trunkItems = [...trunkByPort.values()];
     const items = [...trunkItems];
     const clear = [];
     const trunkPorts = new Set(trunkItems.flatMap((t) => [t.port_id, t.peer_port_id]));
@@ -732,10 +757,24 @@ function openPatchOutletDialog(deviceId, ctx) {
       closeDialog();
       return;
     }
+    if (clear.length && !mayDelete) return stackDialog.fieldError(errorScope(errEl), `Eine Dose ohne Bezeichnung würde abgenommen. ${PATCH_NO_DELETE}`);
+    const send = (confirm) => api(`/api/customers/${patchUi.customerId}/outlets`, { method: "PUT", body: JSON.stringify({ items, clear, confirm }) });
+    saveBtn.disabled = true;
     try {
-      await api(`/api/customers/${patchUi.customerId}/outlets`, { method: "PUT", body: JSON.stringify({ items, clear }) });
+      try {
+        await send(false);
+      } catch (err) {
+        // Ersetzt etwas, das nicht ausdrücklich abgenommen wurde (auch am anderen Patchfeld): erst nachfragen.
+        if (!(err && err.status === 409 && err.data && err.data.needs_confirm)) throw err;
+        const list = (err.data.warnings || []).slice(0, 8).join("\n");
+        const ok = await stackDialog.confirm(`${list}${(err.data.warnings || []).length > 8 ? "\n…" : ""}\n\nDie bisherigen Einträge gehen in den Papierkorb.`, { title: "Vorhandenes ersetzen?", confirmLabel: "Ersetzen" });
+        if (!ok) return;
+        await send(true);
+      }
     } catch (err) {
       return stackDialog.fieldError(errorScope(errEl), err.message);
+    } finally {
+      saveBtn.disabled = false;
     }
     closeDialog();
     patchUi.status = `Rückseite von „${dev.name}“ gespeichert.`;
@@ -853,7 +892,7 @@ function openPatchOutletListDialog(customerId, customerName) {
     <div id="ol-rows">${all.length ? rowsHtml(all) : ""}</div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="ol-close">Schließen</button>
-      ${all.length ? `<button type="button" class="btn btn-secondary" id="ol-csv">CSV herunterladen</button><button type="button" class="btn btn-primary" id="ol-print">Drucken</button>` : ""}
+      ${all.length && can("doku.export") ? `<button type="button" class="btn btn-secondary" id="ol-csv">CSV herunterladen</button>` : ""}${all.length ? `<button type="button" class="btn btn-primary" id="ol-print">Drucken</button>` : ""}
     </div>`, { wide: true });
   let shown = all;
   document.getElementById("ol-q")?.addEventListener("input", (ev) => {

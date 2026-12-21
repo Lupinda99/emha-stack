@@ -133,6 +133,15 @@ const TABLE_META = {
       { column: "port_b_id", table: "ports", message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
     ],
   },
+  // Gebäudeverkabelung (Review 3, W1, 2026-12-21): eine abgenommene Dose oder Strecke hinten am Patchfeld. Eine Strecke
+  // steht in zwei Zeilen (je Ende eine); die Gegen-Zeile geht als Kind mit und kommt nur zusammen mit ihr zurück.
+  patch_outlets: {
+    nameField: "label", relationType: null, taggable: null, fkRefs: [{ column: "location_id", table: "locations" }], textRefs: [],
+    requiredRefs: [
+      { column: "port_id", table: "ports", message: "Den Port dieser Dose gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Patchfeld wiederherstellen." },
+      { column: "peer_port_id", table: "ports", nullable: true, message: "Das andere Ende dieser Strecke gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Patchfeld wiederherstellen." },
+    ],
+  },
 };
 const ALLOWED_TABLES = Object.keys(TABLE_META);
 const RELATION_TYPE_BY_TABLE = Object.fromEntries(
@@ -450,7 +459,33 @@ const CHILDREN = {
       return skipped.concat(await restoreOutlets(client, children.outlets || [], portMap));
     },
     counts(children) {
-      return { ports: (children.ports || []).length, connections: (children.connections || []).length };
+      return { ports: (children.ports || []).length, connections: (children.connections || []).length, outlets: (children.outlets || []).length };
+    },
+  },
+
+  // Strecke: die Gegen-Zeile (anderes Ende) geht mit. Zurück kommt sie in preflight-geprüfter Form (beide Ports frei),
+  // also nie eine halbe Strecke.
+  patch_outlets: {
+    async collect(client, id, row) {
+      if (row.peer_port_id == null) return { peers: [] };
+      const { rows } = await client.query(
+        `SELECT * FROM patch_outlets WHERE port_id = $1 AND peer_port_id = $2 FOR UPDATE`, [row.peer_port_id, row.port_id]
+      );
+      if (rows.length) await client.query(`DELETE FROM patch_outlets WHERE id = ANY($1::int[])`, [rows.map((r) => r.id)]);
+      return { peers: rows };
+    },
+    async restore(client, children, { recordId }) {
+      const main = (await client.query(`SELECT * FROM patch_outlets WHERE id = $1`, [recordId])).rows[0];
+      if (!main || main.peer_port_id == null) return [];
+      const peers = children.peers && children.peers.length
+        ? children.peers
+        : [{ customer_id: main.customer_id, port_id: main.peer_port_id, peer_port_id: main.port_id, created_by: main.created_by }];
+      for (const p of peers) await insertKeepingId(client, "patch_outlets", { ...p, label: "", location_id: null });
+      await restoreSequence(client, "patch_outlets");
+      return [];
+    },
+    counts(children) {
+      return { outlets: 1 + (children.peers || []).length };
     },
   },
 };
@@ -521,21 +556,57 @@ async function restoreConnections(client, connections, portMap) {
 
 // Dosen/Strecken zurück, soweit ihre Ports da sind und hinten noch nichts Neues aufliegt (nie still überschreiben).
 // Ein inzwischen gelöschter Standort fällt weg (die Dose bleibt, ohne Standort).
+// Strecken nur als Ganzes (Review 3, W4): beide Zeilen oder keine – sonst zeigte ein Ende „Strecke zu …“, während am
+// anderen inzwischen eine Dose aufliegt. Fehlt im Payload die Gegen-Zeile, wird sie aus der vorhandenen gespiegelt.
 async function restoreOutlets(client, outlets, portMap) {
   const skipped = [];
+  const mapPort = (id) => portMap.get(Number(id)) ?? Number(id);
+  const groups = [];
+  const pairs = new Map();
   for (const o of outlets) {
-    const port = portMap.get(Number(o.port_id)) ?? Number(o.port_id);
-    const peer = o.peer_port_id == null ? null : portMap.get(Number(o.peer_port_id)) ?? Number(o.peer_port_id);
-    const ids = peer == null ? [port] : [port, peer];
-    const found = await client.query(`SELECT count(*)::int AS n FROM ports WHERE id = ANY($1::int[])`, [ids]);
-    if (found.rows[0].n !== ids.length) {
-      skipped.push(peer == null ? "Dose (Port fehlt)" : "Strecke hinten (Gegenstelle fehlt)");
+    if (o.peer_port_id == null) {
+      groups.push([o]);
       continue;
     }
-    let locationId = o.location_id;
-    if (locationId != null && !(await client.query(`SELECT 1 FROM locations WHERE id = $1`, [locationId])).rows.length) locationId = null;
-    const inserted = await insertKeepingId(client, "patch_outlets", { ...o, port_id: port, peer_port_id: peer, location_id: locationId }, { onConflict: "(port_id) DO NOTHING" });
-    if (!inserted) skipped.push(peer == null ? `Dose ${o.label} (Port hinten inzwischen belegt)` : "Strecke hinten (Port inzwischen belegt)");
+    const key = [Number(o.port_id), Number(o.peer_port_id)].sort((x, y) => x - y).join("-");
+    if (!pairs.has(key)) {
+      pairs.set(key, []);
+      groups.push(pairs.get(key));
+    }
+    pairs.get(key).push(o);
+  }
+  for (const group of groups) {
+    const first = group[0];
+    if (first.peer_port_id == null) {
+      const port = mapPort(first.port_id);
+      if (!(await client.query(`SELECT 1 FROM ports WHERE id = $1`, [port])).rows.length) {
+        skipped.push(`Dose ${first.label} (Port fehlt)`);
+        continue;
+      }
+      let locationId = first.location_id;
+      if (locationId != null && !(await client.query(`SELECT 1 FROM locations WHERE id = $1`, [locationId])).rows.length) locationId = null;
+      const inserted = await insertKeepingId(client, "patch_outlets", { ...first, port_id: port, location_id: locationId }, { onConflict: "(port_id) DO NOTHING" });
+      if (!inserted) skipped.push(`Dose ${first.label} (Port hinten inzwischen belegt)`);
+      continue;
+    }
+    const a = mapPort(first.port_id);
+    const b = mapPort(first.peer_port_id);
+    const rows = group.length >= 2 ? group.slice(0, 2) : [first, { ...first, id: undefined, port_id: first.peer_port_id, peer_port_id: first.port_id }];
+    const found = await client.query(`SELECT count(*)::int AS n FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
+    if (found.rows[0].n !== 2) {
+      skipped.push("Strecke hinten (Gegenstelle fehlt)");
+      continue;
+    }
+    const busy = await client.query(`SELECT 1 FROM patch_outlets WHERE port_id = ANY($1::int[]) FOR UPDATE`, [[a, b]]);
+    if (busy.rows.length) {
+      skipped.push("Strecke hinten (ein Ende ist inzwischen anders belegt – beide Enden bleiben frei)");
+      continue;
+    }
+    for (const r of rows) {
+      const data = { ...r, port_id: mapPort(r.port_id), peer_port_id: mapPort(r.peer_port_id), location_id: null };
+      if (data.id === undefined) delete data.id;
+      await insertKeepingId(client, "patch_outlets", data);
+    }
   }
   if (outlets.length) await restoreSequence(client, "patch_outlets");
   return skipped;
@@ -749,6 +820,16 @@ async function preflight(client, table, row) {
     );
     if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
   }
+  if (table === "patch_outlets") {
+    // Nie still überschreiben, Strecken nur als Ganzes (Review 3, W4).
+    const ids = row.peer_port_id == null ? [row.port_id] : [row.port_id, row.peer_port_id];
+    const { rows } = await client.query(`SELECT 1 FROM patch_outlets WHERE port_id = ANY($1::int[]) FOR UPDATE`, [ids]);
+    if (rows.length > 0) {
+      throw new TrashConflictError(row.peer_port_id == null
+        ? "Hinten an diesem Port liegt inzwischen etwas anderes auf."
+        : "An einem Ende dieser Strecke liegt inzwischen etwas anderes auf. Die Strecke kommt nur als Ganzes zurück.");
+    }
+  }
   return notes;
 }
 
@@ -953,6 +1034,9 @@ function customerIdHolders(payload) {
   if (payload.row) out.push(payload.row);
   const children = payload.children || {};
   if (children.networkOverview) out.push(children.networkOverview);
+  // Dosen/Strecken (Gebäudeverkabelung) tragen eine eigene customer_id – als Kind eines Geräts/Schranks oder als Gegen-Zeile.
+  for (const o of children.outlets || []) out.push(o);
+  for (const o of children.peers || []) out.push(o);
   return out;
 }
 
@@ -1001,6 +1085,7 @@ const EXTRA_REGISTRY = [
   { table: "rack_rooms", entityType: "rack_room", entityLabel: "Raum" },
   { table: "devices", entityType: "device", entityLabel: "Schrankgerät" },
   { table: "connections", entityType: "connection", entityLabel: "Verbindung" },
+  { table: "patch_outlets", entityType: "patch_outlet", entityLabel: "Dose/Strecke" },
 ];
 
 // Routen. `deps.registry` ist eine vom Aufrufer (server.js) aus RECORD_TYPE_REGISTRY abgeleitete
