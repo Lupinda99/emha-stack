@@ -2562,7 +2562,7 @@
 }
 /* Portnummern bleiben in der verkleinerten Schrankansicht lesbar: mindestens 6 px auf dem Bildschirm (Schrift in
    Grundgröße gegen den Zoom gerechnet). Passt die Nummer nicht in den Anschluss, blendet racks-library-ui.js sie aus. */
-.rack-elevation .port.is-placed .port-nr { font-size: max(1em, calc(6px / var(--rack-zoom, 1))); line-height: 1; letter-spacing: -0.04em; }
+.rack-elevation .port.is-placed .port-nr { font-size: max(1em, calc(6px / var(--rack-zoom, 1))); line-height: 1; letter-spacing: -0.02em; }
 /* Griff zum Umstellen eines Schranks im Raum (Review W3): bleibt auf dem Bildschirm 44 × 26 px groß, egal wie weit
    gezoomt ist; Ziehen anderswo verschiebt die Fläche. Ganz herausgezoomt (keine Namen mehr) ausgeblendet. */
 .rr-grip { cursor: grab; touch-action: none; }
