@@ -7,6 +7,7 @@ const rateLimit = require("../rate-limit");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 const rackModel = require("../public/racks-model");
+const rackPatch = require("../public/racks-patch");
 
 module.exports = function register(app, deps) {
   const { DOMAIN, branding, currentUser, decryptIfAllowed, drawLogos, getPermissions, getRackFullData,
@@ -590,6 +591,19 @@ module.exports = function register(app, deps) {
         if (data) rackBuffers.push({ name: r.name, buffer: await buildRackPdfBuffer(data, customer.name) });
       }
 
+      // Gebäudeverkabelung (2026-12-21): Dosenliste als CSV, nur wenn es Dosen gibt.
+      const outletRes = await pool.query(
+        `SELECT o.label, o.room, COALESCE(l.name, '') AS location_name, d.name AS device_name, p.port_number, r.name AS rack_name, o.note
+           FROM patch_outlets o JOIN ports p ON p.id = o.port_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+           LEFT JOIN locations l ON l.id = o.location_id
+          WHERE o.customer_id = $1 AND o.peer_port_id IS NULL ORDER BY o.label`,
+        [customer.id]
+      );
+      const outletCsv = outletRes.rows.length
+        ? "\ufeff" + [["Dose", "Raum/Ort", "Standort", "Patchfeld", "Port", "Schrank", "Notiz"], ...outletRes.rows.map((o) => [o.label, o.room, o.location_name, o.device_name, o.port_number, o.rack_name, o.note])]
+          .map((cells) => cells.map(rackPatch.csvCell).join(";")).join("\r\n") + "\r\n"
+        : null;
+
       res.attachment(`${sanitizeExportFilename(customer.name)} - Export.zip`);
       const archive = archiver("zip");
       archive.on("error", (err) => {
@@ -601,6 +615,7 @@ module.exports = function register(app, deps) {
       for (const rb of rackBuffers) {
         archive.append(rb.buffer, { name: `Schrank - ${sanitizeExportFilename(rb.name)}.pdf` });
       }
+      if (outletCsv) archive.append(outletCsv, { name: "Dosenliste.csv" });
       await archive.finalize();
       // Logged after finalize() (which just means the ZIP was fully handed to the response stream,
       // not that the browser finished saving it) rather than before building it — an audit entry

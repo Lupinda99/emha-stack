@@ -168,11 +168,8 @@ function rackLibraryModelFieldHtml(p, device) {
 // Kurzname auf dem Port-Kästchen (Nachzug 2026-12-20): nur, was man ohne Nachschlagen versteht — Nummern („L1“, „U2“,
 // „A1“) und gängige Wörter („WAN“, „DSL“, „USB“). Abgeschnittene Kürzel aus der Vorlage („CRIT“, „NONC“, „RS23“, „EPO“)
 // bleiben weg: das Kästchen zeigt dann nur die Buchse, der volle Name steht im Tooltip und in der Kabelliste.
-const RACK_CHIP_WORDS = new Set(["USB", "USBC", "USBA", "DC", "AC", "WAN", "DSL", "LAN", "FON", "HDMI", "SFP", "LTE", "NETZ", "RJ11", "TAE", "ISDN", "SAT"]);
 function rackChipShort(short) {
-  const s = String(short || "").toUpperCase();
-  if (/^[A-Z]{1,2}\d{1,2}$/.test(s) || RACK_CHIP_WORDS.has(s)) return short;
-  return "";
+  return window.dokuRackLibrary.chipLabel(short);
 }
 
 // Die Ports einer Gerätefläche an ihren Plätzen (2D, Gerät mit Bibliotheksmodell): ein Rechteck, auf

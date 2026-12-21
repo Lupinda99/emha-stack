@@ -12,8 +12,9 @@ test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten 
   assert.match(read("public/app.js"), /side: seite === "hinten" \? "rear" : seite === "3d" \? "3d" : "front"/);
   assert.match(read("public/app.js"), /view3d: query\.get\("blick"\)/, "?seite=3d&blick=… (Stufe 3)");
   const ui = read("public/racks-view-ui.js");
-  assert.match(ui, /\?seite=hinten/);
-  assert.match(ui, /history\.replaceState/);
+  assert.match(read("public/racks-patch-ui.js"), /seite", "hinten"/);
+  // Seit 2026-12-21 ein eigener Verlaufseintrag je Seitenwechsel (Zurück führt zur vorigen Seite, wie in der Raumansicht).
+  assert.match(ui, /history\.pushState/);
   assert.match(ui, /class="segmented" role="group"/);
   assert.match(ui, /aria-pressed="\$\{on\}"/);
   assert.match(ui, /\?seite=3d/, "dritter Reiter 3D");

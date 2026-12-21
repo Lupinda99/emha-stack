@@ -232,17 +232,44 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste …")}</div>
       </section>
 
+      <section class="card" data-fold="wege"><h2>Verkabelung</h2><div id="device-file-paths">${loadingTextHtml("Lädt Wege …")}</div></section>
+
       <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
 
       ${renderDocumentsCard(detail.documents)}
       ${renderAuditCard(detail.audit)}
     </div>
   `;
+  loadDevicePathsCard(customerId, d);
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
   mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-secondary");
   loadLinkForm(customerId, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
+}
+
+// --- Karte: Verkabelung (Patchen 2026-12-21) ----------------------------------------------------
+// Je belegtem Port der ganze Weg (Dose → Patchfeld → Switch …), mit Sprung in den Schrank, der den Weg hervorhebt.
+async function loadDevicePathsCard(customerId, d) {
+  const box = document.getElementById("device-file-paths");
+  if (!box) return;
+  let graph;
+  try {
+    graph = await patchLoadGraph(Number(customerId));
+  } catch {
+    box.innerHTML = `<p class="muted">Die Wege ließen sich nicht laden.</p>`;
+    return;
+  }
+  const P = window.dokuRackPatch;
+  const dev = graph.devices.get(d.id);
+  const ports = dev ? [...dev.ports].sort((a, b) => a.port_number - b.port_number).filter((p) => graph.connByPort.has(p.id) || graph.outletByPort.has(p.id)) : [];
+  if (!ports.length) {
+    box.innerHTML = `<p class="muted">Noch keine Kabel an diesem Gerät.</p>`;
+    return;
+  }
+  box.innerHTML = `<ul class="stripe-list patch-file-paths">${ports
+    .map((p) => `<li><a href="#/schrank/${d.rack_id}?weg=${p.id}">${escapeHtml(window.dokuRackModel.portDisplay(p, dev))}</a>: <span class="patch-list-path">${escapeHtml(P.pathText(graph, P.tracePath(graph, p.id)))}</span></li>`)
+    .join("")}</ul>`;
 }
 
 // --- Karte: Verknüpfen (Live-Befund 1) ----------------------------------------------------------

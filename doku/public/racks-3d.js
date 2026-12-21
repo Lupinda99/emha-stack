@@ -571,7 +571,8 @@ export function buildSceneGraph(model, palette, textures, opts = {}) {
       c.shown = !hidden.has(c.cable.purpose);
       c.visible.visible = c.shown;
       if (c.marker) c.marker.visible = c.shown;
-      c.hit.visible = c.shown && !!selection && selection.type === "cable" && selection.id === c.cable.id;
+      // Auswahl eines Kabels oder eines ganzen Wegs (Patchen 2026-12-21: { type: 'path', ids: [Kabel-Kennungen] }).
+      c.hit.visible = c.shown && !!selection && ((selection.type === "cable" && selection.id === c.cable.id) || (selection.type === "path" && selection.ids.includes(c.cable.id)));
     }
     selBox.visible = false;
     outline.visible = false;
@@ -613,7 +614,7 @@ export function buildSceneGraph(model, palette, textures, opts = {}) {
       refresh();
     },
     setSelection(sel) {
-      selection = sel && (sel.type === "device" || sel.type === "cable") ? { type: sel.type, id: sel.id } : null;
+      selection = sel && (sel.type === "device" || sel.type === "cable") ? { type: sel.type, id: sel.id } : sel && sel.type === "path" && Array.isArray(sel.ids) ? { type: "path", ids: sel.ids.slice() } : null;
       refresh();
     },
     // Ansicht „Oben": Frontflächen ohne Schrift (sie stünden kopf), dafür Namensschilder auf den Oberseiten.
@@ -934,22 +935,36 @@ function sharedTextures(base) {
   };
 }
 
-// Namensschild eines Schranks (über der Tür, vorn und hinten lesbar).
+// Namensschild eines Schranks (über der Tür, vorn und hinten lesbar). Seit 2026-12-21 größer und zweizeilig: ein langer
+// Name bricht an einem Leerzeichen um, statt nach 15 Zeichen abgeschnitten zu werden.
+const PLATE_W = 512;
+const PLATE_H = 176;
+function plateLines(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return [text];
+  const words = String(text).split(/\s+/);
+  let first = "";
+  let i = 0;
+  while (i < words.length && ctx.measureText(`${first} ${words[i]}`.trim()).width <= maxWidth) first = `${first} ${words[i++]}`.trim();
+  if (!first) return [fitText(ctx, text, maxWidth)];
+  return [first, fitText(ctx, words.slice(i).join(" "), maxWidth)];
+}
 function plateTexture(doc, text, palette) {
   const canvas = doc.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 96;
+  canvas.width = PLATE_W;
+  canvas.height = PLATE_H;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = palette.card;
-  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillRect(0, 0, PLATE_W, PLATE_H);
   ctx.strokeStyle = palette.borderStrong;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, 508, 92);
+  ctx.lineWidth = 5;
+  ctx.strokeRect(3, 3, PLATE_W - 6, PLATE_H - 6);
   ctx.fillStyle = palette.text;
-  ctx.font = `600 44px ${FONT}`;
+  ctx.font = `600 50px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(fitText(ctx, text, 480), 256, 50);
+  const lines = plateLines(ctx, text, PLATE_W - 36);
+  if (lines.length === 1) ctx.fillText(lines[0], PLATE_W / 2, PLATE_H / 2 + 2);
+  else lines.forEach((l, i) => ctx.fillText(l, PLATE_W / 2, PLATE_H / 2 + (i === 0 ? -30 : 32)));
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -1055,11 +1070,12 @@ export function open3dRoom(host, data, opts = {}) {
       roomRoot.add(p.graph.root);
       // Namensschild über der Tür, vorn und hinten
       const tex = trackT(plateTexture(doc, p.rack.name, palette));
-      const mat = trackM(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
-      const geo = trackG(new THREE.PlaneGeometry(560 * S, 105 * S));
+      // Nur die Vorderfläche: das hintere Schild schien sonst spiegelverkehrt durch das vordere.
+      const mat = trackM(new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide }));
+      const geo = trackG(new THREE.PlaneGeometry(620 * S, 213 * S));
       for (const sz of [1, -1]) {
         const m = new THREE.Mesh(geo, mat);
-        m.position.set(p.place.x * S, (p.place.heightMm + 70) * S, (p.place.z + sz * p.place.depthMm / 2) * S);
+        m.position.set(p.place.x * S, (p.place.heightMm + 130) * S, (p.place.z + sz * p.place.depthMm / 2) * S);
         if (sz < 0) m.rotation.y = Math.PI;
         m.userData = { kind: "rack", id: p.rack.id };
         roomRoot.add(m);
@@ -1106,9 +1122,10 @@ export function open3dRoom(host, data, opts = {}) {
     for (const p of parts) {
       const own = selection && selection.type === "device" && p.rack.devices.some((d) => d.id === selection.id);
       const ownCable = selection && selection.type === "cable" && p.graph && p.graph.cables.has(selection.id);
-      if (p.graph) p.graph.setSelection(own || ownCable ? selection : null);
+      const path = selection && selection.type === "path";
+      if (p.graph) p.graph.setSelection(own || ownCable || path ? selection : null);
     }
-    for (const [id, m] of crossMeshes) m.hit.visible = !!selection && selection.type === "cable" && selection.id === id;
+    for (const [id, m] of crossMeshes) m.hit.visible = !!selection && ((selection.type === "cable" && selection.id === id) || (selection.type === "path" && selection.ids.includes(id)));
   }
 
   // Detailstufe: Schränke weiter als LOD_M Meter von der Kamera zeigen keine Frontzeichnung.

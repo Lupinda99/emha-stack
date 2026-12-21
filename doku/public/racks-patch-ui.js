@@ -1,0 +1,869 @@
+// racks-patch-ui.js — Patchen (2026-12-21): Patch-Modus in Schrank- und Raumansicht (?modus=patchen), Weg verfolgen,
+// „Reihe patchen", Dosen am Patchfeld (Gebäudeverkabelung), Patchliste, Dosenliste, Kabel-Beschriftung.
+//
+// Regeln ohne DOM in racks-patch.js (window.dokuRackPatch) – dieselben prüft der Server (rack-patch-routes.js) unter
+// Sperre, bevor er schreibt. Gesteckt wird über POST /api/customers/:id/patch (mehrere Schritte, alles oder nichts);
+// die Antwort trägt die Gegen-Schritte für „Rückgängig".
+//
+// Bedienung im Patch-Modus: Klick auf einen freien Anschluss, Klick auf einen zweiten → Kabel gesteckt, mit Zweck, Farbe,
+// Kabelart und Länge aus der Vorgabeleiste (Länge auf Wunsch aus der Lage geschätzt). Klick auf einen belegten Anschluss
+// zeigt Gegenstelle und Weg mit „Trennen" und „Umstecken". Strg+Z nimmt den letzten Schritt zurück, Esc bricht ab.
+// Anschlüsse sind Knöpfe (Tab, Enter). Zustände stehen als Form UND Wort am Anschluss (title/aria-label) und in der Legende.
+
+const patchUi = {
+  on: false,
+  pending: null, // { portId, text }
+  moving: null, // { connId, fromPortId, text }
+  undo: [], // [{ label, ops, customerId }]
+  filterFree: false,
+  filterPurpose: "",
+  zoom: 1,
+  graph: null,
+  data: null,
+  customerId: null,
+  pathPortId: null,
+  status: "",
+  ctx: null,
+};
+
+const PATCH_DEFAULTS_KEY = "doku_patch_defaults";
+const PATCH_LENGTHS = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000];
+
+function patchDefaults() {
+  let d = {};
+  try {
+    d = JSON.parse(localStorage.getItem(PATCH_DEFAULTS_KEY) || "{}") || {};
+  } catch {
+    d = {};
+  }
+  return { purpose: d.purpose || "daten", cable_color: d.cable_color || "", cable_type: d.cable_type ?? "Cat6a", length: d.length || "auto" };
+}
+
+function patchSaveDefaults(next) {
+  try {
+    localStorage.setItem(PATCH_DEFAULTS_KEY, JSON.stringify(next));
+  } catch {
+    /* privater Modus: Vorgaben gelten nur für diese Seite */
+  }
+}
+
+// Adresse einer Schrank- oder Raumansicht mit Seite und Modus. kind 'rack' | 'room'.
+function patchViewHash(kind, id, side, on, extra = "") {
+  const q = new URLSearchParams();
+  if (side === "rear") q.set("seite", "hinten");
+  else if (side === "3d") q.set("seite", "3d");
+  if (on) q.set("modus", "patchen");
+  const s = q.toString();
+  return `#/${kind === "room" ? "raum" : "schrank"}/${id}${s ? `?${s}` : ""}${s && extra ? `&${extra}` : !s && extra ? `?${extra}` : ""}`;
+}
+
+async function patchLoadGraph(customerId) {
+  try {
+    patchUi.data = await api(`/api/customers/${customerId}/patch`);
+  } catch {
+    patchUi.data = { racks: [], devices: [], connections: [], outlets: [], locations: [] };
+  }
+  if (patchUi.customerId !== customerId) {
+    patchUi.pending = null;
+    patchUi.moving = null;
+    patchUi.undo = [];
+  }
+  patchUi.customerId = customerId;
+  patchUi.graph = window.dokuRackPatch.buildGraph(patchUi.data);
+  // Ein vorgemerkter Port, den es nicht mehr gibt oder der inzwischen belegt ist, fällt weg.
+  if (patchUi.pending && (!patchUi.graph.ports.has(patchUi.pending.portId) || patchUi.graph.connByPort.has(patchUi.pending.portId))) patchUi.pending = null;
+  if (patchUi.moving && !patchUi.graph.conns.has(patchUi.moving.connId)) patchUi.moving = null;
+  return patchUi.graph;
+}
+
+function patchPortText(portId) {
+  const g = patchUi.graph;
+  const hit = g && g.ports.get(portId);
+  if (!hit) return "?";
+  const rack = g.racks.get(hit.device.rack_id);
+  return `${rack ? `${rack.name} › ` : ""}${hit.device.name}, ${window.dokuRackModel.portDisplay(hit.port, hit.device)}`;
+}
+
+function patchPortInfo(portId) {
+  const hit = patchUi.graph && patchUi.graph.ports.get(portId);
+  if (!hit) return null;
+  return { portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel" };
+}
+
+// Lage eines Ports für die Längenschätzung (racks-patch.js estimateLengthCm).
+function patchPortLocation(portId) {
+  const g = patchUi.graph;
+  const hit = g && g.ports.get(portId);
+  if (!hit) return null;
+  const d = hit.device;
+  const rack = g.racks.get(d.rack_id);
+  if (!rack) return null;
+  const lay = window.dokuRackLibrary.portPositions(d);
+  const pl = lay.ports.find((p) => p.portId === portId);
+  const shelf = d.shelf_id ? g.devices.get(d.shelf_id) : null;
+  const posU = shelf ? shelf.position_u : d.position_u;
+  const hU = (shelf ? shelf.height_u : d.height_u) || 1;
+  return {
+    rackId: d.rack_id, u: (posU - 1) + (pl ? pl.y : 0.5) * hU, x: pl ? pl.x : 0.5,
+    side: pl ? pl.rackFace : window.dokuRackModel.sideOf(d), rackHeightU: rack.height_u, rackDepthMm: rack.depth_mm,
+    room: rack.room_id ? { id: rack.room_id, row: rack.room_row, pos: rack.room_pos } : null,
+  };
+}
+
+// Zustand eines Anschlusses im Patch-Modus: state + Wort für title/aria-label.
+function patchPortState(portId) {
+  const g = patchUi.graph;
+  if (!g) return { state: "frei", word: "frei" };
+  const busy = g.connByPort.get(portId);
+  const ref = patchUi.moving ? { portId: patchUi.moving.keepPortId } : patchUi.pending;
+  if (patchUi.pending && patchUi.pending.portId === portId) return { state: "gewaehlt", word: "ausgewählt (Startpunkt)" };
+  if (patchUi.moving && patchUi.moving.fromPortId === portId) return { state: "gewaehlt", word: "wird umgesteckt" };
+  if (busy) return { state: "belegt", word: `belegt → ${window.dokuRackPatch.hopPortText(g, busy.port_a_id === portId ? busy.port_b_id : busy.port_a_id)}` };
+  if (!ref) return { state: "frei", word: "frei" };
+  const a = patchPortInfo(ref.portId);
+  const b = patchPortInfo(portId);
+  const res = window.dokuRackPatch.checkConnect({ ...a, busy: "" }, { ...b, busy: "" });
+  if (res.errors.length) return { state: "unpassend", word: `passt nicht: ${res.errors[0]}` };
+  if (res.warnings.length) return { state: "hinweis", word: `passt mit Hinweis: ${res.warnings[0]}` };
+  return { state: "passend", word: "frei, passt" };
+}
+
+// Patch-Modus: Anschlüsse mit Zustand (Klasse = Form, Wort im title/aria-label), Filter, Weg.
+function patchDecorate(container) {
+  if (!patchUi.on || !patchUi.graph) return;
+  const M = window.dokuRackModel;
+  container.querySelectorAll(".port[data-port-id]").forEach((el) => {
+    const id = Number(el.dataset.portId);
+    const st = patchPortState(id);
+    el.classList.add("pt", `pt-${st.state}`);
+    const conn = patchUi.graph.connByPort.get(id);
+    const filtered = (patchUi.filterFree && st.state === "belegt") || (patchUi.filterPurpose && conn && M.effectivePurpose(conn) !== patchUi.filterPurpose);
+    el.classList.toggle("pt-filtered", !!filtered);
+    const base = (el.getAttribute("aria-label") || "").split(" — ")[0];
+    el.setAttribute("aria-label", `${base} — ${st.word}`);
+    el.title = `${base} — ${st.word}`;
+  });
+}
+
+// Weg: Ports und Kabel des gezeigten Wegs hervorheben (Schrank und Raum).
+function patchHighlightPath(container) {
+  const p = patchPathFor(patchUi.pathPortId);
+  if (!p) return;
+  const ids = new Set(p.path.hops.filter((h) => h.type === "port").map((h) => h.portId));
+  const conns = new Set(p.path.connIds);
+  container.querySelectorAll(".port[data-port-id]").forEach((el) => el.classList.toggle("is-path", ids.has(Number(el.dataset.portId))));
+  container.querySelectorAll(".rack-cable[data-conn-id]").forEach((el) => el.classList.toggle("is-path", conns.has(Number(el.dataset.connId))));
+  container.querySelectorAll(".rr-dev[data-device-id]").forEach((el) => {
+    const devId = Number(el.dataset.deviceId);
+    el.classList.toggle("is-path", [...ids].some((pid) => (patchUi.graph.ports.get(pid) || {}).device?.id === devId));
+  });
+}
+
+function patchPathFor(portId) {
+  if (!portId || !patchUi.graph || !patchUi.graph.ports.has(portId)) return null;
+  const P = window.dokuRackPatch;
+  const path = P.tracePath(patchUi.graph, portId);
+  return { path, text: P.pathText(patchUi.graph, path) };
+}
+
+// Zeile „Weg: …" über der Zeichnung (Kopieren, Ausblenden).
+function patchPathBarHtml() {
+  const p = patchPathFor(patchUi.pathPortId);
+  if (!p) return "";
+  return `<div class="hint-bar patch-path-bar no-print">
+    <span class="hint-bar-text"><strong>Weg</strong> <span class="patch-path-text" data-patch-path-text>${escapeHtml(p.text)}</span>
+      <span class="muted">· ${p.path.connIds.length} Kabel${p.path.outletPortIds.length ? " · mit Dose" : ""} · hervorgehoben</span></span>
+    <button type="button" class="btn btn-secondary btn-sm" data-patch-path-copy>Kopieren</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-patch-path-clear>Ausblenden</button>
+  </div>`;
+}
+
+function patchWirePathBar(container, redraw) {
+  container.querySelector("[data-patch-path-copy]")?.addEventListener("click", (ev) => patchCopy(ev.currentTarget, container.querySelector("[data-patch-path-text]")?.textContent || ""));
+  container.querySelector("[data-patch-path-clear]")?.addEventListener("click", () => {
+    patchUi.pathPortId = null;
+    redraw();
+  });
+}
+
+// Kopieren über den gemeinsamen Baustein (shared/copy.js: Rückmeldung am Knopf, Ansage für Vorleser).
+function patchCopy(btn, text) {
+  return stackCopy(btn, text, { announce: "Weg kopiert", iconSize: 14 });
+}
+
+// Block „Weg" und „Rückseite" im Verbindungsdialog eines Ports (auch ohne Patch-Modus und für Lesende).
+function patchPortBlockHtml(portId) {
+  const p = patchPathFor(portId);
+  if (!p) return "";
+  const hit = patchUi.graph.ports.get(portId);
+  const isPanel = hit && hit.device.type === "patchpanel";
+  const o = patchUi.graph.outletByPort.get(portId);
+  const rear = !isPanel
+    ? ""
+    : `<p class="text-sm"><span class="muted">Rückseite:</span> ${
+        o ? (o.peer_port_id ? `Strecke zu ${escapeHtml(window.dokuRackPatch.hopPortText(patchUi.graph, o.peer_port_id))}` : escapeHtml(window.dokuRackPatch.outletText(o))) : "nichts eingetragen"
+      }${meState.canWrite ? ` <button type="button" class="btn btn-ghost btn-sm" data-patch-outlets="${hit.device.id}">Dosen und Rückseite …</button>` : ""}</p>`;
+  return `<div class="patch-port-block">
+    <p class="patch-path-line"><span class="muted">Weg:</span> <span data-patch-path-text>${escapeHtml(p.text)}</span></p>
+    <div class="cluster">
+      <button type="button" class="btn btn-ghost btn-sm" data-patch-path-copy>Weg kopieren</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-patch-path-show="${portId}">Weg zeigen</button>
+    </div>
+    ${rear}
+  </div>`;
+}
+
+function patchWirePortBlock(scope, ctx) {
+  if (!scope) return;
+  scope.querySelector("[data-patch-path-copy]")?.addEventListener("click", (ev) => patchCopy(ev.currentTarget, scope.querySelector("[data-patch-path-text]")?.textContent || ""));
+  scope.querySelector("[data-patch-path-show]")?.addEventListener("click", (ev) => {
+    patchUi.pathPortId = Number(ev.currentTarget.dataset.patchPathShow);
+    closeDialog();
+    ctx.redraw();
+  });
+  scope.querySelector("[data-patch-outlets]")?.addEventListener("click", (ev) => {
+    const devId = Number(ev.currentTarget.dataset.patchOutlets);
+    closeDialog();
+    openPatchOutletDialog(devId, ctx);
+  });
+}
+
+// --- Vorgabeleiste ---------------------------------------------------------------------------------------------------
+
+function patchBarHtml(kind) {
+  const M = window.dokuRackModel;
+  const P = window.dokuRackPatch;
+  const d = patchDefaults();
+  const opt = (v, label, sel) => `<option value="${escapeHtml(v)}"${v === sel ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  const status = patchUi.moving
+    ? `Umstecken: <strong>${escapeHtml(patchUi.moving.text)}</strong> — jetzt den neuen Anschluss wählen. Esc bricht ab.`
+    : patchUi.pending
+      ? `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> — jetzt den zweiten Anschluss wählen${kind === "rack" ? " (auch auf der anderen Seite oder in einem Nachbarschrank)" : ""}. Esc bricht ab.`
+      : patchUi.status
+        ? escapeHtml(patchUi.status)
+        : `Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.${kind === "room" ? " Im Raum: Gerät anklicken, dann den Anschluss wählen." : ""}`;
+  const last = patchUi.undo[patchUi.undo.length - 1];
+  return `<section class="card patch-bar no-print" aria-label="Patch-Modus">
+    <div class="patch-bar-head">
+      <h2 class="patch-bar-title">Patch-Modus</h2>
+      <div class="cluster">
+        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="Strg+Z">Rückgängig${last ? `: ${escapeHtml(last.label)}` : ""}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-patch-row>Reihe patchen …</button>
+        <button type="button" class="btn btn-primary btn-sm" data-patch-off>Fertig</button>
+      </div>
+    </div>
+    <div class="patch-bar-fields form-grid">
+      <label class="field"><span>Zweck</span><select data-patch-default="purpose">${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], d.purpose)).join("")}</select></label>
+      <label class="field"><span>Farbe</span><select data-patch-default="cable_color">${opt("", "—", d.cable_color)}${P.COLORS.map((c) => opt(c.id, c.label, d.cable_color)).join("")}</select></label>
+      <label class="field"><span>Kabelart</span><select data-patch-default="cable_type">${opt("", "—", d.cable_type)}${CABLE_TYPES.map((t) => opt(t, t, d.cable_type)).join("")}</select></label>
+      <label class="field"><span>Länge</span><select data-patch-default="length">${opt("auto", "aus der Lage schätzen", d.length)}${opt("none", "ohne Angabe", d.length)}${PATCH_LENGTHS.map((cm) => opt(String(cm), window.dokuRackCables.lengthText(cm), d.length)).join("")}</select></label>
+    </div>
+    <div class="patch-bar-tools">
+      <label class="check"><input type="checkbox" data-patch-filter-free${patchUi.filterFree ? " checked" : ""}> nur freie</label>
+      <label class="field patch-filter-purpose"><span>nur Zweck</span><select data-patch-filter-purpose>${opt("", "alle", patchUi.filterPurpose)}${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], patchUi.filterPurpose)).join("")}</select></label>
+      ${kind === "rack" ? `<div class="segmented" role="group" aria-label="Zoom">${[1, 1.5, 2].map((z) => `<button type="button" class="seg-btn${patchUi.zoom === z ? " is-active" : ""}" aria-pressed="${patchUi.zoom === z}" data-patch-zoom="${z}">${String(z).replace(".", ",")}×</button>`).join("")}</div>` : ""}
+      <span class="patch-legend" aria-label="Legende">
+        <span class="patch-key pt pt-frei" aria-hidden="true"></span> frei
+        <span class="patch-key pt pt-belegt" aria-hidden="true"></span> belegt
+        <span class="patch-key pt pt-gewaehlt" aria-hidden="true"></span> ausgewählt
+        <span class="patch-key pt pt-passend" aria-hidden="true"></span> passt
+        <span class="patch-key pt pt-hinweis" aria-hidden="true"></span> passt mit Hinweis
+        <span class="patch-key pt pt-unpassend" aria-hidden="true"></span> passt nicht
+      </span>
+    </div>
+    <p class="patch-status" role="status" aria-live="polite">${status}${patchUi.pending || patchUi.moving ? ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>` : ""}</p>
+  </section>`;
+}
+
+function patchWireBar(container, ctx) {
+  container.querySelectorAll("[data-patch-default]").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      const d = patchDefaults();
+      d[sel.dataset.patchDefault] = sel.value;
+      patchSaveDefaults(d);
+    })
+  );
+  container.querySelector("[data-patch-filter-free]")?.addEventListener("change", (ev) => {
+    patchUi.filterFree = ev.target.checked;
+    patchDecorate(container);
+  });
+  container.querySelector("[data-patch-filter-purpose]")?.addEventListener("change", (ev) => {
+    patchUi.filterPurpose = ev.target.value;
+    patchDecorate(container);
+  });
+  container.querySelectorAll("[data-patch-zoom]").forEach((b) =>
+    b.addEventListener("click", () => {
+      patchUi.zoom = Number(b.dataset.patchZoom);
+      ctx.redraw();
+      document.querySelector(`[data-patch-zoom="${patchUi.zoom}"]`)?.focus();
+    })
+  );
+  container.querySelector("[data-patch-undo]")?.addEventListener("click", () => patchUndo(ctx));
+  container.querySelector("[data-patch-row]")?.addEventListener("click", () => openPatchRowDialog(ctx));
+  container.querySelector("[data-patch-off]")?.addEventListener("click", () => ctx.setMode(false));
+  container.querySelector("[data-patch-cancel]")?.addEventListener("click", () => patchCancel(ctx));
+}
+
+function patchCancel(ctx) {
+  patchUi.pending = null;
+  patchUi.moving = null;
+  patchUi.status = "Abgebrochen.";
+  ctx.redraw();
+}
+
+// Strg+Z und Esc im Patch-Modus (einmal angemeldet; wirkt nur, solange eine Ansicht im Patch-Modus offen ist).
+document.addEventListener("keydown", (ev) => {
+  if (!patchUi.on || !patchUi.ctx || !document.querySelector(".patch-bar") || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
+  const t = ev.target;
+  const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  if (ev.key === "Escape" && (patchUi.pending || patchUi.moving)) {
+    ev.preventDefault();
+    patchCancel(patchUi.ctx);
+  } else if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "z" && !typing) {
+    ev.preventDefault();
+    patchUndo(patchUi.ctx);
+  }
+});
+
+// --- Stecken ---------------------------------------------------------------------------------------------------------
+
+// Zweck für ein neues Kabel: Strom nur zwischen Stromanschlüssen (sonst lehnt der Server ab).
+function patchPurposeFor(aKind, bKind, wanted) {
+  const M = window.dokuRackModel;
+  const power = aKind === "power" && bKind === "power";
+  if (power) return M.POWER_PURPOSES.includes(wanted) ? wanted : "strom_a";
+  return wanted === "strom_a" || wanted === "strom_b" ? "daten" : wanted;
+}
+
+function patchConnectOp(aId, bId) {
+  const d = patchDefaults();
+  const a = patchPortInfo(aId);
+  const b = patchPortInfo(bId);
+  const power = a && b && a.kind === "power" && b.kind === "power";
+  const length = d.length === "auto" ? window.dokuRackPatch.estimateLengthCm(patchPortLocation(aId), patchPortLocation(bId)) : d.length === "none" ? null : Number(d.length);
+  const purpose = patchPurposeFor(a && a.kind, b && b.kind, d.purpose);
+  return {
+    op: "connect", port_a_id: aId, port_b_id: bId,
+    // „Daten" steht in der Datenbank als leerer Wert (wie beim Verbinden per Dialog).
+    purpose: purpose === "daten" ? "" : purpose,
+    cable_color: d.cable_color, cable_type: power ? "" : d.cable_type, length_cm: length || null,
+  };
+}
+
+// Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null.
+async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
+  const send = (confirm) => api(`/api/customers/${customerId}/patch`, { method: "POST", body: JSON.stringify({ ops, confirm, label }) });
+  try {
+    const res = await send(confirmed);
+    if (label) {
+      patchUi.undo.push({ label, ops: res.undo, customerId });
+      if (patchUi.undo.length > 30) patchUi.undo.shift();
+    }
+    return res;
+  } catch (err) {
+    if (err && err.status === 409 && err.data && err.data.needs_confirm) {
+      const list = (err.data.warnings || []).slice(0, 6).join("\n");
+      const ok = await stackDialog.confirm(`${list}${(err.data.warnings || []).length > 6 ? "\n…" : ""}\n\nTrotzdem stecken?`, { title: "Ungewöhnliche Verbindung", confirmLabel: "Trotzdem stecken" });
+      if (!ok) return null;
+      return patchRun(customerId, ops, { label, confirmed: true });
+    }
+    stackDialog.error(err.message);
+    return null;
+  }
+}
+
+async function patchUndo(ctx) {
+  const last = patchUi.undo.pop();
+  if (!last) {
+    patchUi.status = "Nichts zum Rückgängigmachen.";
+    ctx.redraw();
+    return;
+  }
+  const res = await patchRun(last.customerId, last.ops, { confirmed: true });
+  patchUi.status = res ? `Rückgängig gemacht: ${last.label}.` : `„${last.label}“ ließ sich nicht zurücknehmen (inzwischen geändert?).`;
+  patchUi.pending = null;
+  patchUi.moving = null;
+  await ctx.reload();
+}
+
+// Klick (oder Enter) auf einen Anschluss im Patch-Modus.
+async function patchClick(portId, ctx) {
+  const g = patchUi.graph;
+  if (!g || !g.ports.has(portId)) return;
+  if (!meState.canWrite) return patchShowConnection(portId, ctx);
+  const busy = g.connByPort.get(portId);
+  if (patchUi.moving) {
+    if (portId === patchUi.moving.fromPortId) return patchCancel(ctx);
+    if (busy) return stackDialog.warn(`${patchPortText(portId)} ist belegt. Bitte einen freien Anschluss wählen.`);
+    const m = patchUi.moving;
+    const res = await patchRun(patchUi.customerId, [{ op: "move", id: m.connId, from_port_id: m.fromPortId, to_port_id: portId }], { label: `Umstecken auf ${patchPortText(portId)}` });
+    if (!res) return;
+    patchUi.moving = null;
+    patchUi.status = `Umgesteckt: ${m.text} → ${patchPortText(portId)}.`;
+    patchUi.pathPortId = portId;
+    await ctx.reload();
+    return;
+  }
+  if (busy) return patchShowConnection(portId, ctx);
+  if (!patchUi.pending) {
+    patchUi.pending = { portId, text: patchPortText(portId) };
+    patchUi.status = "";
+    ctx.redraw();
+    ctx.focusPort?.(portId);
+    return;
+  }
+  if (patchUi.pending.portId === portId) return patchCancel(ctx);
+  const st = patchPortState(portId);
+  if (st.state === "unpassend") return stackDialog.warn(st.word.replace(/^passt nicht: /, ""));
+  const a = patchUi.pending.portId;
+  const op = patchConnectOp(a, portId);
+  const res = await patchRun(patchUi.customerId, [op], { label: `${patchPortText(a)} ↔ ${patchPortText(portId)}` });
+  if (!res) return;
+  patchUi.pending = null;
+  patchUi.status = `Gesteckt: ${patchPortText(a)} → ${patchPortText(portId)}${op.length_cm ? ` (${window.dokuRackCables.lengthText(op.length_cm)})` : ""}. Strg+Z nimmt es zurück.`;
+  await ctx.reload();
+  ctx.focusPort?.(portId);
+}
+
+// Belegter Anschluss: Gegenstelle, Weg, Trennen, Umstecken.
+function patchShowConnection(portId, ctx) {
+  const g = patchUi.graph;
+  const c = g.connByPort.get(portId);
+  if (!c) return;
+  const other = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
+  const M = window.dokuRackModel;
+  const purpose = M.effectivePurpose(c);
+  const facts = [M.PURPOSE_LABELS[purpose], c.cable_color ? window.dokuRackPatch.colorLabel(c.cable_color) : "", c.cable_type, Number.isInteger(c.length_cm) ? window.dokuRackCables.lengthText(c.length_cm) : ""].filter(Boolean);
+  openDialog(`
+    <h2>Verbindung</h2>
+    <p class="conn-peer">${escapeHtml(patchPortText(portId))} → ${escapeHtml(patchPortText(other))}</p>
+    <p class="text-sm"><span class="rack-cable-badge ${window.dokuRackCables.purposeClass(purpose)}">${M.PURPOSE_MARKS[purpose]}</span> ${escapeHtml(facts.join(" · "))}</p>
+    ${patchPortBlockHtml(portId)}
+    <div class="actions">
+      <button type="button" class="btn btn-ghost" id="pc-close">Schließen</button>
+      ${ctx.openDetails ? `<button type="button" class="btn btn-ghost" id="pc-details">Details und Beschriftung …</button>` : ""}
+      ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="pc-move">Umstecken</button><button type="button" class="btn btn-danger" id="pc-cut">Trennen</button>` : ""}
+    </div>`);
+  patchWirePortBlock(dialogContent, ctx);
+  document.getElementById("pc-close").addEventListener("click", closeDialog);
+  document.getElementById("pc-details")?.addEventListener("click", () => {
+    closeDialog();
+    ctx.openDetails(portId);
+  });
+  document.getElementById("pc-move")?.addEventListener("click", () => {
+    closeDialog();
+    patchUi.pending = null;
+    patchUi.moving = { connId: c.id, fromPortId: portId, keepPortId: other, text: patchPortText(portId) };
+    if (!patchUi.on) ctx.setMode(true);
+    else ctx.redraw();
+  });
+  document.getElementById("pc-cut")?.addEventListener("click", async () => {
+    closeDialog();
+    const res = await patchRun(patchUi.customerId, [{ op: "disconnect", id: c.id }], { label: `Trennen ${patchPortText(portId)}` });
+    if (!res) return;
+    patchUi.status = `Getrennt: ${patchPortText(portId)} ↔ ${patchPortText(other)} (liegt im Papierkorb). Strg+Z steckt es wieder.`;
+    await ctx.reload();
+  });
+}
+
+// Raum: Gerät angeklickt → Anschluss wählen (große Knöpfe, auch auf dem Handy).
+function patchPickPort(deviceId, ctx) {
+  const g = patchUi.graph;
+  const dev = g && g.devices.get(deviceId);
+  if (!dev) return;
+  const M = window.dokuRackModel;
+  const ports = [...(dev.ports || [])].sort((a, b) => a.port_number - b.port_number);
+  openDialog(`
+    <h2>${escapeHtml(dev.name)}: Anschluss wählen</h2>
+    <p class="muted text-sm">${patchUi.pending ? `Startpunkt: ${escapeHtml(patchUi.pending.text)}` : patchUi.moving ? `Umstecken: ${escapeHtml(patchUi.moving.text)}` : "Ersten Anschluss wählen."}</p>
+    ${ports.length ? `<div class="patch-pick-grid">${ports
+      .map((p) => {
+        const st = patchPortState(p.id);
+        return `<button type="button" class="btn patch-pick pt pt-${st.state}" data-pick="${p.id}" title="${escapeHtml(st.word)}" aria-label="${escapeHtml(`${M.portDisplay(p, dev)} — ${st.word}`)}">
+          <span class="patch-pick-name">${escapeHtml(M.portShort(p, dev))}</span><span class="patch-pick-word">${escapeHtml(st.state === "belegt" ? "belegt" : st.state === "gewaehlt" ? "gewählt" : st.state === "unpassend" ? "passt nicht" : st.state === "hinweis" ? "Hinweis" : "frei")}</span></button>`;
+      })
+      .join("")}</div>` : `<p>Dieses Gerät hat keine Anschlüsse.</p>`}
+    <div class="actions"><button type="button" class="btn btn-ghost" id="pp-close">Schließen</button></div>`, { wide: true });
+  document.getElementById("pp-close").addEventListener("click", closeDialog);
+  dialogContent.querySelectorAll("[data-pick]").forEach((b) =>
+    b.addEventListener("click", () => {
+      closeDialog();
+      patchClick(Number(b.dataset.pick), ctx);
+    })
+  );
+}
+
+// --- Reihe patchen ---------------------------------------------------------------------------------------------------
+
+function patchDeviceOptions(selectedId, filter) {
+  const g = patchUi.graph;
+  const groups = [];
+  for (const rack of g.racks.values()) {
+    const devs = [...g.devices.values()].filter((d) => d.rack_id === rack.id && (d.ports || []).length && (!filter || filter(d)));
+    if (!devs.length) continue;
+    groups.push(`<optgroup label="${escapeHtml(rack.name)}">${devs.map((d) => `<option value="${d.id}"${d.id === selectedId ? " selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}</optgroup>`);
+  }
+  return groups.join("");
+}
+
+function patchPortOptions(deviceId, selectedId) {
+  const g = patchUi.graph;
+  const dev = g.devices.get(deviceId);
+  if (!dev) return "";
+  const M = window.dokuRackModel;
+  return [...dev.ports]
+    .sort((a, b) => a.port_number - b.port_number)
+    .map((p) => `<option value="${p.id}"${p.id === selectedId ? " selected" : ""}>${escapeHtml(M.portDisplay(p, dev))}${g.connByPort.has(p.id) ? " (belegt)" : ""}</option>`)
+    .join("");
+}
+
+function openPatchRowDialog(ctx) {
+  const g = patchUi.graph;
+  if (!g) return;
+  const all = [...g.devices.values()].filter((d) => (d.ports || []).length);
+  const here = (d) => !ctx.rackIds || ctx.rackIds.includes(d.rack_id);
+  const panel = all.find((d) => here(d) && d.type === "patchpanel") || all[0];
+  const sw = all.find((d) => here(d) && d.type === "switch") || all.find((d) => d !== panel) || panel;
+  if (!panel || !sw) {
+    stackDialog.notice("Für „Reihe patchen“ braucht es zwei Geräte mit Anschlüssen.");
+    return;
+  }
+  const firstFree = (d) => ([...d.ports].sort((a, b) => a.port_number - b.port_number).find((p) => !g.connByPort.has(p.id)) || d.ports[0]).id;
+  openDialog(`
+    <h2>Reihe patchen</h2>
+    <p class="muted">Steckt mehrere Kabel der Reihe nach, z. B. Patchfeld-Ports 1–24 auf Switch-Ports 1–24. Erst Vorschau, dann ein Schritt — es wird alles gesteckt oder nichts.</p>
+    <form id="pr-form" class="form-grid">
+      <label class="field"><span>Von Gerät</span><select name="from_dev">${patchDeviceOptions(panel.id)}</select></label>
+      <label class="field"><span>ab Anschluss</span><select name="from_port">${patchPortOptions(panel.id, firstFree(panel))}</select></label>
+      <label class="field"><span>Schritt (von)</span><select name="from_step"><option value="1">jeder Anschluss</option><option value="2">jeder zweite (z. B. nur ungerade)</option></select></label>
+      <label class="field"><span>Nach Gerät</span><select name="to_dev">${patchDeviceOptions(sw.id)}</select></label>
+      <label class="field"><span>ab Anschluss</span><select name="to_port">${patchPortOptions(sw.id, firstFree(sw))}</select></label>
+      <label class="field"><span>Schritt (nach)</span><select name="to_step"><option value="1">jeder Anschluss</option><option value="2">jeder zweite (z. B. nur ungerade)</option></select></label>
+      <label class="field"><span>Anzahl Kabel</span><input name="count" type="number" min="1" max="${window.dokuRackPatch.LIMITS.rowCount}" value="${Math.min(24, panel.ports.length)}"></label>
+    </form>
+    <p class="muted text-sm">Zweck, Farbe, Kabelart und Länge kommen aus der Vorgabeleiste des Patch-Modus.</p>
+    <div id="pr-preview" aria-live="polite"></div>
+    <label class="check" id="pr-ack-row" hidden><input type="checkbox" id="pr-ack"> Hinweise gelesen, trotzdem stecken</label>
+    <div id="pr-error" class="form-error field-error"></div>
+    <div class="actions">
+      <button type="button" class="btn btn-ghost" id="pr-cancel">Abbrechen</button>
+      <button type="button" class="btn btn-primary" id="pr-go" disabled>Stecken</button>
+    </div>`, { wide: true });
+  const form = document.getElementById("pr-form");
+  const preview = document.getElementById("pr-preview");
+  const go = document.getElementById("pr-go");
+  const ackRow = document.getElementById("pr-ack-row");
+  const ack = document.getElementById("pr-ack");
+  let plan = null;
+  const M = window.dokuRackModel;
+  const update = () => {
+    const fd = new FormData(form);
+    const fromDev = g.devices.get(Number(fd.get("from_dev")));
+    const toDev = g.devices.get(Number(fd.get("to_dev")));
+    plan = window.dokuRackPatch.rowPlan(
+      { fromPorts: fromDev.ports, toPorts: toDev.ports, fromStart: Number(fd.get("from_port")), toStart: Number(fd.get("to_port")), count: Number(fd.get("count")), fromStep: Number(fd.get("from_step")), toStep: Number(fd.get("to_step")) },
+      { busyText: (id) => (g.connByPort.has(id) ? `${patchPortText(id)} ist belegt.` : ""), info: (p) => patchPortInfo(p.id) }
+    );
+    const bad = plan.pairs.filter((x) => x.errors.length).length;
+    const warn = plan.pairs.filter((x) => !x.errors.length && x.warnings.length).length;
+    preview.innerHTML = `${plan.short ? `<p class="form-error">! ${escapeHtml(plan.short)}</p>` : ""}
+      <p><strong>${plan.pairs.length} Kabel</strong>${bad ? ` · <span class="st-danger">✕ ${bad} gehen nicht</span>` : ""}${warn ? ` · ! ${warn} mit Hinweis` : ""}</p>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Nr.</th><th>Von</th><th>Nach</th><th>Länge</th><th>Prüfung</th></tr></thead><tbody>
+      ${plan.pairs
+        .map((x) => {
+          const len = window.dokuRackPatch.estimateLengthCm(patchPortLocation(x.a.id), patchPortLocation(x.b.id));
+          const check = x.errors.length ? `✕ ${escapeHtml(x.errors.join(" "))}` : x.warnings.length ? `! ${escapeHtml(x.warnings.join(" "))}` : "✓ passt";
+          return `<tr class="${x.errors.length ? "is-error" : ""}"><td>${x.index}</td><td>${escapeHtml(M.portShort(x.a, fromDev))}</td><td>${escapeHtml(M.portShort(x.b, toDev))}</td><td>${len ? escapeHtml(window.dokuRackCables.lengthText(len)) : "—"}</td><td>${check}</td></tr>`;
+        })
+        .join("")}</tbody></table></div>`;
+    ackRow.hidden = !warn;
+    go.disabled = !plan.pairs.length || bad > 0 || !!plan.short || (warn > 0 && !ack.checked);
+    go.textContent = plan.pairs.length ? `${plan.pairs.length} Kabel stecken` : "Stecken";
+  };
+  form.addEventListener("change", (ev) => {
+    if (ev.target.name === "from_dev") form.from_port.innerHTML = patchPortOptions(Number(ev.target.value), firstFree(g.devices.get(Number(ev.target.value))));
+    if (ev.target.name === "to_dev") form.to_port.innerHTML = patchPortOptions(Number(ev.target.value), firstFree(g.devices.get(Number(ev.target.value))));
+    update();
+  });
+  form.addEventListener("input", update);
+  ack.addEventListener("change", update);
+  document.getElementById("pr-cancel").addEventListener("click", closeDialog);
+  go.addEventListener("click", async () => {
+    if (!plan || go.disabled) return;
+    go.disabled = true;
+    const ops = plan.pairs.map((x) => patchConnectOp(x.a.id, x.b.id));
+    const res = await patchRun(patchUi.customerId, ops, { label: `Reihe patchen (${ops.length} Kabel)`, confirmed: ack.checked });
+    if (!res) {
+      go.disabled = false;
+      return;
+    }
+    closeDialog();
+    patchUi.status = `${ops.length} Kabel gesteckt. Strg+Z nimmt die ganze Reihe zurück.`;
+    await ctx.reload();
+  });
+  update();
+}
+
+// --- Dosen und Rückseite eines Patchfelds (Gebäudeverkabelung, Massenpflege) -----------------------------------------
+
+function openPatchOutletDialog(deviceId, ctx) {
+  const g = patchUi.graph;
+  const dev = g && g.devices.get(deviceId);
+  if (!dev) return;
+  const P = window.dokuRackPatch;
+  const M = window.dokuRackModel;
+  const ports = [...dev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
+  const locs = (patchUi.data.locations || []).map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("");
+  const otherPanels = [...g.devices.values()].filter((d) => d.type === "patchpanel" && d.id !== dev.id);
+  const rowHtml = (p) => {
+    const o = g.outletByPort.get(p.id);
+    const peer = o && o.peer_port_id ? P.hopPortText(g, o.peer_port_id) : "";
+    return `<tr data-port="${p.id}">
+      <th scope="row">${escapeHtml(M.portShort(p, dev))}</th>
+      <td>${peer ? `<span class="muted" data-peer="${o.peer_port_id}">Strecke → ${escapeHtml(peer)}</span>` : `<input type="text" name="label" maxlength="${P.LIMITS.outletLabel}" value="${escapeHtml(o ? o.label : "")}" aria-label="Dose an ${escapeHtml(M.portShort(p, dev))}">`}</td>
+      <td>${peer ? "" : `<input type="text" name="room" maxlength="${P.LIMITS.outletRoom}" value="${escapeHtml(o ? o.room : "")}" aria-label="Raum/Ort">`}</td>
+      <td>${peer ? "" : `<select name="location_id" aria-label="Standort"><option value="">—</option>${locs}</select>`}</td>
+      <td>${peer ? `<button type="button" class="btn btn-ghost btn-sm" data-unlink="${p.id}">Strecke lösen</button>` : `<input type="text" name="note" maxlength="${P.LIMITS.outletNote}" value="${escapeHtml(o ? o.note : "")}" aria-label="Notiz">`}</td>
+    </tr>`;
+  };
+  openDialog(`
+    <h2>${escapeHtml(dev.name)}: Dosen und Rückseite</h2>
+    <p class="muted">Was hinten an den Ports aufliegt (Gebäudeverkabelung, freiwillig): eine Dose mit Bezeichnung und Raum, oder eine Strecke zu einem anderen Patchfeld. Der Port gilt als durchgehend — vorn gesteckt, hinten aufgelegt.</p>
+    <fieldset class="patch-outlet-fill">
+      <legend>Mehrere auf einmal</legend>
+      <div class="form-grid">
+        <label class="field"><span>Ports von</span><input type="number" id="po-from" min="1" value="1"></label>
+        <label class="field"><span>bis</span><input type="number" id="po-to" min="1" value="${ports.length}"></label>
+        <label class="field"><span>Dosen ab</span><input type="text" id="po-start" placeholder="z. B. 2.01"></label>
+        <label class="field"><span>Raum/Ort</span><input type="text" id="po-room" placeholder="z. B. Büro 2"></label>
+        <label class="field"><span>Standort</span><select id="po-loc"><option value="">—</option>${locs}</select></label>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" id="po-fill">In die Liste übernehmen</button>
+      ${otherPanels.length ? `<div class="form-grid patch-trunk">
+        <label class="field"><span>Oder Strecke zu Patchfeld</span><select id="po-peer-dev">${otherPanels.map((d) => `<option value="${d.id}">${escapeHtml(`${(g.racks.get(d.rack_id) || {}).name || ""} › ${d.name}`)}</option>`).join("")}</select></label>
+        <label class="field"><span>ab Port</span><input type="number" id="po-peer-from" min="1" value="1"></label>
+        <button type="button" class="btn btn-secondary btn-sm" id="po-trunk">Ports von–bis als Strecke auflegen</button>
+      </div>` : ""}
+    </fieldset>
+    <div class="table-scroll"><table class="data-table patch-outlet-table"><thead><tr><th>Port</th><th>Dose</th><th>Raum/Ort</th><th>Standort</th><th>Notiz</th></tr></thead>
+      <tbody>${ports.map(rowHtml).join("")}</tbody></table></div>
+    <div id="po-error" class="form-error field-error"></div>
+    <div class="actions">
+      <button type="button" class="btn btn-ghost" id="po-cancel">Abbrechen</button>
+      <button type="button" class="btn btn-primary" id="po-save">Speichern</button>
+    </div>`, { wide: true });
+  const scope = dialogContent;
+  // Standort-Auswahl der vorhandenen Dosen setzen.
+  scope.querySelectorAll("tr[data-port]").forEach((tr) => {
+    const o = g.outletByPort.get(Number(tr.dataset.port));
+    const sel = tr.querySelector('select[name="location_id"]');
+    if (o && sel && o.location_id) sel.value = String(o.location_id);
+  });
+  const errEl = document.getElementById("po-error");
+  const range = () => {
+    const from = Math.max(1, Number(document.getElementById("po-from").value) || 1);
+    const to = Math.min(ports.length, Number(document.getElementById("po-to").value) || ports.length);
+    return ports.filter((_, i) => i + 1 >= from && i + 1 <= to);
+  };
+  const unlinked = new Set();
+  document.getElementById("po-fill").addEventListener("click", () => {
+    const list = range();
+    const start = document.getElementById("po-start").value.trim();
+    if (!start) return stackDialog.fieldError(errorScope(errEl), "Bitte die erste Dosenbezeichnung angeben (z. B. 2.01).");
+    const labels = P.outletSeries(start, list.length);
+    const room = document.getElementById("po-room").value.trim();
+    const loc = document.getElementById("po-loc").value;
+    list.forEach((p, i) => {
+      const tr = scope.querySelector(`tr[data-port="${p.id}"]`);
+      if (!tr || tr.querySelector("[data-peer]")) return;
+      tr.querySelector('input[name="label"]').value = labels[i];
+      if (room) tr.querySelector('input[name="room"]').value = room;
+      if (loc) tr.querySelector('select[name="location_id"]').value = loc;
+    });
+  });
+  const trunkItems = [];
+  document.getElementById("po-trunk")?.addEventListener("click", () => {
+    const peerDev = g.devices.get(Number(document.getElementById("po-peer-dev").value));
+    const peerPorts = [...peerDev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
+    const from = Math.max(1, Number(document.getElementById("po-peer-from").value) || 1);
+    const list = range();
+    list.forEach((p, i) => {
+      const q = peerPorts[from - 1 + i];
+      if (!q) return;
+      trunkItems.push({ port_id: p.id, peer_port_id: q.id });
+      const tr = scope.querySelector(`tr[data-port="${p.id}"]`);
+      tr.innerHTML = `<th scope="row">${escapeHtml(M.portShort(p, dev))}</th><td colspan="4"><span class="muted" data-peer="${q.id}">Strecke → ${escapeHtml(P.hopPortText(g, q.id))} (neu)</span></td>`;
+    });
+  });
+  scope.querySelectorAll("[data-unlink]").forEach((b) =>
+    b.addEventListener("click", () => {
+      unlinked.add(Number(b.dataset.unlink));
+      b.closest("tr").querySelector("td").innerHTML = `<span class="muted">Strecke wird gelöst</span>`;
+      b.remove();
+    })
+  );
+  document.getElementById("po-cancel").addEventListener("click", closeDialog);
+  document.getElementById("po-save").addEventListener("click", async () => {
+    const items = [...trunkItems];
+    const clear = [];
+    const trunkPorts = new Set(trunkItems.flatMap((t) => [t.port_id, t.peer_port_id]));
+    for (const tr of scope.querySelectorAll("tr[data-port]")) {
+      const portId = Number(tr.dataset.port);
+      if (trunkPorts.has(portId)) continue;
+      const o = g.outletByPort.get(portId);
+      if (unlinked.has(portId)) {
+        clear.push(portId);
+        continue;
+      }
+      const labelEl = tr.querySelector('input[name="label"]');
+      if (!labelEl) continue; // bestehende Strecke, unverändert
+      const v = {
+        label: labelEl.value.trim(), room: tr.querySelector('input[name="room"]').value.trim(),
+        location_id: tr.querySelector('select[name="location_id"]').value || null, note: tr.querySelector('input[name="note"]').value.trim(),
+      };
+      if (!v.label) {
+        if (o && !o.peer_port_id) clear.push(portId);
+        continue;
+      }
+      const same = o && !o.peer_port_id && o.label === v.label && o.room === v.room && String(o.location_id || "") === String(v.location_id || "") && o.note === v.note;
+      if (!same) items.push({ port_id: portId, ...v });
+    }
+    if (!items.length && !clear.length) {
+      closeDialog();
+      return;
+    }
+    try {
+      await api(`/api/customers/${patchUi.customerId}/outlets`, { method: "PUT", body: JSON.stringify({ items, clear }) });
+    } catch (err) {
+      return stackDialog.fieldError(errorScope(errEl), err.message);
+    }
+    closeDialog();
+    patchUi.status = `Rückseite von „${dev.name}“ gespeichert.`;
+    await ctx.reload();
+  });
+}
+
+// --- Listen und Druck (Paket D) --------------------------------------------------------------------------------------
+
+function patchPrint(html) {
+  let area = document.getElementById("rack-sheet-print");
+  if (!area) {
+    area = document.createElement("div");
+    area.id = "rack-sheet-print";
+    document.body.appendChild(area);
+  }
+  area.innerHTML = html;
+  document.getElementById("patchlist-print")?.replaceChildren();
+  const viewEl = document.getElementById("view");
+  viewEl.classList.add("no-print");
+  const overlay = document.querySelector(".overlay");
+  overlay?.classList.add("no-print");
+  const cleanup = () => {
+    viewEl.classList.remove("no-print");
+    overlay?.classList.remove("no-print");
+    area.innerHTML = "";
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+}
+
+function patchListTableHtml(rows) {
+  const M = window.dokuRackModel;
+  if (!rows.length) return `<p class="muted">Noch keine Kabel.</p>`;
+  return `<div class="table-scroll"><table class="data-table patch-list-table"><thead><tr><th>Dose</th><th>Patchfeld</th><th>Aktives Gerät</th><th>Zweck</th><th>Weg</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${escapeHtml(r.outlet || "—")}</td><td>${escapeHtml(r.panel ? r.panel.text : "—")}</td><td>${escapeHtml(r.active ? r.active.text : "—")}</td><td>${r.purpose ? `${M.PURPOSE_MARKS[r.purpose]} ${escapeHtml(M.PURPOSE_LABELS[r.purpose])}` : "—"}</td><td class="patch-list-path">${escapeHtml(r.path)}</td></tr>`).join("")}
+  </tbody></table></div>`;
+}
+
+// Patchliste je Schrank oder Raum: eine Zeile je Weg, sortierbar nach Patchfeld oder Switch, druckbar.
+function openPatchListDialog({ rackIds, title }) {
+  const g = patchUi.graph;
+  if (!g) return;
+  let sort = "patchfeld";
+  const render = () => {
+    const rows = window.dokuRackPatch.patchRows(g, rackIds, sort);
+    openDialog(`
+      <h2>Patchliste: ${escapeHtml(title)}</h2>
+      <div class="cluster patch-list-tools">
+        <div class="segmented" role="group" aria-label="Sortieren nach">
+          <button type="button" class="seg-btn${sort === "patchfeld" ? " is-active" : ""}" aria-pressed="${sort === "patchfeld"}" data-sort="patchfeld">nach Patchfeld</button>
+          <button type="button" class="seg-btn${sort === "switch" ? " is-active" : ""}" aria-pressed="${sort === "switch"}" data-sort="switch">nach Switch</button>
+        </div>
+        <span class="muted">${rows.length} ${rows.length === 1 ? "Weg" : "Wege"}</span>
+      </div>
+      ${patchListTableHtml(rows)}
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="pl-close">Schließen</button>
+        <a class="btn btn-ghost" href="${escapeHtml(window.stack.url("labels"))}">Kabel-Etikett in ${escapeHtml(window.stack.appName("labels"))}</a>
+        <button type="button" class="btn btn-secondary" id="pl-labels">Kabel-Beschriftung drucken</button>
+        <button type="button" class="btn btn-primary" id="pl-print">Drucken</button>
+      </div>`, { wide: true });
+    dialogContent.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
+      sort = b.dataset.sort;
+      render();
+      dialogContent.querySelector(`[data-sort="${sort}"]`)?.focus();
+    }));
+    document.getElementById("pl-close").addEventListener("click", closeDialog);
+    document.getElementById("pl-print").addEventListener("click", () => {
+      const today = new Date().toLocaleDateString("de-DE");
+      patchPrint(`<div class="rack-sheet patch-sheet"><header class="rs-head"><div><h1>Patchliste: ${escapeHtml(title)}</h1><p>Sortiert ${sort === "switch" ? "nach Switch" : "nach Patchfeld"} · Stand ${today}</p></div></header>${patchListTableHtml(rows)}</div>`);
+    });
+    document.getElementById("pl-labels").addEventListener("click", () => printPatchCableLabels({ rackIds, title }));
+  };
+  render();
+}
+
+// Beschriftung je Kabel, beide Enden, kurz und schwarz-weiß. Für Etikettendrucker: Verweis auf labels (Kabel-Etikett).
+function printPatchCableLabels({ rackIds, title }) {
+  const g = patchUi.graph;
+  if (!g) return;
+  const wanted = new Set(rackIds);
+  const connIds = [...g.conns.values()]
+    .filter((c) => [c.port_a_id, c.port_b_id].some((p) => wanted.has((g.ports.get(p) || { device: {} }).device.rack_id)))
+    .map((c) => c.id);
+  const rows = window.dokuRackPatch.labelRows(g, connIds);
+  const cell = (end, extra) => `<div class="pl-label"><strong>${escapeHtml(end.here)}</strong><span>→ ${escapeHtml(end.there)}</span>${extra ? `<small>${escapeHtml(extra)}</small>` : ""}</div>`;
+  patchPrint(`<div class="rack-sheet patch-sheet"><header class="rs-head"><div><h1>Kabel-Beschriftung: ${escapeHtml(title)}</h1>
+    <p>${rows.length} Kabel, je zwei Schilder (beide Enden). Für Etikettendrucker gibt es in ${escapeHtml(window.stack.appName("labels"))} das Kabel-Etikett.</p></div></header>
+    <div class="pl-labels">${rows.map((r) => `<div class="pl-pair">${cell(r.endA, r.extra)}${cell(r.endB, r.extra)}</div>`).join("")}</div></div>`);
+}
+
+// Dosenliste je Kunde: suchbar, druckbar, CSV.
+function openPatchOutletListDialog(customerId, customerName) {
+  const g = patchUi.graph;
+  if (!g) return;
+  const P = window.dokuRackPatch;
+  const all = (patchUi.data.outlets || [])
+    .filter((o) => !o.peer_port_id)
+    .map((o) => {
+      const hit = g.ports.get(o.port_id);
+      const rack = hit ? g.racks.get(hit.device.rack_id) : null;
+      return { o, hit, rack, path: P.pathText(g, P.tracePath(g, o.port_id)) };
+    })
+    .sort((x, y) => x.o.label.localeCompare(y.o.label, "de", { numeric: true }));
+  const rowsHtml = (list) => list.length
+    ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Dose</th><th>Raum/Ort</th><th>Standort</th><th>Patchfeld-Port</th><th>Schrank</th><th>Weg</th></tr></thead><tbody>
+      ${list.map((r) => `<tr><td>${escapeHtml(r.o.label)}</td><td>${escapeHtml(r.o.room)}</td><td>${escapeHtml(r.o.location_name || "")}</td><td>${r.hit ? `<a href="#/schrank/${r.hit.device.rack_id}?weg=${r.o.port_id}">${escapeHtml(P.hopPortText(g, r.o.port_id))}</a>` : "—"}</td><td>${escapeHtml(r.rack ? r.rack.name : "")}</td><td class="patch-list-path">${escapeHtml(r.path)}</td></tr>`).join("")}
+    </tbody></table></div>`
+    : `<p class="muted">Keine passenden Dosen.</p>`;
+  openDialog(`
+    <h2>Dosenliste${customerName ? `: ${escapeHtml(customerName)}` : ""}</h2>
+    ${all.length ? `<label class="field"><span>Suchen</span><input type="search" id="ol-q" placeholder="Dose, Raum, Patchfeld …"></label>` : `<p class="muted">Noch keine Dosen eingetragen. Dosen kommen über „Dosen und Rückseite …“ im Menü eines Patchfelds dazu.</p>`}
+    <div id="ol-rows">${all.length ? rowsHtml(all) : ""}</div>
+    <div class="actions">
+      <button type="button" class="btn btn-ghost" id="ol-close">Schließen</button>
+      ${all.length ? `<button type="button" class="btn btn-secondary" id="ol-csv">CSV herunterladen</button><button type="button" class="btn btn-primary" id="ol-print">Drucken</button>` : ""}
+    </div>`, { wide: true });
+  let shown = all;
+  document.getElementById("ol-q")?.addEventListener("input", (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    shown = !q ? all : all.filter((r) => [r.o.label, r.o.room, r.o.location_name, r.rack && r.rack.name, r.path, r.o.note].join(" ").toLowerCase().includes(q));
+    document.getElementById("ol-rows").innerHTML = rowsHtml(shown);
+  });
+  document.getElementById("ol-close").addEventListener("click", closeDialog);
+  document.getElementById("ol-csv")?.addEventListener("click", () => downloadFile(`/api/customers/${customerId}/outlets.csv`));
+  document.getElementById("ol-print")?.addEventListener("click", () =>
+    patchPrint(`<div class="rack-sheet patch-sheet"><header class="rs-head"><div><h1>Dosenliste${customerName ? `: ${escapeHtml(customerName)}` : ""}</h1><p>${shown.length} Dosen · Stand ${new Date().toLocaleDateString("de-DE")}</p></div></header>${rowsHtml(shown)}</div>`)
+  );
+}

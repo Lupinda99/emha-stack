@@ -1049,11 +1049,17 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     pendingPortId = null;
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
     const seite = query.get("seite");
-    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front", view3d: query.get("blick") || undefined }));
+    // Patchen (2026-12-21, racks-patch-ui.js): ?modus=patchen schaltet den Patch-Modus ein (nur mit Schreibrecht),
+    // ?weg=<port-id> zeigt den Weg dieses Ports (Sprung aus Suche, Dosenliste, Geräteakte).
+    patchUi.on = query.get("modus") === "patchen" && meState.canWrite;
+    patchUi.pathPortId = Number(query.get("weg")) || null;
+    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : patchUi.pathPortId ? undefined : "front", view3d: query.get("blick") || undefined, wayPortId: patchUi.pathPortId }));
   }
   // Raum mit mehreren Schränken (2026-12-20): ?seite=hinten Rückseite der Reihen, ?seite=3d Raum in 3D (racks-room-ui.js).
   if (parts[0] === "raum" && parts.length === 2 && /^\d+$/.test(parts[1])) {
     const seite = query.get("seite");
+    patchUi.on = query.get("modus") === "patchen" && meState.canWrite;
+    patchUi.pathPortId = Number(query.get("weg")) || null;
     return dispatchRoute(renderRoomView(parts[1], { side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front" }));
   }
   // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).

@@ -1159,6 +1159,7 @@ function dryRunReport(customers) {
   lines.push(schrankDemoLine());
   lines.push(bodenDemoLine());
   lines.push(raumDemoLine());
+  lines.push(patchDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1634,6 +1635,7 @@ async function run() {
     await runSchrankDemo(pool);
     await runBodenDemo(pool);
     await runRaumDemo(pool);
+    await runPatchDemo(pool);
   } finally {
     await pool.end();
   }
@@ -1877,6 +1879,91 @@ async function runRaumDemo(pool) {
     }
     await client.query("COMMIT");
     console.log(`Raum angelegt: "${DEMO_RAUM.name}" mit ${racks.length} Schränken und ${cables} Kabeln zwischen ihnen.`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Patchen und Gebäudeverkabelung (2026-12-21): im Demo-Schrank vorn/hinten ist das Patchfeld Büro 1. OG mit Dosen belegt
+// (Ports 1–8 → Dose 1.01–1.08, Raum „Büro 1. OG“) und die Ports 4–8 sind auf den Switch gesteckt, mit Kabelfarbe. Die
+// Glasfaser-Strecke führt hinten vom Patchfeld Glasfaser zum Patchpanel im Serverschrank (zweites Patchfeld im Weg).
+// Nur für den Demo-Kunden (ACTOR-Probe), idempotent: gibt es schon eine Dose an diesem Patchfeld, bleibt alles, wie es ist.
+const DEMO_PATCH = {
+  panel: "Patchfeld Büro 1. OG",
+  outlets: { from: 1, count: 8, start: "1.01", room: "Büro 1. OG", note: "Demo" },
+  cables: [4, 5, 6, 7, 8].map((n, i) => ({ a: ["Patchfeld Büro 1. OG", n], b: ["Switch Büro 1. OG", n], cable_color: i % 2 ? "gelb" : "blau", cable_type: "Cat6a", length_cm: 50 })),
+  trunk: { a: [DEMO_SCHRANK.name, "Patchfeld Glasfaser", 1], b: [MUSTERBAU.racks[0].name, "Patchpanel 24 Port", 24] },
+};
+
+function patchDemoLine() {
+  const o = DEMO_PATCH.outlets;
+  return `Zusätzlich im Demo-Schrank vorn/hinten: ${o.count} Dosen ${o.start}… am "${DEMO_PATCH.panel}" (Raum "${o.room}"), ${DEMO_PATCH.cables.length} gesteckte Patchkabel mit Farbe und eine Glasfaser-Strecke zum Serverschrank.`;
+}
+
+async function runPatchDemo(pool) {
+  const P = require("./public/racks-patch");
+  const cust = await pool.query(
+    `SELECT c.id FROM customers c WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR]);
+  if (!cust.rows.length) return;
+  const customerId = cust.rows[0].id;
+  const portOf = async (client, [rackName, deviceName, n]) => {
+    const q = await client.query(
+      `SELECT p.id FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+        WHERE r.customer_id = $1 AND r.name = $2 AND d.name = $3 AND p.port_number = $4 ORDER BY p.id LIMIT 1`,
+      [customerId, rackName, deviceName, n]);
+    return q.rows.length ? q.rows[0].id : null;
+  };
+  const panelPorts = await pool.query(
+    `SELECT p.id, p.port_number FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+      WHERE r.customer_id = $1 AND r.name = $2 AND d.name = $3 ORDER BY p.port_number`, [customerId, DEMO_SCHRANK.name, DEMO_PATCH.panel]);
+  if (!panelPorts.rows.length) return;
+  const have = await pool.query(`SELECT 1 FROM patch_outlets WHERE port_id = ANY($1::int[]) LIMIT 1`, [panelPorts.rows.map((r) => r.id)]);
+  if (have.rows.length) {
+    console.log(`Patchen: Dosen am "${DEMO_PATCH.panel}" gibt es schon (unverändert).`);
+    return;
+  }
+  const o = DEMO_PATCH.outlets;
+  const labels = P.outletSeries(o.start, o.count);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let outlets = 0;
+    for (const [i, label] of labels.entries()) {
+      const port = panelPorts.rows.find((r) => r.port_number === o.from + i);
+      if (!port) continue;
+      await client.query(`INSERT INTO patch_outlets (customer_id, port_id, label, room, note, created_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [customerId, port.id, label, o.room, o.note, ACTOR]);
+      outlets += 1;
+    }
+    let cables = 0;
+    for (const c of DEMO_PATCH.cables) {
+      const a = await portOf(client, [DEMO_SCHRANK.name, ...c.a]);
+      const b = await portOf(client, [DEMO_SCHRANK.name, ...c.b]);
+      if (!a || !b) continue;
+      const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id IN ($1, $2) OR port_b_id IN ($1, $2)`, [a, b]);
+      if (busy.rows.length) continue;
+      await client.query(
+        `INSERT INTO connections (port_a_id, port_b_id, cable_type, note, created_by, purpose, length_cm, cable_color) VALUES ($1, $2, $3, '', $4, '', $5, $6)`,
+        [a, b, c.cable_type, ACTOR, c.length_cm, c.cable_color]);
+      cables += 1;
+    }
+    const ta = await portOf(client, DEMO_PATCH.trunk.a);
+    const tb = await portOf(client, DEMO_PATCH.trunk.b);
+    let trunk = 0;
+    if (ta && tb) {
+      const busy = await client.query(`SELECT 1 FROM patch_outlets WHERE port_id IN ($1, $2)`, [ta, tb]);
+      if (!busy.rows.length) {
+        await client.query(`INSERT INTO patch_outlets (customer_id, port_id, peer_port_id, created_by) VALUES ($1, $2, $3, $4), ($1, $3, $2, $4)`, [customerId, ta, tb, ACTOR]);
+        trunk = 1;
+      }
+    }
+    await client.query("COMMIT");
+    console.log(`Patchen angelegt: ${outlets} Dosen, ${cables} Patchkabel${trunk ? ", eine Glasfaser-Strecke" : ""}.`);
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;

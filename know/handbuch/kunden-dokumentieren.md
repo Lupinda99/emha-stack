@@ -420,7 +420,7 @@ Strom B (B) und Sonstiges (X). Der Zweck steht dreifach am Kabel: Farbe, Strichm
 Kurzzeichen. Die Legende über dem Schrank blendet Zwecke ein und aus (in der 3D-Ansicht dieselbe Legende).
 
 - Ein Klick auf ein Kabel hebt beide Enden hervor und öffnet die Verbindung. Dort änderst du
-  **Zweck** und **Länge**. Ohne Maus öffnest du sie über die **Kabelliste** in der Seitenleiste.
+  **Zweck**, **Länge** und **Kabelfarbe**. Ohne Maus öffnest du sie über die **Kabelliste** in der Seitenleiste.
 - Kabel zu einem anderen Schrank oder zur anderen Seite enden als kurzer Stummel mit Ziel daneben.
 - Stromanschlüsse lassen sich nur mit Stromanschlüssen verbinden; Zweck ist dann Strom A, Strom B
   oder Sonstiges.
@@ -515,12 +515,76 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
   wählen den Blick, **Hinein in** fährt vor einen Schrank. Klick auf ein Namensschild öffnet den
   Schrank. Weit entfernte Schränke zeigen ihre Geräte ohne Frontzeichnung, damit die Ansicht flüssig
   bleibt.
-- **Raumblatt drucken** (Mehr): die Reihen von vorn, die Schränke mit Belegung und Leistung und die
-  Liste der Kabel zwischen Schränken.
+- **Raumblatt drucken** (Mehr): die Reihen von vorn (jedes Gerät mit einer Nummer), die Liste
+  „Geräte im Bild“ zu diesen Nummern, die Schränke mit Belegung und Leistung und die Liste der Kabel
+  zwischen Schränken.
+- **Vorderseite/Rückseite/3D** legen je einen Eintrag im Browserverlauf an: **Zurück** führt zur
+  vorigen Seite, nicht aus dem Raum hinaus (im Schrank genauso). Liegen Kabel nur auf der anderen
+  Seite, sagt die Reihe, wie viele es sind, mit einem Knopf dorthin.
 - **Papierkorb**: Mehr › **Raum in den Papierkorb** (Recht „Löschen“). Die Schränke bleiben mit allen
-  Geräten und stehen danach ohne Raum. Wiederherstellen stellt sie an ihren Platz zurück, soweit sie
+  Geräten und stehen danach ohne Raum. Wiederherstellen stellt sie an ihre Plätze zurück, soweit sie
   inzwischen in keinem anderen Raum stehen.
 - Lesende sehen Räume, Reihen und Kabel, können aber nichts umstellen.
+
+## Patchen
+
+Mit **Patchen** (Knopf neben der Legende, im Schrank und im Raum; Adresse `?modus=patchen`) steckst du
+Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das Kabel ist gesteckt.
+
+- **Vorgabeleiste** oben: Zweck, Farbe, Kabelart und Länge gelten für jedes neue Kabel. Länge „aus der
+  Lage schätzen“ rechnet aus Höhe, Seite und Abstand der beiden Anschlüsse (im Raum über die Trasse) und
+  rundet auf eine gängige Patchkabellänge auf; ändern lässt sie sich danach in der Verbindung.
+- **Zustände** stehen als Form und Wort am Anschluss (Tooltip, Vorleser) und in der Legende: frei,
+  belegt (Punkt), ausgewählt (dicker Rahmen, ›), passt (gestrichelt, ✓), passt mit Hinweis (gepunktet,
+  !), passt nicht (abgeblendet, ✕). Nach dem ersten Klick sind passende Anschlüsse markiert, unpassende
+  abgeblendet. **nur freie** und **nur Zweck** blenden den Rest ab.
+- Über **Vorderseite/Rückseite** hinweg steckst du einfach weiter (der Startpunkt bleibt gewählt), im
+  **Raum** auch von Schrank zu Schrank: dort Gerät anklicken, dann den Anschluss in der Auswahl.
+- **Belegter Anschluss**: zeigt Gegenstelle und Weg, mit **Trennen** (Papierkorb) und **Umstecken**
+  (danach den neuen Anschluss anklicken).
+- **Rückgängig** (Knopf oder **Strg+Z**) nimmt die letzten Schritte zurück; ein eben selbst gestecktes
+  Kabel verschwindet dabei ganz, alles andere geht in den Papierkorb. **Esc** bricht die Auswahl ab.
+  Ohne Maus: Tab auf den Anschluss, Enter wählt. **Zoom** 1,5× oder 2× macht die Anschlüsse auf dem
+  Handy groß genug für den Finger.
+- **Reihe patchen …**: von Gerät und Anschluss, nach Gerät und Anschluss, Anzahl und Schritt (jeder
+  oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕); gesteckt wird erst, wenn
+  nichts mehr ✕ ist, und dann alles in einem Schritt (oder nichts).
+- doku prüft vor dem Speichern: Anschluss belegt, gleiches Gerät, Strom nur mit Strom, Ports desselben
+  Kunden. Ungewöhnliche Paare (RJ45 auf SFP, Kupfer auf Glasfaser) gehen mit **Trotzdem stecken**.
+- Lesende sehen keinen Patch-Modus; Weg, Patchliste und Dosenliste stehen ihnen offen.
+
+## Weg verfolgen
+
+Zu jedem belegten Anschluss zeigt die Verbindung den ganzen **Weg** als eine Zeile, etwa
+„Dose 2.14 (Büro 2) → PF1/14 → SW1/14“. Ein Patchfeld-Port gilt als durchgehend: vorn steckt das
+Patchkabel, hinten liegt das Installationskabel auf (Dose oder Strecke zu einem anderen Patchfeld).
+**Weg kopieren** legt die Zeile in die Zwischenablage, **Weg zeigen** hebt alle Anschlüsse und Kabel des
+Wegs hervor (doppelter Rahmen, dicke Linie), auch in der Raumansicht und in 3D. Die Geräteakte eines
+Schrankgeräts listet unter **Verkabelung** den Weg je Port; die Suche findet Dosen (Treffer öffnet den
+Schrank mit hervorgehobenem Weg).
+
+## Dosen und Gebäudeverkabelung
+
+Freiwillig: wer es nicht nutzt, sieht nichts davon. Im Menü „⋯“ eines Patchfelds öffnet **Dosen und
+Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und Notiz.
+
+- **Mehrere auf einmal**: Ports von–bis, erste Dose (z. B. „2.01“, führende Nullen bleiben) und Raum —
+  „1–24 → Dose 2.01–2.24, Büro 2“ ist ein Klick und Speichern.
+- **Strecke zu einem anderen Patchfeld**: Ports von–bis auf ein zweites Patchfeld ab einem Port legen
+  (z. B. Glasfaser zwischen zwei Verteilern); der Weg läuft dann durch beide Patchfelder.
+- **Dosenliste** (Mehr im Schrank oder im Raum): alle Dosen des Kunden, suchbar, druckbar und als CSV.
+- Dosen stehen im Verlauf, gehen mit Patchfeld oder Schrank in den Papierkorb und kommen mit ihm zurück,
+  stehen im Gesamtexport (Dosenliste.csv) und verschwinden mit dem Kunden. Eine einzelne Dose leerst du,
+  indem du ihre Bezeichnung löschst (ohne Papierkorb; der Verlauf hält es fest).
+
+## Patchliste und Kabel-Beschriftung
+
+Mehr › **Patchliste dieses Schranks …** (im Raum: **Patchliste des Raums …**) zeigt je Weg Dose,
+Patchfeld, aktives Gerät, Zweck und Weg, sortiert **nach Patchfeld** oder **nach Switch**, und druckt
+sie schwarz-weiß. **Kabel-Beschriftung drucken** gibt für jedes Kabel zwei kurze Schilder aus (beide
+Enden: „hier → dort“, dazu Farbe und Länge) zum Ausschneiden. Für Etikettendrucker gibt es in
+**labels** das Kabel-Etikett. Die Patchliste eines Geräts (Menü „⋯“) hat zusätzlich die Spalte
+„Weg, Dose“, sobald ein Weg über mehr als ein Kabel führt oder eine Dose aufliegt.
 
 # Fristen im Blick
 

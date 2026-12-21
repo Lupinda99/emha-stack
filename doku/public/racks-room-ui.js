@@ -41,10 +41,11 @@ function rackNeighboursHtml(ctx) {
 
 // --- Raumansicht -----------------------------------------------------------------------------------------------------
 
-async function renderRoomView(roomId, { side } = {}) {
+async function renderRoomView(roomId, { side, quiet = false } = {}) {
   if (side === "front" || side === "rear" || side === "3d") roomViewSide = side;
   room3dClose();
-  view.innerHTML = loadingHtml("Lädt Raum …");
+  const scrollY = window.scrollY;
+  if (!quiet) view.innerHTML = loadingHtml("Lädt Raum …");
   const data = await api(`/api/rack-rooms/${roomId}`);
   try {
     buildRackPeerIndex((await api(`/api/customers/${data.room.customer_id}/connections`)).connections);
@@ -52,11 +53,13 @@ async function renderRoomView(roomId, { side } = {}) {
     buildRackPeerIndex([]);
   }
   window.opsAssistantContext = { customerId: data.room.customer_id };
+  await patchLoadGraph(data.room.customer_id);
   drawRoomView(data);
+  if (quiet) window.scrollTo(0, scrollY);
 }
 
 function roomHash(roomId, side) {
-  return `#/raum/${roomId}${side === "rear" ? "?seite=hinten" : side === "3d" ? "?seite=3d" : ""}`;
+  return patchViewHash("room", roomId, side, patchUi.on);
 }
 
 function drawRoomView(data) {
@@ -86,6 +89,9 @@ function drawRoomView(data) {
         ${toolsMenuHtml([
           { label: "Raumblatt drucken (Reihen vorn, Kabel zwischen Schränken)", id: "room-sheet-btn" },
           { label: "Änderungsverlauf", href: `#/verlauf/${room.customer_id}` },
+          { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
+          { label: "Kabel-Beschriftung drucken", id: "room-cablelabels-btn" },
+          { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
           ...(meState.canWrite ? [{ label: "Raum bearbeiten", id: "room-edit-btn" }, { label: "Vorhandenen Schrank hineinstellen …", id: "room-add-existing-btn" }] : []),
           ...(mayDelete ? [{ label: "Raum in den Papierkorb", id: "room-delete-btn", danger: true }] : []),
         ])}
@@ -96,7 +102,10 @@ function drawRoomView(data) {
       <div class="segmented" role="group" aria-label="Ansicht des Raums">${sideBtn("front", "Vorderseite")}${sideBtn("rear", "Rückseite")}${sideBtn("3d", "3D")}</div>
       ${roomViewSide === "3d" ? "" : `<div class="segmented" role="group" aria-label="Maßstab">${ROOM_SCALES.map(scaleBtn).join("")}</div>`}
       ${rackCableLegendHtml(betweenConns)}
+      ${meState.canWrite && roomViewSide !== "3d" && racks.length ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="room-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
     </div>
+    ${patchUi.on && roomViewSide !== "3d" ? patchBarHtml("room") : ""}
+    ${patchPathBarHtml()}
     ${roomMetricsHtml(metrics)}
     ${
       racks.length === 0
@@ -182,10 +191,15 @@ function roomCableDetailHtml(b) {
 }
 
 // Kurzform eines Namens für eine Breite in px (Zeichen ≈ 0,58 × Schriftgröße). Der volle Name steht im <title>.
+// Endet der Name auf eine Nummer oder ein kurzes Kennwort („Schrank 23“, „Rack B“), bleibt dieses Ende stehen und gekürzt
+// wird in der Mitte („Hersteller-Vor… 23“) — sonst sähen zwei Schränke derselben Reihe gleich aus.
 function roomFitName(name, widthPx, fontPx) {
   const max = Math.max(3, Math.floor(widthPx / (fontPx * 0.58)));
-  const s = String(name || "");
-  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
+  const s = String(name || "").trim();
+  if (s.length <= max) return s;
+  const tail = (s.match(/[\s_-]([^\s_-]{1,6})$/) || [])[1] || "";
+  if (tail && /\d/.test(tail) && max >= tail.length + 5) return `${s.slice(0, max - tail.length - 2).trimEnd()}… ${tail}`;
+  return `${s.slice(0, max - 1).trimEnd()}…`;
 }
 
 function roomPanelSvg(d, face, box) {
@@ -204,6 +218,7 @@ function roomRowHtml(row, data) {
   const conns = data.connections.filter((c) => !hidden.has(M.effectivePurpose(c)));
   const dr = RR.rowDrawing(row.racks, conns, { unitPx: roomUnitPx, side, peerText: (portId) => rackPeerText(portId) });
   const fontPx = Math.max(9, Math.min(12, roomUnitPx * 0.75));
+  const patching = patchUi.on;
   const racksSvg = dr.racks
     .map((r) => {
       // Der Name eines Fachbodens liegt in einem eigenen Durchgang zuoberst, am oberen Rand des Bodens: Tischgeräte
@@ -220,16 +235,21 @@ function roomRowHtml(row, data) {
           const panel = b.own && b.h >= 6 ? roomPanelSvg(d, b.desk && side === "rear" ? "rear" : "front", b) : "";
           const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
           const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
-          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}" style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
+          // Patch-Modus: Geräte mit Anschlüssen sind Knöpfe (Klick oder Enter öffnet die Anschlusswahl).
+          const pick = patching && b.own && (d.ports || []).length ? ` tabindex="0" role="button" aria-label="${escapeHtml(`${d.name}: Anschluss wählen`)}"` : "";
+          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${pick ? " is-pick" : ""}" data-device-id="${d.id}"${pick} style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
         })
         .join("") + shelfNames;
-      const name = roomFitName(r.rack.name, r.w, fontPx + 1);
-      return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}" aria-label="Schrank ${escapeHtml(r.rack.name)}, Platz ${r.rack.room_pos}, öffnen${meState.canWrite ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
-        <title>${escapeHtml(r.rack.name)} · ${r.rack.height_u} HE · Platz ${r.rack.room_pos}</title>
+      // Name: so viel, wie über Schrank und halben Abstand passt; gekürzt in der Mitte, damit eine Endnummer bleibt.
+      const name = roomFitName(r.rack.name, r.w + 14, fontPx + 1);
+      const inner = `<title>${escapeHtml(r.rack.name)} · ${r.rack.height_u} HE · Platz ${r.rack.room_pos}</title>
         <text class="rr-rack-name" x="${r.x + r.w / 2}" y="${r.y - 6}">${escapeHtml(name)}</text>
         <rect class="rr-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3"/>
         <rect class="rr-body" x="${r.faceX}" y="${r.bodyTop}" width="${dr.faceW}" height="${r.rack.height_u * dr.unitPx}"/>
-        ${devs}
+        ${devs}`;
+      if (patching) return `<g class="rr-rack is-patching" data-rack-id="${r.id}">${inner}</g>`;
+      return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}" aria-label="Schrank ${escapeHtml(r.rack.name)}, Platz ${r.rack.room_pos}, öffnen${meState.canWrite ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
+        ${inner}
       </a>`;
     })
     .join("");
@@ -245,7 +265,10 @@ function roomRowHtml(row, data) {
       </g>`;
     })
     .join("");
-  const otherSide = dr.hiddenOtherSide ? `<p class="muted text-sm">${dr.hiddenOtherSide} ${dr.hiddenOtherSide === 1 ? "Kabel endet" : "Kabel enden"} auf der ${side === "rear" ? "Vorderseite" : "Rückseite"} — dort sichtbar.</p>` : "";
+  // Kabel der anderen Seite (Befund 2026-12-20): sagen, wie viele es sind, und direkt dorthin springen lassen.
+  const otherSide = dr.hiddenOtherSide
+    ? `<p class="muted text-sm room-other-side">${dr.hiddenOtherSide} ${dr.hiddenOtherSide === 1 ? "Kabel liegt" : "Kabel liegen"} auf der ${side === "rear" ? "Vorderseite" : "Rückseite"} und ${dr.hiddenOtherSide === 1 ? "ist" : "sind"} hier nicht gezeichnet. <button type="button" class="btn btn-ghost btn-sm" data-room-side="${side === "rear" ? "front" : "rear"}">${side === "rear" ? "Vorderseite" : "Rückseite"} zeigen</button></p>`
+    : "";
   return `<section class="card room-row" data-room-row="${row.row}" aria-labelledby="room-row-h-${row.row}">
     <div class="room-row-head">
       <h2 id="room-row-h-${row.row}">${escapeHtml(row.name)} <span class="chip-count">${row.racks.length}</span></h2>
@@ -272,11 +295,12 @@ function wireRoomView(data, between) {
     btn.addEventListener("click", () => {
       const next = btn.dataset.roomSide;
       const hash = roomHash(room.id, next);
-      if (window.location.hash !== hash) history.replaceState(null, "", hash);
+      // Eigener Verlaufseintrag (2026-12-21): „Zurück" führt zur vorigen Seite, nicht aus dem Raum hinaus.
+      if (window.location.hash !== hash) history.pushState(null, "", hash);
       room3dClose();
       roomViewSide = next;
       redraw();
-      view.querySelector(`[data-room-side="${next}"]`)?.focus();
+      view.querySelector(`.seg-btn[data-room-side="${next}"]`)?.focus();
     })
   );
   view.querySelectorAll("[data-room-scale]").forEach((btn) =>
@@ -330,7 +354,7 @@ function wireRoomView(data, between) {
   document.getElementById("room-delete-btn")?.addEventListener("click", async () => {
     const n = data.racks.length;
     const ok = await stackDialog.confirm(
-      `Raum „${room.name}“ in den Papierkorb legen? ${n ? `${n} ${n === 1 ? "Schrank bleibt" : "Schränke bleiben"} mit allen Geräten erhalten und ${n === 1 ? "steht" : "stehen"} danach ohne Raum. ` : ""}Wiederherstellen stellt ${n === 1 ? "ihn" : "sie"} an ${n === 1 ? "seinen" : "ihre"} Platz zurück, soweit frei.`,
+      `Raum „${room.name}“ in den Papierkorb legen? ${n ? `${n} ${n === 1 ? "Schrank bleibt" : "Schränke bleiben"} mit allen Geräten erhalten und ${n === 1 ? "steht" : "stehen"} danach ohne Raum. ` : ""}Wiederherstellen stellt ${n === 1 ? "ihn an seinen Platz" : "sie an ihre Plätze"} zurück, soweit frei.`,
       { title: "Raum in den Papierkorb?", confirmLabel: "In den Papierkorb" }
     );
     if (!ok) return;
@@ -349,8 +373,50 @@ function wireRoomView(data, between) {
       openPlaceRackDialog({ ...rack, customer_id: room.customer_id }, { id: room.id, row: rack.room_row, pos: rack.room_pos }, reload);
     })
   );
+  // Patchen (racks-patch-ui.js): Gerät anklicken → Anschluss wählen, auch über Schränke hinweg.
+  const patchCtx = {
+    rackIds: data.racks.map((r) => r.id),
+    redraw,
+    reload: () => renderRoomView(room.id, { quiet: true }),
+    setMode: (on) => {
+      patchUi.on = on;
+      if (!on) {
+        patchUi.pending = null;
+        patchUi.moving = null;
+      }
+      patchUi.status = "";
+      history.pushState(null, "", roomHash(room.id, roomViewSide));
+      redraw();
+      document.getElementById("room-patch-toggle")?.focus();
+    },
+    focusPort: () => {},
+  };
+  patchUi.ctx = patchUi.on ? patchCtx : null;
+  document.getElementById("room-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
+  if (patchUi.on) patchWireBar(view, patchCtx);
+  patchWirePathBar(view, redraw);
+  patchHighlightPath(view);
+  document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: patchCtx.rackIds, title: room.name }));
+  document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: patchCtx.rackIds, title: room.name }));
+  document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name));
+  if (patchUi.on) {
+    view.querySelectorAll(".rr-dev.is-pick").forEach((g) => {
+      const open = () => patchPickPort(Number(g.dataset.deviceId), patchCtx);
+      g.addEventListener("click", open);
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          open();
+        }
+      });
+    });
+    // Gewählter Startpunkt: sein Gerät markieren (Form und Wort im Statusstreifen).
+    const sel = patchUi.pending || patchUi.moving;
+    const selDev = sel && patchUi.graph.ports.get(sel.portId || sel.fromPortId);
+    if (selDev) view.querySelector(`.rr-dev[data-device-id="${selDev.device.id}"]`)?.classList.add("is-patch-start");
+  }
   if (roomViewSide === "3d") wireRoom3d(data, showCable);
-  else if (meState.canWrite) wireRoomDrag(data, reload);
+  else if (meState.canWrite && !patchUi.on) wireRoomDrag(data, reload);
 }
 
 // Verschieben: Schrank in der Reihe greifen und an den neuen Platz ziehen (auch in eine andere Reihe), oder per Tastatur
@@ -514,6 +580,11 @@ async function wireRoom3d(data, showCable) {
         status.textContent = dev ? `${dev.name} — ${rack.name}, HE ${dev.position_u}` : "";
       },
     });
+    const way = patchPathFor(patchUi.pathPortId);
+    if (way && way.path.connIds.length) {
+      room3dHandle.select({ type: "path", ids: way.path.connIds });
+      status.textContent = `Weg hervorgehoben: ${way.text}`;
+    }
   } catch (err) {
     stage.innerHTML = `<div class="empty-state"><h2>3D nicht verfügbar</h2><p>${escapeHtml(err.message || String(err))} Die Reihenansicht zeigt dieselben Angaben.</p></div>`;
     return;
@@ -748,13 +819,31 @@ function printRoomSheet(data) {
   const metrics = RR.metrics(racks, connections);
   const between = RR.betweenRows(racks, connections);
   const today = new Date().toLocaleDateString("de-DE");
+  // Geräteliste (Befund 2026-12-20): jedes Gerät bekommt im Bild eine Nummer, die Liste darunter nennt es. So hat auch ein
+  // flaches Gerät (Patchfeld, 1-HE-Switch) eine Beschriftung, und Fachboden-Namen werden nicht von Tischgeräten verdeckt.
+  const legend = [];
   const rowSheets = rows
     .filter((row) => row.racks.length)
     .map((row) => {
       const dr = RR.rowDrawing(row.racks, connections, { unitPx: 7, side: "front" });
       const racksSvg = dr.racks
-        .map((r) => `<g><rect class="rs-room-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/><text class="rs-room-name" x="${r.x + r.w / 2}" y="${r.y - 4}">${escapeHtml(roomFitName(r.rack.name, r.w, 8))}</text>
-          ${r.boxes.filter((b) => b.own).map((b) => `<rect class="rs-room-dev" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}"/>${b.h >= 7 ? `<text class="rs-room-dev-name" x="${b.x + 2}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(b.device.name, b.w - 4, 6))}</text>` : ""}`).join("")}</g>`)
+        .map((r) => {
+          const own = r.boxes.filter((b) => b.own);
+          const marks = own.map((b) => {
+            legend.push({ nr: legend.length + 1, rack: r.rack.name, device: b.device, desk: !!b.desk, shelfName: b.desk ? (own.find((x) => x.shelf && x.device.id === b.device.shelf_id) || { device: {} }).device.name || "" : "" });
+            const nr = legend.length;
+            const fits = b.h >= 7 && b.w >= 40;
+            return { b, nr, fits };
+          });
+          // Erst die Kästen, dann Nummern und Namen obenauf: Fachböden zuerst, ihre Tischgeräte danach.
+          const boxes = marks.map(({ b }) => `<rect class="rs-room-dev" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}"/>`).join("");
+          const texts = marks
+            .map(({ b, nr, fits }) => fits && !b.shelf
+              ? `<text class="rs-room-dev-name" x="${b.x + 2}" y="${b.y + b.h / 2}">${nr} ${escapeHtml(roomFitName(b.device.name, b.w - 12, 6))}</text>`
+              : `<text class="rs-room-dev-nr" x="${b.x + b.w - 2}" y="${b.y + Math.max(1, b.h) / 2}">${nr}</text>`)
+            .join("");
+          return `<g><rect class="rs-room-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/><text class="rs-room-name" x="${r.x + r.w / 2}" y="${r.y - 4}">${escapeHtml(roomFitName(r.rack.name, r.w + 14, 8))}</text>${boxes}${texts}</g>`;
+        })
         .join("");
       const cablesSvg = dr.cables
         .filter((k) => !k.stub)
@@ -769,6 +858,10 @@ function printRoomSheet(data) {
     <header class="rs-head"><div><h1>${escapeHtml(room.name)}</h1><p>${escapeHtml(room.customer_name)}${room.location_name ? ` · ${escapeHtml(room.location_name)}` : ""} · Stand ${today}</p></div></header>
     <p>${t.racks} Schränke · ${t.usedU} / ${t.heightU} HE belegt (${t.freeU} frei) · ${t.powerW.toLocaleString("de-DE")} W${t.withoutPower ? ` (+${t.withoutPower} Geräte ohne Angabe)` : ""} · ${t.cablesBetween} Kabel zwischen Schränken</p>
     ${rowSheets}
+    <h2>Geräte im Bild</h2>
+    <table class="data-table rs-room-legend"><thead><tr><th>Nr.</th><th>Schrank</th><th>Lage</th><th>Gerät</th></tr></thead><tbody>
+      ${legend.map((l) => `<tr><td>${l.nr}</td><td>${escapeHtml(l.rack)}</td><td>${l.desk ? `auf Fachboden${l.shelfName ? ` „${escapeHtml(l.shelfName)}“` : ""}` : `HE ${l.device.position_u}${l.device.height_u > 1 ? `–${l.device.position_u + l.device.height_u - 1}` : ""}`}</td><td>${escapeHtml(l.device.name)}</td></tr>`).join("")}
+    </tbody></table>
     <h2>Schränke</h2>
     <table class="data-table"><thead><tr><th>Schrank</th><th>Reihe, Platz</th><th>HE belegt</th><th>HE frei</th><th>Leistung</th></tr></thead><tbody>
       ${rows.flatMap((row) => row.racks.map((r) => {

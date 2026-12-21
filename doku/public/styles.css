@@ -2374,7 +2374,74 @@
   .rs-room-dev { fill: none; stroke: var(--muted); stroke-width: 0.6; }
   .rs-room-name { font-size: 8px; font-weight: 700; text-anchor: middle; }
   .rs-room-dev-name { font-size: 5.5px; dominant-baseline: middle; }
+  .rs-room-dev-nr { font-size: 5px; font-weight: 700; dominant-baseline: middle; text-anchor: end; paint-order: stroke; stroke: var(--card); stroke-width: 1.5px; }
   .rs-room-cable { fill: none; stroke: var(--text); stroke-width: 0.9; }
   .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
 }
 .rack-card .meta .nowrap { white-space: nowrap; }
+
+/* ---- Patchen (2026-12-21, racks-patch-ui.js) ----------------------------------------------------------------------
+   Zustände der Anschlüsse im Patch-Modus: Form UND Wort. Das Wort steht im title/aria-label jedes Anschlusses und in der
+   Legende der Vorgabeleiste; die Form unterscheidet sich ohne Farbe (Rahmenart, Zeichen in der Ecke, Abblenden). */
+.patch-bar { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.patch-bar-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
+.patch-bar-title { margin: 0; font-size: var(--fs-md); }
+.patch-bar-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.patch-bar-tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
+.patch-filter-purpose { display: inline-flex; gap: var(--space-2); align-items: center; }
+.patch-status { margin: 0; }
+.patch-legend { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); }
+.patch-key { display: inline-block; width: 16px; height: 14px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); position: relative; vertical-align: middle; }
+.patch-key + .patch-key, .patch-legend .patch-key { margin-left: var(--space-2); }
+.port.pt-belegt, .patch-key.pt-belegt { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
+.patch-key.pt-belegt::after { content: "•"; position: absolute; right: 1px; bottom: -3px; font-size: 10px; line-height: 1; color: var(--accent-contrast); }
+.port.pt-gewaehlt, .patch-key.pt-gewaehlt { outline: 3px solid var(--text); outline-offset: 1px; }
+.patch-key.pt-gewaehlt::before, .port.pt-gewaehlt::before { content: "›"; position: absolute; top: -1px; right: 1px; font-size: 9px; line-height: 1; font-weight: 700; }
+.port.pt-passend, .patch-key.pt-passend { border: 2px dashed var(--accent-solid); }
+.port.pt-passend::before, .patch-key.pt-passend::before { content: "✓"; position: absolute; top: -1px; right: 1px; font-size: 8px; line-height: 1; font-weight: 700; color: var(--text); }
+.port.pt-hinweis, .patch-key.pt-hinweis { border: 2px dotted var(--text); }
+.port.pt-hinweis::before, .patch-key.pt-hinweis::before { content: "!"; position: absolute; top: -1px; right: 2px; font-size: 8px; line-height: 1; font-weight: 700; color: var(--text); }
+.port.pt-unpassend, .patch-key.pt-unpassend { opacity: 0.35; border-style: dotted; }
+.port.pt-unpassend::before, .patch-key.pt-unpassend::before { content: "✕"; position: absolute; top: -1px; right: 1px; font-size: 7px; line-height: 1; }
+.port.pt-filtered { opacity: 0.18; }
+/* Gezeigter Weg: Ports doppelt umrandet, Kabel dick — auch ohne Farbe erkennbar. */
+.port.is-path { outline: 3px double var(--text); outline-offset: 2px; z-index: 2; }
+.rack-cable.is-path .rack-cable-line { stroke-width: 4; opacity: 1; }
+.rack-cable.is-path .rack-cable-end { r: 4.5; }
+.rr-dev.is-path .rr-dev-box { stroke: var(--text); stroke-width: 2.5; stroke-dasharray: none; }
+.rr-dev.is-pick { cursor: pointer; }
+.rr-dev.is-pick:hover .rr-dev-box, .rr-dev.is-pick:focus-visible .rr-dev-box { stroke: var(--accent-solid); stroke-width: 2.5; }
+.rr-dev.is-pick:focus-visible { outline: none; }
+.rr-dev.is-patch-start .rr-dev-box { stroke: var(--text); stroke-width: 3; stroke-dasharray: 4 2; }
+.patch-path-bar .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.patch-path-line { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.patch-port-block { margin: var(--space-2) 0; }
+/* Anschluss wählen in der Raumansicht: große Knöpfe (≥ 44 px), Zustand als Wort im Knopf. */
+.patch-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
+.btn.patch-pick { min-height: 48px; flex-direction: column; gap: 0; padding: var(--space-1); font-family: var(--font-mono); position: relative; border: 1px solid var(--border); }
+.patch-pick-word { font-family: var(--font-sans); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
+.patch-outlet-fill { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); }
+.patch-outlet-table input, .patch-outlet-table select { width: 100%; min-width: 6rem; }
+.patch-trunk { margin-top: var(--space-2); align-items: end; }
+.patch-list-path { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.patch-list-tools { margin-bottom: var(--space-2); }
+.room-other-side { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+@media print {
+  .patch-sheet .data-table { font-size: 8pt; }
+  /* Kabel-Beschriftung: zwei Schilder je Kabel, schwarz-weiß, zum Ausschneiden. */
+  .pl-labels { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 4mm; }
+  .pl-pair { display: contents; }
+  .pl-label { border: 0.3mm dashed var(--text); padding: 1.5mm 2mm; font-size: 8pt; line-height: 1.25; break-inside: avoid; display: flex; flex-direction: column; color: var(--text); }
+  .pl-label strong { font-size: 9pt; }
+  .pl-label small { font-size: 7pt; }
+}
+.patch-file-paths > li { padding: var(--space-1) 0; overflow-wrap: anywhere; }
+/* Patch-Modus mit Zoom: Anschlüsse nie kleiner als 22 px, damit sie bei 2× ≥ 44 px groß sind (Finger). */
+.rack-elevation.is-patching .port { min-width: 22px; min-height: 22px; }
+/* Tippziele der Raumansicht am Handy (Befund 2026-12-20): Zeilenknopf in der Tabelle selbst 44 px hoch (die
+   unsichtbare Fläche schneidet die Tabellenhülle ab), Kabel-Chips mit so viel Zeilenabstand, dass ihre Fläche
+   (Chip + 2 × 6 px) nicht vom Chip der nächsten Zeile überdeckt wird. */
+@media (max-width: 640px), (pointer: coarse) {
+  .room-rack-table [data-room-move] { min-height: 44px; }
+  .rack-cable-legend { row-gap: var(--space-4); }
+}

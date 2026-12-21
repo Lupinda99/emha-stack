@@ -77,6 +77,26 @@ module.exports = function register(app, deps) {
       })
     );
 
+    // Dosen der Gebäudeverkabelung (2026-12-21): Bezeichnung, Raum/Ort oder Notiz; Treffer führt zum Patchfeld-Port.
+    const outletRows = await pool.query(
+      `SELECT o.label, o.room, p.id AS port_id, p.port_number, d.id AS device_id, d.name AS device_name, r.id AS rack_id, r.name AS rack_name,
+              r.customer_id, c.name AS customer_name
+         FROM patch_outlets o JOIN ports p ON p.id = o.port_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+         JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
+        WHERE ${inScope("r.customer_id")} AND o.peer_port_id IS NULL AND (o.label ILIKE $1 OR o.room ILIKE $1 OR o.note ILIKE $1)
+        ORDER BY o.label LIMIT 10`,
+      [like]
+    );
+    outletRows.rows.forEach((o) =>
+      results.push({
+        type: "Dose",
+        label: `Dose ${o.label}${o.room ? ` (${o.room})` : ""} → ${o.device_name}/${o.port_number}`,
+        customerId: o.customer_id,
+        customerName: o.customer_name,
+        link: `/schrank/${o.rack_id}?weg=${o.port_id}`,
+      })
+    );
+
     for (const rt of RECORD_TYPE_REGISTRY) {
       // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against
       // one is a Postgres type error that would take the whole search down — they carry no

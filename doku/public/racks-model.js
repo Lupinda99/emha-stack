@@ -294,6 +294,17 @@
     };
   }
 
+  // Belegte Höheneinheiten eines Schranks: eine HE zählt EINMAL, sobald vorn ODER hinten etwas steckt; Tischgeräte auf
+  // Fachböden (shelf_id gesetzt) belegen keine eigene HE. Dieselbe Zahl in Schrankliste, Schrank- und Raumansicht.
+  function usedUnits(devices) {
+    const occ = new Set();
+    for (const d of devices || []) {
+      if (!d || (d.shelf_id !== null && d.shelf_id !== undefined)) continue;
+      for (let i = 0; i < (d.height_u || 0); i++) occ.add(d.position_u + i);
+    }
+    return occ.size;
+  }
+
   // Auf welcher Seite des Schranks liegt ein Port? Datenports liegen auf der Einbauseite. Strom-
   // anschlüsse eines Geräts (Netzteile) liegen auf der Rückseite des Geräts, also gegenüber der
   // Einbauseite — außer bei einer Steckdosenleiste (Typ „Sonstiges" ohne Datenports): deren Dosen
@@ -414,7 +425,7 @@
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
-    powerSummary, portDisplay, portShort, modelPortName, peerPortText, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
+    powerSummary, usedUnits, portDisplay, portShort, modelPortName, peerPortText, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

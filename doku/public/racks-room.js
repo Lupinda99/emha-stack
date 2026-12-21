@@ -176,14 +176,8 @@
     return out;
   }
 
-  function usedUnits(devices) {
-    const occ = new Set();
-    for (const d of devices || []) {
-      if (SH.isDesk(d)) continue;
-      for (let i = 0; i < (d.height_u || 0); i++) occ.add(d.position_u + i);
-    }
-    return occ.size;
-  }
+  // Eine gemeinsame Zählung für Schrankliste, Schrank- und Raumansicht (racks-model.js).
+  const usedUnits = (devices) => M.usedUnits(devices);
 
   // Kennzahlen je Schrank und gesamt: belegte/freie HE, Strom (wie die Schrankansicht), Kabel zwischen Schränken.
   function metrics(racks, connections) {

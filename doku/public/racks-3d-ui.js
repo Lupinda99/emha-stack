@@ -265,6 +265,9 @@ async function wireRack3d(container, rack, devices, connections, actions) {
       return;
     }
     rack3dHandle = handle;
+    // Gezeigter Weg (racks-patch-ui.js): alle seine Kabel hervorheben, solange kein Gerät gewählt ist.
+    const way = patchPathFor(patchUi.pathPortId);
+    if (way && way.path.connIds.length && (!rack3dSelection || rack3dSelection.type === "cable")) handle.select({ type: "path", ids: way.path.connIds });
   } catch (err) {
     console.error("3D-Ansicht:", err);
     if (!rack3dModule) fail("Die 3D-Dateien konnten nicht geladen werden.");

@@ -63,21 +63,28 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
   body.querySelector(".rack-cables")?.remove();
   const M = window.dokuRackModel;
   const C = window.dokuRackCables;
+  // Gezeigter Weg (racks-patch-ui.js): seine Kabel bleiben auch nach einem Neuzeichnen hervorgehoben.
+  const pathConns = new Set(typeof patchPathFor === "function" ? (patchPathFor(patchUi.pathPortId) || { path: { connIds: [] } }).path.connIds : []);
   const origin = body.getBoundingClientRect();
+  // Zoom im Patch-Modus (CSS zoom auf .rack-elevation): gemessen wird in Bildschirmpunkten, gezeichnet im
+  // eigenen Maßstab des Schranks — deshalb durch den Zoomfaktor teilen.
+  const z = body.offsetWidth ? origin.width / body.offsetWidth || 1 : 1;
+  const unzoom = (r) => ({ left: r.left / z, top: r.top / z, width: r.width / z, height: r.height / z, bottom: r.bottom / z });
+  const o0 = unzoom(origin);
   const byPort = new Map();
   body.querySelectorAll(".port[data-port-id]").forEach((el) => {
     const devEl = el.closest(".device");
     if (!devEl) return;
-    const r = el.getBoundingClientRect();
-    const dr = devEl.getBoundingClientRect();
+    const r = unzoom(el.getBoundingClientRect());
+    const dr = unzoom(devEl.getBoundingClientRect());
     byPort.set(Number(el.dataset.portId), {
-      x: r.left + r.width / 2 - origin.left,
+      x: r.left + r.width / 2 - o0.left,
       // Kabelende am unteren Rand des Ports, damit der Punkt die Portnummer nicht verdeckt.
-      y: r.top + Math.max(r.height / 2, r.height - 4) - origin.top,
+      y: r.top + Math.max(r.height / 2, r.height - 4) - o0.top,
       // Bündellinie knapp über der Unterkante der Blende — unter den Ports, nicht durch sie hindurch.
-      yRoute: Math.max(r.bottom - origin.top + 1, dr.bottom - origin.top - 3),
-      top: dr.top - origin.top,
-      bottom: dr.bottom - origin.top,
+      yRoute: Math.max(r.bottom - o0.top + 1, dr.bottom - o0.top - 3),
+      top: dr.top - o0.top,
+      bottom: dr.bottom - o0.top,
       deviceId: Number(devEl.dataset.deviceId),
     });
   });
@@ -123,7 +130,7 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
         const conn = byId.get(k.id);
         const word = M.PURPOSE_LABELS[k.purpose];
         const dash = M.PURPOSE_DASH[k.purpose];
-        return `<g class="rack-cable ${C.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}" data-conn-id="${k.id}">
+        return `<g class="rack-cable ${C.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}${pathConns.has(k.id) ? " is-path" : ""}" data-conn-id="${k.id}">
           <title>${escapeHtml(`${word}${k.label && k.label.full ? " " + k.label.full : ""}${conn && conn.note ? " · " + conn.note : ""} — Klick öffnet die Verbindung`)}</title>
           <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>
           <path class="rack-cable-hit" d="${k.hit}"/>
@@ -204,6 +211,10 @@ function rackConnPurposeFieldsHtml(prefix, conn, { power = false } = {}) {
       <label for="${prefix}-length">Länge in m <span class="muted">(optional)</span></label>
       <input id="${prefix}-length" name="length_m" type="text" inputmode="decimal" placeholder="z.B. 1,5" value="${meters}">
     </div>
+    <div class="field">
+      <label for="${prefix}-color">Kabelfarbe <span class="muted">(optional)</span></label>
+      <select id="${prefix}-color" name="cable_color"><option value="">—</option>${window.dokuRackPatch.COLORS.map((c) => `<option value="${c.id}"${conn && conn.cable_color === c.id ? " selected" : ""}>${c.label}</option>`).join("")}</select>
+    </div>
   </div>`;
 }
 
@@ -214,5 +225,5 @@ function rackConnPurposeValues(fd) {
   const purpose = String(fd.get("purpose") || "");
   const cm = M.metersToCm(fd.get("length_m"));
   if (Number.isNaN(cm)) return { error: "Länge bitte als Zahl in Metern angeben, z.B. 1,5." };
-  return { purpose: purpose === "daten" ? "" : purpose, length_cm: cm };
+  return { purpose: purpose === "daten" ? "" : purpose, length_cm: cm, cable_color: String(fd.get("cable_color") || "") };
 }

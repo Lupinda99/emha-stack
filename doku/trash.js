@@ -261,6 +261,20 @@ async function connectionsForDevices(client, deviceIds) {
   return rows;
 }
 
+// Gebäudeverkabelung (2026-12-21): Dosen/Strecken hinten an den Ports dieser Geräte — auch die Gegen-Zeile einer Strecke
+// (peer_port_id an einem dieser Ports), die per CASCADE mit verschwindet.
+async function outletsForDevices(client, deviceIds) {
+  if (deviceIds.length === 0) return [];
+  const { rows } = await client.query(
+    `SELECT o.* FROM patch_outlets o
+      WHERE o.port_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))
+         OR o.peer_port_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))
+      ORDER BY o.id`,
+    [deviceIds]
+  );
+  return rows;
+}
+
 // Kind-Payloads je Tabelle. `collect` läuft VOR dem Löschen der Hauptzeile und räumt auch ab, was
 // nicht per Fremdschlüssel mitgeht (Kanten, Dokument-Links, Anhang-Zeilen der Kinder); was per
 // CASCADE verschwindet, wird nur eingesammelt. `restore` läuft NACH dem Einfügen der Hauptzeile.
@@ -383,8 +397,9 @@ const CHILDREN = {
       const devices = [];
       for (const d of rows) devices.push(await collectRackDevice(client, d));
       const connections = await connectionsForDevices(client, rows.map((d) => d.id));
+      const outlets = await outletsForDevices(client, rows.map((d) => d.id));
       for (const d of rows) await removeRackDeviceSideData(client, d.id);
-      return { devices, connections };
+      return { devices, connections, outlets };
     },
     async restore(client, children, { customerId }) {
       const portMap = new Map();
@@ -407,10 +422,11 @@ const CHILDREN = {
         await restoreSequence(client, "devices");
         await restoreSequence(client, "ports");
       }
-      return restoreConnections(client, children.connections || [], portMap);
+      const skipped = await restoreConnections(client, children.connections || [], portMap);
+      return skipped.concat(await restoreOutlets(client, children.outlets || [], portMap));
     },
     counts(children) {
-      return { devices: (children.devices || []).length, connections: (children.connections || []).length };
+      return { devices: (children.devices || []).length, connections: (children.connections || []).length, outlets: (children.outlets || []).length };
     },
   },
 
@@ -420,7 +436,8 @@ const CHILDREN = {
       // die Ports und Verbindungen (für den Payload; beide gehen per CASCADE).
       const { rows: ports } = await client.query(`SELECT * FROM ports WHERE device_id = $1 ORDER BY port_number`, [id]);
       const connections = await connectionsForDevices(client, [Number(id)]);
-      return { ports, connections };
+      const outlets = await outletsForDevices(client, [Number(id)]);
+      return { ports, connections, outlets };
     },
     async restore(client, children, { recordId }) {
       const portMap = new Map();
@@ -429,7 +446,8 @@ const CHILDREN = {
         portMap.set(Number(p.id), newId);
       }
       if ((children.ports || []).length) await restoreSequence(client, "ports");
-      return restoreConnections(client, children.connections || [], portMap);
+      const skipped = await restoreConnections(client, children.connections || [], portMap);
+      return skipped.concat(await restoreOutlets(client, children.outlets || [], portMap));
     },
     counts(children) {
       return { ports: (children.ports || []).length, connections: (children.connections || []).length };
@@ -498,6 +516,28 @@ async function restoreConnections(client, connections, portMap) {
     await insertKeepingId(client, "connections", { ...c, port_a_id: a, port_b_id: b });
   }
   if (connections.length) await restoreSequence(client, "connections");
+  return skipped;
+}
+
+// Dosen/Strecken zurück, soweit ihre Ports da sind und hinten noch nichts Neues aufliegt (nie still überschreiben).
+// Ein inzwischen gelöschter Standort fällt weg (die Dose bleibt, ohne Standort).
+async function restoreOutlets(client, outlets, portMap) {
+  const skipped = [];
+  for (const o of outlets) {
+    const port = portMap.get(Number(o.port_id)) ?? Number(o.port_id);
+    const peer = o.peer_port_id == null ? null : portMap.get(Number(o.peer_port_id)) ?? Number(o.peer_port_id);
+    const ids = peer == null ? [port] : [port, peer];
+    const found = await client.query(`SELECT count(*)::int AS n FROM ports WHERE id = ANY($1::int[])`, [ids]);
+    if (found.rows[0].n !== ids.length) {
+      skipped.push(peer == null ? "Dose (Port fehlt)" : "Strecke hinten (Gegenstelle fehlt)");
+      continue;
+    }
+    let locationId = o.location_id;
+    if (locationId != null && !(await client.query(`SELECT 1 FROM locations WHERE id = $1`, [locationId])).rows.length) locationId = null;
+    const inserted = await insertKeepingId(client, "patch_outlets", { ...o, port_id: port, peer_port_id: peer, location_id: locationId }, { onConflict: "(port_id) DO NOTHING" });
+    if (!inserted) skipped.push(peer == null ? `Dose ${o.label} (Port hinten inzwischen belegt)` : "Strecke hinten (Port inzwischen belegt)");
+  }
+  if (outlets.length) await restoreSequence(client, "patch_outlets");
   return skipped;
 }
 

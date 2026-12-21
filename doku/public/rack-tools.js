@@ -388,6 +388,15 @@ async function printRackPatchlist(deviceId) {
     document.body.appendChild(area);
   }
   const today = new Date().toLocaleDateString("de-DE");
+  // Weg und Dose (Patchen 2026-12-21) aus dem schon geladenen Kundengraphen; Spalte nur, wenn es an einem Port mehr als
+  // ein Kabel bis zum Ende gibt oder eine Dose aufliegt.
+  const g = patchUi.graph && patchUi.customerId === data.customer.id ? patchUi.graph : null;
+  const wayOf = (id) => (g && g.ports.has(id) ? window.dokuRackPatch.tracePath(g, id) : null);
+  const wayText = (id) => {
+    const w = wayOf(id);
+    return w && (w.connIds.length > 1 || w.outletPortIds.length) ? window.dokuRackPatch.pathText(g, w) : "";
+  };
+  const withWays = !!g && data.ports.some((p) => wayText(p.id));
   area.innerHTML = `
     <div class="patchlist-sheet">
       <h1>Patchliste · ${escapeHtml(data.device.name)}</h1>
@@ -399,7 +408,7 @@ async function printRackPatchlist(deviceId) {
           ? `<p>Dieses Gerät hat keine Ports.</p>`
           : `<table class="print-table">
         <thead><tr>
-          <th>Port</th><th>Art</th><th>Beschriftung</th><th>Gegenstelle</th><th>Zweck</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>
+          <th>Port</th><th>Art</th><th>Beschriftung</th><th>Gegenstelle</th><th>Zweck</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>${withWays ? "<th>Weg, Dose</th>" : ""}
         </tr></thead>
         <tbody>
           ${data.ports
@@ -416,7 +425,8 @@ async function printRackPatchlist(deviceId) {
             <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>
             <td>${p.vlan === null || p.vlan === undefined ? "" : escapeHtml(String(p.vlan))}</td>
             <td>${escapeHtml(p.speed || "")}</td>
-            <td>${escapeHtml([p.cable_type, window.dokuRackCables.lengthText(p.length_cm)].filter(Boolean).join(", "))}</td>
+            <td>${escapeHtml([p.cable_type, p.cable_color ? window.dokuRackPatch.colorLabel(p.cable_color) : "", window.dokuRackCables.lengthText(p.length_cm)].filter(Boolean).join(", "))}</td>
+            ${withWays ? `<td>${escapeHtml(wayText(p.id))}</td>` : ""}
           </tr>`
             )
             .join("")}

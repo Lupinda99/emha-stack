@@ -1,0 +1,388 @@
+// racks-patch.js — Patchen und Gebäudeverkabelung, Regeln ohne DOM und ohne Datenbank (2026-12-21).
+//
+// Ein Modul für Server (rack-patch-routes.js prüft damit VOR dem Speichern, unter Sperre der Ports) und Oberfläche
+// (Patch-Modus in Schrank- und Raumansicht, „Reihe patchen", Weg verfolgen, Patchliste, Dosenliste, Beschriftung).
+//
+// Datenmodell (Migration 202612211000_schrank_dosen.sql):
+//   connections            ein Kabel zwischen zwei Ports (vorn gesteckt) – wie bisher, dazu cable_color (Mantelfarbe)
+//   patch_outlets          was HINTEN an einem Patchfeld-Port aufgelegt ist: Dose (label, room, location_id, note) oder
+//                          Strecke zu einem Port eines anderen Patchfelds (peer_port_id, je Ende eine Zeile)
+// Ein Patchfeld-Port gilt als durchgehend: wer vorn ankommt, geht hinten weiter (und umgekehrt). Daraus ergibt sich der
+// Weg „Dose 2.14 → PF1/14 → SW1/14" über beliebig viele Patchfelder.
+"use strict";
+
+(function (root) {
+  const NODE = typeof module !== "undefined" && module.exports;
+  const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
+
+  // Mantelfarben (Wort, nie nur Farbe). Dieselbe Liste steht als CHECK in der Migration.
+  const COLORS = [
+    { id: "blau", label: "Blau", css: "#2f6fd6" },
+    { id: "gelb", label: "Gelb", css: "#e3c21b" },
+    { id: "gruen", label: "Grün", css: "#2e9d4a" },
+    { id: "rot", label: "Rot", css: "#d33b3b" },
+    { id: "grau", label: "Grau", css: "#8a8f98" },
+    { id: "schwarz", label: "Schwarz", css: "#1d1f23" },
+    { id: "weiss", label: "Weiß", css: "#f4f4f4" },
+    { id: "orange", label: "Orange", css: "#eb7d1e" },
+    { id: "violett", label: "Violett", css: "#8a4fd0" },
+    { id: "rosa", label: "Rosa", css: "#e58bb5" },
+    { id: "braun", label: "Braun", css: "#8a5a35" },
+    { id: "tuerkis", label: "Türkis", css: "#1fb3b3" },
+  ];
+  const COLOR_IDS = COLORS.map((c) => c.id);
+  const colorLabel = (id) => (COLORS.find((c) => c.id === id) || { label: "" }).label;
+
+  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96 };
+
+  // Handelsübliche Patchkabel-Längen in cm: die Schätzung rundet auf die nächste auf.
+  const STANDARD_LENGTHS_CM = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 2500, 3000, 4000, 5000];
+  const U_CM = 4.445;
+  const FACE_CM = 48.26;
+  const RACK_W_CM = 60;
+
+  // ------------------------------------------------------------------ Verträglichkeit
+
+  const COPPER = ["rj45", "dsl", "tae", "isdn", "console", "serial"];
+  const kindOf = (k) => (!k ? "rj45" : k);
+
+  // Verträgliche Paare. 'ok' = passt; 'warn' = ungewöhnlich, mit „trotzdem" erlaubt; 'error' = abgelehnt.
+  // Nicht genannte Paare gelten als 'warn' (im Zweifel Warnung statt Verbot).
+  const PAIRS = [
+    ["rj45", "sfp", "warn", "RJ45 an SFP geht nur mit einem RJ45-SFP-Modul (Kupfer)."],
+    ["sfp", "fiber", "ok", ""],
+    ["dsl", "tae", "ok", ""],
+    ["rj45", "dsl", "warn", "Netzwerkport an DSL-Anschluss: bitte prüfen (DSL läuft meist über TAE oder ein Patchfeld)."],
+    ["rj45", "tae", "warn", "Netzwerkport an Telefonanschluss: bitte prüfen."],
+    ["rj45", "isdn", "warn", "Netzwerkport an ISDN-Anschluss: bitte prüfen."],
+    ["rj45", "console", "warn", "Konsolenanschluss an einem Netzwerkport: nur mit Konsolenkabel bzw. Konsolenserver."],
+    ["rj45", "fiber", "warn", "Kupfer an Glasfaser geht nur mit Medienkonverter."],
+  ];
+
+  // `a`/`b`: { kind, patch } – patch = Port gehört zu einem Patchfeld.
+  function compat(a, b) {
+    const ka = kindOf(a && a.kind);
+    const kb = kindOf(b && b.kind);
+    if ((ka === "power") !== (kb === "power")) return { level: "error", text: "Strom lässt sich nur mit Strom verbinden." };
+    if (ka === kb) return { level: "ok", text: "" };
+    // Ein Patchfeld leitet Kupfer nur durch: DSL, Telefon, Konsole … über das Patchfeld ist der Normalfall.
+    const patchEnd = (a && a.patch && ka === "rj45") || (b && b.patch && kb === "rj45");
+    if (patchEnd && COPPER.includes(ka) && COPPER.includes(kb)) return { level: "ok", text: "" };
+    const hit = PAIRS.find(([x, y]) => (x === ka && y === kb) || (x === kb && y === ka));
+    if (hit) return { level: hit[2], text: hit[3] };
+    return { level: "warn", text: `Ungewöhnliche Kombination: ${M.kindName(ka)} an ${M.kindName(kb)}.` };
+  }
+
+  // Ablehnende Prüfung eines neuen Kabels. `a`/`b`: { portId, deviceId, kind, patch, customerId, busy (Text oder "") }.
+  // Rückgabe { errors: [Text], warnings: [Text] }.
+  function checkConnect(a, b) {
+    const errors = [];
+    const warnings = [];
+    if (!a || !b) return { errors: ["Port nicht gefunden."], warnings };
+    if (a.portId === b.portId) errors.push("Ein Port lässt sich nicht mit sich selbst verbinden.");
+    else if (a.deviceId === b.deviceId) errors.push("Beide Ports gehören zum selben Gerät.");
+    if (a.customerId !== undefined && b.customerId !== undefined && a.customerId !== b.customerId) errors.push("Die Ports gehören zu unterschiedlichen Kunden.");
+    if (a.busy) errors.push(a.busy);
+    if (b.busy && b.portId !== a.portId) errors.push(b.busy);
+    const c = compat(a, b);
+    if (c.level === "error") errors.push(c.text);
+    else if (c.level === "warn") warnings.push(c.text);
+    return { errors, warnings };
+  }
+
+  // Vorgaben aus der Vorgabeleiste bzw. dem Rumpf: Zweck, Farbe, Länge (cm), Kabelart. Rückgabe { error } oder Werte.
+  function cableDefaultsFrom(body) {
+    const b = body || {};
+    const color = String(b.cable_color || "").trim();
+    if (color && !COLOR_IDS.includes(color)) return { error: "Unbekannte Kabelfarbe." };
+    const type = String(b.cable_type || "").trim().slice(0, 100);
+    return { cable_color: color, cable_type: type };
+  }
+
+  // ------------------------------------------------------------------ Länge schätzen
+
+  function roundUpLength(cm) {
+    if (!(cm > 0)) return null;
+    const hit = STANDARD_LENGTHS_CM.find((l) => l >= cm);
+    return hit || Math.ceil(cm / 500) * 500;
+  }
+
+  // Lage eines Anschlusses für die Schätzung: { rackId, u (HE von oben, 0 = Oberkante, Bruchteile erlaubt), x (0..1 über
+  // die 19"-Breite), side ('front'|'rear'), rackHeightU, rackDepthMm, room: { id, row, pos } | null }.
+  // Gleicher Schrank: senkrecht + waagerecht + Zugabe (über die Seite zur Gegenseite + Schranktiefe). Verschiedene Schränke
+  // im selben Raum: hoch in die Trasse, hinüber, hinunter. Sonst unbekannt (null).
+  function estimateLengthCm(a, b) {
+    if (!a || !b) return null;
+    if (a.rackId === b.rackId) {
+      let cm = Math.abs(a.u - b.u) * U_CM + Math.abs((a.x || 0.5) - (b.x || 0.5)) * FACE_CM + 30;
+      if (a.side !== b.side) cm += (a.rackDepthMm ? a.rackDepthMm / 10 : 80) + 20;
+      return roundUpLength(cm);
+    }
+    if (!a.room || !b.room || a.room.id !== b.room.id) return null;
+    const up = (e) => e.u * U_CM + 30;
+    let horizontal = Math.abs((a.room.pos || 1) - (b.room.pos || 1)) * RACK_W_CM;
+    if (a.room.row !== b.room.row) horizontal += Math.abs((a.room.row || 1) - (b.room.row || 1)) * 220;
+    return roundUpLength(up(a) + up(b) + horizontal + 50);
+  }
+
+  // ------------------------------------------------------------------ Reihe patchen
+
+  // Ports in der Reihenfolge, in der man sie steckt: nach Nummer, nur eine Art (rj45 zählt mit Sonderarten nicht).
+  // `start` = Port-ID des ersten Ports, `step` = 1 (jeder) oder 2 (jeder zweite, z. B. „nur ungerade").
+  function pickSeries(ports, startId, count, step) {
+    const list = [...(ports || [])].sort((x, y) => x.port_number - y.port_number);
+    const i0 = list.findIndex((p) => p.id === startId);
+    if (i0 < 0) return [];
+    const out = [];
+    for (let i = i0; i < list.length && out.length < count; i += Math.max(1, step || 1)) out.push(list[i]);
+    return out;
+  }
+
+  // Plan für „Reihe patchen": Paare (a[i] ↔ b[i]) mit Prüfung je Paar. `busyText(portId)` liefert "" oder den Grund,
+  // `info(port)` → { kind, patch, deviceId }. Rückgabe { pairs: [{ index, a, b, errors, warnings }], short: Text|"" }.
+  function rowPlan({ fromPorts, toPorts, fromStart, toStart, count, fromStep = 1, toStep = 1 }, { busyText, info }) {
+    const n = Math.max(0, Math.min(LIMITS.rowCount, Number(count) || 0));
+    const as = pickSeries(fromPorts, fromStart, n, fromStep);
+    const bs = pickSeries(toPorts, toStart, n, toStep);
+    const pairs = [];
+    const used = new Set();
+    for (let i = 0; i < Math.min(as.length, bs.length); i++) {
+      const pa = as[i];
+      const pb = bs[i];
+      const ia = { ...info(pa), portId: pa.id, busy: busyText(pa.id) };
+      const ib = { ...info(pb), portId: pb.id, busy: busyText(pb.id) };
+      const res = checkConnect(ia, ib);
+      for (const p of [pa, pb]) {
+        if (used.has(p.id)) res.errors.push("Port kommt in der Reihe doppelt vor.");
+        used.add(p.id);
+      }
+      pairs.push({ index: i + 1, a: pa, b: pb, errors: res.errors, warnings: res.warnings });
+    }
+    const short = as.length < n || bs.length < n ? `Nur ${Math.min(as.length, bs.length)} von ${n} Paaren möglich: ${as.length < n ? "am ersten Gerät" : "am zweiten Gerät"} gehen die Ports aus.` : "";
+    return { pairs, short };
+  }
+
+  // ------------------------------------------------------------------ Dosen
+
+  const str = (v) => (v === null || v === undefined ? "" : String(v));
+
+  // Felder einer Dose aus dem Rumpf prüfen. Rückgabe { error } oder { label, room, location_id, note }.
+  function outletFieldsFrom(b) {
+    const label = str(b && b.label).trim();
+    const room = str(b && b.room).trim();
+    const note = str(b && b.note).trim();
+    if (!label) return { error: "Bitte eine Bezeichnung für die Dose angeben (z. B. 2.14)." };
+    if (label.length > LIMITS.outletLabel) return { error: `Die Bezeichnung der Dose darf höchstens ${LIMITS.outletLabel} Zeichen haben.` };
+    if (room.length > LIMITS.outletRoom) return { error: `Raum/Ort darf höchstens ${LIMITS.outletRoom} Zeichen haben.` };
+    if (note.length > LIMITS.outletNote) return { error: `Die Notiz darf höchstens ${LIMITS.outletNote} Zeichen haben.` };
+    let loc = null;
+    if (b && b.location_id !== undefined && b.location_id !== null && b.location_id !== "") {
+      loc = Number(b.location_id);
+      if (!Number.isInteger(loc) || loc < 1) return { error: "Ungültiger Standort." };
+    }
+    return { label, room, location_id: loc, note };
+  }
+
+  // Fortlaufende Bezeichnungen ab einer ersten („2.01" → 2.01, 2.02 …; „A-9" → A-9, A-10): die letzte Zahl zählt hoch,
+  // führende Nullen bleiben in ihrer Breite. Ohne Zahl wird „-1", „-2" … angehängt.
+  function outletSeries(first, count) {
+    const s = str(first).trim();
+    const n = Math.max(0, Math.min(LIMITS.rowCount, Number(count) || 0));
+    const m = /^(.*?)(\d+)(\D*)$/.exec(s);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      if (!m) out.push(`${s}-${i + 1}`);
+      else {
+        const num = String(Number(m[2]) + i);
+        out.push(`${m[1]}${num.padStart(m[2].length, "0")}${m[3]}`);
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ Weg verfolgen
+
+  // Graph aus den Kundendaten (GET /api/customers/:id/patch): racks [{id,name,…}], devices [{id,name,type,rack_id,
+  // library_model,ports:[{id,port_number,kind,label}]}], connections, outlets [{port_id,label,room,location_name,
+  // peer_port_id,…}].
+  function buildGraph(data) {
+    const d = data || {};
+    const racks = new Map((d.racks || []).map((r) => [r.id, r]));
+    const devices = new Map();
+    const ports = new Map();
+    for (const dev of d.devices || []) {
+      devices.set(dev.id, dev);
+      for (const p of dev.ports || []) ports.set(p.id, { port: p, device: dev });
+    }
+    const connByPort = new Map();
+    const conns = new Map();
+    for (const c of d.connections || []) {
+      conns.set(c.id, c);
+      connByPort.set(c.port_a_id, c);
+      connByPort.set(c.port_b_id, c);
+    }
+    const outletByPort = new Map((d.outlets || []).map((o) => [o.port_id, o]));
+    return { racks, devices, ports, conns, connByPort, outletByPort };
+  }
+
+  const isPatch = (g, portId) => {
+    const hit = g.ports.get(portId);
+    return !!hit && hit.device.type === "patchpanel";
+  };
+
+  // Weiter von `portId` aus, angekommen über `via` ('front' = Patchkabel, 'rear' = Rückseite). Sammelt Schritte.
+  function walk(g, portId, via, seen, hops, connIds) {
+    let cur = portId;
+    let arrived = via;
+    for (let guard = 0; guard < 64; guard++) {
+      if (arrived === "front") {
+        // Über das Patchkabel angekommen: nur ein Patchfeld leitet nach hinten weiter.
+        if (!isPatch(g, cur)) return;
+        const o = g.outletByPort.get(cur);
+        if (!o) return;
+        if (o.peer_port_id) {
+          if (seen.has(o.peer_port_id) || !g.ports.has(o.peer_port_id)) return;
+          seen.add(o.peer_port_id);
+          hops.push({ type: "port", portId: o.peer_port_id, link: "rear" });
+          cur = o.peer_port_id;
+          arrived = "rear";
+          continue;
+        }
+        hops.push({ type: "outlet", outlet: o, portId: cur });
+        return;
+      }
+      const c = g.connByPort.get(cur);
+      if (!c) return;
+      const next = c.port_a_id === cur ? c.port_b_id : c.port_a_id;
+      if (seen.has(next)) return;
+      seen.add(next);
+      connIds.push(c.id);
+      hops.push({ type: "port", portId: next, link: "front", connId: c.id });
+      cur = next;
+      arrived = "front";
+    }
+  }
+
+  // Der ganze Weg durch einen Port: Schritte von einem Ende zum anderen, Dose (falls vorhanden) zuerst.
+  // Rückgabe { hops: [{ type: 'port', portId } | { type: 'outlet', outlet }], connIds, outletPortIds, crossesPatch }.
+  function tracePath(g, startPortId) {
+    if (!g.ports.has(startPortId)) return { hops: [], connIds: [], outletPortIds: [], crossesPatch: false };
+    const seen = new Set([startPortId]);
+    const fwd = [];
+    const back = [];
+    const connF = [];
+    const connB = [];
+    walk(g, startPortId, "rear", seen, fwd, connF); // über das Patchkabel hinaus
+    if (isPatch(g, startPortId)) walk(g, startPortId, "front", seen, back, connB); // über die Rückseite hinaus
+    let hops = [...back.reverse(), { type: "port", portId: startPortId }, ...fwd];
+    const connIds = [...connB.reverse(), ...connF];
+    // Dose an den Anfang; sonst ein Patchfeld-freies Ende (das aktive Gerät) ans Ende.
+    if (hops[hops.length - 1].type === "outlet" && hops[0].type !== "outlet") hops = hops.reverse();
+    else if (hops[0].type !== "outlet" && hops.length > 1 && !isPatch(g, hops[0].portId) && isPatch(g, hops[1].portId) && isPatch(g, hops[hops.length - 1].portId)) hops = hops.reverse();
+    const outletPortIds = hops.filter((h) => h.type === "outlet").map((h) => h.portId);
+    const crossesPatch = hops.some((h) => h.type === "port" && isPatch(g, h.portId));
+    return { hops, connIds, outletPortIds, crossesPatch };
+  }
+
+  // Kurzname eines Ports im Weg: „Gerät/Port" (Port wie am Gerät: Nummer oder Name).
+  function hopPortText(g, portId) {
+    const hit = g.ports.get(portId);
+    if (!hit) return "?";
+    return `${hit.device.name}/${M.portShort(hit.port, hit.device)}`;
+  }
+
+  function outletText(o) {
+    if (!o) return "";
+    const where = [o.room, o.location_name].filter(Boolean).join(", ");
+    return `Dose ${o.label}${where ? ` (${where})` : ""}`;
+  }
+
+  // Textzeile des Wegs: „Dose 2.14 (Büro 2) → PF1/14 → SW1/14"; ein Schrankwechsel steht in eckigen Klammern davor.
+  function pathText(g, path) {
+    const parts = [];
+    let lastRack = null;
+    for (const h of path.hops || []) {
+      if (h.type === "outlet") {
+        parts.push(outletText(h.outlet));
+        continue;
+      }
+      const hit = g.ports.get(h.portId);
+      const rackId = hit ? hit.device.rack_id : null;
+      const rack = rackId !== null ? g.racks.get(rackId) : null;
+      const prefix = lastRack !== null && rackId !== lastRack && rack ? `[${rack.name}] ` : "";
+      lastRack = rackId;
+      parts.push(prefix + hopPortText(g, h.portId));
+    }
+    return parts.join(" → ");
+  }
+
+  // ------------------------------------------------------------------ Patchliste und Beschriftung (Paket D)
+
+  // Zeilen der Patchliste für die Ports der gegebenen Schränke: eine Zeile je Weg (nicht je Kabel), mit Dose,
+  // Patchfeld-Port (erster auf dem Weg), aktivem Ende (letzter Nicht-Patchfeld-Port) und dem ganzen Weg als Text.
+  // sort: 'patchfeld' | 'switch'.
+  function patchRows(g, rackIds, sort = "patchfeld") {
+    const wanted = new Set(rackIds || []);
+    const done = new Set();
+    const rows = [];
+    for (const [portId, hit] of g.ports) {
+      if (!wanted.has(hit.device.rack_id)) continue;
+      if (!g.connByPort.has(portId) && !g.outletByPort.has(portId)) continue;
+      const path = tracePath(g, portId);
+      const portHops = path.hops.filter((h) => h.type === "port");
+      const key = portHops.map((h) => h.portId).sort((x, y) => x - y).join("-") + (path.outletPortIds.length ? "+o" : "");
+      if (done.has(key)) continue;
+      done.add(key);
+      const panelHop = portHops.find((h) => isPatch(g, h.portId)) || null;
+      const actives = portHops.filter((h) => !isPatch(g, h.portId));
+      const active = actives.length ? actives[actives.length - 1] : null;
+      const other = actives.length > 1 ? actives[0] : null;
+      const outlet = (path.hops.find((h) => h.type === "outlet") || {}).outlet || null;
+      const ref = (h) => (h ? { portId: h.portId, text: hopPortText(g, h.portId), device: g.ports.get(h.portId).device.name, nr: g.ports.get(h.portId).port.port_number } : null);
+      const firstConn = path.connIds.length ? g.conns.get(path.connIds[0]) : null;
+      rows.push({
+        key, outlet: outlet ? outletText(outlet) : "", outletLabel: outlet ? outlet.label : "",
+        panel: ref(panelHop), active: ref(active), other: ref(other),
+        path: pathText(g, path), connIds: path.connIds,
+        purpose: firstConn ? M.effectivePurpose(firstConn) : "",
+      });
+    }
+    const cmpRef = (x, y) => {
+      if (!x && !y) return 0;
+      if (!x) return 1;
+      if (!y) return -1;
+      return x.device.localeCompare(y.device, "de", { numeric: true }) || x.nr - y.nr;
+    };
+    rows.sort((x, y) => (sort === "switch" ? cmpRef(x.active, y.active) || cmpRef(x.panel, y.panel) : cmpRef(x.panel, y.panel) || cmpRef(x.active, y.active)) || x.key.localeCompare(y.key));
+    return rows;
+  }
+
+  // Beschriftung je Kabel (beide Enden): am Ende A steht „→ B", am Ende B „→ A". Kurz für Etiketten.
+  function labelRows(g, connIds) {
+    const out = [];
+    for (const id of connIds || []) {
+      const c = g.conns.get(id);
+      if (!c) continue;
+      const a = hopPortText(g, c.port_a_id);
+      const b = hopPortText(g, c.port_b_id);
+      const extra = [c.cable_color ? colorLabel(c.cable_color) : "", Number.isInteger(c.length_cm) ? (c.length_cm < 100 ? `${c.length_cm} cm` : `${String(c.length_cm / 100).replace(".", ",")} m`) : ""].filter(Boolean).join(" · ");
+      out.push({ id: c.id, endA: { here: a, there: b }, endB: { here: b, there: a }, extra, purpose: M.effectivePurpose(c) });
+    }
+    return out;
+  }
+
+  // CSV mit Semikolon (Excel, deutsch); Felder in Anführungszeichen, Formel-Anfänge entschärft.
+  function csvCell(v) {
+    let s = str(v);
+    if (/^[=+\-@]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  const api = {
+    COLORS, COLOR_IDS, LIMITS, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, cableDefaultsFrom, roundUpLength,
+    estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
+    outletText, patchRows, labelRows, csvCell, isPatch,
+  };
+  if (NODE) module.exports = api;
+  else root.dokuRackPatch = api;
+})(typeof window !== "undefined" ? window : globalThis);

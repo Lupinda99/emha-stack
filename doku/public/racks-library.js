@@ -527,7 +527,20 @@
     return pitch > 0 ? Math.min(maxPx, Math.ceil(stepPx / pitch)) : 0;
   }
 
+  // Kurzzeichen im Port-Kästchen (2D) aus dem Kurznamen einer Herstellervorlage. Nur, was man ohne Handbuch versteht:
+  // ein Buchstabe für LAN/USB/SFP/Power mit Nummer („L1“, „U2“, „S9“, „P1“) oder ein gängiges Wort („WAN“, „DSL“, „USB“).
+  // Alles andere („RS23“, „F1“, „RJ11“, „NETZ“, „CRIT“ …) bleibt leer: das Kästchen zeigt dann nur die Buchse, der volle Name
+  // steht im Tooltip und in der Kabelliste (Befund 2026-12-20; Datenprüfung in racks-chip-labels.test.js).
+  const CHIP_WORDS = new Set(["USB", "DC", "AC", "WAN", "DSL", "LAN", "HDMI", "SFP", "LTE", "TAE", "ISDN", "SAT"]);
+  const CHIP_PATTERN = /^[LUSP]\d{1,2}$/;
+  function chipLabel(short) {
+    const s = String(short || "").trim();
+    const up = s.toUpperCase();
+    return CHIP_PATTERN.test(up) || CHIP_WORDS.has(up) ? s : "";
+  }
+
   const api = {
+    chipLabel, CHIP_WORDS,
     MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,

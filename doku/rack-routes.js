@@ -30,9 +30,12 @@ const rackModel = require("./public/racks-model");
 const rackLibrary = require("./public/racks-library");
 const roomRules = require("./public/racks-room");
 const registerRackRoomRoutes = require("./rack-room-routes");
+// Patchen und Gebäudeverkabelung (2026-12-21) → rack-patch-routes.js
+const registerRackPatchRoutes = require("./rack-patch-routes");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
+const rackPatch = require("./public/racks-patch");
 const DEFAULT_SHELF_MODEL = "generic-fachboden-1u-600"; // dasselbe wie racks-quickadd.js SHELF_MODEL
 const EXTRA_BASE = rackLibrary.EXTRA_BASE;
 
@@ -82,6 +85,7 @@ const CONNECTION_FIELD_LABELS = {
   speed: "Geschwindigkeit",
   cable_type: "Kabeltyp",
   note: "Notiz",
+  cable_color: "Kabelfarbe",
 };
 
 // Gemeinsame Prüfung für VLAN-Angaben (Anlegen und Ändern einer Verbindung).
@@ -99,6 +103,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
   // Räume mit mehreren Schränken (2026-12-20) → rack-room-routes.js
   const roomRoutes = registerRackRoomRoutes(app, { pool, logAudit, currentUser, resolveLocationId });
+  const patchRoutes = registerRackPatchRoutes(app, { pool, logAudit, currentUser });
 
   // --- Ports anlegen ------------------------------------------------------------------------------
   //
@@ -285,18 +290,21 @@ module.exports = function registerRackRoutes(app, deps) {
     return rows[0] || null;
   }
 
-  // Schrankliste eines Kunden — von GET /api/customers/:id benutzt. `used_u` (Spec §5.4) ist die
-  // Summe der Gerätehöhen, nicht die Zahl der Geräte: ein 4-HE-Server belegt vier Höheneinheiten.
+  // Schrankliste eines Kunden — von GET /api/customers/:id benutzt. `used_u` (Spec §5.4) zählt belegte
+  // Höheneinheiten, nicht Geräte: ein 4-HE-Server belegt vier. Eine HE zählt einmal, auch wenn vorn UND hinten
+  // etwas steckt — dieselbe Funktion (racks-model.js usedUnits) wie Schrank- und Raumansicht (Live-Prüfung 12-21:
+  // die Liste zeigte 13/42 statt 11/42, weil sie die Höhen summierte).
   async function racksForCustomer(customerId) {
     const { rows } = await pool.query(
       `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id, r.room_id, r.room_row, r.room_pos,
               count(d.id)::int AS device_count,
-              COALESCE(sum(d.height_u) FILTER (WHERE d.shelf_id IS NULL), 0)::int AS used_u
+              COALESCE(json_agg(json_build_object('position_u', d.position_u, 'height_u', d.height_u))
+                FILTER (WHERE d.shelf_id IS NULL), '[]'::json) AS spans
          FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
         WHERE r.customer_id = $1 GROUP BY r.id ORDER BY r.name`,
       [customerId]
     );
-    return rows;
+    return rows.map(({ spans, ...r }) => ({ ...r, used_u: rackModel.usedUnits(spans || []) }));
   }
 
   // --- Racks --------------------------------------------------------------------------------------
@@ -416,7 +424,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const connectionsRes = await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
-              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color
        FROM connections conn
        WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1))
           OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1))`,
@@ -1367,8 +1375,8 @@ module.exports = function registerRackRoutes(app, deps) {
     const head = headRes.rows[0];
 
     const { rows } = await pool.query(
-      `SELECT p.port_number AS nr, p.kind, p.label,
-              conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm,
+      `SELECT p.id, p.port_number AS nr, p.kind, p.label,
+              conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm, conn.cable_color,
               pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind, pd.library_model AS peer_model,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal,
               pd.name AS peer_device, pr.name AS peer_rack
@@ -1387,6 +1395,7 @@ module.exports = function registerRackRoutes(app, deps) {
       rack: { id: head.rack_id, name: head.rack_name },
       customer: { id: head.customer_id, name: head.customer_name },
       ports: rows.map((p) => ({
+        id: p.id,
         nr: p.nr,
         kind: p.kind,
         label: p.label,
@@ -1398,6 +1407,7 @@ module.exports = function registerRackRoutes(app, deps) {
         cable_type: p.cable_type || "",
         purpose: p.peer_port === null || p.peer_port === undefined ? "" : rackModel.effectivePurpose(p),
         length_cm: p.length_cm === undefined ? null : p.length_cm,
+        cable_color: p.cable_color || "",
       })),
     });
   });
@@ -1506,14 +1516,9 @@ module.exports = function registerRackRoutes(app, deps) {
     // Zweck und Länge (Stufe 1); Strom nur zwischen Stromanschlüssen.
     const extras = rackModel.connectionExtrasFrom(req.body, {}, portsRes.rows.map((p) => p.kind));
     if (extras.error) return res.status(400).json({ error: extras.error });
-
-    const existing = await pool.query(
-      `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
-      [[portAId, portBId]]
-    );
-    if (existing.rows.length > 0) {
-      return res.status(409).json({ error: "Mindestens ein Port ist bereits belegt" });
-    }
+    // Mantelfarbe (Patchen, 2026-12-21): Wort aus racks-patch.js COLORS.
+    const colorRes = rackPatch.cableDefaultsFrom({ cable_color: req.body.cable_color });
+    if (colorRes.error) return res.status(400).json({ error: colorRes.error });
 
     const trunk = !!req.body.trunk;
     // Audit 2026-09-23: ein nicht numerisches VLAN wurde NaN und endete als 500 aus Postgres.
@@ -1521,23 +1526,46 @@ module.exports = function registerRackRoutes(app, deps) {
     if (vlanRes.error) return res.status(400).json({ error: vlanRes.error });
     const vlan = vlanRes.value;
     const taggedVlans = trunk ? parseVlanList(req.body.tagged_vlans) : "";
-    const { rows } = await pool.query(
-      `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-      [
-        portAId,
-        portBId,
-        vlan,
-        req.body.cable_type || "",
-        req.body.speed || "",
-        req.body.note || "",
-        currentUser(req),
-        trunk,
-        taggedVlans,
-        extras.purpose,
-        extras.length_cm,
-      ]
-    );
+    // Belegt-Prüfung unter Sperre beider Ports (wie der Patch-Modus, rack-patch-routes.js): zwei gleichzeitige Stecker
+    // auf denselben Port laufen nacheinander, der zweite sieht den ersten und bekommt 409.
+    let rows;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[portAId, portBId]]);
+      const existing = await client.query(
+        `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
+        [[portAId, portBId]]
+      );
+      if (existing.rows.length > 0) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: "Mindestens ein Port ist bereits belegt" });
+      }
+      ({ rows } = await client.query(
+        `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+        [
+          portAId,
+          portBId,
+          vlan,
+          req.body.cable_type || "",
+          req.body.speed || "",
+          req.body.note || "",
+          currentUser(req),
+          trunk,
+          taggedVlans,
+          extras.purpose,
+          extras.length_cm,
+          colorRes.cable_color,
+        ]
+      ));
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
 
     const ctxRes = await pool.query(
       `SELECT r.customer_id, c.name AS customer_name,
@@ -1584,6 +1612,8 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const extras = rackModel.connectionExtrasFrom(b, before, [before.kind_a, before.kind_b]);
     if (extras.error) return res.status(400).json({ error: extras.error });
+    const colorRes = rackPatch.cableDefaultsFrom({ cable_color: b.cable_color === undefined ? before.cable_color : b.cable_color });
+    if (colorRes.error) return res.status(400).json({ error: colorRes.error });
     let vlan = before.vlan;
     if (b.vlan !== undefined) {
       const v = vlanFrom(b.vlan);
@@ -1603,13 +1633,14 @@ module.exports = function registerRackRoutes(app, deps) {
       speed: text("speed", 100),
       cable_type: text("cable_type", 100),
       note: text("note", 2000),
+      cable_color: colorRes.cable_color,
     };
 
     const { rows } = await pool.query(
       `UPDATE connections SET purpose = $1, length_cm = $2, vlan = $3, trunk = $4, tagged_vlans = $5,
-                              speed = $6, cable_type = $7, note = $8
-        WHERE id = $9 RETURNING *`,
-      [next.purpose, next.length_cm, next.vlan, next.trunk, next.tagged_vlans, next.speed, next.cable_type, next.note, before.id]
+                              speed = $6, cable_type = $7, note = $8, cable_color = $9
+        WHERE id = $10 RETURNING *`,
+      [next.purpose, next.length_cm, next.vlan, next.trunk, next.tagged_vlans, next.speed, next.cable_type, next.note, next.cable_color, before.id]
     );
     const changed = Object.keys(CONNECTION_FIELD_LABELS).filter((f) => String(before[f] ?? "") !== String(next[f] ?? ""));
     if (changed.length > 0) {
@@ -1661,7 +1692,7 @@ module.exports = function registerRackRoutes(app, deps) {
   app.get("/api/customers/:id/connections", async (req, res) => {
     const { rows } = await pool.query(
       `SELECT conn.id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
-              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm,
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color,
               pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label, pa.kind AS port_a_kind,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pa.device_id AND px.kind = pa.kind AND px.port_number <= pa.port_number) AS port_a_ordinal,
               da.id AS device_a_id, da.name AS device_a_name, da.library_model AS device_a_model, ra.id AS rack_a_id, ra.name AS rack_a_name,
@@ -1681,5 +1712,5 @@ module.exports = function registerRackRoutes(app, deps) {
   // Nur, was server.js wirklich braucht: getRackFullData für den PDF-Export,
   // racksForCustomer für GET /api/customers/:id; overlaps und createPorts für den Kunden-Starter
   // (lib/starter-commit.js legt Schrank-Geräte in seiner eigenen Transaktion an).
-  return { getRackFullData, racksForCustomer, overlaps, createPorts, roomsForCustomer: roomRoutes.roomsForCustomer };
+  return { getRackFullData, racksForCustomer, overlaps, createPorts, roomsForCustomer: roomRoutes.roomsForCustomer, patchData: patchRoutes.patchData };
 };

@@ -57,14 +57,15 @@ function rackSideSwitchHtml(devices, side, mode3d) {
 }
 
 // Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten bzw. ?seite=3d), ohne den Schrank neu zu laden
-// (replaceState löst kein hashchange aus). `onSwitch` zeichnet neu.
+// (pushState löst kein hashchange aus; „Zurück" schon — dann lädt der Router die vorige Seite). `onSwitch` zeichnet neu.
 function wireRackSideSwitch(container, rack, onSwitch) {
   container.querySelectorAll("[data-rack-side]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.rackSide === "rear" ? "rear" : btn.dataset.rackSide === "3d" ? "3d" : "front";
-      const query = next === "rear" ? "?seite=hinten" : next === "3d" ? "?seite=3d" : "";
-      const hash = `#/schrank/${rack.id}${query}`;
-      if (window.location.hash !== hash) history.replaceState(null, "", hash);
+      // Eigener Verlaufseintrag je Seitenwechsel (2026-12-21): „Zurück" führt zur vorigen Seite, wie in der Raumansicht.
+      // Der Patch-Modus bleibt in der Adresse stehen.
+      const hash = patchViewHash("rack", rack.id, next, patchUi.on);
+      if (window.location.hash !== hash) history.pushState(null, "", hash);
       onSwitch(next);
       document.querySelector(`[data-rack-side="${next}"]`)?.focus();
     });
