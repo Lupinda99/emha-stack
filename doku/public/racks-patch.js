@@ -345,6 +345,8 @@
       rows.push({
         key, outlet: outlet ? outletText(outlet) : "", outletLabel: outlet ? outlet.label : "",
         panel: ref(panelHop), active: ref(active), other: ref(other),
+        // Beide Enden eines Wegs mit Strecke stehen in der Liste: alle Patchfeld-Anschlüsse und alle aktiven Enden in Wegrichtung.
+        panels: portHops.filter((h) => isPatch(g, h.portId)).map(ref), actives: actives.map(ref),
         path: pathText(g, path), connIds: path.connIds,
         purpose: firstConn ? M.effectivePurpose(firstConn) : "",
       });
@@ -357,6 +359,23 @@
     };
     rows.sort((x, y) => (sort === "switch" ? cmpRef(x.active, y.active) || cmpRef(x.panel, y.panel) : cmpRef(x.panel, y.panel) || cmpRef(x.active, y.active)) || x.key.localeCompare(y.key));
     return rows;
+  }
+
+  // Reihenfolge der Vorschau „Reihe patchen“: Konflikte zuerst, dann Zeilen mit Hinweis, dann die sauberen; innerhalb jeder
+  // Gruppe bleibt die Reihenfolge der Reihe (die laufende Nummer `index` bleibt die der Reihe).
+  function conflictsFirst(pairs) {
+    const rank = (x) => (x.errors && x.errors.length ? 0 : x.warnings && x.warnings.length ? 1 : 2);
+    return (pairs || []).map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((e) => e.x);
+  }
+
+  // Was hinten an einem Anschluss aufliegt (Gebäudeverkabelung): { kind: 'dose' | 'strecke', text } oder null. Der Text steht im
+  // Tooltip/aria-label des Anschlusses und in der 3D-Info: „Dose 2.05, Büro 2" bzw. „Strecke → PF extern/3".
+  function rearOf(g, portId) {
+    const o = g && g.outletByPort && g.outletByPort.get(portId);
+    if (!o) return null;
+    if (o.peer_port_id) return { kind: "strecke", text: `Strecke → ${hopPortText(g, o.peer_port_id)}` };
+    const where = [o.room, o.location_name].filter(Boolean).join(", ");
+    return { kind: "dose", text: `Dose ${o.label}${where ? `, ${where}` : ""}` };
   }
 
   // Beschriftung je Kabel (beide Enden): am Ende A steht „→ B", am Ende B „→ A". Kurz für Etiketten.
@@ -382,7 +401,7 @@
   }
 
   const api = {
-    COLORS, COLOR_IDS, LIMITS, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, cableDefaultsFrom, roundUpLength,
+    COLORS, COLOR_IDS, LIMITS, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
     outletText, patchRows, labelRows, csvCell, isPatch,
   };

@@ -589,6 +589,9 @@
   min-height: 9px;
   transform: translate(-50%, -50%);
 }
+/* Zwei und mehr Reihen (Schalter, Firewall …): die Mindesthöhe würde die Reihen in der Kompaktansicht (44 px je HE) wieder
+   ineinanderschieben — hier gilt die Höhe aus dem Modell (racks-library.js cellsOf lässt 20 % Luft zwischen den Reihen). */
+.port.is-placed.is-multirow { min-height: 0; }
 .rack-lib-filter { margin-top: var(--space-2); }
 .rack-lib-results { max-height: 22rem; }
 
@@ -2444,4 +2447,55 @@
 @media (max-width: 640px), (pointer: coarse) {
   .room-rack-table [data-room-move] { min-height: 44px; }
   .rack-cable-legend { row-gap: var(--space-4); }
+}
+
+/* ---- Korrekturen nach der Live-Prüfung Patchen (2026-12-21) ---------------------------------------------------------- */
+/* Rückseite eines Patchfeld-Anschlusses (Dose / Strecke): kleines Zeichen links unten am Anschluss — Form statt Farbe:
+   hohles Quadrat = Dose, Dreieck nach rechts = Strecke. Das Wort steht im Tooltip und im aria-label („hinten: Dose 2.05, Büro 2"). */
+.port-rear { position: absolute; left: 1px; bottom: 1px; width: 5px; height: 5px; box-sizing: border-box; pointer-events: none; color: currentColor; }
+.port-rear.is-dose { border: 1.5px solid currentColor; border-radius: 1px; }
+.port-rear.is-strecke { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.rack-body.compact .port-rear { width: 4px; height: 4px; }
+.rear-legend { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--fs-xs); color: var(--muted); }
+.rear-legend .port-rear.is-key { position: static; display: inline-block; width: 9px; height: 9px; margin-left: var(--space-1); color: var(--text); }
+.rack-3d-rear { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+
+/* Zwei Reihen im Patch-Modus: die Mindestgröße von 22 px würde die Reihen eines 1-HE-Geräts ineinanderschieben. */
+.rack-elevation.is-patching .port.is-multirow { min-height: 0; }
+
+/* Vorgabeleiste: klappt zu (am Handy zu Beginn), die Zusammenfassung der Vorgaben steht in der Zeile. Die Statuszeile ist ein
+   eigener Streifen, der am Handy oben am Bildschirm kleben bleibt, solange man an den Anschlüssen steht. */
+.patch-bar { margin-bottom: var(--space-2); }
+.patch-defaults > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.patch-defaults-sum { font-weight: var(--fw-normal); font-size: var(--fs-sm); }
+.patch-defaults > .patch-bar-fields, .patch-defaults > .patch-bar-tools { margin-top: var(--space-2); }
+.patch-statusbar { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+@media (max-width: 640px), (pointer: coarse) {
+  .patch-statusbar { position: sticky; top: var(--shell-header-h, var(--header-h, 0px)); z-index: 30; box-shadow: var(--shadow-sm); }
+  /* Unter der Kopfleiste klebt am Handy die Kundenzeile der Shell (Chip 44 px + Polster + Rand, wie scroll-padding-top in tokens.css). */
+  html:has(.shell-customer-bar) .patch-statusbar { top: calc(var(--shell-header-h, var(--header-h, 0px)) + 44px + 2 * var(--space-2) + 1px); }
+}
+.patch-bar-tools .patch-filter-purpose { flex-direction: row; align-items: center; }
+.patch-bar-tools .patch-filter-purpose select { width: auto; }
+
+/* Legende: „frei" und „passt nicht" waren in hell kaum zu sehen — kräftiger Rand aus dem Token, „passt nicht" ohne Abblenden. */
+.patch-key.pt-frei { background: var(--card); border-color: var(--border-strong); }
+.patch-key.pt-unpassend { opacity: 1; border: 2px dotted var(--border-strong); color: var(--text); }
+.patch-key.pt-unpassend::before { color: var(--text); font-size: 10px; top: -2px; }
+.patch-key.pt-passend { color: var(--text); }
+
+/* Anschluss wählen (Raum): Strom in eigener Gruppe, lange Namen („AC-Eingang") bleiben in ihrer Kachel. */
+.patch-pick-head { margin: var(--space-3) 0 0; font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semibold); }
+.patch-pick-grid.is-power { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
+.btn.patch-pick { min-width: 0; overflow: hidden; }
+.patch-pick-name, .patch-pick-word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Handy und Finger: ⋯ am Gerät bekommt eine unsichtbare Fläche von 44 px (rechts oben, ohne die Kopfzeile zu vergrößern);
+   Name und Links der Kopfzeile bleiben darüber klickbar, ebenso die Anschlüsse darunter. Dosen-Dialog: Knöpfe 44 px. */
+@media (max-width: 640px), (pointer: coarse) {
+  .device-more-btn { position: relative; }
+  .device-more-btn::after { content: ""; position: absolute; top: -3px; right: -3px; z-index: 1; width: var(--hit-min, 44px); height: var(--hit-min, 44px); }
+  .device .port { z-index: 2; }
+  .device-header > :where(.device-name, .device-ip, .device-know-link, .device-type) { position: relative; z-index: 1; }
+  .patch-outlet-fill .btn, .patch-outlet-table .btn { min-height: 44px; }
 }

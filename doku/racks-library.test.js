@@ -434,7 +434,7 @@ test("Ladeprobe: renderDevice zeichnet ein Gerät mit Modell an Port-Plätzen, o
   const html = vm.runInContext('renderDevice(window.__dev, window.__conns, { customer_id: 1 }, false, { ports: window.__dev.ports.filter((p) => p.kind !== "power"), layout: window.__layout, face: "front" })', ctx);
   assert.match(html, /<div class="port-area is-layout">/);
   assert.equal((html.match(/class="port[^"]*is-placed/g) || []).length, 24);
-  assert.match(html, /class="port is-placed connected" data-port-id="100" style="--px:/);
+  assert.match(html, /class="port is-placed is-multirow connected" data-port-id="100" style="--px:/); // 24 Ports = zwei Reihen: eigene Klasse ohne Mindesthöhe
   assert.match(html, /title="Port 1 — verbunden/);
   assert.doesNotMatch(html, /class="port-row"/);
 

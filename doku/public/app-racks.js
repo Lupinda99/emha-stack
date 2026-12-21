@@ -603,6 +603,7 @@ function renderRackView(rack, devices, connections, templates) {
     <div class="rack-toolbar no-print">
       ${rackSideSwitchHtml(devices, side, rackView3d)}
       ${rackCableLegendHtml(connections)}
+      ${rackView3d ? "" : patchRearLegendHtml([rack.id])}
       <div class="cluster">
         ${meState.canWrite && !rackView3d ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="rack-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
@@ -624,7 +625,7 @@ function renderRackView(rack, devices, connections, templates) {
     </div>
     ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<p class="muted rack-scroll-hint no-print">Der Schrank ist breiter als der Bildschirm: in der Karte seitlich wischen.</p>
     <div class="rack-layout">
-      <div class="rack-elevation${patchUi.on ? " is-patching" : ""}" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0"${patchUi.on && patchUi.zoom !== 1 ? ` style="zoom:${patchUi.zoom}"` : ""}>
+      <div class="rack-elevation${patchUi.on ? " is-patching" : ""}" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0"${patchUi.on && patchZoom() !== 1 ? ` style="zoom:${patchZoom()}"` : ""}>
         <div class="rack-ruler" style="height:${rack.height_u * u}px">
           ${Array.from({ length: rack.height_u }, (_, i) => {
             const he = i + 1;
@@ -841,6 +842,7 @@ function renderRackView(rack, devices, connections, templates) {
 
   if (!rackView3d) setupDragAndDrop(rack, devices);
   patchDecorate(view);
+  patchMarkRear(view); // Dose/Strecke hinten auch ohne Patch-Modus (Zeichen am Anschluss, Wort im Tooltip)
   patchHighlightPath(view);
   wireRackSideSwitch(view, rack, (next) => {
     if (next === "3d") rackView3d = true;
@@ -1209,7 +1211,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
     const isPending = !conn && p.id === pendingPortId;
     const isExtra = p.port_number >= EXTRA_BASE;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", conn ? "connected" : isPending ? "pending" : ""]
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", placed && placed.multi ? "is-multirow" : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
     // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".

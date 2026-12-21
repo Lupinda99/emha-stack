@@ -549,11 +549,17 @@ Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das 
   Rückgängig mit einem Hinweis ab (nichts wird überschrieben); ein getrenntes Kabel kommt nur zurück,
   wenn beide Anschlüsse noch frei sind. Nach einem Neuladen der Seite beginnt der Stapel neu.
   **Esc** bricht die Auswahl ab.
-  Ohne Maus: Tab auf den Anschluss, Enter wählt. **Zoom** 1,5× oder 2× macht die Anschlüsse auf dem
-  Handy groß genug für den Finger.
+  Ohne Maus: Tab auf den Anschluss, Enter wählt. **Zoom** 1,5×, 2× oder 3× macht die Anschlüsse groß
+  genug für den Finger: Auf dem Handy und anderen Touch-Geräten startet der Patch-Modus mit 2× (dort sind
+  einreihige Anschlüsse 44 Pixel groß; bei zweireihigen 1-HE-Geräten wie einem 24-Port-Switch reicht 3×),
+  am Rechner mit 1×. Deine Wahl merkt sich doku wie die übrigen Vorgaben.
+- Am Handy ist die **Vorgabeleiste** zu Beginn eingeklappt (Überschrift „Vorgaben und Filter“ mit den
+  aktuellen Werten dahinter) und die **Statuszeile** darunter bleibt beim Scrollen oben am Bildschirm
+  stehen, damit du nach jedem Klick siehst, was gewählt ist.
 - **Reihe patchen …**: von Gerät und Anschluss, nach Gerät und Anschluss, Anzahl und Schritt (jeder
-  oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕); gesteckt wird erst, wenn
-  nichts mehr ✕ ist, und dann alles in einem Schritt (oder nichts).
+  oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕) und nennt oben die Zahl der
+  **Konflikte**; die Konflikte stehen zuerst, dann die Zeilen mit Hinweis, dann die sauberen. Gesteckt
+  wird erst, wenn kein Konflikt mehr da ist, und dann alles in einem Schritt (oder nichts).
 - doku prüft vor dem Speichern: Anschluss belegt, gleiches Gerät, Strom nur mit Strom, Ports desselben
   Kunden. Ungewöhnliche Paare (RJ45 auf SFP, Kupfer auf Glasfaser) gehen mit **Trotzdem stecken**.
 - Lesende sehen keinen Patch-Modus; Weg, Patchliste und Dosenliste stehen ihnen offen.
@@ -577,6 +583,16 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
   „1–24 → Dose 2.01–2.24, Büro 2“ ist ein Klick und Speichern.
 - **Strecke zu einem anderen Patchfeld**: Ports von–bis auf ein zweites Patchfeld ab einem Port legen
   (z. B. Glasfaser zwischen zwei Verteilern); der Weg läuft dann durch beide Patchfelder.
+- **Am Anschluss sichtbar**: Ein Patchfeld-Anschluss, an dem hinten eine Dose oder Strecke aufliegt, trägt
+  ein kleines Zeichen links unten (hohles Quadrat = Dose, Dreieck = Strecke); im Tooltip und für
+  Vorleser steht das Wort dazu („hinten: Dose 2.05, Büro 2“ bzw. „hinten: Strecke → PF extern/3“). Das
+  gilt auch im Patch-Modus; in der 3D-Ansicht steht es in der Infozeile des gewählten Patchfelds.
+- **Etagenverteiler abbilden**: Ein Port hat hinten entweder eine Dose oder eine Strecke, nie beides.
+  Lege die **Dosen am Etagen-Patchfeld** an (Ports 1–24 → „2.01“ …) und führe die **Strecke** von
+  den übrigen Ports des Etagen-Patchfelds auf ein **zweites Patchfeld im Hauptverteiler** (z. B. Glasfaser
+  oder Kupfer zum Serverraum). Von dort steckst du mit einem normalen Patchkabel auf den Switch. Der
+  Weg zeigt dann „Dose → Etagen-Patchfeld → Switch“ bzw. „Switch → Etagen-Patchfeld → Strecke →
+  Haupt-Patchfeld → Switch“.
 - **Dosenliste** (Mehr im Schrank oder im Raum): alle Dosen des Kunden, suchbar, druckbar und als CSV.
 - **Dosenliste** als CSV braucht das Recht „Alles exportieren“ (wie die übrigen Exporte); Ansehen und
   Drucken gehen ohne.
@@ -593,7 +609,8 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
 ## Patchliste und Kabel-Beschriftung
 
 Mehr › **Patchliste dieses Schranks …** (im Raum: **Patchliste des Raums …**) zeigt je Weg Dose,
-Patchfeld, aktives Gerät, Zweck und Weg, sortiert **nach Patchfeld** oder **nach Switch**, und druckt
+Patchfeld, aktives Gerät, Zweck und Weg (bei einer Strecke stehen beide Patchfeld-Anschlüsse und beide
+aktiven Geräte in ihren Spalten, getrennt durch „↔“), sortiert **nach Patchfeld** oder **nach Switch**, und druckt
 sie schwarz-weiß. **Kabel-Beschriftung drucken** gibt für jedes Kabel zwei kurze Schilder aus (beide
 Enden: „hier → dort“, dazu Farbe und Länge) zum Ausschneiden. Für Etikettendrucker gibt es in
 **labels** das Kabel-Etikett. Die Patchliste eines Geräts (Menü „⋯“) hat zusätzlich die Spalte

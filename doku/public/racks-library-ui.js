@@ -187,7 +187,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
         ? escapeHtml(rackChipShort(pl.short))
         : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml(port.label || "") : String(pl.portNumber);
       const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
-      return portButton(port, label, { place, group: pl.groupLabel, name: pl.name });
+      return portButton(port, label, { place, group: pl.groupLabel, name: pl.name, multi: pl.multi });
     })
     .join("");
 }

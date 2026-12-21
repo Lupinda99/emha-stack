@@ -127,6 +127,7 @@ function rack3dInfoHtml(sel, rack, devices, connections) {
     if (!d) return "";
     const box = Lay.buildScene(rack, [d], []).boxes[0];
     return `<div class="rack-3d-info-text"><strong>${escapeHtml(d.name)}</strong> <span class="muted">${escapeHtml(Lay.deviceSummary(d, box, TYPE_LABELS))}</span></div>
+      ${typeof patchRearInfoHtml === "function" ? patchRearInfoHtml(d) : ""}
       <div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-rack3d-act="to2d">In 2D öffnen</button>
       <button type="button" class="btn btn-ghost btn-sm" data-rack3d-act="clear">Auswahl aufheben</button></div>`;
   }

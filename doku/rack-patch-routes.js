@@ -270,7 +270,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const pb = portOf(o.b);
           const res = P.checkConnect({ ...info(pa), busy: busyText(o.a) }, { ...info(pb), busy: busyText(o.b) });
           const extras = rackModel.connectionExtrasFrom(o.raw, {}, [pa.kind, pb.kind]);
-          if (extras.error) res.errors.push(extras.error);
+          // Sagt die Prüfung schon, was nicht geht (z. B. Strom an Daten), nicht noch einmal mit anderen Worten (Live-Prüfung 2026-12-21).
+          if (extras.error) { if (!res.errors.length) res.errors.push(extras.error); }
           else Object.assign(o, extras);
           res.errors.forEach((t) => problems.push(at + t));
           res.warnings.forEach((t) => warnings.push(at + t));

@@ -327,10 +327,12 @@
   function cellsOf(g, dims) {
     const rows = Math.max(1, g.rows || 1);
     const cols = Math.ceil(g.count / rows);
-    const py = rows > 1 ? g.py ?? Math.min(0.3, 14 / dims.heightMm) : 0;
+    // Zwei Reihen auf 1 HE: Zeilenabstand 16 mm (Anteil 0,36), damit zwischen den Kästchen Luft bleibt, in der Nummer, Kabelende
+    // und Hervorhebungsring Platz haben (Live-Prüfung 2026-12-21: bei 14 mm und fast vollem Feld berührten sich die Reihen).
+    const py = rows > 1 ? g.py ?? Math.min(0.36, 16 / dims.heightMm) : 0;
     const [mmW, mmH] = SHAPE_MM[g.shape] || SHAPE_MM.rj45;
     const w = Math.min(mmW / dims.widthMm, g.px * 0.92);
-    const h = Math.min(mmH / dims.heightMm, rows > 1 ? py * 0.92 : 0.9);
+    const h = Math.min(mmH / dims.heightMm, rows > 1 ? py * 0.8 : 0.9);
     const out = [];
     for (let i = 0; i < g.count; i++) {
       const row = g.order === "row" ? Math.floor(i / cols) : i % rows;
@@ -338,7 +340,7 @@
       out.push({
         x: round(g.x0 + g.px * (col + 0.5)),
         y: round(g.yc + py * (row - (rows - 1) / 2)),
-        w: round(w), h: round(h), row, col,
+        w: round(w), h: round(h), row, col, rows,
       });
     }
     return out;
@@ -382,7 +384,7 @@
   // Datenports) die Dosen vorn — dieselbe Zuordnung wie racks-model.js portFace.
   function fallbackSlots(counts, { heightU, pdu }) {
     const dims = faceDims(heightU, "full");
-    const maxRows = Math.max(1, Math.floor(dims.heightMm / 14));
+    const maxRows = Math.max(1, Math.floor(dims.heightMm / 16));
     const rowsFor = (n, per) => Math.max(1, Math.min(maxRows, Math.ceil(n / per)));
     const slots = { rj45: [], sfp: [], power: [], extra: [] };
     const hasSfp = counts.sfp > 0;
@@ -478,7 +480,7 @@
         out.push({
           portId: p.id, portNumber: p.port_number, kind, index,
           face: s.face, rackFace: s.face === "front" ? side : oppositeSide(side),
-          x: s.x, y: s.y, w: s.w, h: s.h, row: s.row, col: s.col,
+          x: s.x, y: s.y, w: s.w, h: s.h, row: s.row, col: s.col, multi: (s.rows || 1) > 1,
           group: s.group, groupLabel: s.groupLabel, shape: s.shape,
           name: s.name || "", short: s.short || "", poe: !!s.poe,
         });
