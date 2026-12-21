@@ -275,14 +275,12 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
           <label for="field-uid_field">Benutzername oder E-Mail</label>
           <input name="uid_field" id="field-uid_field" type="text" autocomplete="username" autofocus required${fieldA11yAttrs(data, "uid_field")}>
           ${fieldErrors(data, "uid_field")}
-          ${
-            wantsPassword
-              ? `<label for="field-password">Passwort</label>${passwordField(`name="password" id="field-password" autocomplete="current-password" required${fieldA11yAttrs(data, "password")}`)}${fieldErrors(data, "password")}`
-              : ""
-          }
-          <button type="submit" class="btn btn-primary">Weiter</button>
+          <label for="field-password">Passwort</label>
+          ${passwordField(`name="password" id="field-password" autocomplete="current-password"${wantsPassword ? " required" : ""}${fieldA11yAttrs(data, "password")}`)}
+          ${fieldErrors(data, "password")}
+          <button type="submit" class="btn btn-primary">${wantsPassword ? "Weiter" : "Anmelden"}</button>
         </form>
-        ${wantsPassword ? FORGOT_HINT : ""}
+        ${FORGOT_HINT}
       </div>
     `)
     );
@@ -293,7 +291,15 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       const body = { uid_field: fd.get("uid_field") };
       if (wantsPassword) body.password = fd.get("password");
       renderLoading("Anmelden …");
-      const next = await executorRequest(slug, initialQuery, body);
+      let next = await executorRequest(slug, initialQuery, body);
+      // Benutzername und Passwort stehen auf einer Seite, damit Passwort-Manager (vor allem am Handy)
+      // beides in einem Zug füllen. Authentik fragt das Passwort in einem eigenen Schritt ab: ist es
+      // schon eingegeben und verlangt der nächste Schritt genau das, wird es direkt nachgereicht.
+      // Verlangt der Ablauf etwas anderes, wird die Eingabe verworfen.
+      const typedPassword = wantsPassword ? "" : fd.get("password");
+      if (typedPassword && next && next.component === "ak-stage-password") {
+        next = await executorRequest(slug, initialQuery, { password: typedPassword });
+      }
       await step(next);
     });
   }
