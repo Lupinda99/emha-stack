@@ -353,7 +353,7 @@ async function syncTemplate(db, logAudit, tpl, opts, baseline) {
     let broken = null;
     try {
       await client.query("BEGIN");
-      await client.query(`UPDATE device_templates SET ${cols.map((c, i) => `${c} = ${i + 2}`).join(", ")} WHERE id = $1`, [tpl.id, ...cols.map((c) => plan.fields[c])]);
+      await client.query(`UPDATE device_templates SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [tpl.id, ...cols.map((c) => plan.fields[c])]);
       await logAudit(client, {
         entityType: "device_template", entityName: tpl.name, action: "updated", actor: R.ACTOR,
         detail: `${R.ACTOR} (${model.id}): ${cols.map((c) => `${R.FIELD_NAMES[c] || c} → ${plan.fields[c]}`).join(", ")}`,
