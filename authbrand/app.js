@@ -14,9 +14,14 @@ function syncTitle() {
 }
 new MutationObserver(syncTitle).observe(app, { childList: true });
 
+// Touch-Geräte: kein automatischer Fokus. Ein Fokus per Skript öffnet dort weder Tastatur noch die
+// Autofill-Leiste, und der erste Tipp auf das schon fokussierte Feld bleibt dann ohne Wirkung.
+const TOUCH_ONLY = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+
 function el(html) {
   const div = document.createElement("div");
   div.innerHTML = html.trim();
+  if (TOUCH_ONLY) div.querySelectorAll("[autofocus]").forEach((n) => n.removeAttribute("autofocus"));
   return div.firstElementChild;
 }
 
@@ -305,6 +310,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         <h1>Passwort eingeben</h1>
         ${nonFieldErrors(data)}
         <form id="pw-form">
+          <input type="text" name="username" class="sr-only" autocomplete="username" value="${escapeHtml(data.pending_user || "")}" readonly tabindex="-1" aria-hidden="true">
           <label for="field-password">Passwort</label>
           ${passwordField(`name="password" id="field-password" autocomplete="current-password" autofocus required${fieldA11yAttrs(data, "password")}`)}
           ${fieldErrors(data, "password")}
