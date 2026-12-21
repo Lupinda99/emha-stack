@@ -1,0 +1,5064 @@
+{
+ "source": "racks-library Prod-Stand 373e8d91 (2026-12-21)",
+ "models": {
+  "generic-switch-8": {
+   "id": "generic-switch-8",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 8 Port, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 8,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 200,
+   "power_w": 15,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-8-half": {
+   "id": "generic-switch-8-half",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 8 Port, halbe Breite, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 8,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 150,
+   "power_w": 10,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-16": {
+   "id": "generic-switch-16",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 16 Port, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 16,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 250,
+   "power_w": 25,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-24": {
+   "id": "generic-switch-24",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 24 Port, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 250,
+   "power_w": 30,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-24-2sfp": {
+   "id": "generic-switch-24-2sfp",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 24 Port + 2 SFP, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 280,
+   "power_w": 35,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-24-poe": {
+   "id": "generic-switch-24-poe",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 24 Port PoE+ + 4 SFP, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 330,
+   "power_w": 320,
+   "poe": true,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-48": {
+   "id": "generic-switch-48",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 48 Port + 4 SFP+, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 300,
+   "power_w": 80,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-48-poe": {
+   "id": "generic-switch-48-poe",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 48 Port PoE+ + 4 SFP+, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 2,
+   "depth_mm": 400,
+   "power_w": 500,
+   "poe": true,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-sfp-12": {
+   "id": "generic-switch-sfp-12",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 12 Port SFP+ (Aggregation), 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 12,
+   "power_port_count": 2,
+   "depth_mm": 350,
+   "power_w": 90,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-switch-sfp-24": {
+   "id": "generic-switch-sfp-24",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Switch 24 Port SFP + 4 SFP+, 1 HE",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 28,
+   "power_port_count": 2,
+   "depth_mm": 350,
+   "power_w": 100,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-firewall-6": {
+   "id": "generic-firewall-6",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Firewall 6 Port, 1 HE",
+   "category": "firewall",
+   "mount": "rack",
+   "port_count": 6,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 250,
+   "power_w": 30,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-firewall-8-2sfp": {
+   "id": "generic-firewall-8-2sfp",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Firewall 8 Port + 2 SFP+, 1 HE",
+   "category": "firewall",
+   "mount": "rack",
+   "port_count": 8,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 350,
+   "power_w": 60,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-firewall-12-4sfp": {
+   "id": "generic-firewall-12-4sfp",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Firewall 12 Port + 4 SFP+, 1 HE",
+   "category": "firewall",
+   "mount": "rack",
+   "port_count": 12,
+   "sfp_port_count": 4,
+   "power_port_count": 2,
+   "depth_mm": 400,
+   "power_w": 120,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-firewall-compact-half": {
+   "id": "generic-firewall-compact-half",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Firewall kompakt, halbe Breite, 1 HE",
+   "category": "firewall",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 150,
+   "power_w": 15,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-router-5": {
+   "id": "generic-router-5",
+   "type": "router",
+   "height_u": 1,
+   "name": "Router 5 Port, 1 HE",
+   "category": "router",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 250,
+   "power_w": 25,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-router-8-2sfp": {
+   "id": "generic-router-8-2sfp",
+   "type": "router",
+   "height_u": 1,
+   "name": "Router 8 Port + 2 SFP+, 1 HE",
+   "category": "router",
+   "mount": "rack",
+   "port_count": 8,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 350,
+   "power_w": 50,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-router-lte-half": {
+   "id": "generic-router-lte-half",
+   "type": "router",
+   "height_u": 1,
+   "name": "Router mit Mobilfunk, halbe Breite, 1 HE",
+   "category": "router",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 150,
+   "power_w": 12,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-server-1u": {
+   "id": "generic-server-1u",
+   "type": "server",
+   "height_u": 1,
+   "name": "Server 1 HE (4 LAN + Management)",
+   "category": "server",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 700,
+   "power_w": 250,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-server-1u-sfp": {
+   "id": "generic-server-1u-sfp",
+   "type": "server",
+   "height_u": 1,
+   "name": "Server 1 HE (4 LAN + Management + 2 SFP+)",
+   "category": "server",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 700,
+   "power_w": 300,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-server-1u-short": {
+   "id": "generic-server-1u-short",
+   "type": "server",
+   "height_u": 1,
+   "name": "Server 1 HE kurz (Edge, 4 LAN + Management)",
+   "category": "server",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 400,
+   "power_w": 150,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-server-2u": {
+   "id": "generic-server-2u",
+   "type": "server",
+   "height_u": 2,
+   "name": "Server 2 HE (4 LAN + Management + 2 SFP+)",
+   "category": "server",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 700,
+   "power_w": 450,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-server-4u": {
+   "id": "generic-server-4u",
+   "type": "server",
+   "height_u": 4,
+   "name": "Server 4 HE (4 LAN + Management + 4 SFP+)",
+   "category": "server",
+   "mount": "rack",
+   "port_count": 5,
+   "sfp_port_count": 4,
+   "power_port_count": 2,
+   "depth_mm": 750,
+   "power_w": 800,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-nas-1u-4bay": {
+   "id": "generic-nas-1u-4bay",
+   "type": "server",
+   "height_u": 1,
+   "name": "NAS 1 HE, 4 Einschübe",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 450,
+   "power_w": 60,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-nas-2u-12bay": {
+   "id": "generic-nas-2u-12bay",
+   "type": "server",
+   "height_u": 2,
+   "name": "NAS 2 HE, 12 Einschübe",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 600,
+   "power_w": 180,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-nas-4u-24bay": {
+   "id": "generic-nas-4u-24bay",
+   "type": "server",
+   "height_u": 4,
+   "name": "NAS 4 HE, 24 Einschübe",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 2,
+   "power_port_count": 2,
+   "depth_mm": 650,
+   "power_w": 350,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-usv-1u-1000": {
+   "id": "generic-usv-1u-1000",
+   "type": "ups",
+   "height_u": 1,
+   "name": "USV 1 HE, 1000 VA, 4 Ausgänge",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 4,
+   "depth_mm": 450,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-usv-2u-1500": {
+   "id": "generic-usv-2u-1500",
+   "type": "ups",
+   "height_u": 2,
+   "name": "USV 2 HE, 1500 VA, 6 Ausgänge",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 6,
+   "depth_mm": 450,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-usv-2u-3000": {
+   "id": "generic-usv-2u-3000",
+   "type": "ups",
+   "height_u": 2,
+   "name": "USV 2 HE, 3000 VA, 8 Ausgänge",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 8,
+   "depth_mm": 600,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-usv-3u-3000": {
+   "id": "generic-usv-3u-3000",
+   "type": "ups",
+   "height_u": 3,
+   "name": "USV 3 HE, 3000 VA, 8 Ausgänge",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 8,
+   "depth_mm": 600,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-pdu-6-schuko": {
+   "id": "generic-pdu-6-schuko",
+   "type": "other",
+   "height_u": 1,
+   "name": "Steckdosenleiste 6-fach Schuko, 1 HE",
+   "category": "pdu",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 6,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-pdu-8-schuko": {
+   "id": "generic-pdu-8-schuko",
+   "type": "other",
+   "height_u": 1,
+   "name": "Steckdosenleiste 8-fach Schuko, 1 HE",
+   "category": "pdu",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 8,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-pdu-8-c13": {
+   "id": "generic-pdu-8-c13",
+   "type": "other",
+   "height_u": 1,
+   "name": "Steckdosenleiste 8-fach C13, 1 HE",
+   "category": "pdu",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 8,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-pdu-16-c13": {
+   "id": "generic-pdu-16-c13",
+   "type": "other",
+   "height_u": 2,
+   "name": "Steckdosenleiste 16-fach C13, 2 HE",
+   "category": "pdu",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 16,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-patch-12": {
+   "id": "generic-patch-12",
+   "type": "patchpanel",
+   "height_u": 1,
+   "name": "Patchfeld 12 Port, 1 HE",
+   "category": "patchpanel",
+   "mount": "rack",
+   "port_count": 12,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-patch-24": {
+   "id": "generic-patch-24",
+   "type": "patchpanel",
+   "height_u": 1,
+   "name": "Patchfeld 24 Port, 1 HE",
+   "category": "patchpanel",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-patch-48-2u": {
+   "id": "generic-patch-48-2u",
+   "type": "patchpanel",
+   "height_u": 2,
+   "name": "Patchfeld 48 Port, 2 HE",
+   "category": "patchpanel",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-kabelfuehrung-1u": {
+   "id": "generic-kabelfuehrung-1u",
+   "type": "other",
+   "height_u": 1,
+   "name": "Kabelführung 1 HE (Rangierbügel)",
+   "category": "kabelfuehrung",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 60,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-kabelfuehrung-2u": {
+   "id": "generic-kabelfuehrung-2u",
+   "type": "other",
+   "height_u": 2,
+   "name": "Kabelführung 2 HE (Bürstenleiste)",
+   "category": "kabelfuehrung",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 80,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-fachboden-1u-400": {
+   "id": "generic-fachboden-1u-400",
+   "type": "other",
+   "height_u": 1,
+   "name": "Fachboden 1 HE, 400 mm tief",
+   "category": "fachboden",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 400,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-fachboden-1u-600": {
+   "id": "generic-fachboden-1u-600",
+   "type": "other",
+   "height_u": 1,
+   "name": "Fachboden 1 HE, 600 mm tief",
+   "category": "fachboden",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 600,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-fachboden-2u-750": {
+   "id": "generic-fachboden-2u-750",
+   "type": "other",
+   "height_u": 2,
+   "name": "Fachboden 2 HE, 750 mm tief (hohe Last)",
+   "category": "fachboden",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 750,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-blind-1u": {
+   "id": "generic-blind-1u",
+   "type": "other",
+   "height_u": 1,
+   "name": "Blindblende 1 HE",
+   "category": "blindblende",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 10,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "generic-blind-2u": {
+   "id": "generic-blind-2u",
+   "type": "other",
+   "height_u": 2,
+   "name": "Blindblende 2 HE",
+   "category": "blindblende",
+   "mount": "rack",
+   "port_count": 0,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 10,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [],
+    "sfp": [],
+    "power": []
+   },
+   "extras": []
+  },
+  "aruba-1930-8g-2sfp-jl680a": {
+   "id": "aruba-1930-8g-2sfp-jl680a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 8G 2SFP (JL680A)",
+   "category": "switch",
+   "mount": "both",
+   "port_count": 8,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 160,
+   "power_w": 11,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "SFP 9",
+     "SFP 10"
+    ],
+    "power": [
+     "Netzteil"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-8g-poe-jl681a": {
+   "id": "aruba-1930-8g-poe-jl681a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 8G Class4 PoE 2SFP 124W (JL681A)",
+   "category": "switch",
+   "mount": "both",
+   "port_count": 8,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 254,
+   "power_w": 150,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "SFP 9",
+     "SFP 10"
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-24g-jl682a": {
+   "id": "aruba-1930-24g-jl682a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 24G 4SFP/SFP+ (JL682A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 222,
+   "power_w": 23,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-24g-poe-195w-jl683a": {
+   "id": "aruba-1930-24g-poe-195w-jl683a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 24G Class4 PoE 4SFP/SFP+ 195W (JL683A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 265,
+   "power_w": 234,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-24g-poe-370w-jl684a": {
+   "id": "aruba-1930-24g-poe-370w-jl684a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 24G Class4 PoE 4SFP/SFP+ 370W (JL684A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 265,
+   "power_w": 439,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-48g-jl685a": {
+   "id": "aruba-1930-48g-jl685a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 48G 4SFP/SFP+ (JL685A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 282,
+   "power_w": 37,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1930-48g-poe-370w-jl686a": {
+   "id": "aruba-1930-48g-poe-370w-jl686a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1930 48G Class4 PoE 4SFP/SFP+ 370W (JL686A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 323,
+   "power_w": 460,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1960-12xgt-4sfpp-jl805a": {
+   "id": "aruba-1960-12xgt-4sfpp-jl805a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1960 12XGT 4SFP+ (JL805A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 12,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 351,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1960-24g-2xgt-2sfpp-jl806a": {
+   "id": "aruba-1960-24g-2xgt-2sfpp-jl806a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1960 24G 2XGT 2SFP+ (JL806A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 26,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 351,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1960-24g-poe-370w-jl807a": {
+   "id": "aruba-1960-24g-poe-370w-jl807a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1960 24G Class4/6 PoE 2XGT 2SFP+ 370W (JL807A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 26,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 351,
+   "power_w": null,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1960-48g-2xgt-2sfpp-jl808a": {
+   "id": "aruba-1960-48g-2xgt-2sfpp-jl808a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1960 48G 2XGT 2SFP+ (JL808A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 50,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 351,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "aruba-1960-48g-poe-600w-jl809a": {
+   "id": "aruba-1960-48g-poe-600w-jl809a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "Aruba Instant On 1960 48G Class4/6 PoE 2XGT 2SFP+ 600W (JL809A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 50,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 403,
+   "power_w": null,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "fritzbox-4040": {
+   "id": "fritzbox-4040",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 4040",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 160,
+   "power_w": 4,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-4050": {
+   "id": "fritzbox-4050",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 4050",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-4060": {
+   "id": "fritzbox-4060",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 4060",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 210,
+   "power_w": 8,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "WAN"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "fritzbox-5530-fiber": {
+   "id": "fritzbox-5530-fiber",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 5530 Fiber",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 3,
+   "sfp_port_count": 1,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 10,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3"
+    ],
+    "sfp": [
+     "Fiber"
+    ],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-5590-fiber": {
+   "id": "fritzbox-5590-fiber",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 5590 Fiber",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 1,
+   "power_port_count": 1,
+   "depth_mm": 191,
+   "power_w": 12,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN/LAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [
+     "Fiber SFP"
+    ],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "Fon 1"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-5690-pro": {
+   "id": "fritzbox-5690-pro",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 5690 Pro",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 1,
+   "power_port_count": 1,
+   "depth_mm": 75,
+   "power_w": 13,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN/LAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [
+     "SFP"
+    ],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 1"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-6590-cable": {
+   "id": "fritzbox-6590-cable",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6590 Cable",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 273,
+   "power_w": 11,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON 1 (TAE)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (RJ11)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "FON S0"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "coax",
+     "label": "CABLE"
+    }
+   ]
+  },
+  "fritzbox-6591-cable": {
+   "id": "fritzbox-6591-cable",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6591 Cable",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 273,
+   "power_w": 11,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON 1 (TAE)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (RJ11)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "FON S0"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "coax",
+     "label": "CABLE"
+    }
+   ]
+  },
+  "fritzbox-6660-cable": {
+   "id": "fritzbox-6660-cable",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6660 Cable",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 191,
+   "power_w": 13,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4",
+     "LAN 5"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "coax",
+     "label": "CABLE"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-6670-cable": {
+   "id": "fritzbox-6670-cable",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6670 Cable",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 191,
+   "power_w": 30,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4",
+     "LAN 5"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "coax",
+     "label": "CABLE"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-6690-cable": {
+   "id": "fritzbox-6690-cable",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6690 Cable",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 273,
+   "power_w": 13,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "tae",
+     "label": "FON 1 (TAE)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (RJ11)"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "coax",
+     "label": "Cable"
+    }
+   ]
+  },
+  "fritzbox-6850-5g": {
+   "id": "fritzbox-6850-5g",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6850 5G",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "antenna",
+     "label": "Ant 1"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon"
+    },
+    {
+     "kind": "antenna",
+     "label": "Ant 2"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-6850-lte": {
+   "id": "fritzbox-6850-lte",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6850 LTE (6850 4G)",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "antenna",
+     "label": "Ant 1"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon"
+    },
+    {
+     "kind": "antenna",
+     "label": "Ant 2"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-6890-lte": {
+   "id": "fritzbox-6890-lte",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 6890 LTE",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 185,
+   "power_w": 10,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "antenna",
+     "label": "LTE"
+    },
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "Fon S0"
+    },
+    {
+     "kind": "antenna",
+     "label": "Anschluss"
+    },
+    {
+     "kind": "tae",
+     "label": "Fon 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7430": {
+   "id": "fritzbox-7430",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7430",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 160,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL/TEL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "fritzbox-7490": {
+   "id": "fritzbox-7490",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7490",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 175,
+   "power_w": 9,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL/TEL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "FON S0"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1/FON 2 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7510": {
+   "id": "fritzbox-7510",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7510",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7520": {
+   "id": "fritzbox-7520",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7520",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 154,
+   "power_w": 12,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7530": {
+   "id": "fritzbox-7530",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7530",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7530-ax": {
+   "id": "fritzbox-7530-ax",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7530 AX",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 152,
+   "power_w": 6,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON"
+    },
+    {
+     "kind": "tae",
+     "label": "FON (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7583": {
+   "id": "fritzbox-7583",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7583",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 175,
+   "power_w": 10,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "FON S0"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7590": {
+   "id": "fritzbox-7590",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7590",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 185,
+   "power_w": 10,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL/TEL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "isdn",
+     "label": "FON S0"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7590-ax": {
+   "id": "fritzbox-7590-ax",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7590 AX",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 5,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 191,
+   "power_w": 15,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "fritzbox-7690": {
+   "id": "fritzbox-7690",
+   "type": "router",
+   "height_u": 1,
+   "name": "FRITZ!Box 7690",
+   "category": "router",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 191,
+   "power_w": 13,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "WAN/LAN",
+     "LAN 1",
+     "LAN 2",
+     "LAN 3"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "dsl",
+     "label": "DSL"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 2"
+    },
+    {
+     "kind": "tae",
+     "label": "FON 1 (seitlich)"
+    },
+    {
+     "kind": "usb",
+     "label": "USB (seitlich)"
+    }
+   ]
+  },
+  "cyberpower-br1200elcd": {
+   "id": "cyberpower-br1200elcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower BR1200ELCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 9,
+   "depth_mm": 288,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "nur Überspannung 1",
+     "nur Überspannung 2",
+     "nur Überspannung 3",
+     "nur Überspannung 4",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB-A Laden"
+    },
+    {
+     "kind": "usb",
+     "label": "USB-C Laden"
+    }
+   ]
+  },
+  "cyberpower-cp900epfclcd": {
+   "id": "cyberpower-cp900epfclcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower CP900EPFCLCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 275,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "Netzwerkschutz in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-cp1300epfclcd": {
+   "id": "cyberpower-cp1300epfclcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower CP1300EPFCLCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 370,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB-Laden 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB-Laden 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-cp1500epfclcd": {
+   "id": "cyberpower-cp1500epfclcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower CP1500EPFCLCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 370,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB-Laden 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB-Laden 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-ols1000ert2u": {
+   "id": "cyberpower-ols1000ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower OLS1000ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 430,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    },
+    {
+     "kind": "coax",
+     "label": "RG6-Schutz"
+    }
+   ]
+  },
+  "cyberpower-ols1500ert2u": {
+   "id": "cyberpower-ols1500ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower OLS1500ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 430,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    }
+   ]
+  },
+  "cyberpower-ols2000ert2u": {
+   "id": "cyberpower-ols2000ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower OLS2000ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 9,
+   "depth_mm": 610,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "Batterie + Überspannung 7",
+     "Batterie + Überspannung 8",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    }
+   ]
+  },
+  "cyberpower-or1000erm1u": {
+   "id": "cyberpower-or1000erm1u",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower OR1000ERM1U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 389,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "Netzwerkschutz in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "nur Überspannung 1",
+     "nur Überspannung 2",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-or1500erm1u": {
+   "id": "cyberpower-or1500erm1u",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower OR1500ERM1U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 7,
+   "depth_mm": 389,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "Netzwerkschutz in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "nur Überspannung 1",
+     "nur Überspannung 2",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-pr1000ert2u": {
+   "id": "cyberpower-pr1000ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower PR1000ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 11,
+   "depth_mm": 412,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "Netzwerkschutz in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Critical Load 1",
+     "Critical Load 2",
+     "Critical Load 3",
+     "Critical Load 4",
+     "Critical Load 5",
+     "Non-critical Load 1",
+     "Non-critical Load 2",
+     "Non-critical Load 3",
+     "Non-critical Load 4",
+     "Non-critical Load 5",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "serial",
+     "label": "RS232"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    }
+   ]
+  },
+  "cyberpower-pr1500ert2u": {
+   "id": "cyberpower-pr1500ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower PR1500ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 11,
+   "depth_mm": 412,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "Netzwerkschutz in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Critical Load 1",
+     "Critical Load 2",
+     "Critical Load 3",
+     "Critical Load 4",
+     "Critical Load 5",
+     "Non-critical Load 1",
+     "Non-critical Load 2",
+     "Non-critical Load 3",
+     "Non-critical Load 4",
+     "Non-critical Load 5",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "serial",
+     "label": "RS232"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    }
+   ]
+  },
+  "cyberpower-pr2200ert2u": {
+   "id": "cyberpower-pr2200ert2u",
+   "type": "ups",
+   "height_u": 2,
+   "name": "CyberPower PR2200ERT2U",
+   "category": "usv",
+   "mount": "rack",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 9,
+   "depth_mm": 412,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1 (C13)",
+     "Batterie + Überspannung 2 (C13)",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "Batterie + Überspannung 5",
+     "Batterie + Überspannung 6",
+     "Batterie + Überspannung 1 (C19)",
+     "Batterie + Überspannung 2 (C19)",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "serial",
+     "label": "RS232"
+    },
+    {
+     "kind": "epo",
+     "label": "EPO"
+    }
+   ]
+  },
+  "cyberpower-ut2200e": {
+   "id": "cyberpower-ut2200e",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower UT2200E",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 5,
+   "depth_mm": 298,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-vp1000elcd": {
+   "id": "cyberpower-vp1000elcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower VP1000ELCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 5,
+   "depth_mm": 260,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "cyberpower-vp1600elcd": {
+   "id": "cyberpower-vp1600elcd",
+   "type": "ups",
+   "height_u": 1,
+   "name": "CyberPower VP1600ELCD",
+   "category": "usv",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 6,
+   "depth_mm": 355,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "RJ11/RJ45-Combo in/out"
+    ],
+    "sfp": [],
+    "power": [
+     "Batterie + Überspannung 1",
+     "Batterie + Überspannung 2",
+     "Batterie + Überspannung 3",
+     "Batterie + Überspannung 4",
+     "nur Überspannung",
+     "AC-Eingang"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "hp-1810-8g-v2-j9802a": {
+   "id": "hp-1810-8g-v2-j9802a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HP 1810-8G v2 (J9802A)",
+   "category": "switch",
+   "mount": "desk",
+   "port_count": 8,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 118,
+   "power_w": 7,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [],
+    "power": [
+     "Netzteil"
+    ]
+   },
+   "extras": []
+  },
+  "hp-1810-24-v2-j9801a": {
+   "id": "hp-1810-24-v2-j9801a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HP 1810-24 v2 (J9801A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 173,
+   "power_w": 22,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hp-1810-24g-v2-j9803a": {
+   "id": "hp-1810-24g-v2-j9803a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HP 1810-24G v2 (J9803A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 173,
+   "power_w": 22,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hp-1810-48g-j9660a": {
+   "id": "hp-1810-48g-j9660a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HP 1810-48G (J9660A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 248,
+   "power_w": 60,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-8g-j9979a": {
+   "id": "hpe-1820-8g-j9979a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-8G (J9979A)",
+   "category": "switch",
+   "mount": "both",
+   "port_count": 8,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 160,
+   "power_w": 12,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [],
+    "power": [
+     "Netzteil"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-8g-poe-j9982a": {
+   "id": "hpe-1820-8g-poe-j9982a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-8G-PoE+ 65W (J9982A)",
+   "category": "switch",
+   "mount": "both",
+   "port_count": 8,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 160,
+   "power_w": 84,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [],
+    "power": [
+     "Netzteil"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-24g-j9980a": {
+   "id": "hpe-1820-24g-j9980a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-24G (J9980A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 246,
+   "power_w": 22,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-24g-poe-j9983a": {
+   "id": "hpe-1820-24g-poe-j9983a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-24G-PoE+ 185W (J9983A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 24,
+   "sfp_port_count": 2,
+   "power_port_count": 1,
+   "depth_mm": 246,
+   "power_w": 240,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-48g-j9981a": {
+   "id": "hpe-1820-48g-j9981a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-48G (J9981A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 246,
+   "power_w": 39,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "hpe-1820-48g-poe-j9984a": {
+   "id": "hpe-1820-48g-poe-j9984a",
+   "type": "switch",
+   "height_u": 1,
+   "name": "HPE OfficeConnect 1820-48G-PoE+ 370W (J9984A)",
+   "category": "switch",
+   "mount": "rack",
+   "port_count": 48,
+   "sfp_port_count": 4,
+   "power_port_count": 1,
+   "depth_mm": 323,
+   "power_w": 481,
+   "poe": true,
+   "core": {
+    "rj45": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    "sfp": [
+     "",
+     "",
+     "",
+     ""
+    ],
+    "power": [
+     "AC-Eingang"
+    ]
+   },
+   "extras": []
+  },
+  "securepoint-black-dwarf-g5": {
+   "id": "securepoint-black-dwarf-g5",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Securepoint Black Dwarf G5",
+   "category": "firewall",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 115,
+   "power_w": 24,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "12 V DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "securepoint-black-dwarf-pro-g5": {
+   "id": "securepoint-black-dwarf-pro-g5",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Securepoint Black Dwarf Pro G5",
+   "category": "firewall",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 105,
+   "power_w": 46,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN laut Wiki-Suchtreffer 1",
+     "LAN laut Wiki-Suchtreffer 2",
+     "LAN laut Wiki-Suchtreffer 3",
+     "LAN laut Wiki-Suchtreffer 4"
+    ],
+    "sfp": [],
+    "power": [
+     "12 V DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "securepoint-rc100-g5-rev1": {
+   "id": "securepoint-rc100-g5-rev1",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Securepoint RC100 G5 (Rev. 1)",
+   "category": "firewall",
+   "mount": "both",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 105,
+   "power_w": 46,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "12 V DC 1",
+     "12 V DC 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "securepoint-rc100-g5-rev2": {
+   "id": "securepoint-rc100-g5-rev2",
+   "type": "firewall",
+   "height_u": 1,
+   "name": "Securepoint RC100 G5 (Rev. 2)",
+   "category": "firewall",
+   "mount": "both",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 105,
+   "power_w": null,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "12 V DC 1",
+     "12 V DC 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "starface-advanced-v8": {
+   "id": "starface-advanced-v8",
+   "type": "server",
+   "height_u": 2,
+   "name": "STARFACE Advanced V8",
+   "category": "telefonie",
+   "mount": "rack",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": null,
+   "power_w": 15,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN/WAN 1",
+     "LAN/WAN 2"
+    ],
+    "sfp": [],
+    "power": []
+   },
+   "extras": [
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "starface-compact-sip-v5": {
+   "id": "starface-compact-sip-v5",
+   "type": "server",
+   "height_u": 1,
+   "name": "STARFACE Compact SIP V5",
+   "category": "telefonie",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 190,
+   "power_w": 14,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": []
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "starface-compact-v5": {
+   "id": "starface-compact-v5",
+   "type": "server",
+   "height_u": 1,
+   "name": "STARFACE Compact V5",
+   "category": "telefonie",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 0,
+   "depth_mm": 190,
+   "power_w": 14,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN",
+     "NGN/WAN"
+    ],
+    "sfp": [],
+    "power": []
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "isdn",
+     "label": "S0 1"
+    },
+    {
+     "kind": "isdn",
+     "label": "S0 2"
+    },
+    {
+     "kind": "tae",
+     "label": "analog 1"
+    },
+    {
+     "kind": "tae",
+     "label": "analog 2"
+    },
+    {
+     "kind": "tae",
+     "label": "analog 3"
+    },
+    {
+     "kind": "tae",
+     "label": "analog 4"
+    },
+    {
+     "kind": "hdmi",
+     "label": "HDMI"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "starface-enterprise-v7": {
+   "id": "starface-enterprise-v7",
+   "type": "server",
+   "height_u": 2,
+   "name": "STARFACE Enterprise V7",
+   "category": "telefonie",
+   "mount": "rack",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": null,
+   "power_w": 120,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "Netzteil 1/2 1",
+     "Netzteil 1/2 2"
+    ]
+   },
+   "extras": []
+  },
+  "starface-platinum-v7": {
+   "id": "starface-platinum-v7",
+   "type": "server",
+   "height_u": 2,
+   "name": "STARFACE Platinum V7",
+   "category": "telefonie",
+   "mount": "rack",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": null,
+   "power_w": 170,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "Netzteil 1/2 1",
+     "Netzteil 1/2 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 3"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 4"
+    }
+   ]
+  },
+  "synology-ds124": {
+   "id": "synology-ds124",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS124",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 224,
+   "power_w": 11,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "synology-ds223": {
+   "id": "synology-ds223",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS223",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 233,
+   "power_w": 17,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "synology-ds223j": {
+   "id": "synology-ds223j",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS223j",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 1,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 226,
+   "power_w": 16,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "synology-ds224p": {
+   "id": "synology-ds224p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS224+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 232,
+   "power_w": 15,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "synology-ds225p": {
+   "id": "synology-ds225p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS225+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 232,
+   "power_w": 17,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "synology-ds423": {
+   "id": "synology-ds423",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS423",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 230,
+   "power_w": 32,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "synology-ds425p": {
+   "id": "synology-ds425p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS425+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 28,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    }
+   ]
+  },
+  "synology-ds723p": {
+   "id": "synology-ds723p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS723+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 21,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion"
+    }
+   ]
+  },
+  "synology-ds725p": {
+   "id": "synology-ds725p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS725+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 20,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion"
+    }
+   ]
+  },
+  "synology-ds923p": {
+   "id": "synology-ds923p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS923+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 36,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion"
+    }
+   ]
+  },
+  "synology-ds925p": {
+   "id": "synology-ds925p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS925+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 38,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion"
+    }
+   ]
+  },
+  "synology-ds1522p": {
+   "id": "synology-ds1522p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS1522+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 52,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion 1"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion 2"
+    }
+   ]
+  },
+  "synology-ds1525p": {
+   "id": "synology-ds1525p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS1525+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 223,
+   "power_w": 45,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion 1"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion 2"
+    }
+   ]
+  },
+  "synology-ds1621p": {
+   "id": "synology-ds1621p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS1621+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 243,
+   "power_w": 51,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion port 1"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion port 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    }
+   ]
+  },
+  "synology-ds1821p": {
+   "id": "synology-ds1821p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS1821+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 243,
+   "power_w": 60,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 3"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion 1"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion 2"
+    }
+   ]
+  },
+  "synology-ds1825p": {
+   "id": "synology-ds1825p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology DiskStation DS1825+",
+   "category": "nas",
+   "mount": "desk",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 243,
+   "power_w": 60,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "DC"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion 1"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion 2"
+    }
+   ]
+  },
+  "synology-rs422p": {
+   "id": "synology-rs422p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology RackStation RS422+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 2,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 328,
+   "power_w": 38,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB"
+    },
+    {
+     "kind": "console",
+     "label": "Console"
+    }
+   ]
+  },
+  "synology-rs822p": {
+   "id": "synology-rs822p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology RackStation RS822+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 493,
+   "power_w": 48,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "console",
+     "label": "Console"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "esata",
+     "label": "eSATA / Expansion"
+    }
+   ]
+  },
+  "synology-rs822rpp": {
+   "id": "synology-rs822rpp",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology RackStation RS822RP+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 519,
+   "power_w": 48,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power 1",
+     "Power 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "console",
+     "label": "Console"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "esata",
+     "label": "eSATA / Expansion"
+    }
+   ]
+  },
+  "synology-rs826p": {
+   "id": "synology-rs826p",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology RackStation RS826+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 493,
+   "power_w": 38,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion"
+    },
+    {
+     "kind": "console",
+     "label": "Console"
+    }
+   ]
+  },
+  "synology-rs826rpp": {
+   "id": "synology-rs826rpp",
+   "type": "server",
+   "height_u": 1,
+   "name": "Synology RackStation RS826RP+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 519,
+   "power_w": 46,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power 1/2 1",
+     "Power 1/2 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "usb",
+     "label": "Expansion"
+    },
+    {
+     "kind": "console",
+     "label": "Console"
+    }
+   ]
+  },
+  "synology-rs1221p": {
+   "id": "synology-rs1221p",
+   "type": "server",
+   "height_u": 2,
+   "name": "Synology RackStation RS1221+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 1,
+   "depth_mm": 307,
+   "power_w": 50,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion"
+    },
+    {
+     "kind": "console",
+     "label": "Console"
+    }
+   ]
+  },
+  "synology-rs1221rpp": {
+   "id": "synology-rs1221rpp",
+   "type": "server",
+   "height_u": 2,
+   "name": "Synology RackStation RS1221RP+",
+   "category": "nas",
+   "mount": "rack",
+   "port_count": 4,
+   "sfp_port_count": 0,
+   "power_port_count": 2,
+   "depth_mm": 408,
+   "power_w": 62,
+   "poe": false,
+   "core": {
+    "rj45": [
+     "LAN 1",
+     "LAN 2",
+     "LAN 3",
+     "LAN 4"
+    ],
+    "sfp": [],
+    "power": [
+     "Power 1/2 1",
+     "Power 1/2 2"
+    ]
+   },
+   "extras": [
+    {
+     "kind": "usb",
+     "label": "USB 1"
+    },
+    {
+     "kind": "usb",
+     "label": "USB 2"
+    },
+    {
+     "kind": "esata",
+     "label": "Expansion"
+    },
+    {
+     "kind": "console",
+     "label": "Console"
+    }
+   ]
+  }
+ }
+}

@@ -107,14 +107,15 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   search.focus();
 }
 
-// Vermerk zur Anordnung und Quelle eines Herstellermodells (Wort + Zeichen, nie nur Farbe). Generische
-// Modelle haben keinen.
+// Vermerk zur Anordnung und Quelle eines Herstellermodells (immer ein Wort, nie nur Farbe). Ein schematisch
+// gezeichnetes Modell trägt das Kennzeichen „schematisch“ — leise (gedämpfte Schrift), ohne Warnzeichen. Generische
+// Modelle haben keinen Vermerk.
 function rackLibraryModelNoteHtml(m) {
   const L = window.dokuRackLibrary;
   if (!m || !m.quelle || m.vendor === L.VENDOR) return "";
-  const lage = L.lageText(m);
-  const cls = L.lageUnchecked(m) ? "st-text st-warn" : "muted";
-  return `<div class="rack-lib-lage"><span class="${cls}">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
+  const schematic = L.lageSchematic(m);
+  const lage = schematic ? "schematisch gezeichnet (Anordnung nicht belegt)" : L.lageText(m);
+  return `<div class="rack-lib-lage"><span class="muted">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
 }
 
 // Beschriftung der Herstellerplatten nur, wo sie lesbar ist: unter 2,6 Bildpunkten je mm (schmale Tischgeräte,

@@ -397,12 +397,20 @@ async function renderRacksSection(container, customerId) {
     roomsByLocation.get(key).push(room);
   }
   const inRoom = (roomId) => racks.filter((r) => r.room_id === roomId).sort((a, b) => a.room_row - b.room_row || a.room_pos - b.room_pos);
+  // Schränke ohne Raum zusammen sehen (2026-12-21): „Alle nebeneinander“ öffnet sie in der Ansicht #/schrank/<a>?neben=…
+  // (racks-pair-ui.js), nach Name geordnet; dort gibt es auch „In einen Raum legen …“.
+  function sideBySideLinkHtml(free) {
+    if (free.length < 2) return "";
+    const C = window.dokuRackCanvas;
+    const list = C.byName(free).slice(0, C.MAX_SIDE_BY_SIDE);
+    return `<a class="btn btn-ghost btn-sm room-side-by-side no-print" href="${C.sideBySideHash(list.map((r) => r.id))}">Alle ${list.length} Schränke nebeneinander</a>`;
+  }
   function roomGroupsHtml(key, list) {
     const own = roomsByLocation.get(key) || [];
     const free = list.filter((r) => r.room_id == null);
     const roomIds = new Set(own.map((x) => x.id));
     const elsewhere = list.filter((r) => r.room_id != null && !roomIds.has(r.room_id));
-    if (!own.length) return rackGrid(list);
+    if (!own.length) return `${sideBySideLinkHtml(free)}${rackGrid(list)}`;
     return `${own
       .map(
         (room) => `<div class="room-group">
@@ -411,7 +419,7 @@ async function renderRacksSection(container, customerId) {
         </div>`
       )
       .join("")}
-      ${free.length || elsewhere.length ? `<div class="room-group"><h3 class="room-group-title">Ohne Raum</h3>${rackGrid([...free, ...elsewhere])}</div>` : ""}`;
+      ${free.length || elsewhere.length ? `<div class="room-group"><h3 class="room-group-title">Ohne Raum ${sideBySideLinkHtml(free)}</h3>${rackGrid([...free, ...elsewhere])}</div>` : ""}`;
   }
   function rackGrid(list, room = null) {
     if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;

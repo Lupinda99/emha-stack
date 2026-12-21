@@ -153,24 +153,23 @@ function patchUiContext({ touch, saved }) {
   return { ctx, store };
 }
 
-test("Patch-Modus: Zoom startet am Handy mit 2×, am Rechner mit 1×; die Wahl des Nutzers wird gemerkt und gewinnt", () => {
+// Seit 2026-12-21 gibt es einen Zoom für die Schrankansicht (racks-canvas.js rackZoomFrom, gemerkt in doku_rack_zoom);
+// der Patch-Modus hat keinen eigenen mehr. Am Handy startet er weiter mit mindestens 2×.
+test("Patch-Modus: Zoom kommt aus dem gemeinsamen Schrank-Zoom (Handy ≥ 2×, gemerkte Wahl gewinnt); Vorgabeleiste am Handy zu", () => {
+  const C = require("./public/racks-canvas");
   const phone = patchUiContext({ touch: true });
-  assert.equal(vm.runInContext("patchZoom()", phone.ctx), 2);
+  assert.equal(vm.runInContext("typeof patchZoom", phone.ctx), "undefined", "kein zweiter Zoom-Mechanismus");
   assert.equal(vm.runInContext("patchBarDefaultOpen()", phone.ctx), false, "Vorgabeleiste am Handy zu");
   const desk = patchUiContext({ touch: false });
-  assert.equal(vm.runInContext("patchZoom()", desk.ctx), 1);
   assert.equal(vm.runInContext("patchBarDefaultOpen()", desk.ctx), true);
-  // gemerkte Wahl (auch 1× am Handy) gewinnt über die Vorgabe
-  const saved = patchUiContext({ touch: true, saved: { zoom: 1 } });
-  assert.equal(vm.runInContext("patchZoom()", saved.ctx), 1);
-  const three = patchUiContext({ touch: false, saved: { zoom: 3 } });
-  assert.equal(vm.runInContext("patchZoom()", three.ctx), 3);
-  // Unbekannte Werte im Speicher werden ignoriert
-  const junk = patchUiContext({ touch: true, saved: { zoom: 7 } });
-  assert.equal(vm.runInContext("patchZoom()", junk.ctx), 2);
-  // andere Vorgaben bleiben beim Speichern des Zooms erhalten
-  vm.runInContext('patchSaveDefaults({ ...patchDefaults(), zoom: 1.5 })', phone.ctx);
-  assert.equal(JSON.parse(phone.store.get("doku_patch_defaults")).zoom, 1.5);
+  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: true }), 2);
+  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: false }), 0.4);
+  assert.equal(C.rackZoomFrom(1, { fitZoom: 0.4, patching: true, touch: true }), 1, "gemerkte Wahl gewinnt");
+  assert.equal(C.parseRackZoomChoice("7"), "fit", "Unbekanntes wird ignoriert");
+  // ein alter zoom-Eintrag in den Patch-Vorgaben stört nicht, andere Vorgaben bleiben
+  const old = patchUiContext({ touch: true, saved: { zoom: 3, purpose: "uplink" } });
+  assert.equal(vm.runInContext("patchDefaults().purpose", old.ctx), "uplink");
+  vm.runInContext('patchSaveDefaults({ ...patchDefaults(), purpose: "daten" })', phone.ctx);
   assert.equal(vm.runInContext("patchDefaults().purpose", phone.ctx), "daten");
 });
 

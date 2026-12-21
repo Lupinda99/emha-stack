@@ -23,7 +23,7 @@ test("Herstellermodelle: Umfang, Hersteller, eindeutige sprechende Kennungen, Qu
     ids.add(m.id);
     assert.ok(["AVM", "Aruba", "HPE", "CyberPower", "Synology", "Securepoint", "STARFACE"].includes(m.vendor), `${m.id}: ${m.vendor}`);
     assert.ok(m.quelle && !/https?:\/\//.test(m.quelle), `${m.id}: Quelle als Text, ohne Adresse`);
-    assert.ok(["handbuch", "baureihe", "unbelegt"].includes(m.lage), `${m.id}: lage ${m.lage}`);
+    assert.ok(["handbuch", "foto", "baureihe", "schematisch"].includes(m.lage), `${m.id}: lage ${m.lage}`);
     assert.ok(["rack", "desk", "both"].includes(m.mount), `${m.id}: mount`);
     assert.ok(m.mount === "rack" ? !!m.panel : !!m.desk, `${m.id}: Platte für die Bauform fehlt`);
     assert.doesNotMatch(m.name, /[®™©]/, `${m.id}: keine Markenzeichen`);
@@ -93,7 +93,7 @@ test("Herstellermodelle: Bibliothek zählt aus der Platte, Route versteht die Za
   }
 });
 
-test("Herstellermodelle: Zeichnung als SVG und Canvas, Anordnung ungeprüft mit Wort und Zeichen", () => {
+test("Herstellermodelle: Zeichnung als SVG und Canvas; jedes Modell ist belegt (mit Quelle) oder schematisch, mit Wort", () => {
   const ops = [];
   const ctx = new Proxy({}, { get: (_t, k) => (k === "measureText" ? () => ({ width: 10 }) : typeof k === "string" && /^(fill|stroke|begin|move|line|close|arc|rect)/.test(k) ? (...a) => ops.push(k) : undefined), set: () => true });
   for (const m of VENDOR_MODELS) {
@@ -106,8 +106,12 @@ test("Herstellermodelle: Zeichnung als SVG und Canvas, Anordnung ungeprüft mit 
       P.drawCanvas(ctx, plate[f], { x: 0, y: 0, w: 400, h: 60 }, { body: "#000", ear: "#111", hole: "#222", socket: "#333", grille: "#444", lcd: "#555", led: "#666", ink: "#fff" });
     }
     const text = L.lageText(m);
-    if (L.lageUnchecked(m)) assert.match(text, /^! Anordnung ungeprüft/);
-    else assert.equal(text, "Anordnung nach Handbuch");
+    if (L.lageSchematic(m)) assert.equal(text, "schematisch", `${m.id}: leises Kennzeichen als Wort`);
+    else {
+      assert.match(text, /^Anordnung nach (Handbuch|Herstellerfoto|Schwestermodell)/, `${m.id}: ${text}`);
+      assert.ok(String(m.quelle).length > 10, `${m.id}: belegte Anordnung braucht eine Quelle`);
+    }
+    assert.doesNotMatch(text, /ungeprüft|^!/, `${m.id}: kein Warnvermerk mehr`);
   }
   assert.ok(ops.length > 1000);
 });

@@ -38,6 +38,8 @@ const rackShelf = require("./public/racks-shelf");
 const rackPatch = require("./public/racks-patch");
 const DEFAULT_SHELF_MODEL = "generic-fachboden-1u-600"; // dasselbe wie racks-quickadd.js SHELF_MODEL
 const EXTRA_BASE = rackLibrary.EXTRA_BASE;
+// Belegte Ports (Kabel ODER Dose/Strecke) – dieselbe Prüfung wie der Abgleich mit der Modellbibliothek.
+const rackResync = require("./lib/rack-resync");
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -982,13 +984,10 @@ module.exports = function registerRackRoutes(app, deps) {
     const extrasChange = wantExtras && !sameExtras(extraPorts, wantExtras);
     const dropped = [...rj45.slice(portCount), ...sfp.slice(sfpPortCount), ...power.slice(powerPortCount), ...(extrasChange ? extraPorts : [])];
     if (dropped.length > 0) {
-      const { rows: belegt } = await pool.query(
-        `SELECT p.port_number FROM ports p
-          WHERE p.id = ANY($1)
-            AND EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = p.id OR c.port_b_id = p.id)
-          ORDER BY p.port_number`,
-        [dropped.map((p) => p.id)]
-      );
+      // Belegt = Kabel (connections) oder hinten aufgelegte Dose/Strecke (patch_outlets, beide Enden). Ohne die
+      // Dosen-Prüfung nahm ON DELETE CASCADE die Dose beim Verringern still und endgültig mit (Befund 2026-12-21).
+      const busy = await rackResync.referencedPortIds(pool, dropped.map((p) => p.id));
+      const belegt = dropped.filter((p) => busy.has(p.id)).sort((a, b) => a.port_number - b.port_number);
       if (belegt.length > 0) {
         const nrs = belegt.map((r) => r.port_number);
         // Mit Gegenstelle: „An FON 1 hängt noch ein Kabel zu „RC100“ (LAN 1)“ — Namen wie am Gerät (Modell), nicht Nummern.
@@ -1013,10 +1012,17 @@ module.exports = function registerRackRoutes(app, deps) {
         });
         const modelChange = libraryModel.value !== device.library_model;
         const head = modelChange ? "Modell kann nicht gewechselt werden" : "Anschlüsse lassen sich nicht verringern";
-        const body = parts.length === 1
-          ? `An ${parts[0].own} hängt noch ein Kabel zu ${parts[0].peer}.`
-          : `An ${parts.map((x) => `${x.own} (zu ${x.peer})`).join(", ")} hängen noch Kabel.`;
-        return res.status(409).json({ error: `${head}: ${body} Kabel erst trennen.`, ports: nrs });
+        const sentences = [];
+        if (parts.length) {
+          sentences.push(parts.length === 1
+            ? `An ${parts[0].own} hängt noch ein Kabel zu ${parts[0].peer}. Kabel erst trennen.`
+            : `An ${parts.map((x) => `${x.own} (zu ${x.peer})`).join(", ")} hängen noch Kabel. Kabel erst trennen.`);
+        }
+        for (const o of await rackResync.outletsOnPorts(pool, belegt.map((p) => p.id))) {
+          const own = existingPorts.find((x) => x.id === o.id);
+          sentences.push(`An ${withLabel(rackModel.portDisplay(own, self), own && own.label)} von „${device.name}“ ist ${rackResync.outletText(o)} aufgelegt – erst abnehmen.`);
+        }
+        return res.status(409).json({ error: `${head}: ${sentences.join(" ")}`, ports: nrs });
       }
     }
 
@@ -1093,11 +1099,12 @@ module.exports = function registerRackRoutes(app, deps) {
         // rollt die ganze Änderung zurück statt Dokumentation zu verlieren.
         const del = await client.query(
           `DELETE FROM ports WHERE id = ANY($1)
-             AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = ports.id OR c.port_b_id = ports.id)`,
+             AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = ports.id OR c.port_b_id = ports.id)
+             AND NOT EXISTS (SELECT 1 FROM patch_outlets o WHERE o.port_id = ports.id OR o.peer_port_id = ports.id)`,
           [dropped.map((p) => p.id)]
         );
         if (del.rowCount !== dropped.length) {
-          const conflict = new Error("Ein wegfallender Port wurde zwischenzeitlich verkabelt.");
+          const conflict = new Error("Ein wegfallender Port wurde zwischenzeitlich verkabelt oder mit einer Dose belegt.");
           conflict.portConflict = true;
           throw conflict;
         }

@@ -262,7 +262,7 @@
       const lay = LIB.portPositions(d);
       for (const pl of lay.ports) {
         if (pl.rackFace !== side) continue;
-        ports.push({ portId: pl.portId, deviceId: d.id, x: box.x + pl.x * box.w, y: box.y + pl.y * box.h, routeY: box.y + box.h - 2 });
+        ports.push({ portId: pl.portId, deviceId: d.id, x: box.x + pl.x * box.w, y: box.y + pl.y * box.h, w: (pl.w || 0) * box.w, h: (pl.h || 0) * box.h, kind: pl.kind, routeY: box.y + box.h - 2 });
       }
     }
     return { boxes, ports };
@@ -412,6 +412,8 @@
         id: R.rack.id, rack: R.rack, x: R.x, y: r1(bodyTop(R) - frame), w: outerW, h: r1(R.heightPx + 2 * frame),
         faceX: r1(faceX(R)), bodyTop: r1(bodyTop(R)),
         boxes: R.boxes.map((b) => ({ ...b, x: r1(faceX(R) + b.x), y: r1(bodyTop(R) + b.y), w: r1(b.w), h: r1(b.h) })),
+        // Anschlüsse der gezeigten Seite (Mitte, Größe) — für direktes Patchen in Raum und „nebeneinander“ (2026-12-21).
+        ports: R.ports.map((p) => ({ portId: p.portId, deviceId: p.deviceId, kind: p.kind, x: r1(faceX(R) + p.x), y: r1(bodyTop(R) + p.y), w: Math.round(p.w * 10) / 10, h: Math.round(p.h * 10) / 10 })),
       })),
       cables: outCables,
     };

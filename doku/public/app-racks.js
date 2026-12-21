@@ -564,7 +564,11 @@ function renderRackView(rack, devices, connections, templates) {
   // schmaler gezeichnet, statt waagerecht zu scrollen. Die Zielangaben der Stummel brauchen 190 px, die Kabelwege ca. 60.
   const portIds = new Set(devices.flatMap((d) => d.ports.map((p) => p.id)));
   const hasStubs = connections.some((c) => portIds.has(c.port_a_id) !== portIds.has(c.port_b_id));
-  const room = rackAvailableWidth() - (hasStubs ? 190 : 0) - 60;
+  // Höchstgröße (2026-12-21): ein Zoom für die ganze Zeichnung — Einpassen in die Fensterhöhe, höchstens HE_MAX_PX je HE,
+  // oder die gemerkte Wahl; im Patch-Modus am Handy mindestens 2× (racks-canvas-ui.js rackViewZoom). Gezeichnet wird in
+  // Grundgröße, verkleinert per CSS zoom — die verfügbare Breite gilt deshalb in Grundgröße geteilt durch den Zoom.
+  const zoom = rackViewZoom(rack.height_u);
+  const room = rackAvailableWidth() / zoom.zoom - (hasStubs ? 190 : 0) - 60;
   let fitFactor = 1;
   while (fitFactor > 0.75 && widest(fitFactor) > room) fitFactor = Math.round((fitFactor - 0.05) * 100) / 100;
   const bodyWidth = widest(fitFactor);
@@ -604,7 +608,9 @@ function renderRackView(rack, devices, connections, templates) {
       ${rackSideSwitchHtml(devices, side, rackView3d)}
       ${rackCableLegendHtml(connections)}
       ${rackView3d ? "" : patchRearLegendHtml([rack.id])}
+      ${rackView3d ? "" : rackZoomToolsHtml(zoom)}
       <div class="cluster">
+        <button type="button" class="btn btn-ghost" id="rack-pair-btn">Zweiten Schrank daneben …</button>
         ${meState.canWrite && !rackView3d ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="rack-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
         <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
@@ -625,7 +631,7 @@ function renderRackView(rack, devices, connections, templates) {
     </div>
     ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<p class="muted rack-scroll-hint no-print">Der Schrank ist breiter als der Bildschirm: in der Karte seitlich wischen.</p>
     <div class="rack-layout">
-      <div class="rack-elevation${patchUi.on ? " is-patching" : ""}" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0"${patchUi.on && patchZoom() !== 1 ? ` style="zoom:${patchZoom()}"` : ""}>
+      <div class="rack-elevation${patchUi.on ? " is-patching" : ""}" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0" style="--rack-zoom:${zoom.zoom}">
         <div class="rack-ruler" style="height:${rack.height_u * u}px">
           ${Array.from({ length: rack.height_u }, (_, i) => {
             const he = i + 1;
@@ -733,6 +739,10 @@ function renderRackView(rack, devices, connections, templates) {
   patchUi.ctx = patchUi.on ? patchCtx : null;
   pendingPortId = patchUi.on ? null : pendingPortId;
   document.getElementById("rack-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
+  if (!rackView3d) wireRackZoomTools(view, zoom, patchCtx.redraw);
+  // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.
+  document.getElementById("rack-pair-btn")?.addEventListener("click", () =>
+    openRackPairPicker({ ...rack, ...(rackRoomContext ? { room_id: rackRoomContext.id, room_row: rackRoomContext.row, room_pos: rackRoomContext.pos } : {}) }, [rack.id], [rackViewSide]));
   if (patchUi.on) patchWireBar(view, patchCtx);
   patchWirePathBar(view, patchCtx.redraw);
   document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));

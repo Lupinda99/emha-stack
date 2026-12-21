@@ -155,7 +155,10 @@ function rackArrangeSummary() {
     layout.appendChild(sum);
   }
   // Auf dem Handy (unter 640 px) bleibt die Übersicht unter dem Schrank: er soll dort zuerst kommen.
-  const stacked = layout.clientWidth >= 640 && Math.max(el.scrollWidth, el.offsetWidth) + 16 + 260 > layout.clientWidth;
+  // Seit der Höchstgröße (2026-12-21) ist der Schrank per CSS zoom verkleinert: seine Maße in Seitenpixeln umrechnen,
+  // sonst landet die Übersicht über einem schmalen Schrank statt daneben.
+  const z = parseFloat(getComputedStyle(el).zoom) || 1;
+  const stacked = layout.clientWidth >= 640 && Math.max(el.scrollWidth, el.offsetWidth) * z + 16 + 260 > layout.clientWidth;
   if (stacked) {
     layout.classList.add("is-stacked");
     layout.insertBefore(sum, el);

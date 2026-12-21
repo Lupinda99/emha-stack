@@ -1,0 +1,193 @@
+"use strict";
+// Raum auf einen Blick / Schränke nebeneinander / Höchstgröße der Schrankansicht (2026-12-21): reine Rechnungen aus
+// public/racks-canvas.js plus Quelltext-Prüfungen der Verdrahtung.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const C = require("./public/racks-canvas.js");
+const pub = (f) => fs.readFileSync(path.join(__dirname, "public", f), "utf8");
+
+test("Einpassen: Bühne passt in Breite und Höhe, mittig", () => {
+  const t = C.fit({ w: 2000, h: 1000 }, { w: 1000, h: 800 });
+  assert.ok(2000 * t.scale <= 1000 - 24 + 0.5 && 1000 * t.scale <= 800);
+  assert.equal(t.scale, 0.488);
+  assert.ok(Math.abs(t.x - (1000 - 2000 * t.scale) / 2) < 0.2);
+  // kleine Bühne wird höchstens bis max vergrößert
+  assert.equal(C.fit({ w: 100, h: 100 }, { w: 1000, h: 1000 }, { max: 2 }).scale, 2);
+});
+
+test("Zoomen um den Zeiger: der Punkt darunter bleibt stehen", () => {
+  const t = { scale: 0.5, x: 30, y: -40 };
+  const p = { x: 400, y: 300 };
+  const before = C.toStage(t, p);
+  const t2 = C.zoomAt(t, C.STEP, p);
+  const after = C.toScreen(t2, before);
+  assert.ok(Math.abs(after.x - p.x) < 0.2 && Math.abs(after.y - p.y) < 0.2);
+  assert.equal(C.zoomAt(t, 1000, p).scale, C.LIMITS.max);
+  assert.equal(C.zoomAt(t, 0.0001, p).scale, C.LIMITS.min);
+});
+
+test("Verschieben bleibt begrenzt: immer ein Rand der Bühne im Fenster", () => {
+  const vp = { w: 800, h: 600 };
+  const big = C.clampPan({ scale: 1, x: 5000, y: -9000 }, { w: 2000, h: 2000 }, vp);
+  assert.equal(big.x, 40);
+  assert.equal(big.y, 600 - 2000 - 40);
+  const small = C.clampPan({ scale: 1, x: -50, y: 900 }, { w: 100, h: 100 }, vp);
+  assert.deepEqual([small.x, small.y], [0, 500]);
+});
+
+test("Auf ein Gerät zoomen: mittig, Maßstab wählbar", () => {
+  const vp = { w: 1000, h: 600 };
+  const t = C.zoomToBox({ x: 100, y: 200, w: 50, h: 10 }, vp, { scale: 2 });
+  const c = C.toScreen(t, { x: 125, y: 205 });
+  assert.equal(t.scale, 2);
+  assert.ok(Math.abs(c.x - 500) < 0.2 && Math.abs(c.y - 300) < 0.2);
+});
+
+test("Anschlüsse erst ab klickbarer Größe; Beschriftung erst ab lesbarer Größe", () => {
+  assert.equal(C.typicalPortPx([{ w: 4, h: 3 }, { w: 5, h: 4 }, { w: 1, h: 1 }]), 3);
+  assert.equal(C.portsLive(1, 3), false);
+  assert.equal(C.portsLive(3, 3), true);
+  assert.equal(C.portsLive(3, 3, "coarse"), false);
+  assert.ok(C.portsLive(C.scaleForPorts(3), 3));
+  assert.ok(C.portsLive(C.scaleForPorts(3, "coarse"), 3, "coarse"));
+  assert.equal(C.portsLive(10, 0), false);
+  assert.equal(C.detail(1, 12), "near");
+  assert.equal(C.detail(0.5, 12), "mid");
+  assert.equal(C.detail(0.2, 12), "far");
+});
+
+test("Schränke nebeneinander/untereinander und Kabel zwischen ihnen", () => {
+  const s = C.stack([{ w: 100, h: 300 }, { w: 120, h: 200 }], { gap: 50 });
+  assert.deepEqual(s.offsets, [{ x: 0, y: 0 }, { x: 150, y: 0 }]);
+  assert.deepEqual([s.w, s.h], [270, 300]);
+  const col = C.stack([{ w: 100, h: 300 }, { w: 120, h: 200 }], { direction: "column", gap: 10 });
+  assert.deepEqual([col.w, col.h, col.offsets[1].y], [120, 510, 310]);
+  const ends = new Map([[1, { x: 10, y: 50 }], [2, { x: 300, y: 80 }]]);
+  const block = new Map([[1, 0], [2, 1], [3, 1], [4, 0]]);
+  const r = C.crossCables(
+    [
+      { id: 7, port_a_id: 2, port_b_id: 1 },
+      { id: 7, port_a_id: 2, port_b_id: 1 }, // doppelt geliefert
+      { id: 8, port_a_id: 2, port_b_id: 3 }, // im selben Schrank: zeichnet die Schrankansicht
+      { id: 9, port_a_id: 1, port_b_id: 4 }, // im selben Schrank
+      { id: 10, port_a_id: 3, port_b_id: 1 }, // Ende auf der nicht gezeigten Seite
+      { id: 11, port_a_id: 1, port_b_id: 99 }, // fremder Anschluss
+    ],
+    ends,
+    block,
+  );
+  assert.equal(r.cables.length, 1);
+  assert.equal(r.hidden, 1);
+  assert.match(r.cables[0].d, /^M10 50C/);
+  assert.deepEqual(r.cables[0].ends, [{ x: 10, y: 50 }, { x: 300, y: 80 }]);
+});
+
+test("Ausschnitt in der Adresse: hin und zurück, ohne andere Abfragen zu verlieren", () => {
+  const vp = { w: 1000, h: 600 };
+  const t = { scale: 1.5, x: -200, y: 40 };
+  const v = C.parseViewParam(C.viewParam(t, vp));
+  const back = C.fromViewParam(v, vp);
+  assert.equal(back.scale, 1.5);
+  assert.ok(Math.abs(back.x - t.x) < 2 && Math.abs(back.y - t.y) < 2);
+  assert.equal(C.parseViewParam("9999,1,1"), null);
+  assert.equal(C.parseViewParam("abc"), null);
+  assert.equal(C.withViewParam("#/raum/3?modus=patchen", "150,10,20"), "#/raum/3?modus=patchen&ausschnitt=150,10,20");
+  assert.equal(C.withViewParam("#/raum/3?modus=patchen&ausschnitt=150,10,20", ""), "#/raum/3?modus=patchen");
+  assert.equal(C.withViewParam("#/raum/3", ""), "#/raum/3");
+});
+
+test("Zwei-Schrank-Adresse: hin und zurück, doppelte und ungültige Ids fallen weg, höchstens 12", () => {
+  assert.equal(C.sideBySideHash([4, 9]), "#/schrank/4?neben=9");
+  assert.equal(C.sideBySideHash([4, 9, 4, "x", 0], { sides: ["front", "rear"], patch: true }), "#/schrank/4?neben=9&seiten=vorn,hinten&modus=patchen");
+  const q = new URLSearchParams("neben=9,4,12&seiten=vorn,hinten");
+  assert.deepEqual(C.parseSideBySide("4", q), { ids: [4, 9, 12], sides: ["front", "rear", "front"] });
+  assert.equal(C.parseSideBySide("4", new URLSearchParams("neben=4")), null);
+  assert.equal(C.parseSideBySide("4", new URLSearchParams("modus=patchen")), null);
+  const many = Array.from({ length: 20 }, (_, i) => i + 1);
+  assert.equal(C.uniqueIds(many).length, C.MAX_SIDE_BY_SIDE);
+  const h = C.sideBySideHash([5, 6], { sides: ["rear", "rear"] });
+  const p = C.parseSideBySide("5", new URLSearchParams(h.split("?")[1]));
+  assert.deepEqual(p, { ids: [5, 6], sides: ["rear", "rear"] });
+});
+
+test("Auswahl daneben: Reihen-Nachbarn zuerst, nie fremde Kunden", () => {
+  const me = { id: 1, name: "A", customer_id: 1, location_id: 1, room_id: 1, room_row: 1, room_pos: 2 };
+  const racks = [
+    me,
+    { id: 2, name: "Z weit", customer_id: 1, location_id: 1, room_id: 1, room_row: 1, room_pos: 5 },
+    { id: 3, name: "B nah", customer_id: 1, location_id: 1, room_id: 1, room_row: 1, room_pos: 3 },
+    { id: 4, name: "Reihe 2", customer_id: 1, location_id: 1, room_id: 1, room_row: 2, room_pos: 1 },
+    { id: 5, name: "Standort", customer_id: 1, location_id: 1, room_id: null },
+    { id: 6, name: "Anderswo", customer_id: 1, location_id: 2, room_id: null },
+    { id: 7, name: "Fremd", customer_id: 2, location_id: 1, room_id: 1, room_row: 1, room_pos: 1 },
+  ];
+  const o = C.neighbourOrder(me, racks);
+  assert.deepEqual(o.map((r) => r.id), [3, 2, 4, 5, 6]);
+  assert.deepEqual([...new Set(o.map((r) => r.group))], ["Nachbarn in der Reihe", "Im selben Raum", "Am selben Standort", "Weitere Schränke"]);
+  assert.deepEqual(C.byName([{ id: 1, name: "Rack 10" }, { id: 2, name: "Rack 2" }]).map((r) => r.id), [2, 1]);
+});
+
+test("Höchstgröße: 42 HE passt auf Notebook-Höhen, kleine Schränke werden nicht aufgeblasen", () => {
+  for (const availH of [768 - 64 - 40, 864 - 64 - 40]) {
+    const z = C.rackFitZoom({ heightU: 42, unitPx: 76, availH });
+    assert.ok(42 * 76 * z <= availH, `42 HE passt in ${availH}px`);
+  }
+  // 12 HE auf großem Monitor: gedeckelt auf HE_MAX_PX je HE
+  const z12 = C.rackFitZoom({ heightU: 12, unitPx: 76, availH: 1300 });
+  assert.ok(Math.abs(76 * z12 - C.HE_MAX_PX) < 0.1);
+  const z6 = C.rackFitZoom({ heightU: 6, unitPx: 44, availH: 2000 });
+  assert.ok(44 * z6 <= C.HE_MAX_PX + 0.1);
+  // Wahl merken: Zahl gilt, „fit“ folgt dem Fenster; Patch am Finger mindestens 2×
+  assert.equal(C.rackZoomFrom(1, { fitZoom: 0.3 }), 1);
+  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.3 }), 0.3);
+  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.3, patching: true, touch: true }), 2);
+  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.3, patching: true, touch: false }), 0.3);
+  assert.equal(C.parseRackZoomChoice("0.75"), 0.75);
+  assert.equal(C.parseRackZoomChoice("99"), "fit");
+  assert.equal(C.parseRackZoomChoice(null), "fit");
+  assert.equal(C.rackZoomStep(0.63, 1), 0.75);
+  assert.equal(C.rackZoomStep(0.63, -1), 0.6);
+  assert.equal(C.rackZoomStep(3, 1), 3);
+});
+
+test("Verdrahtung: Route, Skripte, Schrankansicht, Druck", () => {
+  const app = pub("app.js");
+  assert.match(app, /parseSideBySide\(parts\[1\], query\)/);
+  assert.match(app, /renderRackPair\(pair\.ids/);
+  const html = pub("index.html");
+  const at = (f) => html.indexOf(`/${f}?v=`);
+  for (const f of ["racks-canvas.js", "racks-canvas-ui.js", "racks-pair-ui.js"]) assert.ok(at(f) > 0, f);
+  assert.ok(at("racks-canvas.js") < at("racks-canvas-ui.js") && at("racks-canvas-ui.js") < at("racks-room-ui.js"));
+  assert.ok(at("racks-patch-ui.js") < at("racks-pair-ui.js"));
+  const racks = pub("app-racks.js");
+  assert.match(racks, /rackViewZoom\(rack\.height_u\)/);
+  assert.match(racks, /--rack-zoom:/);
+  assert.doesNotMatch(pub("racks-patch-ui.js"), /function patchZoom/);
+  const css = pub("styles.css");
+  assert.match(css, /\.rack-elevation \{ zoom: var\(--rack-zoom, 1\); \}/);
+  assert.match(css, /@media print \{ \.rack-elevation \{ zoom: 1; \} \}/);
+  // Raum: keine eigenen Maßstab-Knöpfe mehr, eine Fläche
+  const room = pub("racks-room-ui.js");
+  assert.doesNotMatch(room, /data-room-scale/);
+  assert.match(room, /rackCanvasHtml\(`raum:/);
+  // Schrankliste: „Alle nebeneinander“
+  assert.match(pub("app-itdoku-tabs.js"), /Schränke nebeneinander/);
+});
+
+test("Raumzeichnung liefert Anschlüsse mit Lage und Größe (für direktes Patchen)", () => {
+  const Room = require("./public/racks-room.js");
+  const dev = (id, over) => ({ id, name: `Gerät ${id}`, type: "switch", position_u: 1, height_u: 1, port_count: 0, sfp_port_count: 0, mount_side: "front", ports: [], ...over });
+  const port = (id, n) => ({ id, port_number: n, kind: "rj45", label: "" });
+  const racks = [
+    { id: 1, name: "A", height_u: 12, room_id: 1, room_row: 1, room_pos: 1, devices: [dev(11, { port_count: 2, ports: [port(101, 1), port(102, 2)] })] },
+    { id: 2, name: "B", height_u: 12, room_id: 1, room_row: 1, room_pos: 2, devices: [dev(21, { port_count: 1, ports: [port(201, 1)] })] },
+  ];
+  const d = Room.rowDrawing(racks, [], { unitPx: 16 });
+  const all = d.racks.flatMap((r) => r.ports);
+  assert.deepEqual(all.map((p) => p.portId).sort(), [101, 102, 201]);
+  for (const p of all) assert.ok(p.w > 0 && p.h > 0 && Number.isFinite(p.x) && Number.isFinite(p.y) && p.deviceId);
+  const b = all.find((p) => p.portId === 201);
+  assert.ok(b.x > d.racks[0].x + d.racks[0].w, "Anschluss des zweiten Schranks liegt rechts vom ersten");
+});

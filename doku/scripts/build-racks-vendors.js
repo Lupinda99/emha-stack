@@ -7,10 +7,11 @@
 // --check: nur prüfen, ob die Datei im Repo dem Ergebnis entspricht (Ausgabe 0/1).
 //
 // Die Recherche liefert je Modell Anzahl, Art und Reihenfolge der Buchsen je Seite, Maße, Leistung und
-// einen Beleg-Grad (`lage_beleg`: handbuch | baureihe | unbelegt). Daraus zeichnet dieses Skript je Seite
+// einen Beleg-Grad (`lage_beleg`: handbuch | foto | baureihe | schematisch). Daraus zeichnet dieses Skript je Seite
 // eine Frontplatte in Millimetern: Buchsen an ihrer Stelle, Laufwerksschächte, Display, LEDs, Tasten,
-// Lüftergitter, Rack-Ohren, Beschriftungen. Wo die Recherche keine Lage belegt, wird nach der Bauart der
-// Reihe angeordnet — das Modell trägt dann den Vermerk aus `lage_beleg`. Keine Logos, keine fremden
+// Lüftergitter, Rack-Ohren, Beschriftungen. Wo die Lage belegt ist (Handbuch, Datenblatt-Zeichnung, Herstellerfoto,
+// Schwestermodell), steht sie je Seite in `faces.<seite>.arrange`; wo nicht, wird schlicht nach HE und Portzahl
+// angeordnet — das Modell ist dann „schematisch“. Jedes Modell trägt seine Quelle. Keine Logos, keine fremden
 // Grafiken: Hersteller und Modell stehen nur als Text.
 "use strict";
 
@@ -55,7 +56,7 @@ const TYPE_MAP = {
   "schuko-out": { k: "power", s: "schuko" },
 };
 // Keine Buchsen, sondern Bauteile der Platte.
-const SLOT_TYPES = new Set(["sim", "expansion-slot", "pcie-slot"]);
+const SLOT_TYPES = new Set(["sim", "expansion-slot", "pcie-slot", "dvi"]);
 
 // Öffnung je Bauform (Breite × Höhe in mm), Richtmaße.
 const SHAPE = {
@@ -135,8 +136,14 @@ function flow(items, region, { gap = 3, rowGap = 3, align = "start" } = {}) {
         const rw = r[r.length - 1].x + r[r.length - 1].w;
         const dx = align === "center" ? (W - rw) / 2 : align === "end" ? W - rw : 0;
         for (const c of r) {
-          const { w: _w, h: _h, gap: _g, brk: _b, ...data } = c.it;
-          out.push({ ...data, x: r1(region.x0 + dx + c.x), y: r1(y + (heights[i] - c.h) / 2), w: r1(c.w), h: r1(c.h) });
+          const { w: _w, h: _h, gap: _g, brk: _b, kids, ...data } = c.it;
+          const x0 = region.x0 + dx + c.x;
+          const y0 = y + (heights[i] - c.h) / 2;
+          if (kids) {
+            // Block aus mehreren Bauteilen (Dosenfeld in Reihen und Spalten): alle gemeinsam mitskaliert.
+            const k = c.w / c.it.w;
+            for (const kd of kids) out.push({ ...kd, x: r1(x0 + kd.x * k), y: r1(y0 + kd.y * k), w: r1(kd.w * k), h: r1(kd.h * k) });
+          } else out.push({ ...data, x: r1(x0), y: r1(y0), w: r1(c.w), h: r1(c.h) });
         }
         y += heights[i] + rowGap * scale;
       });
@@ -154,7 +161,7 @@ function portItems(ports, { names = null } = {}) {
   for (const p of ports || []) {
     if (!Number.isInteger(p.count) || p.count <= 0) continue;
     if (SLOT_TYPES.has(p.type)) {
-      for (let i = 0; i < p.count; i++) slots.push({ t: "slot", n: cleanLabel(p.label) || "Steckplatz", w: p.type === "sim" ? 16 : 30, h: p.type === "sim" ? 3 : 8 });
+      for (let i = 0; i < p.count; i++) slots.push({ t: "slot", n: cleanLabel(p.label) || "Steckplatz", w: p.type === "sim" ? 16 : 30, h: p.type === "sim" ? 3 : p.type === "dvi" ? 10 : 8 });
       continue;
     }
     if (p.type === "drive-bay") continue;
@@ -168,6 +175,75 @@ function portItems(ports, { names = null } = {}) {
     }
   }
   return { items: uniqueNames(items), slots };
+}
+
+// --- Gezielte Anordnung ------------------------------------------------------------------------------
+// Wo die Recherche die Lage der Buchsen belegt, steht sie je Seite in `faces.<seite>.arrange`: eine Liste von Teilen von
+// links nach rechts. Die Anschlüsse bleiben in ihrer Nummernreihenfolge (Liste `ports`, 0 beginnend, ohne Steckplätze);
+// die Anordnung verweist nur auf sie — so bleiben Nummern und Namen bestehender Geräte stabil, auch wenn die Buchsen am
+// Gerät anders liegen. Teile:
+//   { i: "0-5", rows: 2, fill: "col"|"row" }  Anschlüsse als Block in Reihen (Dosenfeld, gestapelte Buchsen); ohne rows: einzeln
+//   { slot: 0 }  Steckplatz (Liste der Steckplätze der Seite), { fan: 1 } Lüftergitter, optional w/h/round
+//   gemeinsam: gap (mm Abstand davor), brk (neue Reihe davor), w/h (nur Steckplatz/Gitter)
+function idxList(v) {
+  const out = [];
+  for (const part of String(v).split(",")) {
+    const m = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
+    if (!m) throw new Error(`Ungültige Auswahl "${v}"`);
+    for (let k = Number(m[1]); k <= Number(m[2] ?? m[1]); k++) out.push(k);
+  }
+  return out;
+}
+function arrangedItems(rec, face, items, slots) {
+  const spec = rec.faces[face] && rec.faces[face].arrange;
+  if (!spec) return null;
+  const used = new Set();
+  const out = [];
+  for (const b of spec) {
+    const common = { ...(b.gap != null ? { gap: b.gap } : {}), ...(b.brk ? { brk: 1 } : {}) };
+    if (b.fan) {
+      out.push({ t: "gr", w: b.w || 34, h: b.h || 30, ...(b.round ? { r: 1 } : {}), ...common });
+      continue;
+    }
+    if (b.slot != null) {
+      const sl = slots[b.slot];
+      if (!sl) throw new Error(`${rec.id}: arrange (${face}) verweist auf Steckplatz ${b.slot}`);
+      out.push({ ...sl, ...(b.w ? { w: b.w } : {}), ...(b.h ? { h: b.h } : {}), ...common });
+      continue;
+    }
+    const its = idxList(b.i).map((k) => {
+      if (!items[k]) throw new Error(`${rec.id}: arrange (${face}) verweist auf Anschluss ${k}`);
+      if (used.has(k)) throw new Error(`${rec.id}: arrange (${face}) nennt Anschluss ${k} zweimal`);
+      used.add(k);
+      return { ...items[k], _i: k };
+    });
+    if (b.rows > 1 && its.length > 1) {
+      const rows = b.rows;
+      const cols = Math.ceil(its.length / rows);
+      const pad = b.pad ?? 1.6;
+      const cw = Math.max(...its.map((p) => p.w));
+      const rh = Math.max(...its.map((p) => p.h));
+      const kids = its.map((p, j) => {
+        const c = b.fill === "row" ? j % cols : Math.floor(j / rows);
+        const r = b.fill === "row" ? Math.floor(j / cols) : j % rows;
+        return { ...p, x: c * (cw + pad) + (cw - p.w) / 2, y: r * (rh + pad) + (rh - p.h) / 2 };
+      });
+      out.push({ kids, w: cols * cw + (cols - 1) * pad, h: rows * rh + (rows - 1) * pad, ...common });
+    } else its.forEach((p, j) => out.push(j === 0 ? { ...p, ...common } : p));
+  }
+  if (used.size !== items.length) throw new Error(`${rec.id}: arrange (${face}) deckt ${used.size} von ${items.length} Anschlüssen ab`);
+  return out;
+}
+// Anschlüsse bleiben in Nummernreihenfolge (sie bestimmt Nummer und Name am Gerät), egal wo sie sitzen.
+function numberingOrder(placed) {
+  const ports = placed.filter((i) => i.t === "p").sort((a, b) => a._i - b._i).map(({ _i, ...p }) => p);
+  return [...placed.filter((i) => i.t !== "p"), ...ports];
+}
+function placeArranged(rec, face, region, { align = "start", gap = 3 } = {}) {
+  const { items, slots } = portItems(rec.faces[face].ports);
+  const list = arrangedItems(rec, face, items, slots);
+  if (!list) return null;
+  return numberingOrder(flow(list, region, { gap, align }));
 }
 
 // --- Bausteine der Platte --------------------------------------------------------------------------
@@ -287,6 +363,18 @@ function rackSwitch(rec, face, body) {
   all.push({ t: "btn", x: r1(right + 3), y: r1(face.h - 12), w: 4, h: 4, n: "Reset" });
   void mainEnd;
   return all;
+}
+
+// Beschriftung je Ausgangsgruppe (USV) über der ersten Dose.
+function withGroupCaptions(placed) {
+  const out = [...placed];
+  const seen = new Set();
+  for (const p of placed) {
+    if (p.t !== "p" || !p.g || seen.has(p.g)) continue;
+    seen.add(p.g);
+    out.push(text(p.x, Math.max(2.6, p.y - 1), p.g === "surge" ? "nur Überspannung" : "Batterie + Überspannung", 2, "s", 2));
+  }
+  return out;
 }
 
 // Rückseite allgemein: Lüftergitter (falls vorhanden) links, Buchsen im Fluss, Netzteil rechts.
@@ -547,7 +635,7 @@ function build(rec) {
     power_w: cat === "usv" ? null : rec.power_typ_w != null ? Math.round(rec.power_typ_w) : rec.power_max_w != null ? Math.round(rec.power_max_w) : null,
     poe: [...(rec.faces.front.ports || []), ...(rec.faces.rear.ports || [])].some((p) => p.poe),
     ups_va: rec.ups_va || null,
-    lage: rec.lage_beleg,
+    lage: rec.lage_beleg === "unbelegt" ? "schematisch" : rec.lage_beleg,
     quelle: sourceText(rec),
     hinweis: [rec.lage_hinweis, ...notes].filter(Boolean).join(" "),
     tone: v === "AVM" || v === "STARFACE" && /compact/.test(rec.id) ? "light" : "dark",
@@ -588,7 +676,9 @@ function rackPanel(rec, model, dims) {
     front.push(...leds(["Netz", "Akku", "Fehler"], body.x + body.w * 0.62 + 54, h / 2 - 1, { pitch: 7 }));
     front.push(text(body.x + body.w - 4, h - 3.5, rec.model, 2.4, "e", 0.5));
     const { slots } = portItems(rec.faces.rear.ports);
-    rear = rearFlow(rec, face, body, { slots, fans: model.height_u >= 2 ? 1 : 0 });
+    const arranged = placeArranged(rec, "rear", { x0: body.x + 4, y0: body.y + 4.5, x1: body.x + body.w - 4, y1: body.y + body.h - 2 });
+    if (arranged) rear = withGroupCaptions(arranged);
+    else rear = rearFlow(rec, face, body, { slots, fans: model.height_u >= 2 ? 1 : 0 });
   } else if (model.category === "nas") {
     const bays = bayCount(rec);
     const rows = model.height_u >= 2 ? 2 : 1;
@@ -609,15 +699,26 @@ function rackPanel(rec, model, dims) {
     rear = rearFlow(rec, face, body, { slots, fans: rows, fanRound: false });
   } else {
     // Telefonanlage (STARFACE) und Übriges: Display/LEDs vorn, Buchsen hinten.
-    front.push(...leds(["Power", "Status", "HDD"], body.x + 8, 6, { vertical: true, pitch: 6 }));
-    if ((rec.faces.front.features || []).some((f) => /LC-?Display/i.test(f))) front.push({ t: "lcd", x: r1(body.x + 40), y: r1(bodyH / 2 - 6), w: 50, h: 12 });
+    const frontArranged = rec.faces.front.arrange
+      ? placeArranged(rec, "front", { x0: body.x + body.w * 0.36, y0: 4, x1: body.x + body.w * 0.72, y1: bodyH - 4 }, { align: "center" })
+      : null;
+    if (frontArranged) {
+      // Anlage mit Anschlüssen vorn (STARFACE): Ein/Aus mit LED links, Display, Anschlussfeld in der Mitte, Einschübe rechts.
+      front.push({ t: "led", x: r1(body.x + 8), y: r1(bodyH / 2 - 9), w: 2.2, h: 2.2, n: "Power" });
+      front.push({ t: "btn", x: r1(body.x + 7.5), y: r1(bodyH / 2 - 3), w: 6, h: 6, n: "Ein/Aus" });
+      front.push(...frontArranged);
+    } else front.push(...leds(["Power", "Status", "HDD"], body.x + 8, 6, { vertical: true, pitch: 6 }));
+    if ((rec.faces.front.features || []).some((f) => /LC-?Display/i.test(f))) front.push({ t: "lcd", x: r1(body.x + (frontArranged ? 20 : 40)), y: r1(bodyH / 2 - 6), w: frontArranged ? 46 : 50, h: 12 });
     if ((rec.faces.front.features || []).some((f) => /Hot-Swap-SSD/i.test(f))) {
-      for (let i = 0; i < 2; i++) front.push({ t: "bay", x: r1(body.x + body.w - 140 + i * 62), y: 6, w: 58, h: 18, n: `SSD ${i + 1}` });
+      for (let i = 0; i < 2; i++) {
+        if (frontArranged) front.push({ t: "bay", x: r1(body.x + body.w - 44 + i * 19), y: 5, w: 17, h: r1(bodyH - 10), v: 1, n: `SSD ${i + 1}` });
+        else front.push({ t: "bay", x: r1(body.x + body.w - 140 + i * 62), y: 6, w: 58, h: 18, n: `SSD ${i + 1}` });
+      }
     }
-    front.push({ t: "gr", x: r1(body.x + body.w * 0.3), y: r1(bodyH - 14), w: r1(body.w * 0.3), h: 9 });
-    front.push(text(body.x + 30, 7, rec.model, 2.6, "s", 0.5));
+    if (!frontArranged) front.push({ t: "gr", x: r1(body.x + body.w * 0.3), y: r1(bodyH - 14), w: r1(body.w * 0.3), h: 9 });
+    front.push(text(body.x + (frontArranged ? 8 : 30), frontArranged ? bodyH - 4 : 7, rec.model, 2.6, "s", 0.5));
     const { items: fp } = portItems(rec.faces.front.ports);
-    if (fp.length) front.push(...flow(fp, { x0: body.x + body.w - 60, y0: bodyH - 16, x1: body.x + body.w - 4, y1: bodyH - 3 }));
+    if (fp.length && !frontArranged) front.push(...flow(fp, { x0: body.x + body.w - 60, y0: bodyH - 16, x1: body.x + body.w - 4, y1: bodyH - 3 }));
     const { slots } = portItems(rec.faces.rear.ports);
     rear = rearFlow(rec, face, body, { slots, fans: 1 });
   }
@@ -662,6 +763,17 @@ function deskPanel(rec, model, dims) {
     const { items: fp } = portItems(rec.faces.front.ports);
     if (fp.length) front.push(...flow(fp, { x0: face.w * 0.15, y0: face.h * 0.36, x1: face.w * 0.85, y1: face.h * 0.44 }, { align: "center" }));
     front.push(text(face.w / 2, face.h - 4, rec.model, 2.8, "m", 0.5));
+  } else if (rec.faces.front.arrange) {
+    // Anschlüsse vorn mit belegter Lage (STARFACE Compact, Black Dwarf G5): Ein/Aus links, Anschlussfeld rechts davon.
+    const fl = featureLights(rec.faces.front.features);
+    let by = face.h * 0.5 - 3;
+    for (const b of fl.buttons) {
+      front.push({ t: "btn", x: 6, y: r1(by), w: 6, h: 6, n: b });
+      by += 8;
+    }
+    fl.leds.forEach((n, i) => front.push({ t: "led", x: 8, y: r1(face.h * 0.2 + i * 5), w: 2.2, h: 2.2, n }));
+    front.push(text(5, face.h - 3.5, rec.model, Math.min(3.4, face.h / 8), "s", 0.5));
+    front.push(...placeArranged(rec, "front", { x0: 24, y0: 3, x1: face.w - 5, y1: face.h - 3 }, { align: "center" }));
   } else {
     const fl = featureLights(rec.faces.front.features);
     const names = fl.leds.length ? fl.leds : ["Power", "Status", "LAN"];
@@ -704,10 +816,12 @@ function deskPanel(rec, model, dims) {
     slots.forEach((s) => flowItems.push({ ...s, gap: 5 }));
     sideItems.forEach((p, i) => flowItems.push({ ...p, gap: i === 0 ? 12 : 3 }));
     const labelRoom = !tall && face.h >= 40 ? 6 : 0;
-    const placed = flow(flowItems, { x0: 5, y0: 3, x1: face.w - 5, y1: face.h - 3 - labelRoom }, { align: v === "CyberPower" ? "center" : model.category === "switch" ? "end" : "start" });
+    const region = { x0: 5, y0: 3, x1: face.w - 5, y1: face.h - 3 - labelRoom };
+    const placed = placeArranged(rec, "rear", region, { align: "center" }) || flow(flowItems, region, { align: v === "CyberPower" ? "center" : model.category === "switch" ? "end" : "start" });
     rear.push(...placed);
     if (labelRoom) {
-      for (const p of placed) if (p.t === "p") rear.push(text(p.x + p.w / 2, p.y + p.h + 4, captionOf(p, placed), 1.9, "m", 1));
+      // Dosen einer Ausgangsgruppe tragen keine eigene Zeile (die Gruppe steht einmal darüber).
+      for (const p of placed) if (p.t === "p" && !p.g) rear.push(text(p.x + p.w / 2, p.y + p.h + 4, captionOf(p, placed), 1.9, "m", 1));
     }
     const firstSide = placed.find((p) => p.side);
     if (firstSide) rear.push(text(firstSide.x, Math.max(2.6, firstSide.y - 1), "seitlich", 1.9, "s", 1.5));
@@ -758,7 +872,7 @@ function render(models) {
 // scripts/build-racks-vendors.js aus der Gerätedaten-Recherche (Stand 2026-12-20). Nicht von Hand ändern.
 //
 // Je Modell: Hersteller und Modell als Text, Maße (mm), Leistung, Montage (rack | desk | both), Beleg der
-// Anschluss-Lage (lage: handbuch | baureihe | unbelegt) mit Quelle, und je Seite eine Frontplatte in mm
+// Anschluss-Lage (lage: handbuch | foto | baureihe | schematisch) mit Quelle, und je Seite eine Frontplatte in mm
 // (panel = im 19"-Schrank, desk = als Tischgerät auf dem Fachboden). Bauteile einer Platte (Ursprung oben
 // links, mm): t = p (Buchse: k Art, s Bauform, n Name, sh Kurzname, poe, g Ausgangsgruppe), bay, gr (Gitter,
 // r = rund), lcd, led, btn, slot, ear (b = Montagewinkel), body, tx (Text: v, s Größe, a Ausrichtung s|m|e).

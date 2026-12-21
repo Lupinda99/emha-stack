@@ -1053,6 +1053,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     // ?weg=<port-id> zeigt den Weg dieses Ports (Sprung aus Suche, Dosenliste, Geräteakte).
     patchUi.on = query.get("modus") === "patchen" && meState.canWrite;
     patchUi.pathPortId = Number(query.get("weg")) || null;
+    // Schränke nebeneinander (2026-12-21, racks-pair-ui.js): ?neben=<id>[,<id> …][&seiten=vorn,hinten …].
+    const pair = window.dokuRackCanvas.parseSideBySide(parts[1], query);
+    if (pair) return dispatchRoute(renderRackPair(pair.ids, { sides: pair.sides }));
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : patchUi.pathPortId ? undefined : "front", view3d: query.get("blick") || undefined, wayPortId: patchUi.pathPortId }));
   }
   // Raum mit mehreren Schränken (2026-12-20): ?seite=hinten Rückseite der Reihen, ?seite=3d Raum in 3D (racks-room-ui.js).

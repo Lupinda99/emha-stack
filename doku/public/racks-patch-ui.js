@@ -17,7 +17,6 @@ const patchUi = {
   undo: [], // [{ label, ops, customerId }]
   filterFree: false,
   filterPurpose: "",
-  zoom: 0, // 0 = noch nicht gewählt: Vorgabe aus patchZoom() (auf Finger-/Schmalgeräten 2×)
   barOpen: null, // Vorgabeleiste aufgeklappt? null = noch nicht gewählt: patchBarDefaultOpen()
   graph: null,
   data: null,
@@ -50,18 +49,13 @@ function patchDefaults() {
   } catch {
     d = {};
   }
-  return { purpose: d.purpose || "daten", cable_color: d.cable_color || "", cable_type: d.cable_type ?? "Cat6a", length: d.length || "auto", zoom: PATCH_ZOOMS.includes(Number(d.zoom)) ? Number(d.zoom) : 0 };
+  return { purpose: d.purpose || "daten", cable_color: d.cable_color || "", cable_type: d.cable_type ?? "Cat6a", length: d.length || "auto" };
 }
 
-// Finger-/Schmalgerät: dort startet der Patch-Modus mit 2× (Anschlüsse ≥ 44 px), sonst mit 1×. Die Wahl des Nutzers wird
-// wie die übrigen Vorgaben gemerkt (patchDefaults().zoom) und gilt danach überall.
-const PATCH_ZOOMS = [1, 1.5, 2, 3];
+// Finger-/Schmalgerät: dort startet der Patch-Modus der Schrankansicht mit mindestens 2× (Anschlüsse ≥ 44 px). Seit
+// 2026-12-21 gibt es dafür keinen eigenen Zoom mehr: derselbe Regler wie für die Höchstgröße (racks-canvas-ui.js
+// rackViewZoom), die gemerkte Wahl gewinnt.
 const patchIsTouch = () => !!(window.matchMedia && window.matchMedia("(max-width: 640px), (pointer: coarse)").matches);
-function patchZoom() {
-  if (PATCH_ZOOMS.includes(patchUi.zoom)) return patchUi.zoom;
-  const saved = patchDefaults().zoom;
-  return saved || (patchIsTouch() ? 2 : 1);
-}
 // Die Vorgabeleiste ist am Handy zu Beginn eingeklappt (die Zeichnung soll auf den Bildschirm), am Rechner offen.
 const patchBarDefaultOpen = () => !patchIsTouch();
 
@@ -332,10 +326,9 @@ function patchBarHtml(kind) {
       ? `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> — jetzt den zweiten Anschluss wählen${kind === "rack" ? " (auch auf der anderen Seite oder in einem Nachbarschrank)" : ""}. Esc bricht ab.`
       : patchUi.status
         ? escapeHtml(patchUi.status)
-        : `Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.${kind === "room" ? " Im Raum: Gerät anklicken, dann den Anschluss wählen." : ""}`;
+        : `Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.${kind === "room" ? " Auch im anderen Schrank. Sind die Anschlüsse noch zu klein, zoomt der erste Klick auf das Gerät; Enter auf einem Gerät öffnet die Anschlusswahl." : ""}`;
   const last = patchUi.undo[patchUi.undo.length - 1];
   const barOpen = patchUi.barOpen ?? patchBarDefaultOpen();
-  const zoom = patchZoom();
   const colorLabel = (id) => (P.COLORS.find((c) => c.id === id) || {}).label || "";
   const summary = [M.PURPOSE_LABELS[d.purpose], colorLabel(d.cable_color), d.cable_type, d.length === "auto" ? "Länge geschätzt" : d.length === "none" ? "ohne Länge" : window.dokuRackCables.lengthText(Number(d.length))].filter(Boolean).join(" · ");
   return `<section class="card patch-bar no-print" aria-label="Patch-Modus">
@@ -358,7 +351,6 @@ function patchBarHtml(kind) {
     <div class="patch-bar-tools">
       <label class="check"><input type="checkbox" data-patch-filter-free${patchUi.filterFree ? " checked" : ""}> nur freie</label>
       <label class="field patch-filter-purpose"><span>nur Zweck</span><select data-patch-filter-purpose>${opt("", "alle", patchUi.filterPurpose)}${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], patchUi.filterPurpose)).join("")}</select></label>
-      ${kind === "rack" ? `<div class="segmented" role="group" aria-label="Zoom">${PATCH_ZOOMS.map((z) => `<button type="button" class="seg-btn${zoom === z ? " is-active" : ""}" aria-pressed="${zoom === z}" data-patch-zoom="${z}">${String(z).replace(".", ",")}×</button>`).join("")}</div>` : ""}
       <span class="patch-legend" aria-label="Legende">
         <span class="patch-key pt pt-frei" aria-hidden="true"></span> frei
         <span class="patch-key pt pt-belegt" aria-hidden="true"></span> belegt
@@ -392,14 +384,6 @@ function patchWireBar(container, ctx) {
   container.querySelector("[data-patch-defaults]")?.addEventListener("toggle", (ev) => {
     patchUi.barOpen = ev.currentTarget.open;
   });
-  container.querySelectorAll("[data-patch-zoom]").forEach((b) =>
-    b.addEventListener("click", () => {
-      patchUi.zoom = Number(b.dataset.patchZoom);
-      patchSaveDefaults({ ...patchDefaults(), zoom: patchUi.zoom });
-      ctx.redraw();
-      document.querySelector(`[data-patch-zoom="${patchUi.zoom}"]`)?.focus();
-    })
-  );
   container.querySelector("[data-patch-undo]")?.addEventListener("click", () => patchUndo(ctx));
   container.querySelector("[data-patch-row]")?.addEventListener("click", () => openPatchRowDialog(ctx));
   container.querySelector("[data-patch-off]")?.addEventListener("click", () => ctx.setMode(false));

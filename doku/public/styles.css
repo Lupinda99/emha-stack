@@ -2338,8 +2338,6 @@
 .room-row.is-drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .room-row-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
 .room-row-head h2 { margin: 0; font-size: var(--fs-md); }
-.room-row-scroll { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
-.room-row-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .room-row-svg { display: block; max-width: none; }
 .room-row-svg .rr-rack { cursor: pointer; }
 .room-row-svg .rr-rack:focus-visible { outline: none; }
@@ -2499,3 +2497,52 @@
   .device-header > :where(.device-name, .device-ip, .device-know-link, .device-type) { position: relative; z-index: 1; }
   .patch-outlet-fill .btn, .patch-outlet-table .btn { min-height: 44px; }
 }
+
+/* ---- Fläche mit Zoom: Raum auf einen Blick, Schränke nebeneinander, Höchstgröße der Schrankansicht (2026-12-21) ----------
+   racks-canvas-ui.js: die Bühne wird per transform gezoomt und verschoben (nicht neu gezeichnet). Beschriftungen erst ab
+   lesbarer Größe (data-rc-detail), Anschlüsse erst ab klickbarer Größe (is-ports-live). Zustände der Anschlüsse als Form:
+   frei = dünner Rahmen, belegt = gefüllt, passt = gestrichelt, Hinweis = gepunktet, passt nicht = abgeblendet ohne Rahmen,
+   gewählt = dicker Rahmen; das Wort steht im Tooltip und in der Legende der Vorgabeleiste. */
+.rc { margin-bottom: var(--space-3); }
+.rc-tools { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; margin-bottom: var(--space-2); }
+.rc-zoom-value { min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
+.rc-viewport { position: relative; overflow: hidden; height: 60vh; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); touch-action: none; cursor: grab; }
+.rc-viewport.is-panning { cursor: grabbing; }
+.rc-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rc-stage { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; will-change: transform; }
+.rc-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.rc-rubber { stroke: var(--text); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.rc-help { margin: var(--space-1) 0 0; }
+.rc-ports-note:empty { display: none; }
+.rc .room-row { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.rc .room-row:last-child { margin-bottom: 0; }
+.rc[data-rc-detail="mid"] .rr-dev-name,
+.rc[data-rc-detail="far"] :where(.rr-dev-name, .rr-rack-name, .rack-cable-mark) { display: none; }
+/* Vollbild: Kopf, Kennzahlen, Notiz und Listen klappen ein; Werkzeugleiste, Patch-Leiste und Fläche bleiben. */
+#view:has(.rc.is-full) :where(.view-header, [data-rc-collapse]) { display: none; }
+.rc.is-full .rc-help { display: none; }
+.rr-port { fill: transparent; stroke: var(--border-strong); stroke-width: 0.5; pointer-events: none; }
+.rc.is-ports-live .rr-port { pointer-events: all; cursor: pointer; }
+.rc.is-ports-live .rr-port:hover { stroke: var(--accent-solid); stroke-width: 1.4; }
+.rr-port.pt-belegt { fill: var(--accent-solid); fill-opacity: 0.7; stroke: var(--accent-solid); }
+.rr-port.pt-passend { fill: var(--accent-wash-strong); stroke: var(--accent-solid); stroke-width: 0.9; stroke-dasharray: 1.2 0.6; }
+.rr-port.pt-hinweis { stroke: var(--text); stroke-width: 0.8; stroke-dasharray: 0.4 0.6; }
+.rr-port.pt-unpassend { fill: var(--text); fill-opacity: 0.18; stroke: none; }
+.rr-port.pt-gewaehlt, .rr-port.is-start { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-dasharray: none; }
+.rr-port.pt-filtered { opacity: 0.15; }
+.rr-port.is-path { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: none; }
+.rc:not(.is-ports-live) .rr-dev.is-pick { cursor: zoom-in; }
+.pair-heads { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
+.pair-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.pair-stage { padding: var(--space-2); }
+.room-side-by-side { margin: 0 0 var(--space-2); }
+.room-group-title .room-side-by-side { margin: 0; }
+/* Schrankansicht: ein Zoom für Höchstgröße und Patch-Modus (racks-canvas-ui.js rackViewZoom); gedruckt in Grundgröße. */
+.rack-elevation { zoom: var(--rack-zoom, 1); }
+.rack-zoom-tools { margin: 0; }
+@media print { .rack-elevation { zoom: 1; } }
+.rc-stage.is-across { display: flex; align-items: flex-start; gap: var(--space-3); }
+.rc-stage.is-across .room-row { margin: 0; }
+/* Patch-Modus mit klickbaren Anschlüssen: die breite Klickfläche der Kabel läge über Nachbaranschlüssen. Ein Kabel
+   zeigt sich dann über seinen belegten Anschluss. */
+.rc.is-ports-live :where(.rack-cable-hit, .rack-cable-end) { pointer-events: none; }

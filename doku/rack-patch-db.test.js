@@ -127,6 +127,29 @@ if (!enabled) {
     await patch(again.body.undo);
   });
 
+  // Raum auf einen Blick / Schränke nebeneinander (2026-12-21): direkt zwischen zwei Schränken patchen braucht keine neue
+  // Schreiblogik — die Route grenzt nur nach Kunde ab, nicht nach Schrank, Raum oder Standort.
+  test("Stecken zwischen zwei Schränken an verschiedenen Standorten, ohne Raum; Rückgängig wie gewohnt", async () => {
+    const loc2 = (await db.pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Außenstelle') RETURNING id`, [f.kunde])).rows[0].id;
+    const prev = (await db.pool.query(`SELECT location_id, room_id FROM racks WHERE id = $1`, [f.rack2])).rows[0];
+    await db.pool.query(`UPDATE racks SET location_id = $2 WHERE id = $1`, [f.rack2, loc2]);
+    try {
+      const before = await connCount();
+      const a = await port(f.sw, 20);
+      const b = await port(f.sw2, 7);
+      const r = await patch([{ op: "connect", port_a_id: a, port_b_id: b, purpose: "uplink" }], {}, NO_DELETE);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const c = r.body.results[0].connection;
+      assert.deepEqual([c.port_a_id, c.port_b_id].sort(), [a, b].sort());
+      assert.equal(prev.room_id, null, "beide Schränke ohne Raum");
+      assert.equal(await connCount(), before + 1);
+      assert.equal((await patch(r.body.undo, {}, NO_DELETE)).status, 200);
+      assert.equal(await connCount(), before);
+    } finally {
+      await db.pool.query(`UPDATE racks SET location_id = $2 WHERE id = $1`, [f.rack2, prev.location_id]);
+    }
+  });
+
   test("Ablehnen vor dem Schreiben: belegt, gleiches Gerät, Strom ↔ Daten, fremder Kunde, unbekannte Farbe", async () => {
     const a = await port(f.pf, 2);
     const b = await port(f.sw, 2);
@@ -386,5 +409,36 @@ if (!enabled) {
     assert.ok(r.skipped.some((t) => /Strecke hinten/.test(t)), JSON.stringify(r.skipped));
     assert.equal((await outletAt(p18)).label, "5.18");
     assert.equal(await outletAt(q9), undefined, "keine halbe Strecke am wiederhergestellten Patchfeld");
+  });
+
+  // Befund 2026-12-21: Verringern der Portzahl/Modellwechsel löschte Ports mit Dose; CASCADE nahm die Dose still mit.
+  test("Ports mit Dose oder Strecke (auch nur als Gegenende) lassen sich nicht wegnehmen", async () => {
+    const mk = async (name, pos, n) => {
+      const r = await json("POST", `/api/racks/${f.rack2}/devices`, { name, type: "patchpanel", position_u: pos, height_u: 1, port_count: n });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body.device.id;
+    };
+    const pd = await mk("PF-Dose", 10, 8);
+    const pz = await mk("PF-Ziel", 11, 8);
+    await db.pool.query(`INSERT INTO patch_outlets (customer_id, port_id, label, room) VALUES ($1, $2, '2.05', 'Büro')`, [f.kunde, await port(pd, 6)]);
+    // Strecke nur in einer Richtung eingetragen: PF-Ziel Port 7 hängt nur als peer_port_id daran.
+    await db.pool.query(`INSERT INTO patch_outlets (customer_id, port_id, peer_port_id) VALUES ($1, $2, $3)`, [f.kunde, await port(pd, 1), await port(pz, 7)]);
+
+    let r = await json("PATCH", `/api/devices/${pd}`, { port_count: 4 });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /Anschlüsse lassen sich nicht verringern/);
+    assert.match(r.body.error, /„PF-Dose“ ist die Dose „2\.05“ \(Büro\) aufgelegt – erst abnehmen/);
+    assert.deepEqual(r.body.ports, [6]);
+    r = await json("PATCH", `/api/devices/${pz}`, { port_count: 6 });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /ist die Strecke zu „PF-Dose“ \(Port 1\) aufgelegt/);
+    r = await json("PATCH", `/api/devices/${pd}`, { library_model: "generic-patch-12", port_count: 12 });
+    assert.equal(r.status, 200, "Mehr Ports gehen weiter");
+    assert.equal(Number((await db.pool.query(`SELECT COUNT(*) FROM patch_outlets WHERE port_id = $1`, [await port(pd, 6)])).rows[0].count), 1);
+
+    await db.pool.query(`DELETE FROM patch_outlets WHERE port_id = $1`, [await port(pd, 6)]);
+    r = await json("PATCH", `/api/devices/${pd}`, { port_count: 4 });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(Number((await db.pool.query(`SELECT COUNT(*) FROM ports WHERE device_id = $1`, [pd])).rows[0].count), 4);
   });
 }

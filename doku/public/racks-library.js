@@ -187,17 +187,20 @@
   }
   const BY_ID = new Map(MODELS.map((m) => [m.id, m]));
 
-  // Wie verlässlich ist die Lage der Anschlüsse? Wort + Zeichen (nie nur Farbe).
+  // Woher stammt die Lage der Anschlüsse? Immer ein Wort (nie nur Farbe). Belegt: Handbuch, Datenblatt-Zeichnung,
+  // Herstellerfoto oder Schwestermodell, jeweils mit Quelle am Modell. Sonst „schematisch“: schlicht nach HE und
+  // Portzahl gezeichnet, ohne Anspruch auf die Anordnung am echten Gerät.
   const LAGE_TEXT = {
     handbuch: "Anordnung nach Handbuch",
-    baureihe: "! Anordnung ungeprüft (nach Schwestermodell der Baureihe)",
-    unbelegt: "! Anordnung ungeprüft (nach Bauart der Reihe)",
+    foto: "Anordnung nach Herstellerfoto",
+    baureihe: "Anordnung nach Schwestermodell der Baureihe",
+    schematisch: "schematisch",
   };
   function lageText(m) {
     return m && LAGE_TEXT[m.lage] ? LAGE_TEXT[m.lage] : "";
   }
-  function lageUnchecked(m) {
-    return !!m && (m.lage === "baureihe" || m.lage === "unbelegt");
+  function lageSchematic(m) {
+    return !!m && m.lage === "schematisch";
   }
   // Steht das Modell auf einem Fachboden (Tischgerät), passt es in den Schrank, oder beides?
   function canStandOnShelf(m) {
@@ -546,7 +549,7 @@
     MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,
-    lageText, lageUnchecked, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
+    lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackLibrary = api;
