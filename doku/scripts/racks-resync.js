@@ -9,11 +9,16 @@ const fs = require("fs");
 const HELP = `Abgleich Schrankgeräte ↔ Modellbibliothek
 
   node scripts/racks-resync.js                    Probelauf (Vorgabe): zeigt, was sich ändern würde, schreibt nichts
-  node scripts/racks-resync.js --apply            Änderungen schreiben (je Gerät eine Transaktion unter Sperre)
+  node scripts/racks-resync.js --customer <id> --apply   Änderungen für einen Kunden schreiben (je Gerät eine Transaktion unter Sperre)
+  node scripts/racks-resync.js --all --apply             … für alle Kunden (ausdrücklich, Review 4 K2)
+  node scripts/racks-resync.js --templates --apply       nur die Gerätevorlagen (global)
   Optionen:
-    --customer <id>                 nur die Schränke dieses Kunden (Vorlagen werden dann übersprungen)
-    --assign <geräte-id>=<modell>   Gerät ohne Modell ausdrücklich zuordnen (mehrfach möglich)
-    --assign-template <id>=<modell> Gerätevorlage ausdrücklich zuordnen (mehrfach möglich)
+    --customer <id>                 nur die Schränke dieses Kunden
+    --all                           alle Kunden (beim Anwenden Pflicht, wenn --customer fehlt)
+    --templates                     auch die Gerätevorlagen (global; ohne --customer/--all nur sie)
+    --assign <geräte-id>=<modell>   Gerät ausdrücklich zuordnen (ohne Modell oder mit generischem Modell → Herstellermodell);
+                                    Typ muss passen, abweichende HE wird nur gemeldet (mehrfach möglich)
+    --assign-template <id>=<modell> Gerätevorlage ausdrücklich zuordnen (schließt --templates ein, mehrfach möglich)
     --baseline <datei>              Grundstand (alte Modellwerte), Vorgabe scripts/racks-resync-baseline.json
     --write-baseline <datei>        Grundstand aus der Bibliothek schreiben (vor einer Bibliotheksänderung), ohne DB
     --library <ordner>              mit --write-baseline: racks-library.js aus diesem Ordner statt public/
@@ -22,12 +27,13 @@ const HELP = `Abgleich Schrankgeräte ↔ Modellbibliothek
 
 Regeln: fehlende Anschlüsse anlegen, Art berichtigen, Vorlagen-Beschriftungen ersetzen (eigene bleiben), überzählige
 Anschlüsse nur ohne Kabel/Dose entfernen (sonst „Handarbeit“), Portzahlen/Tiefe/Leistung nur nachziehen, wenn sie noch
-dem alten Modellwert bzw. der Tabellenvorgabe entsprechen. Höhe, Name, Position, Seite nie. Geräte ohne Modell nur bei
-eindeutigem generischen Treffer, Herstellermodelle nur als Vorschlag oder per --assign.
+dem alten Modellwert bzw. der Tabellenvorgabe entsprechen. Höhe, Name, Position, Seite nie. Ohne Modell automatisch nur
+Patchfelder und Fachböden (eindeutiger generischer Treffer); alles andere nur als Vorschlag, zuordnen per --assign.
+Ohne --customer/--all/--templates zeigt der Probelauf alle Kunden, ohne Vorlagen.
 Umgebung (wie server.js): PGHOST, PGUSER, PGPASSWORD, PGDATABASE.`;
 
 function parseArgs(argv) {
-  const o = { apply: false, customer: null, assign: new Map(), assignTemplate: new Map(), baseline: null, writeBaseline: null, library: null, help: false };
+  const o = { apply: false, all: false, templates: false, customer: null, assign: new Map(), assignTemplate: new Map(), baseline: null, writeBaseline: null, library: null, help: false };
   const pair = (s, flag) => {
     const m = /^(\d+)=([a-z0-9][a-z0-9-]{0,63})$/.exec(String(s || ""));
     if (!m) throw new Error(`${flag} erwartet <id>=<modell>, nicht „${s || ""}“`);
@@ -38,6 +44,8 @@ function parseArgs(argv) {
     if (a === "--help" || a === "-h") o.help = true;
     else if (a === "--apply") o.apply = true;
     else if (a === "--dry-run") o.dryRun = true;
+    else if (a === "--all") o.all = true;
+    else if (a === "--templates") o.templates = true;
     else if (a === "--customer") {
       const v = parseInt(argv[++i], 10);
       if (!Number.isInteger(v) || v <= 0) throw new Error("--customer erwartet eine Kunden-ID");
@@ -50,7 +58,18 @@ function parseArgs(argv) {
     else throw new Error(`Unbekannte Option „${a}“ (siehe --help)`);
   }
   if (o.apply && o.dryRun) throw new Error("--apply und --dry-run schließen sich aus");
+  if (!o.help && !o.writeBaseline) scopeOf(o);
   return o;
+}
+
+// Was läuft: Geräte (welcher Kunde) und/oder Vorlagen. Wirft bei unklarem Auftrag (Review 4, K2).
+function scopeOf(o) {
+  if (o.customer && o.all) throw new Error("--customer und --all schließen sich aus");
+  const templates = !!o.templates || (o.assignTemplate && o.assignTemplate.size > 0);
+  const devices = !!o.customer || !!o.all || (!o.apply && !templates);
+  if (o.apply && !devices && !templates) throw new Error("--apply braucht --customer <id> oder --all (nur Vorlagen: --templates)");
+  if (o.assign && o.assign.size && !devices) throw new Error("--assign braucht --customer <id> oder --all");
+  return { devices, templates };
 }
 
 const R = require("../lib/rack-resync");
@@ -83,15 +102,16 @@ function deviceTarget(device, opts, baseline, rackDevices) {
   if (explicit) {
     const m = LIB.findModel(explicit);
     if (!m) return { problem: `--assign: Modell „${explicit}“ gibt es nicht` };
-    if (device.library_model && device.library_model !== explicit) {
-      return { problem: `--assign: Gerät hat schon das Modell „${device.library_model}“ – Wechsel bitte in der App (Rückfragen zu Kabeln)` };
+    const current = device.library_model ? LIB.findModel(device.library_model) : null;
+    if (device.library_model && device.library_model !== explicit && !(current && current.vendor === LIB.VENDOR)) {
+      return { problem: `--assign: Gerät hat schon das Herstellermodell „${device.library_model}“ – Wechsel bitte in der App (Rückfragen zu Kabeln)` };
     }
     if (m.type !== device.type) return { problem: `--assign: „${m.name}“ ist ein anderer Gerätetyp (${m.type}) als das Gerät (${device.type})` };
     if (onShelf && !LIB.canStandOnShelf(m)) return { problem: `--assign: „${m.name}“ ist kein Tischgerät, das Gerät steht auf einem Fachboden` };
     if (!onShelf && !LIB.canMountInRack(m)) return { problem: `--assign: „${m.name}“ ist ein Tischgerät, das Gerät ist eingebaut` };
     if (shelfWithDevices && !LIB.isShelfModel(m)) return { problem: `--assign: auf dem Gerät stehen Geräte, „${m.name}“ ist kein Fachboden` };
     const old = device.library_model ? baseline.models[device.library_model] || null : null;
-    return { model: m, old, assign: !device.library_model, how: "ausdrücklich" };
+    return { model: m, old, assign: device.library_model !== explicit, how: "ausdrücklich" };
   }
   if (device.library_model) {
     const m = LIB.findModel(device.library_model);
@@ -145,7 +165,8 @@ async function main() {
 
 // Der eigentliche Lauf (auch von racks-resync-db.test.js aufgerufen). print = Zeilenausgabe.
 async function run(db, logAudit, opts, baseline, print = () => {}) {
-  opts = { apply: false, customer: null, assign: new Map(), assignTemplate: new Map(), ...opts };
+  opts = { apply: false, all: false, templates: false, customer: null, assign: new Map(), assignTemplate: new Map(), ...opts };
+  const scope = scopeOf(opts);
   const totals = { devices: 0, changed: 0, manual: 0, suggest: 0, ports_new: 0, ports_del: 0, kind: 0, label: 0, renum: 0, fields: 0, templates: 0, tpl_changed: 0, errors: 0, changes: 0 };
   const out = [];
   out.push(opts.apply ? "Abgleich Modellbibliothek – ANWENDEN" : "Abgleich Modellbibliothek – Probelauf (nichts wird geschrieben)");
@@ -154,10 +175,11 @@ async function run(db, logAudit, opts, baseline, print = () => {}) {
   const { rows: racks } = await db.query(
     `SELECT r.id, r.name, r.customer_id, c.name AS customer_name
        FROM racks r JOIN customers c ON c.id = r.customer_id
-      WHERE c.deleted_at IS NULL AND ($1::int IS NULL OR r.customer_id = $1::int)
+      WHERE $2::boolean AND c.deleted_at IS NULL AND ($1::int IS NULL OR r.customer_id = $1::int)
       ORDER BY lower(c.name), c.id, lower(r.name), r.id`,
-    [opts.customer]
+    [opts.customer, scope.devices]
   );
+  if (!scope.devices) out.push("", "Schrankgeräte: übersprungen (nur Vorlagen)");
   const seenAssign = new Set();
   let lastCustomer = null;
   for (const rack of racks) {
@@ -210,8 +232,8 @@ async function run(db, logAudit, opts, baseline, print = () => {}) {
   }
 
   // --- Gerätevorlagen (global) ---
-  if (opts.customer) {
-    out.push("", "Gerätevorlagen: übersprungen (--customer)");
+  if (!scope.templates) {
+    out.push("", "Gerätevorlagen: übersprungen (dafür --templates)");
   } else {
     out.push("", "Gerätevorlagen");
     const { rows: tpls } = await db.query(`SELECT * FROM device_templates ORDER BY lower(name), id`);
@@ -229,6 +251,7 @@ async function run(db, logAudit, opts, baseline, print = () => {}) {
       line(out, tpl.id, tpl.name, res.how ? `${res.model.id} (${res.how})` : res.model.id, p.changeCount ? `${opts.apply ? "geändert" : "würde ändern"}: ${txt}` : "aktuell");
       for (const n of p.notes) out.push(`              · ${n}`);
       if (p.changeCount) { totals.tpl_changed++; totals.changes += p.changeCount; }
+      if (res.error) { totals.errors++; out.push(`              ! Fehler: ${res.error} – Vorlage unverändert`); }
     }
     for (const id of opts.assignTemplate.keys()) {
       if (!tpls.some((t) => t.id === id)) { totals.errors++; out.push(`! --assign-template ${id}: Vorlage nicht gefunden`); }
@@ -259,6 +282,7 @@ async function syncDevice(db, logAudit, deviceId, opts, baseline, rack) {
 
   // Anwenden: eine Transaktion je Gerät, Schrank/Gerät/Ports gesperrt, Plan unter der Sperre neu berechnet.
   const client = db.connect ? await db.connect() : db;
+  let broken = null;
   try {
     await client.query("BEGIN");
     const locked = await R.loadDeviceState(client, deviceId, { lock: true });
@@ -268,16 +292,28 @@ async function syncDevice(db, logAudit, deviceId, opts, baseline, rack) {
       await R.applyDevicePlan(client, deviceId, plan);
       await logAudit(client, {
         customerId: rack.customer_id, customerName: rack.customer_name, entityType: "device", entityName: locked.device.name,
-        action: "updated", detail: `${R.ACTOR} (${tgt.model.id}): ${R.planText(plan)}`, actor: R.ACTOR, deviceId,
+        action: "updated", detail: `${R.ACTOR} (${tgt.model.id}): ${R.planText(plan)}`, actor: R.ACTOR,
       }, { emit: false });
+      // Ohne deviceId (Review 4, W1): audit_log.device_id meint Inventargeräte (general_devices), nie Schrankgeräte –
+      // so protokolliert auch der Modellwechsel in rack-routes.js.
     }
     await client.query("COMMIT");
     return { device: locked.device, model: tgt.model, how: tgt.how, plan };
   } catch (err) {
-    await client.query("ROLLBACK");
+    broken = await rollback(client, err);
     return { device: state.device, model: tgt.model, how: tgt.how, plan: { ...plan, changeCount: 0 }, error: err.message };
   } finally {
-    if (client !== db && client.release) client.release();
+    if (client !== db && client.release) client.release(broken || undefined);
+  }
+}
+
+// ROLLBACK darf den Lauf nicht abbrechen (Review 4, K3): scheitert er, wird die Verbindung verworfen (release(err)).
+async function rollback(client, err) {
+  try {
+    await client.query("ROLLBACK");
+    return null;
+  } catch (e) {
+    return e || err;
   }
 }
 
@@ -290,9 +326,13 @@ async function syncTemplate(db, logAudit, tpl, opts, baseline) {
   if (explicit) {
     model = LIB.findModel(explicit);
     if (!model) return { problem: `--assign-template: Modell „${explicit}“ gibt es nicht` };
-    if (tpl.library_model && tpl.library_model !== explicit) return { problem: `--assign-template: Vorlage hat schon das Modell „${tpl.library_model}“` };
+    const current = tpl.library_model ? LIB.findModel(tpl.library_model) : null;
+    if (tpl.library_model && tpl.library_model !== explicit && !(current && current.vendor === LIB.VENDOR)) {
+      return { problem: `--assign-template: Vorlage hat schon das Herstellermodell „${tpl.library_model}“` };
+    }
     if (model.type !== tpl.type) return { problem: `--assign-template: „${model.name}“ ist ein anderer Gerätetyp (${model.type}) als die Vorlage (${tpl.type})` };
-    assign = !tpl.library_model;
+    assign = tpl.library_model !== explicit;
+    old = tpl.library_model ? baseline.models[tpl.library_model] || null : null;
     how = "ausdrücklich";
   } else if (tpl.library_model) {
     model = LIB.findModel(tpl.library_model);
@@ -307,17 +347,29 @@ async function syncTemplate(db, logAudit, tpl, opts, baseline) {
   }
   const plan = R.planTemplate({ tpl, target: R.modelSpec(model), old, assign });
   if (opts.apply && plan.changeCount) {
+    // Änderung und Verlauf in einer Transaktion (Review 4, K1).
     const cols = Object.keys(plan.fields);
-    await db.query(`UPDATE device_templates SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [tpl.id, ...cols.map((c) => plan.fields[c])]);
-    await logAudit(db, {
-      entityType: "device_template", entityName: tpl.name, action: "updated", actor: R.ACTOR,
-      detail: `${R.ACTOR} (${model.id}): ${cols.map((c) => `${R.FIELD_NAMES[c] || c} → ${plan.fields[c]}`).join(", ")}`,
-    }, { emit: false });
+    const client = db.connect ? await db.connect() : db;
+    let broken = null;
+    try {
+      await client.query("BEGIN");
+      await client.query(`UPDATE device_templates SET ${cols.map((c, i) => `${c} = ${i + 2}`).join(", ")} WHERE id = $1`, [tpl.id, ...cols.map((c) => plan.fields[c])]);
+      await logAudit(client, {
+        entityType: "device_template", entityName: tpl.name, action: "updated", actor: R.ACTOR,
+        detail: `${R.ACTOR} (${model.id}): ${cols.map((c) => `${R.FIELD_NAMES[c] || c} → ${plan.fields[c]}`).join(", ")}`,
+      }, { emit: false });
+      await client.query("COMMIT");
+    } catch (err) {
+      broken = await rollback(client, err);
+      return { model, how, plan: { ...plan, changeCount: 0 }, error: err.message };
+    } finally {
+      if (client !== db && client.release) client.release(broken || undefined);
+    }
   }
   return { model, how, plan };
 }
 
-module.exports = { parseArgs, run, HELP };
+module.exports = { parseArgs, scopeOf, run, HELP };
 
 if (require.main === module) {
   main().catch((err) => {

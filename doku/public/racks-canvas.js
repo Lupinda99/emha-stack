@@ -17,11 +17,14 @@
   // Beschriftungen erscheinen, sobald die Schrift auf dem Bildschirm mindestens so groß ist.
   const LABEL_PX = 7.5;
   const MAX_SIDE_BY_SIDE = 12;
-  // Höchstgröße eines Schranks: beim Einpassen wird eine HE nie höher als HE_MAX_PX Bildschirm-Pixel gezeichnet (auch ein
-  // 6-HE-Schrank nicht). Gemessen am 24-Port-Switch (Aruba Instant On 1930 24G, 1 HE, zwei Portreihen) und am generischen
-  // 24-Port-Patchfeld: bei 48 px je HE (Zoom 63 %) sind die Anschlüsse rund 13 × 9 px groß — mit der Maus sicher zu
-  // treffen; bei 38 px (50 %) nur noch 11 × 7 px. Größer nur auf ausdrücklichen Wunsch (+, 100 %).
-  const HE_MAX_PX = 48;
+  // Größe eines Schranks (Entscheidung 2026-12-21): Vorgabe beim Öffnen ist eine LESBARE Größe — so viel Höhe je HE, wie
+  // der ganze Schrank im Fenster bekäme, aber mindestens HE_DEFAULT.min und höchstens HE_DEFAULT.max Bildschirm-Pixel (am
+  // Notebook also 32 px mit senkrechtem Scrollen, auf großen Monitoren und für kleine Schränke höchstens 40 px).
+  // Gemessen am 24-Port-Switch (Aruba Instant On 1930 24G) und am 24er-Patchfeld: bei 32 px je HE sind die Anschlüsse
+  // rund 9 × 6 px und die Portnummern noch lesbar, bei 40 px rund 11 × 8 px. „Einpassen“ zeigt den ganzen Schrank (darf
+  // kleiner werden), aber auch dort nie größer als HE_MAX_PX je HE.
+  const HE_DEFAULT = { min: 32, max: 40 };
+  const HE_MAX_PX = 40;
   // Schrankansicht: Zoom relativ zur Grundgröße (100 % = 76 px je HE), Stufen für + und −.
   const RACK_ZOOM = { min: 0.15, max: 3, steps: [0.15, 0.2, 0.25, 0.33, 0.4, 0.5, 0.6, 0.75, 0.9, 1, 1.25, 1.5, 2, 2.5, 3] };
 
@@ -139,22 +142,47 @@
     const byHeight = (Math.max(80, availH) - extraPx) / (Math.max(1, heightU) * u);
     return round(clamp(Math.min(byHeight, maxHePx / u), RACK_ZOOM.min, RACK_ZOOM.max), 3);
   }
+  // Vorgabe beim Öffnen: Einpass-Höhe je HE, begrenzt auf HE_DEFAULT (Zoom relativ zur Grundgröße unitPx).
+  function rackDefaultZoom({ heightU, unitPx, availH, extraPx = 4 }) {
+    const u = Math.max(1, unitPx);
+    const hePx = (Math.max(80, availH) - extraPx) / Math.max(1, heightU);
+    return round(clamp(clamp(hePx, HE_DEFAULT.min, HE_DEFAULT.max) / u, RACK_ZOOM.min, RACK_ZOOM.max), 3);
+  }
+  // Dasselbe für eine Fläche, die mit unitPx je HE gezeichnet ist (Schränke nebeneinander): Maßstab aus dem Einpass-Maßstab.
+  const hePxScale = (fitScale, unitPx) => round(clamp(fitScale * unitPx, HE_DEFAULT.min, HE_DEFAULT.max) / unitPx, 4);
+  // Ziehen auf der Fläche: verschieben (pan) oder einen Schrank umstellen (move)? Review W3 (2026-12-21):
+  // - Patch-Modus oder nicht am Griff: immer verschieben — ein Finger bewegt immer die Fläche.
+  // - Maus/Stift am Griff: umstellen, sobald der Zeiger MIN_DRAG_PX weit bewegt wurde (kurzer Klick stellt nichts um).
+  // - Finger am Griff: nur nach langem Druck (LONG_PRESS_MS ohne Bewegung) umstellen; wer vorher wischt, verschiebt.
+  // `pending` = noch keine Entscheidung. heldMs = Druckdauer, als der Weg erreicht wurde bzw. bisher.
+  const MIN_DRAG_PX = 8;
+  const LONG_PRESS_MS = 450;
+  function dragIntent({ pointerType = "mouse", onGrip = false, patching = false, heldMs = 0, movedPx = 0 } = {}) {
+    if (patching || !onGrip) return "pan";
+    if (pointerType === "touch") {
+      if (heldMs >= LONG_PRESS_MS) return movedPx >= MIN_DRAG_PX ? "move" : "pending";
+      return movedPx >= MIN_DRAG_PX ? "pan" : "pending";
+    }
+    return movedPx >= MIN_DRAG_PX ? "move" : "pending";
+  }
   // Nächste Zoomstufe nach oben (dir = 1) oder unten (dir = -1).
   function rackZoomStep(z, dir) {
     const s = RACK_ZOOM.steps;
     if (dir > 0) return s.find((x) => x > z + 1e-6) ?? s[s.length - 1];
     return [...s].reverse().find((x) => x < z - 1e-6) ?? s[0];
   }
-  // Gemerkte Wahl („fit“ oder Zahl) → wirksamer Zoom. Im Patch-Modus auf Finger-/Schmalgeräten ohne eigene Wahl mindestens
-  // 2× (Anschlüsse ≥ 44 px) — derselbe Regler, kein zweiter Mechanismus.
-  function rackZoomFrom(choice, { fitZoom, patching = false, touch = false } = {}) {
+  // Gemerkte Wahl („auto“ = Vorgabe, „fit“ = Einpassen, oder eine Zahl) → wirksamer Zoom. Eine Zahl gewinnt immer. Im
+  // Patch-Modus auf Finger-/Schmalgeräten ohne eigene Zahl mindestens 2× (Anschlüsse ≥ 44 px) — derselbe Regler.
+  function rackZoomFrom(choice, { fitZoom, defaultZoom, patching = false, touch = false } = {}) {
     if (typeof choice === "number" && Number.isFinite(choice)) return round(clamp(choice, RACK_ZOOM.min, RACK_ZOOM.max), 3);
-    return patching && touch ? Math.max(2, fitZoom) : fitZoom;
+    const z = choice === "fit" ? fitZoom : defaultZoom ?? fitZoom;
+    return patching && touch ? Math.max(2, z) : z;
   }
   function parseRackZoomChoice(v) {
-    if (v === "fit" || v === null || v === undefined || v === "") return "fit";
+    if (v === "fit") return "fit";
+    if (v === null || v === undefined || v === "" || v === "auto") return "auto";
     const n = Number(v);
-    return Number.isFinite(n) && n >= RACK_ZOOM.min && n <= RACK_ZOOM.max ? n : "fit";
+    return Number.isFinite(n) && n >= RACK_ZOOM.min && n <= RACK_ZOOM.max ? n : "auto";
   }
 
   // ------------------------------------------------------------------ Adressen
@@ -233,9 +261,9 @@
   const byName = (racks) => [...(racks || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), "de", { numeric: true }) || a.id - b.id);
 
   const api = {
-    LIMITS, STEP, PAN_STEP, PORT_PX, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, RACK_ZOOM,
+    LIMITS, STEP, PAN_STEP, PORT_PX, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, HE_DEFAULT, RACK_ZOOM,
     fit, clampPan, zoomAt, toStage, toScreen, zoomToBox, typicalPortPx, portsLive, scaleForPorts, detail, stack, crossCables,
-    rackFitZoom, rackZoomStep, rackZoomFrom, parseRackZoomChoice,
+    rackFitZoom, rackDefaultZoom, hePxScale, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
     viewParam, parseViewParam, fromViewParam, withViewParam, sideBySideHash, parseSideBySide, uniqueIds, neighbourOrder, byName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

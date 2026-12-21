@@ -129,7 +129,7 @@ test("Auswahl daneben: Reihen-Nachbarn zuerst, nie fremde Kunden", () => {
   assert.deepEqual(C.byName([{ id: 1, name: "Rack 10" }, { id: 2, name: "Rack 2" }]).map((r) => r.id), [2, 1]);
 });
 
-test("Höchstgröße: 42 HE passt auf Notebook-Höhen, kleine Schränke werden nicht aufgeblasen", () => {
+test("Einpassen: 42 HE passt auf Notebook-Höhen, kleine Schränke werden nicht aufgeblasen", () => {
   for (const availH of [768 - 64 - 40, 864 - 64 - 40]) {
     const z = C.rackFitZoom({ heightU: 42, unitPx: 76, availH });
     assert.ok(42 * 76 * z <= availH, `42 HE passt in ${availH}px`);
@@ -145,8 +145,9 @@ test("Höchstgröße: 42 HE passt auf Notebook-Höhen, kleine Schränke werden n
   assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.3, patching: true, touch: true }), 2);
   assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.3, patching: true, touch: false }), 0.3);
   assert.equal(C.parseRackZoomChoice("0.75"), 0.75);
-  assert.equal(C.parseRackZoomChoice("99"), "fit");
-  assert.equal(C.parseRackZoomChoice(null), "fit");
+  assert.equal(C.parseRackZoomChoice("99"), "auto");
+  assert.equal(C.parseRackZoomChoice(null), "auto");
+  assert.equal(C.parseRackZoomChoice("fit"), "fit");
   assert.equal(C.rackZoomStep(0.63, 1), 0.75);
   assert.equal(C.rackZoomStep(0.63, -1), 0.6);
   assert.equal(C.rackZoomStep(3, 1), 3);
@@ -190,4 +191,61 @@ test("Raumzeichnung liefert Anschlüsse mit Lage und Größe (für direktes Patc
   for (const p of all) assert.ok(p.w > 0 && p.h > 0 && Number.isFinite(p.x) && Number.isFinite(p.y) && p.deviceId);
   const b = all.find((p) => p.portId === 201);
   assert.ok(b.x > d.racks[0].x + d.racks[0].w, "Anschluss des zweiten Schranks liegt rechts vom ersten");
+});
+
+test("Vorgabe beim Öffnen: Einpass-Höhe je HE, aber 32 bis 40 px; gemerkte Wahl gewinnt", () => {
+  assert.deepEqual(C.HE_DEFAULT, { min: 32, max: 40 });
+  const he = (z, u = 76) => Math.round(z * u * 10) / 10;
+  // Notebook: 42 HE bekäme ~15 px je HE eingepasst → 32 px (senkrecht scrollen)
+  assert.equal(he(C.rackDefaultZoom({ heightU: 42, unitPx: 76, availH: 768 - 64 - 100 })), 32);
+  // großer Monitor: 42 HE bei 1440 px Höhe → ~30 px → 32; 2160 px → 40 (Deckel)
+  assert.equal(he(C.rackDefaultZoom({ heightU: 42, unitPx: 76, availH: 2160 })), 40);
+  // dazwischen: dem Fenster folgen
+  const mid = he(C.rackDefaultZoom({ heightU: 42, unitPx: 76, availH: 42 * 36 + 4 }));
+  assert.ok(mid > 35.5 && mid < 36.5, String(mid));
+  // kleiner Schrank (6 und 12 HE): höchstens 40 px je HE, auch kompakt (44 px Grundgröße)
+  assert.equal(he(C.rackDefaultZoom({ heightU: 12, unitPx: 76, availH: 1300 })), 40);
+  assert.equal(he(C.rackDefaultZoom({ heightU: 6, unitPx: 44, availH: 1300 }), 44), 40);
+  // Wahl: auto → Vorgabe, fit → Einpassen, Zahl gewinnt; Patch am Finger mindestens 2×
+  const geo = { fitZoom: 0.2, defaultZoom: 0.42 };
+  assert.equal(C.rackZoomFrom("auto", geo), 0.42);
+  assert.equal(C.rackZoomFrom("fit", geo), 0.2);
+  assert.equal(C.rackZoomFrom(0.75, geo), 0.75);
+  assert.equal(C.rackZoomFrom("auto", { ...geo, patching: true, touch: true }), 2);
+  assert.equal(C.rackZoomFrom(0.5, { ...geo, patching: true, touch: true }), 0.5);
+  // Schränke nebeneinander (16 px je HE gezeichnet): gleiche Grenzen
+  assert.equal(C.hePxScale(0.5, 16), 2);
+  assert.equal(C.hePxScale(4, 16), 2.5);
+  assert.equal(C.hePxScale(2.2, 16), 2.2);
+});
+
+test("Ziehen: verschieben oder Schrank umstellen (Review W3)", () => {
+  const I = (o) => C.dragIntent(o);
+  // nicht am Griff oder im Patch-Modus: immer verschieben, auch mit der Maus
+  assert.equal(I({ pointerType: "touch", onGrip: false, movedPx: 30, heldMs: 2000 }), "pan");
+  assert.equal(I({ pointerType: "mouse", onGrip: false, movedPx: 30 }), "pan");
+  assert.equal(I({ pointerType: "mouse", onGrip: true, patching: true, movedPx: 30 }), "pan");
+  assert.equal(I({ pointerType: "touch", onGrip: true, patching: true, movedPx: 30, heldMs: 2000 }), "pan");
+  // Maus/Stift am Griff: erst ab Mindestweg umstellen, ein Klick stellt nichts um
+  assert.equal(I({ pointerType: "mouse", onGrip: true, movedPx: 3 }), "pending");
+  assert.equal(I({ pointerType: "mouse", onGrip: true, movedPx: C.MIN_DRAG_PX }), "move");
+  assert.equal(I({ pointerType: "pen", onGrip: true, movedPx: 20 }), "move");
+  // Finger am Griff: wischen vor dem langen Druck verschiebt, nach dem langen Druck stellt um
+  assert.equal(I({ pointerType: "touch", onGrip: true, movedPx: 20, heldMs: 100 }), "pan");
+  assert.equal(I({ pointerType: "touch", onGrip: true, movedPx: 2, heldMs: 100 }), "pending");
+  assert.equal(I({ pointerType: "touch", onGrip: true, movedPx: 2, heldMs: C.LONG_PRESS_MS }), "pending");
+  assert.equal(I({ pointerType: "touch", onGrip: true, movedPx: 20, heldMs: C.LONG_PRESS_MS }), "move");
+  // Raumansicht: Schränke selbst halten die Fläche nicht mehr fest, gezogen wird nur am Griff
+  const room = pub("racks-room-ui.js");
+  assert.doesNotMatch(room, /data-rc-nopan/);
+  assert.match(room, /data-rc-grip/);
+  assert.match(room, /dragIntent\(/);
+  assert.match(pub("racks-canvas-ui.js"), /cancelPan\(pointerId\)/);
+});
+
+test("Flächen räumen abgehängte Vorgänger beim Anlegen weg (Review K4)", () => {
+  const ui = pub("racks-canvas-ui.js");
+  const at = ui.indexOf("rcHandles.add(handle)");
+  assert.ok(at > 0);
+  assert.match(ui.slice(Math.max(0, at - 300), at), /if \(!h\.root\.isConnected\) rcHandles\.delete\(h\)/);
 });

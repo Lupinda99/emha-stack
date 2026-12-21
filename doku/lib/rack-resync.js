@@ -239,10 +239,21 @@ function depthChangeProblem(device, depthMm, rack, rackDevices) {
 
 const GENERIC = () => rackLibrary.MODELS.filter((m) => m.vendor === rackLibrary.VENDOR);
 
-// Eindeutige Zuordnung zu einem generischen Modell: gleicher Typ, gleiche HE, gleiche Port- und SFP-Zahl; bei
-// eingetragenen Stromanschlüssen auch deren Zahl; bei mehreren Treffern entscheidet PoE. Rückgabe
-// { model } (eindeutig) oder { candidates } (keiner oder mehrere).
-function matchGeneric(row, { onShelf = false, isShelfWithDevices = false, models = GENERIC() } = {}) {
+// Automatisch zugeordnet werden nur Bauteile ohne eigene Technik (Review 4, W2): Patchfelder und Fachböden. Ein
+// Switch/Firewall/Router/Server/USV ohne Modell ist fast immer ein Herstellergerät – dort nur Vorschlag, Zuordnung
+// ausschließlich per --assign.
+const AUTO_CATEGORIES = new Set(["patchpanel", "fachboden"]);
+
+// Zuordnung zu einem generischen Modell: gleicher Typ, gleiche HE, gleiche Port- und SFP-Zahl; bei eingetragenen
+// Stromanschlüssen auch deren Zahl; bei mehreren Treffern entscheidet PoE. Rückgabe { model } (eindeutig UND
+// automatisch erlaubt) oder { candidates } (keiner, mehrere oder nur als Vorschlag).
+function matchGeneric(row, opts = {}) {
+  const hit = genericCandidates(row, opts);
+  if (hit.length === 1 && AUTO_CATEGORIES.has(hit[0].category)) return { model: hit[0] };
+  return { candidates: hit };
+}
+
+function genericCandidates(row, { onShelf = false, isShelfWithDevices = false, models = GENERIC() } = {}) {
   let c = models.filter((m) => {
     const n = rackLibrary.modelCounts(m);
     return m.type === row.type && m.height_u === row.height_u
@@ -255,7 +266,7 @@ function matchGeneric(row, { onShelf = false, isShelfWithDevices = false, models
     const byPoe = c.filter((m) => !!m.poe === !!row.poe);
     if (byPoe.length) c = byPoe;
   }
-  return c.length === 1 ? { model: c[0] } : { candidates: c };
+  return c;
 }
 
 // Namens-Vorschläge für Herstellermodelle (nie automatisch): Artikelnummer im Namen, oder gleiche Zahl im Namen
@@ -426,18 +437,20 @@ const FIELD_NAMES = {
 function planTemplate({ tpl, target, old = null, assign = false }) {
   const fields = {};
   const notes = [];
-  const follow = (field, tableDefault) => {
+  // Bei Zuordnung folgen Portzahlen und Höhe dem Modell (Bauplan); Tiefe/Leistung wie bei Geräten nur, wenn sie leer
+  // sind oder noch dem alten Modellwert entsprechen (Review 4, K1).
+  const follow = (field, tableDefault, onAssign) => {
     const v = tpl[field] ?? null;
     if (v === target[field]) return;
-    if (assign || v === tableDefault || (old && v === old[field])) fields[field] = target[field];
+    if ((assign && onAssign) || v === tableDefault || (old && v === old[field])) fields[field] = target[field];
     else notes.push(`${FIELD_NAMES[field]}: ${v ?? "leer"} eingetragen, Modell ${target[field] ?? "leer"} – eigener Wert bleibt`);
   };
-  follow("port_count", undefined);
-  follow("sfp_port_count", undefined);
-  follow("power_port_count", 0);
-  follow("height_u", undefined);
-  if (target.depth_mm != null) follow("depth_mm", null);
-  if (target.power_w != null) follow("power_w", null);
+  follow("port_count", undefined, true);
+  follow("sfp_port_count", undefined, true);
+  follow("power_port_count", 0, true);
+  follow("height_u", undefined, true);
+  if (target.depth_mm != null) follow("depth_mm", null, false);
+  if (target.power_w != null) follow("power_w", null, false);
   if (old && tpl.poe !== target.poe && tpl.poe === old.poe) fields.poe = target.poe;
   if (assign && tpl.library_model !== target.id) fields.library_model = target.id;
   return { fields, notes, changeCount: Object.keys(fields).length };

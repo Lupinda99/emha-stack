@@ -564,8 +564,8 @@ function renderRackView(rack, devices, connections, templates) {
   // schmaler gezeichnet, statt waagerecht zu scrollen. Die Zielangaben der Stummel brauchen 190 px, die Kabelwege ca. 60.
   const portIds = new Set(devices.flatMap((d) => d.ports.map((p) => p.id)));
   const hasStubs = connections.some((c) => portIds.has(c.port_a_id) !== portIds.has(c.port_b_id));
-  // Höchstgröße (2026-12-21): ein Zoom für die ganze Zeichnung — Einpassen in die Fensterhöhe, höchstens HE_MAX_PX je HE,
-  // oder die gemerkte Wahl; im Patch-Modus am Handy mindestens 2× (racks-canvas-ui.js rackViewZoom). Gezeichnet wird in
+  // Größe (2026-12-21): ein Zoom für die ganze Zeichnung — Vorgabe 32–40 px je HE, „Einpassen“ oder die gemerkte
+  // Wahl; im Patch-Modus am Handy mindestens 2× (racks-canvas-ui.js rackViewZoom). Gezeichnet wird in
   // Grundgröße, verkleinert per CSS zoom — die verfügbare Breite gilt deshalb in Grundgröße geteilt durch den Zoom.
   const zoom = rackViewZoom(rack.height_u);
   const room = rackAvailableWidth() / zoom.zoom - (hasStubs ? 190 : 0) - 60;
@@ -865,6 +865,8 @@ function renderRackView(rack, devices, connections, templates) {
   // Kabel in 2D (Stufe 1): nach dem Zeichnen ausmessen. Klick auf ein Kabel oder eine Zeile der
   // Kabelliste öffnet die Verbindung über ihr Ende in diesem Schrank.
   if (!rackView3d) rackPanelDetailSync(view);
+  // Größe nachmessen (Einpassen passt wirklich, am Handy volle Breite) — vor dem Ausmessen der Kabel.
+  if (!rackView3d) rackZoomSettle(view, zoom);
   if (!rackView3d) wireRackCables(view, rack, devices, connections, {
     onOpen: (connId) => {
       const c = connections.find((x) => x.id === connId);
@@ -874,6 +876,8 @@ function renderRackView(rack, devices, connections, templates) {
     },
     onToggle: () => renderRackView(rack, devices, connections, templates),
   });
+  // Am Handy noch einmal: die Zielangaben der Kabel machen den Schrank breiter (Kabel sind in Grundgröße gezeichnet).
+  if (!rackView3d) rackZoomSettle(view, zoom);
   if (!rackView3d) requestAnimationFrame(() => patchHighlightPath(view));
   // 3D (Stufe 3): Szene laden, Auswahl und Sprung in die 2D-Ansicht. Kabelnetz und Legende verdrahtet die 3D-Oberfläche selbst.
   if (rackView3d) {

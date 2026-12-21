@@ -233,7 +233,13 @@ function wireRackPair(pd, between) {
   patchHighlightPath(view);
   const rc = view.querySelector(".rc");
   if (!rc) return;
-  const canvas = wireRackCanvas(rc, d.key, { fontPx: ROOM_FONT_PX, portPx: patchUi.on ? pd.portPx : 0, fitMax: window.dokuRackCanvas.HE_MAX_PX / ROOM_UNIT_PX });
+  const canvas = wireRackCanvas(rc, d.key, {
+    fontPx: ROOM_FONT_PX,
+    portPx: patchUi.on ? pd.portPx : 0,
+    fitMax: window.dokuRackCanvas.HE_MAX_PX / ROOM_UNIT_PX,
+    // Vorgabe wie in der Schrankansicht: 32–40 px je HE (lesbar), „Alles zeigen“ passt ein.
+    initialScale: (fitScale) => window.dokuRackCanvas.hePxScale(fitScale, ROOM_UNIT_PX),
+  });
   if (patchUi.on) rcWirePatch(view, canvas, patchCtx);
 }
 

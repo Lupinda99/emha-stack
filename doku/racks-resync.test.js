@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const R = require("./lib/rack-resync");
 const LIB = require("./public/racks-library");
-const { parseArgs } = require("./scripts/racks-resync");
+const { parseArgs, scopeOf } = require("./scripts/racks-resync");
 
 const X = R.EXTRA_BASE;
 
@@ -181,13 +181,22 @@ test("Zuordnung (assign): Portzahlen folgen, Modell wird gesetzt, eigene Tiefe b
   assert.deepEqual(plan.creates.map((c) => c.kind), ["power", "dsl"]);
 });
 
-test("eindeutige generische Zuordnung, Mehrdeutiges bleibt Vorschlag", () => {
+test("automatisch nur Patchfelder/Fachböden; Switch, Firewall … nur als Vorschlag (Review 4, W2)", () => {
   const pp = R.matchGeneric({ type: "patchpanel", height_u: 1, port_count: 24, sfp_port_count: 0, power_port_count: 0, poe: false });
   assert.equal(pp.model && pp.model.id, "generic-patch-24");
   const sw = R.matchGeneric({ type: "switch", height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 0, poe: false });
-  assert.equal(sw.model && sw.model.id, "generic-switch-24-2sfp");
+  assert.equal(sw.model, undefined, "Switch nie automatisch");
+  assert.deepEqual(sw.candidates.map((m) => m.id), ["generic-switch-24-2sfp"], "aber als Vorschlag");
   const sw48 = R.matchGeneric({ type: "switch", height_u: 1, port_count: 48, sfp_port_count: 4, power_port_count: 0, poe: true });
-  assert.equal(sw48.model && sw48.model.id, "generic-switch-48-poe", "PoE entscheidet zwischen zwei Treffern");
+  assert.deepEqual(sw48.candidates.map((m) => m.id), ["generic-switch-48-poe"], "PoE entscheidet zwischen zwei Vorschlägen");
+  // Die Prod-Firewall ohne Modell (Securepoint, 6 Ports) wird nicht generisch festgeschrieben.
+  const fw = R.matchGeneric({ type: "firewall", height_u: 1, port_count: 6, sfp_port_count: 0, power_port_count: 0 });
+  assert.equal(fw.model, undefined);
+  for (const t of ["router", "server", "ups"]) {
+    assert.ok(LIB.MODELS.filter((m) => m.vendor === LIB.VENDOR && m.type === t).every((m) => !R.matchGeneric({ type: t, height_u: m.height_u, ...LIB.modelCounts(m), poe: m.poe }).model), t);
+  }
+  const shelf = R.matchGeneric({ type: "other", height_u: 2, port_count: 0, sfp_port_count: 0, power_port_count: 0 }, { isShelfWithDevices: true });
+  assert.equal(shelf.model && shelf.model.id, "generic-fachboden-2u-750", "Boden mit Geräten darauf: eindeutig");
   const other = R.matchGeneric({ type: "other", height_u: 1, port_count: 0, sfp_port_count: 0, power_port_count: 0 });
   assert.equal(other.model, undefined);
   assert.ok(other.candidates.length > 1, "Blende/Boden/Kabelführung: mehrdeutig");
@@ -221,6 +230,13 @@ test("Vorlagen: Felder folgen bei altem Wert, eigene bleiben", () => {
   assert.ok(plan.notes.some((n) => /Tiefe|depth|eigener Wert/.test(n)));
   const after = { ...tpl, ...plan.fields };
   assert.equal(R.planTemplate({ tpl: after, target: sp, old }).changeCount, 0);
+  // Zuordnung (Review 4, K1): Portzahlen/Höhe folgen, eigene Tiefe/Leistung bleiben, leere werden gefüllt.
+  const own = { ...tpl, library_model: null, depth_mm: 180, power_w: null };
+  const a = R.planTemplate({ tpl: own, target: sp, old: null, assign: true });
+  assert.equal(a.fields.depth_mm, undefined);
+  assert.equal(a.fields.power_w, 20);
+  assert.equal(a.fields.port_count, 6);
+  assert.equal(a.fields.library_model, "m");
 });
 
 test("isTemplateLabel", () => {
@@ -233,7 +249,13 @@ test("isTemplateLabel", () => {
 
 test("Aufruf: Probelauf ist Vorgabe, --assign wird geprüft", () => {
   assert.equal(parseArgs([]).apply, false);
-  assert.equal(parseArgs(["--apply"]).apply, true);
+  assert.throws(() => parseArgs(["--apply"]), /--customer <id> oder --all/, "alle Kunden nur ausdrücklich (K2)");
+  assert.equal(parseArgs(["--apply", "--all"]).apply, true);
+  assert.deepEqual(scopeOf(parseArgs([])), { devices: true, templates: false }, "Probelauf: alle Kunden, ohne Vorlagen");
+  assert.deepEqual(scopeOf(parseArgs(["--apply", "--templates"])), { devices: false, templates: true });
+  assert.deepEqual(scopeOf(parseArgs(["--apply", "--customer", "3", "--templates"])), { devices: true, templates: true });
+  assert.throws(() => parseArgs(["--customer", "3", "--all"]), /schließen sich aus/);
+  assert.throws(() => parseArgs(["--apply", "--templates", "--assign", "5=generic-patch-24"]), /--assign braucht/);
   const o = parseArgs(["--customer", "3", "--assign", "12=generic-patch-24", "--assign-template", "4=generic-switch-8"]);
   assert.equal(o.customer, 3);
   assert.equal(o.assign.get(12), "generic-patch-24");
@@ -251,6 +273,14 @@ test("Grundstand: jeder Modell-Schlüssel des Grundstands gibt es weiterhin (nie
   assert.deepEqual(Object.keys(R.modelSpec(m)).sort(), Object.keys(base.models[m.id]).sort());
 });
 
+test("Verlauf ohne device_id (Review 4, W1): audit_log.device_id meint Inventargeräte", () => {
+  const src = fs.readFileSync(path.join(__dirname, "scripts", "racks-resync.js"), "utf8");
+  for (const call of src.split("logAudit(").slice(1)) {
+    const args = call.slice(0, call.indexOf("{ emit: false }"));
+    assert.doesNotMatch(args, /deviceId/, args);
+  }
+});
+
 test("Dosen/Strecken: Text und Schutz beim Verringern in rack-routes.js (Befund 2026-12-21)", () => {
   assert.equal(R.outletText({ label: "2.05", room: "Büro" }), "die Dose „2.05“ (Büro)");
   assert.equal(R.outletText({ label: "2.05", room: "" }), "die Dose „2.05“");
@@ -259,4 +289,41 @@ test("Dosen/Strecken: Text und Schutz beim Verringern in rack-routes.js (Befund 
   const del = src.slice(src.indexOf("DELETE FROM ports WHERE id = ANY($1)"), src.indexOf("del.rowCount !== dropped.length"));
   assert.match(del, /NOT EXISTS \(SELECT 1 FROM patch_outlets o WHERE o\.port_id = ports\.id OR o\.peer_port_id = ports\.id\)/);
   assert.match(src, /rackResync\.referencedPortIds\(pool, dropped\.map/);
+});
+
+test("Fehler beim Anwenden: ROLLBACK scheitert → Verbindung verworfen, Lauf geht weiter, Fehler gezählt (Review 4, K3)", async () => {
+  const { run } = require("./scripts/racks-resync");
+  const devices = [1, 2].map((id) => ({ id, rack_id: 5, name: `PF${id}`, type: "patchpanel", position_u: id, height_u: 1, port_count: 24, sfp_port_count: 0,
+    power_port_count: 0, depth_mm: null, power_w: null, poe: false, library_model: null, shelf_id: null, mount_side: "front" }));
+  const portRows = (id) => Array.from({ length: 24 }, (_, i) => ({ id: id * 100 + i, port_number: i + 1, kind: "rj45", label: "" }));
+  const read = async (sql, a) => {
+    if (/FROM racks r JOIN customers/.test(sql)) return { rows: [{ id: 5, name: "S", customer_id: 9, customer_name: "K" }] };
+    if (/SELECT id FROM devices WHERE rack_id/.test(sql)) return { rows: devices.map((d) => ({ id: d.id })) };
+    if (/SELECT rack_id FROM devices/.test(sql)) return { rows: [{ rack_id: 5 }] };
+    if (/FROM racks WHERE id/.test(sql)) return { rows: [{ id: 5, depth_mm: 800 }] };
+    if (/SELECT \* FROM devices WHERE id/.test(sql)) return { rows: devices.filter((d) => d.id === a[0]) };
+    if (/FROM ports WHERE device_id/.test(sql)) return { rows: portRows(a[0]) };
+    if (/FROM devices WHERE rack_id/.test(sql)) return { rows: devices };
+    if (/FROM ports p/.test(sql)) return { rows: [] };
+    throw new Error("unerwartet: " + sql);
+  };
+  const released = [];
+  const db = {
+    query: read,
+    connect: async () => ({
+      query: async (sql, a) => {
+        if (sql === "BEGIN") return {};
+        if (sql === "ROLLBACK") throw new Error("Verbindung weg");
+        if (/^UPDATE devices/.test(sql.trim())) throw new Error("Schreibfehler");
+        return read(sql, a);
+      },
+      release: (err) => released.push(err ? err.message : null),
+    }),
+  };
+  const lines = [];
+  const t = await run(db, async () => {}, { apply: true, all: true }, { source: "", models: {} }, (l) => lines.push(l));
+  assert.equal(t.devices, 2, "zweites Gerät wird trotzdem bearbeitet");
+  assert.equal(t.errors, 2);
+  assert.deepEqual(released, ["Verbindung weg", "Verbindung weg"]);
+  assert.match(lines.join("\n"), /Fehler: Schreibfehler – Gerät unverändert/);
 });

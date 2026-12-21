@@ -478,13 +478,18 @@ druckt wie bisher die gezeigte Ansicht, die Patchliste eines Geräts steht im Me
 
 ## Größe der Schrankansicht
 
-Beim Öffnen passt doku den Schrank ins Fenster ein: ein 42-HE-Schrank steht auch auf einem Notebook
-(1366 × 768) ganz ohne Scrollen da. Kleine Schränke werden dabei nicht aufgeblasen: eine Höheneinheit
-wird höchstens 48 Pixel hoch — groß genug, dass die Anschlüsse eines 24-Port-Switches lesbar und mit der
-Maus zu treffen sind. Neben der Legende stehen **Einpassen**, **−**, **+** und **100 %** (Grundgröße).
-Deine Wahl merkt sich doku für alle Schränke, bis du wieder **Einpassen** drückst; im Patch-Modus gilt
-derselbe Zoom. Gedruckt wird immer in Grundgröße. Die Übersicht (Strom, Kabelliste, Verbindungen)
-steht neben dem Schrank, sobald daneben Platz ist.
+Beim Öffnen zeigt doku den Schrank in einer **lesbaren Größe**: so groß, wie er ins Fenster passen würde, aber eine
+Höheneinheit mindestens 32 und höchstens 40 Pixel hoch. Am Notebook scrollst du bei einem 42-HE-Schrank also
+senkrecht; auf großen Monitoren und bei kleinen Schränken wird nichts aufgeblasen. Die Portnummern der Patchfelder
+bleiben dabei lesbar. Die Leiste mit Vorder-/Rückseite, Legende und Größe bleibt beim Scrollen oben stehen, die
+Übersicht (Strom, Kabelliste, Verbindungen) bleibt neben dem Schrank sichtbar.
+
+- **Normal**: die lesbare Größe (Vorgabe).
+- **Einpassen**: der ganze Schrank passt ins Fenster (darf dafür klein werden); die Seite rollt zum Schrank.
+- **−**, **+** und **100 %** (Grundgröße).
+
+Deine Wahl merkt sich doku für alle Schränke. Am Handy nutzt der Schrank die Breite, im Patch-Modus startet er dort
+mit 2×. Gedruckt wird immer in Grundgröße. **Schränke nebeneinander** öffnen in derselben Größe je Höheneinheit.
 
 Tischgeräte auf Fachböden zeigen einen kurzen Namen ohne Hersteller („Black Dwarf“ statt
 „Securepoint Black Dwarf“); der volle Name steht im Tooltip. In der Verbindungsübersicht neben dem
@@ -519,8 +524,9 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
   Gegenstelle im Tooltip.
 - **Kennzahlen**: Schränke, belegte und freie Höheneinheiten, Leistung gesamt und je Schrank, Kabel
   zwischen Schränken.
-- **Umstellen**: Schrank in der Reihe greifen und an den neuen Platz ziehen, auch in eine andere
-  Reihe. Per Tastatur: Fokus auf den Schrank, **Alt + Pfeil links/rechts** verschiebt um einen Platz.
+- **Umstellen**: am **Griff** (die sechs Punkte oben im Schrank) ziehen, an den neuen Platz, auch in eine
+  andere Reihe. Am Touchscreen den Griff erst lange drücken, dann ziehen; ein normaler Wisch verschiebt immer
+  nur die Fläche. Im Patch-Modus und ganz herausgezoomt gibt es keinen Griff. Per Tastatur: Fokus auf den Schrank, **Alt + Pfeil links/rechts** verschiebt um einen Platz.
   Oder **Verschieben …** in der Tabelle „Schränke im Raum“ bzw. im Schrank unter Mehr › **Im Raum
   verschieben …**: Raum, Reihe und Platz wählen, auch „Ohne Raum“. Die Nachbarn rücken nach.
 - **Neuer Schrank im Raum**: **+ Schrank in diesem Raum** legt ihn am rechten Ende der gewählten Reihe
@@ -553,7 +559,8 @@ stehen dann in voller Größe nebeneinander (Adresse `#/schrank/<a>?neben=<b>`),
 **Vorn**/**Hinten**; **Weiteren Schrank daneben …** nimmt bis zu zwölf dazu, **Aus der Ansicht**
 nimmt einen wieder heraus. Das geht auch ohne Raum und für Schränke an verschiedenen Standorten. Kabel
 zwischen den gezeigten Schränken hängen als Bogen von Anschluss zu Anschluss, die Liste darunter nennt
-sie alle. Mit **Patchen** steckst du direkt zwischen den Schränken. Zoomen und Verschieben wie im Raum.
+sie alle. Mit **Patchen** steckst du direkt zwischen den Schränken. Zoomen und Verschieben wie im Raum; **Alles zeigen**
+passt alle Schränke ein.
 Unter 900 Pixel Breite stehen die Schränke untereinander. Stehen sie ohne Raum, bietet Mehr **In einen
 Raum legen …** an.
 

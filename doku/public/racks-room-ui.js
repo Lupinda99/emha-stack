@@ -250,9 +250,13 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
         <rect class="rr-body" x="${r.faceX}" y="${r.bodyTop}" width="${dr.faceW}" height="${r.rack.height_u * dr.unitPx}"/>
         ${devs}${ports}`;
       if (patching || !link) return `<g class="rr-rack${patching ? " is-patching" : ""}" data-rack-id="${r.id}">${inner}</g>`;
-      return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}"${drag ? " data-rc-nopan" : ""} aria-label="Schrank ${escapeHtml(r.rack.name)}${r.rack.room_pos ? `, Platz ${r.rack.room_pos}` : ""}, öffnen${drag ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
+      // Umstellen per Ziehen nur am Griff oben im Schrank (Review W3): sonst verschiebt Ziehen immer die Fläche.
+      const grip = drag
+        ? `<g class="rr-grip" data-rc-grip data-rack-id="${r.id}" transform="translate(${r.x + r.w / 2} ${r.y + 2})"><g class="rr-grip-in"><title>Schrank umstellen: am Griff ziehen (am Touchscreen erst lange drücken)</title><rect class="rr-grip-hit" x="-22" y="0" width="44" height="26" rx="6"/>${[-6, 0, 6].map((x) => [9, 17].map((y) => `<circle class="rr-grip-dot" cx="${x}" cy="${y}" r="1.6"/>`).join("")).join("")}</g></g>`
+        : "";
+      return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}" aria-label="Schrank ${escapeHtml(r.rack.name)}${r.rack.room_pos ? `, Platz ${r.rack.room_pos}` : ""}, öffnen${drag ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
         ${inner}
-      </a>`;
+      </a>${grip}`;
     })
     .join("");
 }
@@ -475,12 +479,13 @@ function wireRoomView(data, between) {
     arrange: true,
   });
   if (patchUi.on) rcWirePatch(view, canvas, patchCtx);
-  else if (meState.canWrite) wireRoomDrag(data, reload);
+  else if (meState.canWrite) wireRoomDrag(data, reload, canvas);
 }
 
 // Verschieben: Schrank in der Reihe greifen und an den neuen Platz ziehen (auch in eine andere Reihe), oder per Tastatur
-// Alt + Pfeil links/rechts um einen Platz. Ein kurzer Klick ohne Bewegung öffnet den Schrank wie bisher.
-function wireRoomDrag(data, reload) {
+// Alt + Pfeil links/rechts um einen Platz. Gezogen wird nur am Griff oben im Schrank (Maus: ab 8 px Weg; Finger: erst
+// nach langem Druck) — sonst verschiebt Ziehen die Fläche, ein Klick öffnet den Schrank.
+function wireRoomDrag(data, reload, canvas) {
   const RR = window.dokuRackRoom;
   const side = roomViewSide === "rear" ? "rear" : "front";
   const move = async (rack, row, pos) => {
@@ -508,32 +513,74 @@ function wireRoomDrag(data, reload) {
       const pos = Math.max(1, Math.min(count, rack.room_pos + step));
       move(rack, rack.room_row, pos);
     });
+  });
+  // Ziehen am Griff (racks-canvas.js dragIntent): Maus/Stift nach Mindestweg, Finger erst nach langem Druck.
+  view.querySelectorAll(".rr-grip[data-rc-grip]").forEach((grip) => {
+    const rack = data.racks.find((r) => r.id === Number(grip.dataset.rackId));
+    const el = view.querySelector(`.rr-rack[data-rack-id="${rack.id}"]`);
     let start = null;
     let dragging = false;
     let target = null;
-    el.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      start = { x: ev.clientX, y: ev.clientY };
+    let timer = null;
+    const decide = (ev) =>
+      window.dokuRackCanvas.dragIntent({
+        pointerType: start.type,
+        onGrip: true,
+        patching: patchUi.on,
+        heldMs: start.armed ? Infinity : performance.now() - start.at,
+        movedPx: Math.hypot(ev.clientX - start.x, ev.clientY - start.y),
+      });
+    const begin = (pointerId) => {
+      dragging = true;
+      grip.classList.add("is-dragging");
+      if (el) el.classList.add("is-dragging");
+      try {
+        grip.setPointerCapture(pointerId);
+      } catch {
+        /* ältere Browser: ohne Zeigerfang */
+      }
+    };
+    grip.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      start = { x: ev.clientX, y: ev.clientY, at: performance.now(), type: ev.pointerType, armed: false, id: ev.pointerId };
       dragging = false;
-    });
-    el.addEventListener("click", (ev) => {
-      if (dragging) {
+      if (ev.pointerType === "touch") {
+        // Langer Druck: der Finger gehört ab jetzt dem Griff, nicht mehr der Fläche.
+        timer = setTimeout(() => {
+          if (!start || start.moved) return;
+          start.armed = true;
+          canvas.cancelPan(start.id);
+          grip.classList.add("is-armed");
+          try {
+            grip.setPointerCapture(start.id);
+          } catch {
+            /* ohne Zeigerfang */
+          }
+        }, window.dokuRackCanvas.LONG_PRESS_MS);
+      } else {
+        // Maus/Stift: Zeiger gleich fangen, sonst verlässt eine schnelle Bewegung den Griff vor dem Mindestweg.
         ev.preventDefault();
-        dragging = false;
+        try {
+          grip.setPointerCapture(ev.pointerId);
+        } catch {
+          /* ohne Zeigerfang */
+        }
       }
     });
     const onMove = (ev) => {
-      if (!start) return;
-      if (!dragging && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) return;
+      if (!start || ev.pointerId !== start.id) return;
       if (!dragging) {
-        dragging = true;
-        el.classList.add("is-dragging");
-        try {
-          el.setPointerCapture(ev.pointerId);
-        } catch {
-          /* ältere Browser: ohne Zeigerfang */
+        const intent = decide(ev);
+        if (intent === "pan") {
+          // Gewischt, bevor der lange Druck um war: die Fläche verschiebt, der Griff tut nichts.
+          clearTimeout(timer);
+          start = null;
+          return;
         }
+        if (intent !== "move") return;
+        begin(ev.pointerId);
       }
+      ev.preventDefault();
       view.querySelectorAll(".room-drop-mark").forEach((m) => m.setAttribute("visibility", "hidden"));
       view.querySelectorAll(".room-row").forEach((s) => s.classList.remove("is-drop"));
       const under = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -561,16 +608,21 @@ function wireRoomDrag(data, reload) {
       mark.setAttribute("visibility", "visible");
     };
     const onUp = () => {
+      clearTimeout(timer);
       if (!start) return;
       start = null;
-      el.classList.remove("is-dragging");
+      grip.classList.remove("is-dragging", "is-armed");
+      if (el) el.classList.remove("is-dragging");
       view.querySelectorAll(".room-drop-mark").forEach((m) => m.setAttribute("visibility", "hidden"));
       view.querySelectorAll(".room-row").forEach((s) => s.classList.remove("is-drop"));
       if (dragging && target) move(rack, target.row, target.pos);
+      dragging = false;
     };
-    el.addEventListener("pointermove", onMove);
-    el.addEventListener("pointerup", onUp);
-    el.addEventListener("pointercancel", onUp);
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onUp);
+    grip.addEventListener("pointercancel", onUp);
+    // Ein Klick auf den Griff öffnet nichts.
+    grip.addEventListener("click", (ev) => ev.stopPropagation());
   });
 }
 

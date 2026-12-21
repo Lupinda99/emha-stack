@@ -88,7 +88,9 @@ if (!enabled) {
     assert.match(text, /Probelauf/);
     assert.match(text, /generic-patch-24 \(eindeutig\)/);
     assert.match(text, /unbekannter Modell-Schlüssel „gibt-es-nicht“/);
-    assert.match(text, /Securepoint 100.*Vorschlag: .*securepoint/i);
+    // Review 4 (B1/W2): eine Firewall ohne Modell wird nie automatisch zugeordnet, auch wenn ein generisches Modell passt.
+    assert.match(text, /Securepoint 100.*kein Modell; Vorschlag: .*generic-firewall-6.*securepoint/i);
+    assert.match(text, /Gerätevorlagen: übersprungen \(dafür --templates\)/);
     assert.ok(t.changes > 0);
   });
 
@@ -101,7 +103,7 @@ if (!enabled) {
 
   test("Anwenden: Anschlüsse, Felder, Schutz von Kabel und Dose, Verlauf", async () => {
     const lines = [];
-    const t = await run(db.pool, logAudit, { apply: true }, baseline, (l) => lines.push(l));
+    const t = await run(db.pool, logAudit, { apply: true, all: true, templates: true }, baseline, (l) => lines.push(l));
     assert.equal(t.errors, 0, lines.join("\n"));
 
     const sw = await device(f.sw);
@@ -136,26 +138,46 @@ if (!enabled) {
     const tpl = (await q(`SELECT * FROM device_templates WHERE id = $1`, [f.tpl])).rows[0];
     assert.equal(tpl.library_model, "generic-patch-24");
 
-    const audit = (await q(`SELECT entity_type, entity_name, actor, customer_id FROM audit_log WHERE actor = $1 ORDER BY id`, [R.ACTOR])).rows;
+    const audit = (await q(`SELECT entity_type, entity_name, actor, customer_id, device_id FROM audit_log WHERE actor = $1 ORDER BY id`, [R.ACTOR])).rows;
+    // audit_log.device_id meint Inventargeräte (general_devices) – nie die Schrankgeräte-ID eintragen (Review 4, W1).
+    assert.ok(audit.length > 0);
+    assert.ok(audit.every((a) => a.device_id === null), JSON.stringify(audit));
     assert.ok(audit.some((a) => a.entity_type === "device" && a.entity_name === "Switch EG" && a.customer_id === f.kunde));
     assert.ok(audit.some((a) => a.entity_type === "device_template" && a.entity_name === "Abgleich-PF-24"));
   });
 
   test("ausdrückliche Zuordnung (--assign) mit Typprüfung, danach zweiter Lauf = 0 Änderungen", async () => {
     let lines = [];
-    let t = await run(db.pool, logAudit, { apply: true, assign: new Map([[f.sp, "generic-switch-8"]]) }, baseline, (l) => lines.push(l));
+    let t = await run(db.pool, logAudit, { apply: true, all: true, assign: new Map([[f.sp, "generic-switch-8"]]) }, baseline, (l) => lines.push(l));
     assert.match(lines.join("\n"), /anderer Gerätetyp/);
     assert.equal((await device(f.sp)).library_model, null);
 
     lines = [];
-    t = await run(db.pool, logAudit, { apply: true, assign: new Map([[f.sp, "generic-firewall-6"]]) }, baseline, (l) => lines.push(l));
+    t = await run(db.pool, logAudit, { apply: true, all: true, assign: new Map([[f.sp, "generic-firewall-6"]]) }, baseline, (l) => lines.push(l));
     assert.equal(t.errors, 0, lines.join("\n"));
     const sp = await device(f.sp);
     assert.equal(sp.library_model, "generic-firewall-6");
     assert.equal(sp.power_port_count, 1);
 
+    // Generisches Modell durch das Herstellermodell ersetzen (Review 4, W2): Ports 5/6 frei → weg, Strom 2, Sonderanschlüsse.
     lines = [];
-    t = await run(db.pool, logAudit, { apply: true }, baseline, (l) => lines.push(l));
+    t = await run(db.pool, logAudit, { apply: true, customer: f.kunde, assign: new Map([[f.sp, "securepoint-rc100-g5-rev2"]]) }, baseline, (l) => lines.push(l));
+    assert.equal(t.errors, 0, lines.join("\n"));
+    const rc = await device(f.sp);
+    assert.equal(rc.library_model, "securepoint-rc100-g5-rev2");
+    assert.equal(rc.port_count, 4);
+    assert.equal(rc.power_port_count, 2);
+    assert.equal(rc.height_u, 1);
+    const rcPorts = await ports(f.sp);
+    assert.equal(rcPorts.filter((p) => p.port_number >= R.EXTRA_BASE).length, 3);
+    assert.deepEqual(rcPorts.filter((p) => p.port_number < R.EXTRA_BASE).map((p) => p.kind), ["rj45", "rj45", "rj45", "rj45", "power", "power"]);
+    // Ein Herstellermodell lässt sich per Skript nicht mehr wechseln (nur in der App).
+    lines = [];
+    await run(db.pool, logAudit, { apply: true, customer: f.kunde, assign: new Map([[f.sp, "securepoint-rc100-g5-rev1"]]) }, baseline, (l) => lines.push(l));
+    assert.match(lines.join("\n"), /hat schon das Herstellermodell/);
+
+    lines = [];
+    t = await run(db.pool, logAudit, { apply: true, all: true, templates: true }, baseline, (l) => lines.push(l));
     assert.equal(t.changes, 0, lines.join("\n"));
     assert.match(lines.join("\n"), /0 Änderungen/);
   });

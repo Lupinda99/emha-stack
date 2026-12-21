@@ -2343,7 +2343,7 @@
 .room-row-svg .rr-rack:focus-visible { outline: none; }
 .room-row-svg .rr-rack:focus-visible .rr-frame,
 .room-row-svg .rr-rack:hover .rr-frame { stroke: var(--accent); stroke-width: 2.5; }
-.room-row-svg .rr-rack.is-dragging { opacity: 0.55; cursor: grabbing; }
+.room-row-svg .rr-rack.is-dragging { opacity: 0.55; }
 .rr-frame { fill: var(--surface-subtle); stroke: var(--border-strong); stroke-width: 1.5; }
 .rr-body { fill: var(--card); stroke: var(--border); stroke-width: 1; }
 .rr-rack-name { fill: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-anchor: middle; }
@@ -2546,3 +2546,30 @@
 /* Patch-Modus mit klickbaren Anschlüssen: die breite Klickfläche der Kabel läge über Nachbaranschlüssen. Ein Kabel
    zeigt sich dann über seinen belegten Anschluss. */
 .rc.is-ports-live :where(.rack-cable-hit, .rack-cable-end) { pointer-events: none; }
+/* Schrankansicht (Entscheidung 2026-12-21): die Werkzeugleiste mit Seite, Legende und Größe klebt unter der Kopfleiste;
+   die Übersicht (Strom, Kabelliste, Verbindungen) bleibt neben dem Schrank sichtbar und scrollt bei Bedarf selbst.
+   --rack-toolbar-h misst racks-canvas-ui.js (rackZoomSettle). Am Handy und im Druck nichts davon. */
+@media screen and (min-width: 640px) {
+  .rack-toolbar { position: sticky; top: var(--shell-header-h, var(--header-h, 64px)); z-index: 5; background: var(--bg); padding-block: var(--space-2); }
+  .rack-layout:not(.is-stacked) { align-items: flex-start; }
+  .rack-layout:not(.is-stacked) .device-summary {
+    position: sticky;
+    top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--rack-toolbar-h, 56px) + var(--space-2));
+    max-height: calc(100vh - var(--shell-header-h, var(--header-h, 64px)) - var(--rack-toolbar-h, 56px) - var(--space-4));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+/* Portnummern bleiben in der verkleinerten Schrankansicht lesbar: mindestens 6 px auf dem Bildschirm (Schrift in
+   Grundgröße gegen den Zoom gerechnet). Passt die Nummer nicht in den Anschluss, blendet racks-library-ui.js sie aus. */
+.rack-elevation .port.is-placed .port-nr { font-size: max(1em, calc(6px / var(--rack-zoom, 1))); line-height: 1; letter-spacing: -0.04em; }
+/* Griff zum Umstellen eines Schranks im Raum (Review W3): bleibt auf dem Bildschirm 44 × 26 px groß, egal wie weit
+   gezoomt ist; Ziehen anderswo verschiebt die Fläche. Ganz herausgezoomt (keine Namen mehr) ausgeblendet. */
+.rr-grip { cursor: grab; touch-action: none; }
+.rr-grip-in { transform: scale(calc(1 / var(--rc-scale, 1))); }
+.rr-grip-hit { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.rr-grip-dot { fill: var(--muted); }
+.rr-grip:hover .rr-grip-hit, .rr-grip.is-armed .rr-grip-hit, .rr-grip.is-dragging .rr-grip-hit { stroke: var(--accent-solid); stroke-width: 2; }
+.rr-grip.is-dragging { cursor: grabbing; }
+.rc[data-rc-detail="far"] .rr-grip { display: none; }
+@media print { .rr-grip { display: none; } }

@@ -165,7 +165,7 @@ test("Patch-Modus: Zoom kommt aus dem gemeinsamen Schrank-Zoom (Handy ≥ 2×, g
   assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: true }), 2);
   assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: false }), 0.4);
   assert.equal(C.rackZoomFrom(1, { fitZoom: 0.4, patching: true, touch: true }), 1, "gemerkte Wahl gewinnt");
-  assert.equal(C.parseRackZoomChoice("7"), "fit", "Unbekanntes wird ignoriert");
+  assert.equal(C.parseRackZoomChoice("7"), "auto", "Unbekanntes wird ignoriert");
   // ein alter zoom-Eintrag in den Patch-Vorgaben stört nicht, andere Vorgaben bleiben
   const old = patchUiContext({ touch: true, saved: { zoom: 3, purpose: "uplink" } });
   assert.equal(vm.runInContext("patchDefaults().purpose", old.ctx), "uplink");

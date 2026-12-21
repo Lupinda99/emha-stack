@@ -83,6 +83,16 @@ function wireRackCanvas(root, key, opts = {}) {
     overlay.setAttribute("height", content.h);
   };
   const fitT = () => C.fit(content, view, { max: fitMax });
+  // Vorgabe beim Öffnen: alles zeigen — oder (opts.initialScale) ein lesbarer Maßstab, oben bündig und waagerecht mittig.
+  const initialT = () => {
+    const f = fitT();
+    if (!opts.initialScale) return f;
+    let scale = opts.initialScale(f.scale);
+    // Handy: höchstens so groß, dass die Breite genutzt wird (senkrecht wird verschoben).
+    if (window.innerWidth < 640) scale = Math.max(f.scale, Math.min(scale, (view.w - 24) / content.w));
+    if (scale <= f.scale + 1e-4) return f;
+    return { scale, x: Math.max(12, (view.w - content.w * scale) / 2), y: 12 };
+  };
   const writeAddress = () => {
     clearTimeout(addrTimer);
     addrTimer = setTimeout(() => {
@@ -94,6 +104,8 @@ function wireRackCanvas(root, key, opts = {}) {
   const apply = (next, { remember = true } = {}) => {
     t = C.clampPan(next, content, view);
     stage.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.scale})`;
+    // Griffe (data-rc-grip) behalten so ihre Bildschirmgröße (CSS rechnet mit 1 / --rc-scale).
+    root.style.setProperty("--rc-scale", String(t.scale));
     root.dataset.rcDetail = C.detail(t.scale, fontPx);
     const live = C.portsLive(t.scale, portPx, rcPointer());
     root.classList.toggle("is-ports-live", live);
@@ -113,11 +125,11 @@ function wireRackCanvas(root, key, opts = {}) {
     user = true;
     apply(C.zoomAt(t, factor, at));
   };
-  const fitNow = () => {
+  const fitNow = (first = false) => {
     user = false;
     arrange();
     measure();
-    apply(fitT());
+    apply(first ? initialT() : fitT());
   };
   const restore = () => {
     const s = rcViews.get(key);
@@ -131,7 +143,7 @@ function wireRackCanvas(root, key, opts = {}) {
       stage.classList.toggle("is-across", !!s.across);
       measure();
       apply(s.t);
-    } else fitNow();
+    } else fitNow(true);
   };
   const clientPoint = (ev) => {
     const r = vp.getBoundingClientRect();
@@ -159,6 +171,9 @@ function wireRackCanvas(root, key, opts = {}) {
   vp.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     if (ev.target.closest("[data-rc-nopan], button, a[href]:not(.rr-rack), input, select, textarea")) return;
+    // Griff zum Umstellen: Maus und Stift ziehen dort den Schrank; ein Finger verschiebt auch hier die Fläche, bis ein
+    // langer Druck das Umstellen auslöst (racks-canvas.js dragIntent, Halter ruft cancelPan).
+    if (ev.pointerType !== "touch" && ev.target.closest("[data-rc-grip]")) return;
     pointers.set(ev.pointerId, clientPoint(ev));
     if (pointers.size === 1) pan = { start: clientPoint(ev), t, moved: false, id: ev.pointerId };
     else if (pointers.size === 2) {
@@ -297,10 +312,27 @@ function wireRackCanvas(root, key, opts = {}) {
     focus() {
       vp.focus({ preventScroll: true });
     },
+    // Ein laufendes Verschieben abbrechen (langer Druck auf einen Griff übernimmt den Finger).
+    cancelPan(pointerId) {
+      pointers.delete(pointerId);
+      if (pan && pan.id === pointerId) {
+        if (pan.moved) apply(pan.t);
+        pan = null;
+      }
+      pinch = null;
+      vp.classList.remove("is-panning");
+      try {
+        vp.releasePointerCapture(pointerId);
+      } catch {
+        /* nicht gefangen */
+      }
+    },
   };
   sizeViewport();
   measure();
   restore();
+  // Review K4: abgehängte Flächen (jedes Neuzeichnen legt eine neue an) gleich hier aufräumen, nicht erst beim Resize.
+  for (const h of [...rcHandles]) if (!h.root.isConnected) rcHandles.delete(h);
   rcHandles.add(handle);
   return handle;
 }
@@ -316,6 +348,8 @@ window.addEventListener("resize", () => {
 // --- Schrankansicht: Höchstgröße und Zoom (ein Regler, auch für den Patch-Modus) ----------------------------------------
 
 const RACK_ZOOM_KEY = "doku_rack_zoom";
+// Nach „Einpassen“ einmal zum Schrank rollen (nicht bei jedem Neuzeichnen, etwa nach einem Patch).
+let rackZoomScrollOnce = false;
 function rackZoomChoice() {
   try {
     return window.dokuRackCanvas.parseRackZoomChoice(localStorage.getItem(RACK_ZOOM_KEY));
@@ -330,27 +364,70 @@ function setRackZoomChoice(v) {
     /* privater Modus: gilt nur für diese Seite */
   }
 }
-// Verfügbare Höhe für den Schrank: Fensterhöhe ohne die klebende Kopfleiste der Shell und etwas Luft.
-function rackAvailableHeight() {
+// Höhe der klebenden Kopfleiste der Shell.
+function rackShellHeaderPx() {
   const css = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--shell-header-h")) || 0;
-  const header = css || document.querySelector(".shell-header, .app-header")?.offsetHeight || 56;
-  return window.innerHeight - header - 40;
+  return css || document.querySelector(".shell-header, .app-header")?.offsetHeight || 56;
+}
+// Verfügbare Höhe für den Schrank: Fenster ohne Kopfleiste, klebende Werkzeugleiste und etwas Luft. Erste Schätzung vor
+// dem Zeichnen; rackZoomSettle misst danach nach.
+function rackAvailableHeight() {
+  const bar = document.querySelector(".rack-toolbar")?.offsetHeight || 56;
+  return window.innerHeight - rackShellHeaderPx() - bar - 24;
 }
 // Wirksamer Zoom der Schrankansicht (relativ zu 76 bzw. 44 px je HE) und die gemerkte Wahl.
 function rackViewZoom(heightU) {
   const C = window.dokuRackCanvas;
   const choice = rackZoomChoice();
-  const fitZoom = C.rackFitZoom({ heightU, unitPx: rackUnitPx(), availH: rackAvailableHeight() });
-  return { choice, fitZoom, zoom: C.rackZoomFrom(choice, { fitZoom, patching: patchUi.on, touch: patchIsTouch() }) };
+  const geo = { heightU, unitPx: rackUnitPx(), availH: rackAvailableHeight() };
+  const fitZoom = C.rackFitZoom(geo);
+  const defaultZoom = C.rackDefaultZoom(geo);
+  const touch = patchIsTouch();
+  const zoom = C.rackZoomFrom(choice, { fitZoom, defaultZoom, patching: patchUi.on, touch });
+  return { choice, fitZoom, defaultZoom, patching: patchUi.on, touch, zoom };
+}
+// Nach dem Zeichnen nachmessen (Rahmen, Kopf und Kabelwege kennt die Schätzung nicht):
+// - Einpassen: das Schrankbild passt von seiner Oberkante (unter Kopf- und Werkzeugleiste) bis zur Fensterunterkante;
+//   direkt nach dem Klick rollt die Seite dorthin.
+// - Vorgabe am Handy (schmaler als 640 px): der Schrank nutzt die Breite (höchstens HE_MAX_PX je HE).
+// Setzt --rack-zoom und die Anzeige neu.
+function rackZoomSettle(view, z) {
+  const C = window.dokuRackCanvas;
+  const el = view.querySelector(".rack-elevation");
+  const scroll = rackZoomScrollOnce;
+  rackZoomScrollOnce = false;
+  const bar0 = view.querySelector(".rack-toolbar");
+  if (bar0) view.style.setProperty("--rack-toolbar-h", `${bar0.offsetHeight}px`);
+  if (!el || typeof z.choice === "number" || (z.patching && z.touch)) return;
+  const cap = C.HE_MAX_PX / rackUnitPx();
+  const bar = view.querySelector(".rack-toolbar");
+  const top = rackShellHeaderPx() + (bar ? bar.offsetHeight : 0) + 8;
+  // Ein paar Runden: der Zoom ändert die Breite, die der Schrank in Grundgröße bekommt.
+  for (let round = 0; round < 4; round++) {
+    const r = el.getBoundingClientRect();
+    if (!r.height || !r.width) return;
+    let next = z.zoom;
+    if (z.choice === "fit") next = Math.min(cap, (z.zoom * (window.innerHeight - top - 8)) / r.height);
+    else if (window.innerWidth < 640 && el.scrollWidth > el.clientWidth) next = Math.min(cap, (z.zoom * el.clientWidth) / el.scrollWidth);
+    next = Math.max(C.RACK_ZOOM.min, Math.floor(next * 1000) / 1000);
+    if (Math.abs(next - z.zoom) <= 0.002) break;
+    el.style.setProperty("--rack-zoom", String(next));
+    z.zoom = next;
+  }
+  const out = view.querySelector(".rack-zoom-tools .rc-zoom-value");
+  if (out) out.textContent = `${Math.round(z.zoom * 100)} %`;
+  if (scroll && z.choice === "fit") window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - top) });
 }
 function rackZoomToolsHtml(z) {
   const fit = z.choice === "fit";
+  const kind = (on) => (on ? "btn-secondary" : "btn-ghost");
   return `<div class="rc-tools rack-zoom-tools no-print" role="group" aria-label="Größe des Schranks">
-    <button type="button" class="btn btn-secondary btn-sm" data-rack-zoom="fit" aria-pressed="${fit}" title="Ganzer Schrank in die Fensterhöhe, höchstens ${window.dokuRackCanvas.HE_MAX_PX} px je HE">Einpassen</button>
+    <button type="button" class="btn ${kind(z.choice === "auto")} btn-sm" data-rack-zoom="auto" aria-pressed="${z.choice === "auto"}" title="Lesbare Größe: ${window.dokuRackCanvas.HE_DEFAULT.min} bis ${window.dokuRackCanvas.HE_DEFAULT.max} px je HE">Normal</button>
+    <button type="button" class="btn ${kind(fit)} btn-sm" data-rack-zoom="fit" aria-pressed="${fit}" title="Ganzer Schrank ins Fenster">Einpassen</button>
     <button type="button" class="btn btn-ghost btn-sm btn-icon" data-rack-zoom="-1" aria-label="Verkleinern">−</button>
     <output class="rc-zoom-value">${Math.round(z.zoom * 100)} %</output>
     <button type="button" class="btn btn-ghost btn-sm btn-icon" data-rack-zoom="1" aria-label="Vergrößern">+</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-rack-zoom="1x" aria-pressed="${z.choice === 1}">100 %</button>
+    <button type="button" class="btn ${kind(z.choice === 1)} btn-sm" data-rack-zoom="1x" aria-pressed="${z.choice === 1}">100 %</button>
   </div>`;
 }
 function wireRackZoomTools(container, z, redraw) {
@@ -358,7 +435,8 @@ function wireRackZoomTools(container, z, redraw) {
   container.querySelectorAll("[data-rack-zoom]").forEach((b) =>
     b.addEventListener("click", () => {
       const v = b.dataset.rackZoom;
-      setRackZoomChoice(v === "fit" ? "fit" : v === "1x" ? 1 : C.rackZoomStep(z.zoom, Number(v)));
+      setRackZoomChoice(v === "fit" || v === "auto" ? v : v === "1x" ? 1 : C.rackZoomStep(z.zoom, Number(v)));
+      rackZoomScrollOnce = v === "fit";
       redraw();
       document.querySelector(`[data-rack-zoom="${v}"]`)?.focus();
     })
