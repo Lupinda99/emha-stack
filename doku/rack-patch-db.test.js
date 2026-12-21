@@ -56,6 +56,7 @@ if (!enabled) {
     f.kunde = (await db.pool.query(`INSERT INTO customers (name) VALUES ('Patch-Kunde') RETURNING id`)).rows[0].id;
     f.fremd = (await db.pool.query(`INSERT INTO customers (name) VALUES ('Fremd-Kunde') RETURNING id`)).rows[0].id;
     f.loc = (await db.pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Zentrale') RETURNING id`, [f.kunde])).rows[0].id;
+    await db.pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Fremd-Standort')`, [f.fremd]);
     f.rack = (await json("POST", `/api/customers/${f.kunde}/racks`, { name: "Verteiler", height_u: 12 })).body.rack.id;
     f.rack2 = (await json("POST", `/api/customers/${f.kunde}/racks`, { name: "Etage", height_u: 12 })).body.rack.id;
     f.fremdRack = (await json("POST", `/api/customers/${f.fremd}/racks`, { name: "Fremd", height_u: 6 })).body.rack.id;
