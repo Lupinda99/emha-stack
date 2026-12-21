@@ -154,6 +154,11 @@ function nonFieldErrors(data) {
 
 // Drives one Authentik flow end-to-end, rendering each stage with our own UI.
 // onRedirect receives the final "to" URL when the flow completes.
+// Hinweis ohne Wiederherstellungsweg (Entscheidung Welle 5): wer sein Passwort vergessen hat, wendet sich an die Administration.
+// Auf Modulebene: innerhalb von runFlow() läge die Konstante hinter dem ersten `await step(data)` und wäre beim
+// ersten Schritt noch nicht belegt (ReferenceError, leere Karte).
+const FORGOT_HINT = `<p class="sub-text is-spaced">Passwort vergessen? Wende dich an deine Administration.</p>`;
+
 async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
   // Must be declared before the first `await step(data)` below: step() can synchronously reach
   // renderPrompt() (for ak-stage-prompt, e.g. the password-change flow), which assigns to this
@@ -259,8 +264,6 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       if (input) window.stackReveal(btn, input);
     });
   }
-  // Hinweis ohne Wiederherstellungsweg (Entscheidung Welle 5): wer sein Passwort vergessen hat, wendet sich an die Administration.
-  const FORGOT_HINT = `<p class="sub-text is-spaced">Passwort vergessen? Wende dich an deine Administration.</p>`;
 
   function renderIdentification(data) {
     app.innerHTML = "";
