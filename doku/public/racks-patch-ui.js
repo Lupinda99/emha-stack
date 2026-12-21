@@ -326,21 +326,21 @@ function patchBarHtml(kind) {
       ? `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> — jetzt den zweiten Anschluss wählen${kind === "rack" ? " (auch auf der anderen Seite oder in einem Nachbarschrank)" : ""}. Esc bricht ab.`
       : patchUi.status
         ? escapeHtml(patchUi.status)
-        : `Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.${kind === "room" ? " Auch im anderen Schrank. Sind die Anschlüsse noch zu klein, zoomt der erste Klick auf das Gerät; Enter auf einem Gerät öffnet die Anschlusswahl." : ""}`;
+        : kind === "room"
+          ? "Anschluss anklicken, dann den zweiten — auch im anderen Schrank."
+          : "Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.";
   const last = patchUi.undo[patchUi.undo.length - 1];
-  const barOpen = patchUi.barOpen ?? patchBarDefaultOpen();
+  // Raum und Nebeneinander: Vorgaben zu Beginn eingeklappt, damit die Zeichnung im ersten Bildschirm steht.
+  const barOpen = patchUi.barOpen ?? (kind === "room" ? false : patchBarDefaultOpen());
   const colorLabel = (id) => (P.COLORS.find((c) => c.id === id) || {}).label || "";
   const summary = [M.PURPOSE_LABELS[d.purpose], colorLabel(d.cable_color), d.cable_type, d.length === "auto" ? "Länge geschätzt" : d.length === "none" ? "ohne Länge" : window.dokuRackCables.lengthText(Number(d.length))].filter(Boolean).join(" · ");
-  return `<section class="card patch-bar no-print" aria-label="Patch-Modus">
-    <div class="patch-bar-head">
-      <h2 class="patch-bar-title">Patch-Modus</h2>
-      <div class="cluster">
-        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="Strg+Z">Rückgängig${last ? `: ${escapeHtml(last.label)}` : ""}</button>
+  const buttons = `      <div class="cluster">
+        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="${last ? `${escapeHtml(last.label)} — ` : ""}Strg+Z">Rückgängig${last && kind !== "room" ? `: ${escapeHtml(last.label)}` : ""}</button>
         <button type="button" class="btn btn-secondary btn-sm" data-patch-row>Reihe patchen …</button>
         <button type="button" class="btn btn-primary btn-sm" data-patch-off>Fertig</button>
       </div>
-    </div>
-    <details class="fold is-plain patch-defaults" data-patch-defaults${barOpen ? " open" : ""}>
+`;
+  const defaults = `    <details class="fold is-plain patch-defaults" data-patch-defaults${barOpen ? " open" : ""}>
     <summary>Vorgaben und Filter <span class="muted patch-defaults-sum">${escapeHtml(summary)}</span></summary>
     <div class="patch-bar-fields form-grid">
       <label class="field"><span>Zweck</span><select data-patch-default="purpose">${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], d.purpose)).join("")}</select></label>
@@ -361,8 +361,20 @@ function patchBarHtml(kind) {
       </span>
     </div>
     </details>
-  </section>
-  <div class="patch-statusbar no-print"><p class="patch-status" role="status" aria-live="polite">${status}${patchUi.pending || patchUi.moving ? ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>` : ""}</p></div>`;
+`;
+  const statusLine = `<p class="patch-status" role="status" aria-live="polite">${status}${patchUi.pending || patchUi.moving ? ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>` : ""}</p>`;
+  // Raum und Nebeneinander (f6): eine kompakte Zeile, die beim Scrollen oben klebt — Status, Knöpfe, Vorgaben zum Aufklappen.
+  if (kind === "room") {
+    return `<section class="card patch-bar is-compact no-print" aria-label="Patch-Modus">
+    <div class="patch-compact-row">${statusLine}${buttons}</div>
+${defaults}  </section>`;
+  }
+  return `<section class="card patch-bar no-print" aria-label="Patch-Modus">
+    <div class="patch-bar-head">
+      <h2 class="patch-bar-title">Patch-Modus</h2>
+${buttons}    </div>
+${defaults}  </section>
+  <div class="patch-statusbar no-print">${statusLine}</div>`;
 }
 
 function patchWireBar(container, ctx) {

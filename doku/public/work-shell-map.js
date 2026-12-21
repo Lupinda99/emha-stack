@@ -24,6 +24,8 @@
   function isWorkRoute(hash) {
     const { parts } = parseHash(hash);
     if (parts[0] === "rmm") return true;
+    // Raum und „Schränke nebeneinander“ (Live-Befund f6): die Zeichnung nutzt die ganze Breite.
+    if (parts[0] === "raum" || (parts[0] === "schrank" && /[?&]neben=/.test(String(hash || "")))) return true;
     return parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1]);
   }
 

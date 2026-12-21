@@ -217,3 +217,73 @@ test("Platte: Beschriftungsanteile mit vier Stellen (zwei Stellen verschöben Te
   assert.equal(t.x, Math.round((123.456 / 482.6) * 10000) / 10000);
   assert.equal(t.y, Math.round((20.123 / 44.45) * 10000) / 10000);
 });
+
+// --- Live-Befunde 2026-12-21 (Typenschild, Mindestgrößen, Namen) ------------------------------------------------
+test("Typenschild und Buchsen: bei kleiner Zeichnung (Mindestgrößen der Oberfläche) verdeckt nichts etwas — alle Modelle, beide Seiten", () => {
+  let keys = 0;
+  let pairs = 0;
+  for (const { m, w, f, face } of allFaces()) {
+    const ports = face.items.filter((i) => i.t === "p");
+    const where = `${m.id}/${w}/${f}`;
+    // Das Typenschild mit dem Gerätenamen ist in der Oberfläche mindestens 8 px Schrift + Rand hoch (G.keyBoxMin).
+    for (const t of face.items.filter((i) => i.t === "tx" && i.key)) {
+      keys++;
+      const k = G.keyBoxMin(t);
+      for (const p of ports) assert.ok(!G.boxesOverlap(k, G.portBoxMin(p), 0), `${where}: Typenschild „${t.v}“ verdeckt „${p.n}“`);
+    }
+    // Die gezeichnete Namensfläche (Plakette) liegt nie auf einer Buchse.
+    for (const pl of face.items.filter((i) => i.t === "plate")) {
+      const b = { x0: pl.x, x1: pl.x + pl.w, y0: pl.y, y1: pl.y + pl.h };
+      for (const p of ports) assert.ok(!G.boxesOverlap(b, { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.h }, 0), `${where}: Namensfläche überdeckt „${p.n}“`);
+    }
+    // Flache Buchsen (USB, HDMI) sind mindestens 11 x 12 px groß: untereinander und nebeneinander mit Luft dafür.
+    for (let i = 0; i < ports.length; i++) {
+      for (let j = i + 1; j < ports.length; j++) {
+        pairs++;
+        assert.ok(!G.boxesOverlap(G.portBoxMin(ports[i]), G.portBoxMin(ports[j]), 0), `${where}: „${ports[i].n}“ und „${ports[j].n}“ liegen zu dicht`);
+      }
+    }
+  }
+  assert.ok(keys > 60 && pairs > 5000, `geprüft: ${keys} Typenschilder, ${pairs} Buchsenpaare`);
+});
+
+test("Namen: keine doppelte Nummer im Anschlussnamen („Netzteil 1/2 1“), kein doppelter Text im Tooltip", () => {
+  const bad = [];
+  for (const { m, w, f, face } of allFaces()) {
+    for (const p of face.items.filter((i) => i.t === "p")) {
+      const where = `${m.id}/${w}/${f} „${p.n}“`;
+      if (/\b\d+\s*\/\s*\d+\s+\d+$/.test(p.n)) bad.push(`${where}: Nummernbereich plus Zähler`);
+      // Tooltip = Name + Gruppenzusatz (racks-library-ui.js → app-racks.js): der Zusatz darf im Namen nicht schon stehen.
+      const group = p.g === "surge" ? "nur Überspannung" : p.g ? "Batterie + Überspannung" : "";
+      const note = L.groupNote(p.n, group);
+      const tip = `${p.n}${note ? ` (${note})` : ""}`;
+      if (note && p.n.toLowerCase().includes(note.toLowerCase())) bad.push(`${where}: Gruppenzusatz doppelt`);
+      if (/(.{4,}) \(\1\)/.test(tip)) bad.push(`${where}: Tooltip nennt „${tip}“ doppelt`);
+    }
+  }
+  assert.deepEqual(bad, []);
+  assert.equal(L.groupNote("Batterie + Überspannung 1", "Batterie + Überspannung"), "", "Name trägt die Gruppe schon");
+  assert.equal(L.groupNote("Critical Load 1", "Batterie + Überspannung"), "Batterie + Überspannung");
+  const ent = VENDOR_MODELS.find((m) => m.id === "starface-enterprise-v7");
+  const psu = ent.panel.rear.items.filter((i) => i.t === "p" && i.k === "power").map((p) => p.n);
+  assert.deepEqual(psu, ["Netzteil 1", "Netzteil 2"]);
+});
+
+test("Kurzzeichen: Securepoint zeigt A0 bis A3 auch als Schrift an der Buchse (nicht nur im Tooltip)", () => {
+  for (const id of ["securepoint-black-dwarf-pro-g5", "securepoint-rc100-g5-rev2"]) {
+    const m = VENDOR_MODELS.find((x) => x.id === id);
+    const lan = (m.desk || m.panel).rear.items.filter((i) => i.t === "p" && i.k === "rj45");
+    assert.deepEqual(lan.map((p) => L.chipLabel(p.sh)), ["A0", "A1", "A2", "A3"], id);
+  }
+});
+
+test("Anordnungshinweis: überall derselbe Wortlaut (Schnellauswahl, Aus Bibliothek, Gerät bearbeiten)", () => {
+  const read = (f) => require("node:fs").readFileSync(require("node:path").join(__dirname, "public", f), "utf8");
+  // Schnellauswahl: Zusatzzeile mit L.lageText; „Aus Bibliothek“ und „Gerät bearbeiten“ teilen sich rackLibraryModelNoteHtml.
+  assert.match(read("racks-quickadd.js"), /LIB\.lageText\(m\)/);
+  const ui = read("racks-library-ui.js");
+  assert.match(ui, /function rackLibraryModelNoteHtml[\s\S]*?L\.lageText\(m\)/);
+  assert.ok((ui.match(/rackLibraryModelNoteHtml\(/g) || []).length >= 4, "Aus Bibliothek, Modellwahl und Hinweis nutzen dieselbe Funktion");
+  assert.match(read("device-file-ui.js"), /rackLibraryModelNoteHtml\(m\)/);
+  for (const m of VENDOR_MODELS) assert.ok(L.lageText(L.findModel(m.id)), `${m.id}: Wortlaut vorhanden`);
+});

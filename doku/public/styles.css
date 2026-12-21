@@ -2509,7 +2509,7 @@
 .rc-viewport { position: relative; overflow: hidden; height: 60vh; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); touch-action: none; cursor: grab; }
 .rc-viewport.is-panning { cursor: grabbing; }
 .rc-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.rc-stage { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; will-change: transform; }
+.rc-stage { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; }
 .rc-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .rc-rubber { stroke: var(--text); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .rc-help { margin: var(--space-1) 0 0; }
@@ -2517,7 +2517,7 @@
 .rc .room-row { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .rc .room-row:last-child { margin-bottom: 0; }
 .rc[data-rc-detail="mid"] .rr-dev-name,
-.rc[data-rc-detail="far"] :where(.rr-dev-name, .rr-rack-name, .rack-cable-mark) { display: none; }
+.rc[data-rc-detail="far"] :where(.rr-dev-name, .rack-cable-mark) { display: none; }
 /* Vollbild: Kopf, Kennzahlen, Notiz und Listen klappen ein; Werkzeugleiste, Patch-Leiste und Fläche bleiben. */
 #view:has(.rc.is-full) :where(.view-header, [data-rc-collapse]) { display: none; }
 .rc.is-full .rc-help { display: none; }
@@ -2566,10 +2566,40 @@
 /* Griff zum Umstellen eines Schranks im Raum (Review W3): bleibt auf dem Bildschirm 44 × 26 px groß, egal wie weit
    gezoomt ist; Ziehen anderswo verschiebt die Fläche. Ganz herausgezoomt (keine Namen mehr) ausgeblendet. */
 .rr-grip { cursor: grab; touch-action: none; }
-.rr-grip-in { transform: scale(calc(1 / var(--rc-scale, 1))); }
+.rr-grip-in { transform: translate(0, calc(var(--rr-name-px, 13) * -1px)) scale(calc(1 / var(--rc-scale, 1))); }
 .rr-grip-hit { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
 .rr-grip-dot { fill: var(--muted); }
 .rr-grip:hover .rr-grip-hit, .rr-grip.is-armed .rr-grip-hit, .rr-grip.is-dragging .rr-grip-hit { stroke: var(--accent-solid); stroke-width: 2; }
 .rr-grip.is-dragging { cursor: grabbing; }
 .rc[data-rc-detail="far"] .rr-grip { display: none; }
 @media print { .rr-grip { display: none; } }
+
+/* ── Live-Befunde f6 (Raum + Schränke nebeneinander) ─────────────────────────────────────────────────────────────
+   Nebeneinander: die Fläche ist so hoch wie die Zeichnung, die Seite rollt (Höhe setzt racks-canvas-ui.js). Ohne
+   will-change bleibt die Zeichnung bei jedem Maßstab Vektor (kein hochskaliertes Rasterbild). Patch-Modus in Raum und
+   nebeneinander: eine kompakte Zeile, die oben klebt; Kabel fangen dort keine Klicks (der Anschluss hat Vorrang). */
+.rc.is-page-scroll .rc-viewport { height: auto; }
+.rc.is-page-scroll [data-rc-full] { display: none; }
+.rc.is-patching .rack-cable { pointer-events: none; }
+.patch-bar.is-compact { gap: 0; padding: var(--space-2) var(--space-3); }
+.patch-compact-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
+.patch-compact-row .patch-status { flex: 1 1 16rem; margin: 0; }
+.patch-bar.is-compact .patch-defaults > summary { font-size: var(--fs-sm); }
+.patch-bar.is-compact { position: sticky; top: var(--shell-header-h, var(--header-h, 0px)); z-index: 30; box-shadow: var(--shadow-sm); }
+.patch-bar.is-compact .patch-defaults[open] { max-height: 50vh; overflow: auto; }
+/* Unter 641 px klebt unter der Kopfleiste die Kundenzeile der Shell (app-shell.css), darüber gibt es sie nicht. */
+@media (max-width: 640px) {
+  html:has(.shell-customer-bar) .patch-bar.is-compact { top: calc(var(--shell-header-h, var(--header-h, 0px)) + 44px + 2 * var(--space-2) + 1px); }
+  .patch-bar.is-compact .patch-compact-row .patch-status { font-size: var(--fs-sm); }
+}
+.rr-rack.is-snapback .rr-frame { stroke: var(--warn); stroke-width: 3; }
+@media (prefers-reduced-motion: no-preference) {
+  .rr-rack.is-snapback { animation: rr-snapback 0.5s ease-out; }
+  @keyframes rr-snapback { 0% { opacity: 0.4; } 100% { opacity: 1; } }
+}
+.rc-tools .pair-heads { margin: 0; gap: var(--space-1) var(--space-3); }
+@media (max-width: 640px) {
+  .patch-bar.is-compact .patch-defaults-sum { display: none; }
+}
+/* Raum: Schrankname in lesbarer Bildschirmgröße (--rr-name-px setzt racks-room-ui.js je Maßstab), der Griff steht darüber. */
+.rc .rr-rack-name { font-size: calc(var(--rr-name-px, 13) * 1px); }

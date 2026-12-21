@@ -537,15 +537,23 @@
   // Alles andere („RS23“, „F1“, „RJ11“, „NETZ“, „CRIT“ …) bleibt leer: das Kästchen zeigt dann nur die Buchse, der volle Name
   // steht im Tooltip und in der Kabelliste (Befund 2026-12-20; Datenprüfung in racks-chip-labels.test.js).
   const CHIP_WORDS = new Set(["USB", "DC", "AC", "WAN", "DSL", "LAN", "HDMI", "SFP", "LTE", "TAE", "ISDN", "SAT"]);
-  const CHIP_PATTERN = /^[LUSP]\d{1,2}$/;
+  const CHIP_PATTERN = /^[ALUSP]\d{1,2}$/;
   function chipLabel(short) {
     const s = String(short || "").trim();
     const up = s.toUpperCase();
     return CHIP_PATTERN.test(up) || CHIP_WORDS.has(up) ? s : "";
   }
 
+  // Zusatz hinter dem Anschlussnamen im Tooltip („Critical Load 1 (Batterie + Überspannung)“): die Gruppe nur, wenn der Name sie
+  // nicht schon selbst trägt („Batterie + Überspannung 1“ + „(Batterie + Überspannung)“ stünde doppelt da).
+  function groupNote(name, groupLabel) {
+    const g = String(groupLabel || "").trim();
+    const n = String(name || "");
+    return g && !n.toLowerCase().includes(g.toLowerCase()) ? g : "";
+  }
+
   const api = {
-    chipLabel, CHIP_WORDS,
+    chipLabel, CHIP_WORDS, groupNote,
     MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,

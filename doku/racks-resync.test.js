@@ -150,6 +150,16 @@ test("Höhe wird nie geändert, nur gemeldet; Name/Position/Seite nie im Plan", 
   for (const f of ["name", "position_u", "mount_side", "shelf_id", "shelf_x_mm"]) assert.equal(plan.fields[f], undefined);
 });
 
+test("Fachboden: die eingetragene Höhe ist der reservierte Platz, keine Handarbeit „Höhe weicht ab“", () => {
+  const sp = spec({ category: "fachboden", type: "other", height_u: 1, port_count: 0, power_port_count: 0, core: { rj45: [], sfp: [], power: [] }, extras: [] });
+  const d = device({ type: "other", height_u: 2, port_count: 0, power_port_count: 0 });
+  const plan = R.planDevice({ device: d, ports: [], target: sp, old: sp });
+  assert.doesNotMatch(plan.manual.join(" "), /Höhe/);
+  // ein gewöhnliches Gerät meldet die abweichende Höhe weiterhin
+  const normal = R.planDevice({ device: device({ height_u: 2 }), ports: portsFor(device({ height_u: 2 }), spec()), target: spec(), old: spec() });
+  assert.match(normal.manual.join(" "), /Höhe: 2 HE eingetragen, Modell hat 1 HE/);
+});
+
 test("Tiefe/Leistung: folgen bei altem Wert oder leer, Nutzerwert bleibt, Kollision wird Handarbeit", () => {
   const old = spec();
   const sp = spec({ depth_mm: 300, power_w: 25 });

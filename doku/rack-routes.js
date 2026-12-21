@@ -890,8 +890,8 @@ module.exports = function registerRackRoutes(app, deps) {
     const type = req.body.type !== undefined ? req.body.type : device.type;
     let positionU = req.body.position_u !== undefined ? parseInt(req.body.position_u, 10) : device.position_u;
     let heightU = req.body.height_u !== undefined ? parseInt(req.body.height_u, 10) : device.height_u;
-    const portCount = req.body.port_count !== undefined ? parseInt(req.body.port_count, 10) : device.port_count;
-    const sfpPortCount = req.body.sfp_port_count !== undefined ? parseInt(req.body.sfp_port_count, 10) : device.sfp_port_count;
+    let portCount = req.body.port_count !== undefined ? parseInt(req.body.port_count, 10) : device.port_count;
+    let sfpPortCount = req.body.sfp_port_count !== undefined ? parseInt(req.body.sfp_port_count, 10) : device.sfp_port_count;
     const poe = req.body.poe !== undefined ? !!req.body.poe : device.poe;
     const knowUrl = req.body.know_url !== undefined ? safeUrl(req.body.know_url) : device.know_url;
     const powerSource = req.body.power_source !== undefined ? String(req.body.power_source).trim() : device.power_source;
@@ -904,12 +904,24 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const extras = rackModel.deviceExtrasFrom(req.body, device);
     if (extras.error) return res.status(400).json({ error: extras.error });
-    const powerPortCount = extras.power_port_count;
+    let powerPortCount = extras.power_port_count;
     // Fehlt das Feld, bleibt das Modell; leer löst es (dann Ersatzraster).
     const libraryModel = rackLibrary.modelIdFrom(req.body, device.library_model);
     if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
     const oldModel = rackLibrary.findModel(device.library_model);
     const newModel = rackLibrary.findModel(libraryModel.value);
+    // Modellwechsel auf ein Modell mit weniger Anschlüssen (Patchfeld 24 → „Patchfeld 12“): bleibt die Portzahl wie sie war
+    // (der Dialog schickt sie unverändert mit), passt das Gerät zum Modell — die überzähligen Anschlüsse fallen weg. Sind sie
+    // belegt (Kabel, Dose, Strecke), lehnt die Prüfung unten mit 409 ab und nennt sie. Wer die Zahl selbst ändert, behält sie.
+    if (newModel && libraryModel.value !== device.library_model) {
+      const mc = rackLibrary.modelCounts(newModel);
+      if (portCount === device.port_count && mc.port_count < portCount) portCount = mc.port_count;
+      if (sfpPortCount === device.sfp_port_count && mc.sfp_port_count < sfpPortCount) sfpPortCount = mc.sfp_port_count;
+      // Strom nur, wo das Modell Stromanschlüsse zeichnet — ein Modell ohne Angabe lässt die Zahl am Gerät stehen.
+      if (powerPortCount === (device.power_port_count || 0) && mc.power_port_count > 0 && mc.power_port_count < powerPortCount) powerPortCount = mc.power_port_count;
+      const reduced = portCountError(portCount, sfpPortCount);
+      if (reduced) return res.status(400).json({ error: reduced });
+    }
     // Modell eines anderen Gerätetyps (Switch → Patchfeld): nur mit ausdrücklicher Bestätigung (Rückfrage im Dialog),
     // sonst zeichnet die Ansicht still ein Patchfeld, wo ein Switch eingetragen ist (Nachzug 2026-12-20).
     if (newModel && libraryModel.value !== device.library_model && newModel.type !== type && req.body.confirm_type_mismatch !== true) {

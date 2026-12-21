@@ -249,3 +249,36 @@ test("Flächen räumen abgehängte Vorgänger beim Anlegen weg (Review K4)", () 
   assert.ok(at > 0);
   assert.match(ui.slice(Math.max(0, at - 300), at), /if \(!h\.root\.isConnected\) rcHandles\.delete\(h\)/);
 });
+
+test("Nebeneinander (Live-Befund f6): Vorgabe füllt die Breite, 32 bis 56 px je HE", () => {
+  assert.deepEqual(C.PAIR_HE, { min: 32, max: 56 });
+  assert.equal(C.pageScale(1, 16), 2); // 16 px je HE in voller Breite → Untergrenze 32 px
+  assert.equal(C.pageScale(2.5, 16), 2.5); // 40 px je HE passt → genau die Breite
+  assert.equal(C.pageScale(10, 16), 3.5); // viel Platz → Obergrenze 56 px
+});
+
+test("Nächster Anschluss gewinnt (unsichtbar vergrößerte Trefferfläche)", () => {
+  const rects = [
+    { id: 1, left: 0, right: 10, top: 0, bottom: 8 },
+    { id: 2, left: 12, right: 22, top: 0, bottom: 8 },
+  ];
+  assert.equal(C.nearestPort(rects, { x: 5, y: 4 }, 10).id, 1); // darin
+  assert.equal(C.nearestPort(rects, { x: 11.5, y: 4 }, 10).id, 2); // dazwischen: der nähere Rand
+  assert.equal(C.nearestPort(rects, { x: 17, y: 14 }, 10).id, 2); // knapp darunter
+  assert.equal(C.nearestPort(rects, { x: 60, y: 60 }, 10), null); // zu weit weg
+  assert.ok(C.HIT_PX.fine >= 8 && C.HIT_PX.coarse >= C.HIT_PX.fine);
+});
+
+test("Live-Befund f6: Seite rollt, Tasten ohne Fokus, scharfe Vektoren, Kabel unter Anschlüssen", () => {
+  const ui = pub("racks-canvas-ui.js");
+  assert.match(ui, /const pageScroll = !!opts\.pageScroll/);
+  assert.match(ui, /document\.addEventListener\("keydown"/);
+  assert.match(ui, /fitBtn\?\.addEventListener\("click", \(\) => fitNow\(false, true\)\)/); // nicht fitNow(ev) = „first“
+  assert.match(pub("racks-pair-ui.js"), /pageScroll: true/);
+  const css = pub("styles.css");
+  assert.doesNotMatch(css, /\.rc-stage \{[^}]*will-change/);
+  assert.match(css, /\.rc\.is-patching \.rack-cable \{ pointer-events: none; \}/);
+  assert.match(css, /\.patch-bar\.is-compact \{ position: sticky;/);
+  // Portnummern je Anschlussfeld ganz oder gar nicht
+  assert.match(pub("racks-library-ui.js"), /const allNumbers = over\.some\(numbered\)/);
+});

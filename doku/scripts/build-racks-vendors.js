@@ -220,7 +220,8 @@ function arrangedItems(rec, face, items, slots) {
     if (b.rows > 1 && its.length > 1) {
       const rows = b.rows;
       const cols = Math.ceil(its.length / rows);
-      const pad = b.pad ?? 1.6;
+      // Flache Buchsen (USB, HDMI) sind in der Oberfläche mindestens 11 px hoch: übereinander mit Luft für diese Mindesthöhe.
+      const pad = b.pad ?? (Math.max(...its.map((p) => p.h)) < 7 ? 3.4 : 1.6);
       const cw = Math.max(...its.map((p) => p.w));
       const rh = Math.max(...its.map((p) => p.h));
       const kids = its.map((p, j) => {
@@ -439,8 +440,26 @@ function textBox(t, v = t.v, dy = 0) {
   const x0 = t.a === "m" ? t.x - w / 2 : t.a === "e" ? t.x - w : t.x;
   return { x0, x1: x0 + w, y0: t.y + dy - 0.85 * t.s, y1: t.y + dy + 0.2 * t.s };
 }
+// Wirkliche Größe in der Oberfläche (styles.css): Buchsen sind mindestens 10 x 9 px (+ Rand), das Typenschild mit dem Gerätenamen
+// mindestens 8 px Schrift + Abstand ≈ 12,4 px hoch. Bei kleiner Zeichnung (Tischgeräte auf dem Fachboden, 1,5 px/mm senkrecht)
+// sind das deutlich mehr Millimeter als gezeichnet — dafür rechnet die Prüfung mit dieser Bezugsgröße.
+const REF_PX_PER_MM = 1.5;
+const MIN_PORT_H_MM = 11 / REF_PX_PER_MM;
+const MIN_PORT_W_MM = 12 / REF_PX_PER_MM;
+const KEY_H_MM = 12.4 / REF_PX_PER_MM;
+function portBoxMin(p) {
+  const w = Math.max(p.w, MIN_PORT_W_MM), h = Math.max(p.h, MIN_PORT_H_MM);
+  const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+  return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
+}
+// Das Typenschild, wie die Oberfläche es setzt: Oberkante 85 % der Höhe über der Grundlinie, 1 mm Luft links und rechts.
+function keyBoxMin(t, v = t.v, dy = 0) {
+  const b = textBox(t, v, dy);
+  return { x0: b.x0 - 1, x1: b.x1 + 1, y0: t.y + dy - 0.85 * KEY_H_MM, y1: t.y + dy + 0.15 * KEY_H_MM };
+}
 const boxesOverlap = (a, b, m = 0.05) => a.x0 < b.x1 - m && b.x0 < a.x1 - m && a.y0 < b.y1 - m && b.y0 < a.y1 - m;
 const HARD_TYPES = new Set(["p", "bay", "lcd", "btn", "led", "slot", "gr", "ear"]);
+const KEY_CLASH_TYPES = new Set(["p"]);
 
 function fitTexts(face0) {
   const face = { ...face0, items: face0.items.filter((i) => i.t !== "plate") };
@@ -450,28 +469,45 @@ function fitTexts(face0) {
   const kept = new Map();
   const placedBoxes = [];
   // Mindestabstand: 0,8 mm zwischen Texten, 0,3 mm zu Bauteilen (die Schrift der Oberfläche streut um etwa 10 %).
-  const free = (b) =>
-    b.x0 >= 0 && b.x1 <= face.w && b.y0 >= 0 && b.y1 <= face.h &&
-    !placedBoxes.some((o) => boxesOverlap(b, o, -0.8)) && !hard.some((h) => boxesOverlap(b, h, -0.3));
+  const portsMin = face.items.filter((i) => KEY_CLASH_TYPES.has(i.t)).map(portBoxMin);
+  const free = (b, t, v, dy) => {
+    if (!(b.x0 >= 0 && b.x1 <= face.w && b.y0 >= 0 && b.y1 <= face.h)) return false;
+    if (placedBoxes.some((o) => boxesOverlap(b, o, -0.8)) || hard.some((h) => boxesOverlap(b, h, -0.3))) return false;
+    // Das Typenschild darf keine Buchse verdecken, auch nicht in der Mindestgröße der Oberfläche.
+    if (t.key) {
+      const k = keyBoxMin(t, v, dy);
+      if (k.y1 > face.h + 0.5 || portsMin.some((p) => boxesOverlap(k, p, 0))) return false;
+    }
+    return true;
+  };
+  // Innenraum für das Typenschild (zwischen den Ohren): weicht es einer Buchse aus, dann nach links oder rechts.
+  const ears = face.items.filter((i) => i.t === "ear");
+  const innerL = Math.max(0, ...ears.filter((e) => e.x < face.w / 2).map((e) => e.x + e.w)) + 2;
+  const innerR = Math.min(face.w, ...ears.filter((e) => e.x >= face.w / 2).map((e) => e.x)) - 2;
   for (const t of order) {
     const line = t.s * 1.05;
     const shifts = (t.pri ?? 1) >= 1 ? [0, line, -line, 2 * line, -2 * line] : [0];
+    const alts = t.key ? [{}, { a: "s", x: innerL }, { a: "e", x: innerR }] : [{}];
     let done = null;
-    for (const dy of shifts) {
-      const b = textBox(t, t.v, dy);
-      if (free(b)) { done = { v: t.v, dy, b }; break; }
-    }
-    // LED-Texte (Wichtigkeit 0) werden ganz gezeigt oder weggelassen — „Port-…“ sagt nichts.
-    if (!done && (t.pri ?? 1) >= 0.5) {
-      for (let n = t.v.length - 1; n >= 2 && !done; n--) {
-        const v = `${t.v.slice(0, n).trimEnd()}…`;
-        const b = textBox(t, v, 0);
-        if (free(b)) done = { v, dy: 0, b };
+    for (const alt of alts) {
+      if (done) break;
+      const t2 = { ...t, ...alt };
+      for (const dy of shifts) {
+        const b = textBox(t2, t.v, dy);
+        if (free(b, t2, t.v, dy)) { done = { v: t.v, dy, b, alt }; break; }
+      }
+      // LED-Texte (Wichtigkeit 0) werden ganz gezeigt oder weggelassen — „Port-…“ sagt nichts.
+      if (!done && (t.pri ?? 1) >= 0.5) {
+        for (let n = t.v.length - 1; n >= 2 && !done; n--) {
+          const v = `${t.v.slice(0, n).trimEnd()}…`;
+          const b = textBox(t2, v, 0);
+          if (free(b, t2, v, 0)) done = { v, dy: 0, b, alt };
+        }
       }
     }
     if (done) {
       placedBoxes.push(done.b);
-      kept.set(t, { ...t, v: done.v, y: r1(t.y + done.dy) });
+      kept.set(t, { ...t, ...done.alt, x: r1(done.alt.x ?? t.x), v: done.v, y: r1(t.y + done.dy) });
     }
   }
   const items = [];
@@ -773,7 +809,9 @@ function deskPanel(rec, model, dims) {
     }
     fl.leds.forEach((n, i) => front.push({ t: "led", x: 8, y: r1(face.h * 0.2 + i * 5), w: 2.2, h: 2.2, n }));
     front.push(text(5, face.h - 3.5, rec.model, Math.min(3.4, face.h / 8), "s", 0.5));
-    front.push(...placeArranged(rec, "front", { x0: 24, y0: 3, x1: face.w - 5, y1: face.h - 3 }, { align: "center" }));
+    // Unten bleibt ein Band für das Typenschild mit dem Namen (in der Oberfläche höher als gezeichnet).
+    const nameBand = Math.min(14, face.h * 0.32);
+    front.push(...placeArranged(rec, "front", { x0: 24, y0: 3, x1: face.w - 5, y1: face.h - nameBand }, { align: "center" }));
   } else {
     const fl = featureLights(rec.faces.front.features);
     const names = fl.leds.length ? fl.leds : ["Power", "Status", "LAN"];
@@ -913,4 +951,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { build, flow, expandNames, shortName, fitTexts, textBox, boxesOverlap, charW, HARD_TYPES, MIN_TEXT_MM, uniqueNames };
+module.exports = { build, flow, expandNames, shortName, fitTexts, textBox, keyBoxMin, portBoxMin, boxesOverlap, charW, HARD_TYPES, MIN_TEXT_MM, uniqueNames };

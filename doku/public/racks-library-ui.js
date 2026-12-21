@@ -107,14 +107,14 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   search.focus();
 }
 
-// Vermerk zur Anordnung und Quelle eines Herstellermodells (immer ein Wort, nie nur Farbe). Ein schematisch
-// gezeichnetes Modell trägt das Kennzeichen „schematisch“ — leise (gedämpfte Schrift), ohne Warnzeichen. Generische
-// Modelle haben keinen Vermerk.
+// Vermerk zur Anordnung und Quelle eines Herstellermodells (immer ein Wort, nie nur Farbe): „Anordnung nach Handbuch /
+// Herstellerfoto / Schwestermodell der Baureihe“ oder „schematisch“ — leise (gedämpfte Schrift), ohne Warnzeichen.
+// Gleicher Wortlaut in Schnellauswahl, „Aus Bibliothek“ und „Gerät bearbeiten“. Generische Modelle haben keinen Vermerk.
 function rackLibraryModelNoteHtml(m) {
   const L = window.dokuRackLibrary;
   if (!m || !m.quelle || m.vendor === L.VENDOR) return "";
-  const schematic = L.lageSchematic(m);
-  const lage = schematic ? "schematisch gezeichnet (Anordnung nicht belegt)" : L.lageText(m);
+  // Dasselbe Wort wie in der Schnellauswahl und in „Aus Bibliothek“ (racks-quickadd.js): L.lageText.
+  const lage = L.lageText(m);
   return `<div class="rack-lib-lage"><span class="muted">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
 }
 
@@ -128,10 +128,18 @@ function rackPanelDetailSync(container) {
     el.classList.toggle("is-micro", mm > 0 && el.clientWidth / mm < 1.3);
   });
   // Kurztext einer Buchse nur, wenn er ganz hineinpasst — nie auf drei Zeichen gekürzt. Sonst bleibt die Buchse ohne Text;
-  // der Name steht im Tooltip und im aria-label.
-  container.querySelectorAll(".port.is-placed, .port.is-extra").forEach((btn) => {
-    const nr = btn.querySelector(".port-nr");
-    if (nr) btn.classList.toggle("is-bare", nr.offsetWidth > btn.clientWidth - 2);
+  // der Name steht im Tooltip und im aria-label. Gemessen gegen die volle Innenbreite (zweistellige Nummern füllen sie bei
+  // 32 px je HE genau) — und je Anschlussfeld ganz oder gar nicht: nie „1–9 sichtbar, 10–24 nicht“ (Live-Befund f6).
+  container.querySelectorAll(".port-area").forEach((area) => {
+    const btns = [...area.querySelectorAll(".port.is-placed, .port.is-extra")];
+    btns.forEach((btn) => btn.classList.remove("is-bare"));
+    const over = btns.filter((btn) => {
+      const nr = btn.querySelector(".port-nr");
+      return nr && nr.scrollWidth > btn.clientWidth;
+    });
+    const numbered = (btn) => btn.classList.contains("is-placed") && /^\d+$/.test(btn.querySelector(".port-nr")?.textContent || "");
+    const allNumbers = over.some(numbered);
+    btns.forEach((btn) => btn.classList.toggle("is-bare", over.includes(btn) || (allNumbers && numbered(btn))));
   });
 }
 
@@ -162,7 +170,7 @@ function rackLibraryModelFieldHtml(p, device) {
       ${same.length ? `<optgroup label="Passend zum Typ">${same.map(opt).join("")}</optgroup>` : ""}
       ${other.length ? `<optgroup label="Weitere">${other.map(opt).join("")}</optgroup>` : ""}
     </select>
-    <span class="hint" id="${p}-model-hint">Bestimmt, wo die Ports an der Gerätefront und -rückseite sitzen. Höhe, Tiefe und Portanzahl bleiben, wie sie oben stehen; Ports ohne Platz im Modell bekommen ein gleichmäßiges Raster.</span>
+    <span class="hint" id="${p}-model-hint">Bestimmt, wo die Ports an der Gerätefront und -rückseite sitzen. Höhe und Tiefe bleiben, wie sie oben stehen. Hat das Modell weniger Anschlüsse, fallen die überzähligen weg, sofern sie frei sind (kein Kabel, keine Dose); sonst bleibt das Modell, wie es war. Ports ohne Platz im Modell bekommen ein gleichmäßiges Raster.</span>
     <div id="${p}-model-note" role="status" aria-live="polite">${rackLibraryModelNoteHtml(known)}</div>`;
 }
 
@@ -188,7 +196,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
         ? escapeHtml(rackChipShort(pl.short))
         : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml(port.label || "") : String(pl.portNumber);
       const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
-      return portButton(port, label, { place, group: pl.groupLabel, name: pl.name, multi: pl.multi });
+      return portButton(port, label, { place, group: window.dokuRackLibrary.groupNote(pl.name, pl.groupLabel), name: pl.name, multi: pl.multi });
     })
     .join("");
 }

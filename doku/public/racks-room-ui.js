@@ -17,6 +17,26 @@ let room3dModule = null;
 // wird einmal in dieser Größe, die Schrift der Geräte (12 px) wird erst ab lesbarer Bildschirmgröße eingeblendet.
 const ROOM_UNIT_PX = 16;
 const ROOM_FONT_PX = 12;
+// Platz über den Schränken (Zeichen-px): Schrankname bis ROOM_NAME_MAX hoch, darüber der Griff (24 Bildschirm-px, beim
+// kleinsten Maßstab mit Griff — rund 40 % — also bis 60 Zeichen-px).
+const ROOM_NAME_MAX = 26;
+const ROOM_GRIP_STAGE_PX = 60;
+// Schrankname auf dem Bildschirm zwischen 11 und 16 px (sonst ROOM_FONT_PX mitskaliert), höchstens ROOM_NAME_MAX Zeichen-px.
+const ROOM_NAME_SCREEN = { min: 11, max: 16 };
+const roomNamePx = (scale) => {
+  const s = scale || 1;
+  return Math.min(ROOM_NAME_MAX, Math.max(ROOM_NAME_SCREEN.min, Math.min(ROOM_NAME_SCREEN.max, ROOM_FONT_PX * s)) / s);
+};
+
+// Namen je Maßstab (Live-Befund f6): Schriftgröße als --rr-name-px an der Fläche, Text passend gekürzt (voller Name im title).
+function roomNamesSync(root, scale) {
+  const px = Math.round(roomNamePx(scale) * 10) / 10;
+  root.style.setProperty("--rr-name-px", String(px));
+  root.querySelectorAll(".rr-rack-name[data-full]").forEach((t) => {
+    const text = roomFitName(t.dataset.full, Number(t.dataset.w) || 0, px + 1);
+    if (t.textContent !== text) t.textContent = text;
+  });
+}
 
 // --- Schrankansicht: Brotkrumen und Nachbarn --------------------------------------------------------------------------
 
@@ -57,6 +77,7 @@ async function renderRoomView(roomId, { side, quiet = false } = {}) {
   await patchLoadGraph(data.room.customer_id);
   drawRoomView(data);
   if (quiet) window.scrollTo(0, scrollY);
+  else if (patchUi.on) rcScrollToCanvas(view);
 }
 
 function roomHash(roomId, side) {
@@ -245,14 +266,14 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
       // Name: so viel, wie über Schrank und halben Abstand passt; gekürzt in der Mitte, damit eine Endnummer bleibt.
       const name = roomFitName(r.rack.name, r.w + 14, fontPx + 1);
       const inner = `<title>${escapeHtml(r.rack.name)} · ${r.rack.height_u} HE${r.rack.room_pos ? ` · Platz ${r.rack.room_pos}` : ""}</title>
-        <text class="rr-rack-name" x="${r.x + r.w / 2}" y="${r.y - 6}">${escapeHtml(name)}</text>
+        <text class="rr-rack-name" x="${r.x + r.w / 2}" y="${r.y - 6}" data-full="${escapeHtml(r.rack.name)}" data-w="${r.w + 14}">${escapeHtml(name)}</text>
         <rect class="rr-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3"/>
         <rect class="rr-body" x="${r.faceX}" y="${r.bodyTop}" width="${dr.faceW}" height="${r.rack.height_u * dr.unitPx}"/>
         ${devs}${ports}`;
       if (patching || !link) return `<g class="rr-rack${patching ? " is-patching" : ""}" data-rack-id="${r.id}">${inner}</g>`;
       // Umstellen per Ziehen nur am Griff oben im Schrank (Review W3): sonst verschiebt Ziehen immer die Fläche.
       const grip = drag
-        ? `<g class="rr-grip" data-rc-grip data-rack-id="${r.id}" transform="translate(${r.x + r.w / 2} ${r.y + 2})"><g class="rr-grip-in"><title>Schrank umstellen: am Griff ziehen (am Touchscreen erst lange drücken)</title><rect class="rr-grip-hit" x="-22" y="0" width="44" height="26" rx="6"/>${[-6, 0, 6].map((x) => [9, 17].map((y) => `<circle class="rr-grip-dot" cx="${x}" cy="${y}" r="1.6"/>`).join("")).join("")}</g></g>`
+        ? `<g class="rr-grip" data-rc-grip data-rack-id="${r.id}" transform="translate(${r.x + r.w / 2} ${r.y - 9})"><g class="rr-grip-in"><title>Schrank umstellen: am Griff ziehen (am Touchscreen erst lange drücken)</title><rect class="rr-grip-hit" x="-22" y="-26" width="44" height="24" rx="6"/>${[-6, 0, 6].map((x) => [-18, -10].map((y) => `<circle class="rr-grip-dot" cx="${x}" cy="${y}" r="1.6"/>`).join("")).join("")}</g></g>`
         : "";
       return `<a class="rr-rack" href="#/schrank/${r.id}${side === "rear" ? "?seite=hinten" : ""}" data-rack-id="${r.id}" aria-label="Schrank ${escapeHtml(r.rack.name)}${r.rack.room_pos ? `, Platz ${r.rack.room_pos}` : ""}, öffnen${drag ? " (Alt + Pfeil links/rechts verschiebt)" : ""}">
         ${inner}
@@ -278,9 +299,22 @@ function rrPortSvg(p, pathPorts) {
 function rcWirePatch(container, canvas, ctx) {
   const stage = container.querySelector(".rc-stage");
   if (!stage) return;
+  // Im Patch-Modus fangen Kabel keine Klicks (der Anschluss hat Vorrang, Live-Befund f6); Kabel stehen in der Liste.
+  stage.closest(".rc")?.classList.add("is-patching");
+  const C = window.dokuRackCanvas;
+  // Trefferfläche unsichtbar vergrößert: ein Klick neben einen Anschluss trifft den nächstgelegenen.
+  const nearest = (ev) => {
+    const els = [...stage.querySelectorAll(".rr-port")];
+    const rects = els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, el };
+    });
+    const hit = C.nearestPort(rects, { x: ev.clientX, y: ev.clientY }, C.HIT_PX[rcPointer() === "coarse" ? "coarse" : "fine"]);
+    return hit ? hit.el : null;
+  };
   stage.addEventListener("click", (ev) => {
-    const port = ev.target.closest(".rr-port");
-    if (port && canvas.live) {
+    const port = canvas.live ? ev.target.closest(".rr-port") || nearest(ev) : null;
+    if (port) {
       ev.preventDefault();
       patchClick(Number(port.dataset.portId), ctx);
       return;
@@ -317,7 +351,8 @@ function roomRowHtml(row, data) {
   const side = roomViewSide === "rear" ? "rear" : "front";
   const hidden = rackHiddenPurposes;
   const conns = data.connections.filter((c) => !hidden.has(M.effectivePurpose(c)));
-  const dr = RR.rowDrawing(row.racks, conns, { unitPx: ROOM_UNIT_PX, side, peerText: (portId) => rackPeerText(portId) });
+  // Mit Griff (Schreibrecht): über dem Schranknamen Platz für den Griff lassen, damit er weder Namen noch Geräte verdeckt.
+  const dr = RR.rowDrawing(row.racks, conns, { unitPx: ROOM_UNIT_PX, side, nameH: ROOM_NAME_MAX + 8 + (meState.canWrite ? ROOM_GRIP_STAGE_PX : 0), peerText: (portId) => rackPeerText(portId) });
   const racksSvg = rrRacksSvg(dr, side, { patching: patchUi.on, drag: meState.canWrite });
   const cablesSvg = dr.cables
     .map((k) => {
@@ -453,6 +488,7 @@ function wireRoomView(data, between) {
       patchUi.status = "";
       history.pushState(null, "", roomHash(room.id, roomViewSide));
       redraw();
+      if (on) rcScrollToCanvas(view);
       document.getElementById("room-patch-toggle")?.focus();
     },
     focusPort: () => {},
@@ -477,6 +513,7 @@ function wireRoomView(data, between) {
     portPx: patchUi.on ? roomPortPx(data) : 0,
     fitMax: window.dokuRackCanvas.HE_MAX_PX / ROOM_UNIT_PX,
     arrange: true,
+    onScale: (scale) => roomNamesSync(rc, scale),
   });
   if (patchUi.on) rcWirePatch(view, canvas, patchCtx);
   else if (meState.canWrite) wireRoomDrag(data, reload, canvas);
@@ -607,7 +644,7 @@ function wireRoomDrag(data, reload, canvas) {
       mark.setAttribute("x2", mx);
       mark.setAttribute("visibility", "visible");
     };
-    const onUp = () => {
+    const onUp = (ev) => {
       clearTimeout(timer);
       if (!start) return;
       start = null;
@@ -616,6 +653,14 @@ function wireRoomDrag(data, reload, canvas) {
       view.querySelectorAll(".room-drop-mark").forEach((m) => m.setAttribute("visibility", "hidden"));
       view.querySelectorAll(".room-row").forEach((s) => s.classList.remove("is-drop"));
       if (dragging && target) move(rack, target.row, target.pos);
+      else if (dragging && ev.type === "pointerup") {
+        // Außerhalb einer Reihe losgelassen: der Schrank bleibt, wo er war — kurz zeigen und sagen.
+        if (el) {
+          el.classList.add("is-snapback");
+          setTimeout(() => el.classList.remove("is-snapback"), 600);
+        }
+        stackDialog.notice("Nicht umgestellt: zum Umstellen den Griff in einer Reihe loslassen.");
+      }
       dragging = false;
     };
     grip.addEventListener("pointermove", onMove);

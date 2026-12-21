@@ -1034,7 +1034,7 @@ async function openEditDeviceDialog(device, rack) {
     if (typeMismatch) {
       const ok = await stackDialog.confirm(
         `„${chosen.name}“ ist ein Modell für ${TYPE_LABELS[chosen.type] || chosen.type}, das Gerät ist als ${TYPE_LABELS[fd.get("type")] || fd.get("type")} eingetragen. ` +
-          "Die Ansicht zeichnet danach die Front dieses Modells; Typ und Portanzahl bleiben, wie sie oben stehen. Trotzdem zuordnen?",
+          "Die Ansicht zeichnet danach die Front dieses Modells; der Typ bleibt, wie er oben steht. Hat das Gerät mehr Anschlüsse als das Modell, entfallen die überzähligen freien (belegte verhindern den Wechsel). Trotzdem zuordnen?",
         { title: "Modell eines anderen Gerätetyps?", confirmLabel: "Trotzdem zuordnen" }
       );
       if (!ok) return;

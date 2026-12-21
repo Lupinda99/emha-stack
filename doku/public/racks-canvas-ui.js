@@ -20,7 +20,7 @@ function rackCanvasOpen(key) {
   if (v) rcViews.set(key, { fromParam: v, user: true });
 }
 
-function rackCanvasHtml(key, inner, { label = "Zeichnung", help = "" } = {}) {
+function rackCanvasHtml(key, inner, { label = "Zeichnung", help = "", tools = "" } = {}) {
   const id = `rc-help-${String(key).replace(/[^\w-]/g, "-")}`;
   return `<div class="rc${rcFullOn ? " is-full" : ""}" data-rc="${escapeHtml(key)}">
     <div class="rc-tools no-print" role="toolbar" aria-label="Ansicht: Zoom und Vollbild">
@@ -30,6 +30,7 @@ function rackCanvasHtml(key, inner, { label = "Zeichnung", help = "" } = {}) {
       <button type="button" class="btn btn-ghost btn-sm btn-icon" data-rc-zoom="1" aria-label="Vergrößern" title="Vergrößern (+)">+</button>
       <button type="button" class="btn btn-ghost btn-sm" data-rc-full aria-pressed="${rcFullOn}">${rcFullOn ? "Vollbild beenden" : "Vollbild"}</button>
       <span class="muted text-sm rc-ports-note" data-rc-ports-note aria-live="polite"></span>
+      ${tools}
     </div>
     <div class="rc-viewport" tabindex="0" role="region" aria-label="${escapeHtml(label)}" aria-describedby="${id}">
       <div class="rc-stage">${inner}<svg class="rc-overlay" aria-hidden="true" width="1" height="1"><line class="rc-rubber" x1="0" y1="0" x2="0" y2="0" visibility="hidden"/></svg></div>
@@ -58,11 +59,26 @@ function wireRackCanvas(root, key, opts = {}) {
   let user = false;
   let rubberFrom = null;
   let lastLive = null;
+  let lastScale = null;
   let addrTimer = null;
+  // Seiten-Scroll (opts.pageScroll, Schränke nebeneinander): die Fläche ist so hoch wie die Zeichnung, senkrecht rollt
+  // die Seite; gezoomt und waagerecht verschoben wird in der Fläche.
+  const pageScroll = !!opts.pageScroll;
+  root.classList.toggle("is-page-scroll", pageScroll);
+  if (pageScroll) root.classList.remove("is-full"); // Vollbild gibt es hier nicht: die Seite rollt.
 
   const sizeViewport = () => {
+    if (pageScroll) {
+      view = { w: vp.clientWidth || 1, h: view.h || 1 };
+      return;
+    }
     const top = vp.getBoundingClientRect().top + window.scrollY;
-    const h = window.innerHeight - Math.min(top, window.innerHeight * (rcFullOn ? 0.3 : 0.45)) - 16;
+    // Patch-Modus (kompakte, klebende Leiste): die Fläche füllt das Fenster unter der Leiste, wenn zu ihr gerollt ist.
+    const sticky = !rcFullOn && document.querySelector("#view .patch-bar.is-compact");
+    const tools = root.querySelector(".rc-tools");
+    const h = sticky
+      ? window.innerHeight - rcStickyTop() - (tools ? tools.offsetHeight + 8 : 0) - 16
+      : window.innerHeight - Math.min(top, window.innerHeight * (rcFullOn ? 0.3 : 0.45)) - 16;
     vp.style.height = `${Math.max(260, Math.round(h))}px`;
     view = { w: vp.clientWidth || 1, h: vp.clientHeight || 1 };
   };
@@ -82,9 +98,22 @@ function wireRackCanvas(root, key, opts = {}) {
     overlay.setAttribute("width", content.w);
     overlay.setAttribute("height", content.h);
   };
-  const fitT = () => C.fit(content, view, { max: fitMax });
+  const pageAvailH = () => Math.max(200, window.innerHeight - rcStickyTop() - 16);
+  const fitT = () => {
+    if (!pageScroll) return C.fit(content, view, { max: fitMax });
+    const f = C.fit(content, { w: view.w, h: pageAvailH() }, { max: fitMax });
+    return { scale: f.scale, x: f.x, y: 12 };
+  };
   // Vorgabe beim Öffnen: alles zeigen — oder (opts.initialScale) ein lesbarer Maßstab, oben bündig und waagerecht mittig.
   const initialT = () => {
+    if (pageScroll && opts.initialScale) {
+      // Vorgabe: die Schränke füllen zusammen die Breite (Grenzen je HE in opts.initialScale), oben bündig.
+      let scale = opts.initialScale((view.w - 24) / content.w);
+      // Handy: nie breiter als der Bildschirm (Anschlüsse: Gerät antippen zoomt hinein).
+      if (window.innerWidth < 640) scale = Math.min(scale, (view.w - 24) / content.w);
+      const w = content.w * scale;
+      return { scale, x: w <= view.w - 24 ? (view.w - w) / 2 : 12, y: 12 };
+    }
     const f = fitT();
     if (!opts.initialScale) return f;
     let scale = opts.initialScale(f.scale);
@@ -102,6 +131,12 @@ function wireRackCanvas(root, key, opts = {}) {
     }, 350);
   };
   const apply = (next, { remember = true } = {}) => {
+    if (pageScroll) {
+      const h = Math.ceil(content.h * next.scale + 24);
+      if (vp.style.height !== `${h}px`) vp.style.height = `${h}px`;
+      view = { w: vp.clientWidth || view.w, h };
+      next = { ...next, y: 12 };
+    }
     t = C.clampPan(next, content, view);
     stage.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.scale})`;
     // Griffe (data-rc-grip) behalten so ihre Bildschirmgröße (CSS rechnet mit 1 / --rc-scale).
@@ -111,25 +146,43 @@ function wireRackCanvas(root, key, opts = {}) {
     root.classList.toggle("is-ports-live", live);
     if (out) out.textContent = `${Math.round(t.scale * 100)} %`;
     if (fitBtn) fitBtn.setAttribute("aria-pressed", String(!user));
-    if (note) note.textContent = portPx && !live ? "Anschlüsse noch zu klein: Klick auf ein Gerät zoomt hinein." : "";
+    if (note) note.textContent = portPx && !live ? "Anschlüsse zu klein: Gerät anklicken zoomt hinein." : "";
     if (live !== lastLive) {
       lastLive = live;
       if (opts.onLive) opts.onLive(live);
+    }
+    if (opts.onScale && t.scale !== lastScale) {
+      lastScale = t.scale;
+      opts.onScale(t.scale);
     }
     if (remember) rcViews.set(key, { t, user, across: stage.classList.contains("is-across") });
     if (rubberFrom) drawRubber(null);
     writeAddress();
   };
-  const center = () => ({ x: view.w / 2, y: view.h / 2 });
+  // Mitte des sichtbaren Teils der Fläche (bei Seiten-Scroll kann sie größer als das Fenster sein).
+  const center = () => {
+    if (!pageScroll) return { x: view.w / 2, y: view.h / 2 };
+    const top = vp.getBoundingClientRect().top;
+    return { x: view.w / 2, y: Math.max(0, Math.min(view.h, (window.innerHeight + rcStickyTop()) / 2 - top)) };
+  };
   const zoomBy = (factor, at = center()) => {
     user = true;
+    if (!pageScroll) {
+      apply(C.zoomAt(t, factor, at));
+      return;
+    }
+    // Seiten-Scroll: waagerecht um den Punkt zoomen, senkrecht rollt die Seite so, dass der Punkt stehen bleibt.
+    const stageY = (at.y - t.y) / t.scale;
     apply(C.zoomAt(t, factor, at));
+    window.scrollBy(0, t.y + stageY * t.scale - at.y);
   };
-  const fitNow = (first = false) => {
+  const fitNow = (first = false, scroll = false) => {
     user = false;
     arrange();
     measure();
     apply(first ? initialT() : fitT());
+    // Seiten-Scroll: nach „Alles zeigen“ steht die ganze Zeichnung im Fenster.
+    if (pageScroll && scroll) window.scrollTo({ top: Math.max(0, vp.getBoundingClientRect().top + window.scrollY - rcStickyTop() - 8) });
   };
   const restore = () => {
     const s = rcViews.get(key);
@@ -175,7 +228,7 @@ function wireRackCanvas(root, key, opts = {}) {
     // langer Druck das Umstellen auslöst (racks-canvas.js dragIntent, Halter ruft cancelPan).
     if (ev.pointerType !== "touch" && ev.target.closest("[data-rc-grip]")) return;
     pointers.set(ev.pointerId, clientPoint(ev));
-    if (pointers.size === 1) pan = { start: clientPoint(ev), t, moved: false, id: ev.pointerId };
+    if (pointers.size === 1) pan = { start: clientPoint(ev), t, moved: false, id: ev.pointerId, lastY: ev.clientY };
     else if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, t };
@@ -209,6 +262,12 @@ function wireRackCanvas(root, key, opts = {}) {
       }
     }
     user = true;
+    if (pageScroll) {
+      apply({ scale: pan.t.scale, x: pan.t.x + dx, y: 12 });
+      window.scrollBy(0, pan.lastY - ev.clientY);
+      pan.lastY = ev.clientY;
+      return;
+    }
     apply({ scale: pan.t.scale, x: pan.t.x + dx, y: pan.t.y + dy });
   });
   const end = (ev) => {
@@ -237,7 +296,7 @@ function wireRackCanvas(root, key, opts = {}) {
       if (ev.ctrlKey || ev.metaKey) {
         ev.preventDefault();
         zoomBy(Math.exp(-ev.deltaY * 0.0025), clientPoint(ev));
-      } else if (rcFullOn) {
+      } else if (rcFullOn && !pageScroll) {
         // Im Vollbild gibt es nichts zu scrollen: das Rad verschiebt die Fläche.
         ev.preventDefault();
         user = true;
@@ -246,23 +305,24 @@ function wireRackCanvas(root, key, opts = {}) {
     },
     { passive: false }
   );
-  vp.addEventListener("keydown", (ev) => {
-    const tag = ev.target && ev.target.tagName;
-    if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag || "") || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  // Tasten + − 0 und Pfeile: über rcKeydown (Dokument), auch ohne Fokus auf der Fläche. Gibt true zurück, wenn verbraucht.
+  const onKey = (ev) => {
     const k = ev.key;
     const step = C.PAN_STEP;
     const moves = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
     if (k === "+" || k === "=") zoomBy(C.STEP);
     else if (k === "-" || k === "_") zoomBy(1 / C.STEP);
-    else if (k === "0") fitNow();
+    else if (k === "0") fitNow(false, true);
     else if (moves[k]) {
+      if (pageScroll && moves[k][1]) return false; // senkrecht rollt die Seite selbst
       user = true;
       apply({ scale: t.scale, x: t.x + moves[k][0], y: t.y + moves[k][1] });
-    } else return;
-    ev.preventDefault();
-  });
+    } else return false;
+    return true;
+  };
   root.querySelectorAll("[data-rc-zoom]").forEach((b) => b.addEventListener("click", () => zoomBy(Number(b.dataset.rcZoom) > 0 ? C.STEP : 1 / C.STEP)));
-  fitBtn?.addEventListener("click", fitNow);
+  // Nicht fitNow direkt übergeben: das Klick-Ereignis wäre sonst das Argument „first“ (Live-Befund: blieb auf 200 %).
+  fitBtn?.addEventListener("click", () => fitNow(false, true));
   root.querySelector("[data-rc-full]")?.addEventListener("click", (ev) => {
     rcFullOn = !rcFullOn;
     root.classList.toggle("is-full", rcFullOn);
@@ -280,12 +340,13 @@ function wireRackCanvas(root, key, opts = {}) {
     get live() {
       return C.portsLive(t.scale, portPx, rcPointer());
     },
+    key: onKey,
     relayout() {
       if (!root.isConnected) return;
       sizeViewport();
       measure();
       if (user) apply(t);
-      else fitNow();
+      else fitNow(true);
     },
     // Bildschirmrechteck (getBoundingClientRect) → Kasten in Bühnen-Koordinaten.
     stageBox(rect) {
@@ -336,6 +397,44 @@ function wireRackCanvas(root, key, opts = {}) {
   rcHandles.add(handle);
   return handle;
 }
+
+// Zur Fläche rollen (Patch-Modus, Live-Befund f6): Werkzeugzeile direkt unter der klebenden Leiste; am Handy gleich die
+// Zeichnung (die Werkzeugzeile bricht dort in mehrere Zeilen um).
+function rcScrollToCanvas(container) {
+  const target = container.querySelector(window.innerWidth < 640 ? ".rc .rc-viewport" : ".rc .rc-tools");
+  if (!target) return;
+  const top = target.getBoundingClientRect().top + window.scrollY - rcStickyTop() - 8;
+  if (top > 0) window.scrollTo({ top });
+}
+
+// Oberkante unter allem, was oben klebt: Kopfleiste der Shell und die kompakte Patch-Leiste.
+function rcStickyTop() {
+  const bar = document.querySelector("#view .patch-bar.is-compact");
+  if (bar) {
+    const cs = getComputedStyle(bar);
+    if (cs.position === "sticky") return (parseFloat(cs.top) || 0) + bar.offsetHeight;
+  }
+  const css = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--shell-header-h")) || 56;
+  const cust = document.querySelector(".shell-customer-bar");
+  return css + (cust ? cust.offsetHeight : 0);
+}
+
+// Tasten der Fläche ohne Fokus (Live-Befund): wirken auf die Fläche, in der der Fokus steht, sonst auf die zuletzt
+// gezeichnete. Nicht in Eingabefeldern, nicht bei offenem Dialog, nicht mit Strg/Alt/Meta.
+document.addEventListener("keydown", (ev) => {
+  if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const a = document.activeElement;
+  if (a && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) return;
+  const open = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+  if ([...document.querySelectorAll("dialog[open], .overlay, .dialog-card, .sidepanel, .shell-palette")].some(open)) return;
+  const live = [...rcHandles].filter((h) => h.root.isConnected);
+  if (!live.length) return;
+  const own = a && a.closest ? live.find((h) => h.root.contains(a)) : null;
+  // Pfeile nur, wenn der Fokus in der Fläche steht oder auf nichts Bedienbarem (sonst gehören sie dem Element).
+  if (/^Arrow/.test(ev.key) && !own && a && a !== document.body && a.closest("a, button, [tabindex], summary")) return;
+  const h = own || live[live.length - 1];
+  if (h.key(ev)) ev.preventDefault();
+});
 
 // Fenstergröße: jede sichtbare Fläche passt sich an (alte, nicht mehr eingehängte fallen dabei heraus).
 window.addEventListener("resize", () => {
@@ -401,14 +500,17 @@ function rackZoomSettle(view, z) {
   if (!el || typeof z.choice === "number" || (z.patching && z.touch)) return;
   const cap = C.HE_MAX_PX / rackUnitPx();
   const bar = view.querySelector(".rack-toolbar");
-  const top = rackShellHeaderPx() + (bar ? bar.offsetHeight : 0) + 8;
+  // Was oben klebt: Kopfleiste (am Handy samt Kundenzeile) und — nur wo sie klebt — die Werkzeugleiste des Schranks.
+  const barSticky = bar && getComputedStyle(bar).position === "sticky";
+  const top = Math.max(rackShellHeaderPx(), rcStickyTop()) + (barSticky ? bar.offsetHeight : 0) + 8;
   // Ein paar Runden: der Zoom ändert die Breite, die der Schrank in Grundgröße bekommt.
   for (let round = 0; round < 4; round++) {
     const r = el.getBoundingClientRect();
     if (!r.height || !r.width) return;
     let next = z.zoom;
     if (z.choice === "fit") next = Math.min(cap, (z.zoom * (window.innerHeight - top - 8)) / r.height);
-    else if (window.innerWidth < 640 && el.scrollWidth > el.clientWidth) next = Math.min(cap, (z.zoom * el.clientWidth) / el.scrollWidth);
+    // Handy: so breit, wie der Bildschirm erlaubt — aber nie unter 32 px je HE (Live-Befund f6; dann waagerecht schieben).
+    else if (window.innerWidth < 640 && el.scrollWidth > el.clientWidth) next = Math.max(C.HE_DEFAULT.min / rackUnitPx(), Math.min(cap, (z.zoom * el.clientWidth) / el.scrollWidth));
     next = Math.max(C.RACK_ZOOM.min, Math.floor(next * 1000) / 1000);
     if (Math.abs(next - z.zoom) <= 0.002) break;
     el.style.setProperty("--rack-zoom", String(next));
@@ -438,7 +540,8 @@ function wireRackZoomTools(container, z, redraw) {
       setRackZoomChoice(v === "fit" || v === "auto" ? v : v === "1x" ? 1 : C.rackZoomStep(z.zoom, Number(v)));
       rackZoomScrollOnce = v === "fit";
       redraw();
-      document.querySelector(`[data-rack-zoom="${v}"]`)?.focus();
+      // Ohne Rollen: „Einpassen“ hat eben zum Schrank gerollt (Live-Befund f6, Handy).
+      document.querySelector(`[data-rack-zoom="${v}"]`)?.focus({ preventScroll: true });
     })
   );
 }

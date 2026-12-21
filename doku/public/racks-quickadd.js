@@ -116,7 +116,7 @@
         // Suche auch nach Artikelnummer und Baureihe („JL682A", „DS224+", „CP1500").
         search: LIB.searchText(m),
         sub: ["Bibliothek", m.vendor, LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : "",
-          LIB.lageSchematic(m) ? "schematisch" : ""].filter(Boolean).join(" · "),
+          LIB.lageText(m)].filter(Boolean).join(" · "),
       });
     }
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);

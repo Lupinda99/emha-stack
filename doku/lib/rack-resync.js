@@ -191,7 +191,8 @@ function planDevice({ device, ports, referenced = new Set(), target, old = null,
   }
   if (target.power_w != null && follows("power_w")) fields.power_w = target.power_w;
   if (old && device.poe !== target.poe && device.poe === old.poe) fields.poe = target.poe;
-  if (device.shelf_id == null && device.height_u !== target.height_u) {
+  // Ein Fachboden ist kein Gerät mit fester Bauhöhe: seine Höhe ist der reservierte Platz im Schrank (Freiraum für die Tischgeräte).
+  if (device.shelf_id == null && target.category !== "fachboden" && device.height_u !== target.height_u) {
     manual.push(`Höhe: ${device.height_u} HE eingetragen, Modell hat ${target.height_u} HE – nicht automatisch geändert (Platz im Schrank prüfen)`);
   }
 

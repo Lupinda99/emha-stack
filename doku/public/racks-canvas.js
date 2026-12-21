@@ -12,8 +12,10 @@
   const LIMITS = { min: 0.15, max: 8 };
   const STEP = 1.25; // ein Zoomschritt (Knopf, Taste)
   const PAN_STEP = 60; // Pfeiltaste: Bildschirm-Pixel
-  // Anschlüsse sind direkt klickbar, sobald ihre kleinere Seite auf dem Bildschirm so groß ist (Maus / Finger).
-  const PORT_PX = { fine: 9, coarse: 18 };
+  // Anschlüsse sind direkt klickbar, sobald ihre kleinere Seite auf dem Bildschirm so groß ist (Maus / Finger). Die
+  // Trefferfläche ist unsichtbar größer: ein Klick bis HIT_PX neben einem Anschluss trifft den nächstgelegenen (f6).
+  const PORT_PX = { fine: 6, coarse: 12 };
+  const HIT_PX = { fine: 10, coarse: 16 };
   // Beschriftungen erscheinen, sobald die Schrift auf dem Bildschirm mindestens so groß ist.
   const LABEL_PX = 7.5;
   const MAX_SIDE_BY_SIDE = 12;
@@ -149,6 +151,27 @@
     return round(clamp(clamp(hePx, HE_DEFAULT.min, HE_DEFAULT.max) / u, RACK_ZOOM.min, RACK_ZOOM.max), 3);
   }
   // Dasselbe für eine Fläche, die mit unitPx je HE gezeichnet ist (Schränke nebeneinander): Maßstab aus dem Einpass-Maßstab.
+  // Schränke nebeneinander (f6): Vorgabe = die Schränke füllen zusammen die Breite, je HE zwischen PAIR_HE.min und .max px.
+  const PAIR_HE = { min: 32, max: 56 };
+  const pageScale = (widthScale, unitPx) => round(clamp(widthScale * unitPx, PAIR_HE.min, PAIR_HE.max) / unitPx, 4);
+  // Nächster Anschluss zum Klickpunkt: Abstand zum Rechteck (0 = darin) höchstens radius, bei Gleichstand die nähere Mitte.
+  function nearestPort(rects, point, radius) {
+    let best = null;
+    let bestKey = Infinity;
+    for (const r of rects || []) {
+      const dx = Math.max(r.left - point.x, 0, point.x - r.right);
+      const dy = Math.max(r.top - point.y, 0, point.y - r.bottom);
+      const edge = Math.hypot(dx, dy);
+      if (edge > radius) continue;
+      const mid = Math.hypot((r.left + r.right) / 2 - point.x, (r.top + r.bottom) / 2 - point.y);
+      const key = edge * 1000 + mid;
+      if (key < bestKey) {
+        bestKey = key;
+        best = r;
+      }
+    }
+    return best;
+  }
   const hePxScale = (fitScale, unitPx) => round(clamp(fitScale * unitPx, HE_DEFAULT.min, HE_DEFAULT.max) / unitPx, 4);
   // Ziehen auf der Fläche: verschieben (pan) oder einen Schrank umstellen (move)? Review W3 (2026-12-21):
   // - Patch-Modus oder nicht am Griff: immer verschieben — ein Finger bewegt immer die Fläche.
@@ -261,9 +284,9 @@
   const byName = (racks) => [...(racks || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), "de", { numeric: true }) || a.id - b.id);
 
   const api = {
-    LIMITS, STEP, PAN_STEP, PORT_PX, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, HE_DEFAULT, RACK_ZOOM,
+    LIMITS, STEP, PAN_STEP, PORT_PX, HIT_PX, PAIR_HE, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, HE_DEFAULT, RACK_ZOOM,
     fit, clampPan, zoomAt, toStage, toScreen, zoomToBox, typicalPortPx, portsLive, scaleForPorts, detail, stack, crossCables,
-    rackFitZoom, rackDefaultZoom, hePxScale, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
+    rackFitZoom, rackDefaultZoom, hePxScale, pageScale, nearestPort, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
     viewParam, parseViewParam, fromViewParam, withViewParam, sideBySideHash, parseSideBySide, uniqueIds, neighbourOrder, byName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

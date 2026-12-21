@@ -6,7 +6,8 @@
 // Adresse und Bogen aus racks-canvas.js.
 
 let pairData = null; // { ids, sides, racks: [{…rack, devices}], connections, customer: { id, name }, customerRacks, locations }
-const PAIR_GAP = { row: 150, column: 70 };
+// Abstand zwischen den Schränken (Zeichen-px): klein, damit zwei 42-HE-Schränke bei 32 px je HE in 1366 px passen.
+const PAIR_GAP = { row: 40, column: 50 };
 const pairNarrow = () => !!(window.matchMedia && window.matchMedia("(max-width: 899px)").matches);
 
 async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
@@ -54,7 +55,9 @@ async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
   };
   drawRackPair();
   if (quiet) window.scrollTo(0, scrollY);
+  else if (patchUi.on) rcScrollToCanvas(view);
 }
+
 
 function pairHash(patch = patchUi.on) {
   return window.dokuRackCanvas.sideBySideHash(pairData.ids, { sides: pairData.sides, patch });
@@ -125,7 +128,7 @@ function drawRackPair() {
     ${pageHeadHtml({
       crumbs: [["Kunden", "#/kunden"], [d.customer.name, `#/kunden/${d.customer.id}/it-doku`], ["Schränke", `#/kunden/${d.customer.id}/it-doku?tab=racks`], "Nebeneinander"],
       title,
-      intro: `${d.racks.length} Schränke in voller Größe nebeneinander${meState.canWrite ? " — mit „Patchen“ direkt von Anschluss zu Anschluss, auch zwischen den Schränken" : ""}.`,
+      intro: `${d.racks.length} Schränke nebeneinander${meState.canWrite ? " — mit „Patchen“ direkt von Anschluss zu Anschluss" : ""}.`,
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
@@ -133,16 +136,16 @@ function drawRackPair() {
           { label: "Kabel-Beschriftung drucken", id: "pair-cablelabels-btn" },
           ...(meState.canWrite && allFree ? [{ label: "In einen Raum legen …", id: "pair-room-btn" }] : []),
         ])}
-        ${d.racks.length < C.MAX_SIDE_BY_SIDE ? `<button type="button" class="btn btn-secondary" id="pair-add-btn">Weiteren Schrank daneben …</button>` : ""}`,
+        ${d.racks.length < C.MAX_SIDE_BY_SIDE ? `<button type="button" class="btn btn-secondary" id="pair-add-btn">Weiteren Schrank daneben …</button>` : ""}
+        ${meState.canWrite && !patchUi.on ? `<button type="button" class="btn btn-primary" id="pair-patch-toggle" aria-pressed="false">Patchen</button>` : ""}`,
     })}
-    <div class="rack-toolbar no-print">
-      ${rackCableLegendHtml(betweenConns)}
-      ${meState.canWrite ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="pair-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
-    </div>
     ${patchUi.on ? patchBarHtml("room") : ""}
     ${patchPathBarHtml()}
-    <div class="pair-heads no-print">${heads}</div>
-    ${rackCanvasHtml(d.key, `<div class="pair-stage">${svg}${hidden}</div>`, { label: `Schränke nebeneinander: ${names.join(", ")}` })}
+    ${rackCanvasHtml(d.key, `<div class="pair-stage">${svg}${hidden}</div>`, {
+      label: `Schränke nebeneinander: ${names.join(", ")}`,
+      // Live-Befund f6: Seiten-Umschalter und Kabel-Legende in der Werkzeugzeile der Fläche — die Zeichnung beginnt weiter oben.
+      tools: `<div class="pair-heads">${heads}</div>${rackCableLegendHtml(betweenConns)}`,
+    })}
     <section class="card room-cables" aria-labelledby="pair-cables-h" data-rc-collapse>
       <h2 id="pair-cables-h">Kabel zwischen diesen Schränken <span class="chip-count">${between.length}</span></h2>
       ${roomCableListHtml(between)}
@@ -185,7 +188,12 @@ function wireRackPair(pd, between) {
     view.querySelectorAll(".pair-svg .rack-cable").forEach((g) => g.classList.toggle("is-selected", Number(g.dataset.connId) === roomSelectedCable));
     view.querySelectorAll("[data-room-cable]").forEach((x) => x.setAttribute("aria-pressed", String(Number(x.dataset.roomCable) === roomSelectedCable)));
     const detail = view.querySelector("#room-cable-detail");
-    if (detail) detail.innerHTML = roomCableDetailHtml(between.find((b) => b.id === roomSelectedCable));
+    if (!detail) return;
+    const b = between.find((x) => x.id === roomSelectedCable);
+    const c = b && d.connections.find((x) => x.id === b.id);
+    // Wie in der Schrankansicht (Live-Befund f6): Weg, Trennen und Umstecken über den Verbindungsdialog (gleiche Rechte).
+    detail.innerHTML = roomCableDetailHtml(b) + (c && meState.canWrite ? `<div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-pair-conn="${c.port_a_id}">${patchMayDelete() ? "Weg, Trennen, Umstecken …" : "Weg zeigen …"}</button></div>` : "");
+    detail.querySelector("[data-pair-conn]")?.addEventListener("click", (ev) => patchShowConnection(Number(ev.currentTarget.dataset.pairConn), patchCtx));
   };
   view.querySelectorAll("[data-room-cable]").forEach((x) => x.addEventListener("click", () => showCable(Number(x.dataset.roomCable))));
   view.querySelectorAll(".pair-svg .rack-cable").forEach((g) =>
@@ -222,6 +230,7 @@ function wireRackPair(pd, between) {
       patchUi.status = "";
       history.pushState(null, "", pairHash(on));
       redraw();
+      if (on) rcScrollToCanvas(view);
       document.getElementById("pair-patch-toggle")?.focus();
     },
     focusPort: () => {},
@@ -236,9 +245,12 @@ function wireRackPair(pd, between) {
   const canvas = wireRackCanvas(rc, d.key, {
     fontPx: ROOM_FONT_PX,
     portPx: patchUi.on ? pd.portPx : 0,
-    fitMax: window.dokuRackCanvas.HE_MAX_PX / ROOM_UNIT_PX,
-    // Vorgabe wie in der Schrankansicht: 32–40 px je HE (lesbar), „Alles zeigen“ passt ein.
-    initialScale: (fitScale) => window.dokuRackCanvas.hePxScale(fitScale, ROOM_UNIT_PX),
+    fitMax: window.dokuRackCanvas.PAIR_HE.max / ROOM_UNIT_PX,
+    // Live-Befund f6: die Seite rollt senkrecht; Vorgabe = die Schränke füllen zusammen die Breite (32–56 px je HE),
+    // oben bündig. Mehr Schränke, als bei 32 px je HE passen: waagerecht verschieben. „Alles zeigen“ passt ganz ein.
+    pageScroll: true,
+    onScale: (scale) => roomNamesSync(rc, scale),
+    initialScale: (widthScale) => window.dokuRackCanvas.pageScale(widthScale, ROOM_UNIT_PX),
   });
   if (patchUi.on) rcWirePatch(view, canvas, patchCtx);
 }

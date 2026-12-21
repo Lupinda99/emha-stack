@@ -441,4 +441,38 @@ if (!enabled) {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(Number((await db.pool.query(`SELECT COUNT(*) FROM ports WHERE device_id = $1`, [pd])).rows[0].count), 4);
   });
+
+  // Live-Befund 2026-12-21: Modellwechsel auf ein Modell mit weniger Anschlüssen (Patchfeld 24 → 12) wurde angenommen,
+  // die Portzahl blieb 24. Jetzt: freie überzählige Anschlüsse fallen weg, belegte (Kabel, Dose, Strecke) verhindern den Wechsel.
+  test("Modellwechsel auf weniger Anschlüsse: freie fallen weg, belegte lehnen mit 409 ab", async () => {
+    const mk = async (name, pos, n) => {
+      const r = await json("POST", `/api/racks/${f.rack2}/devices`, { name, type: "patchpanel", position_u: pos, height_u: 1, port_count: n, library_model: "generic-patch-24" });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body.device.id;
+    };
+    const frei = await mk("PF-24-frei", 6, 24);
+    const belegt = await mk("PF-24-belegt", 7, 24);
+    const count = async (id) => Number((await db.pool.query(`SELECT COUNT(*) FROM ports WHERE device_id = $1 AND port_number < 1001`, [id])).rows[0].count);
+
+    // Die Portzahl wird wie im Dialog unverändert mitgeschickt.
+    let r = await json("PATCH", `/api/devices/${frei}`, { library_model: "generic-patch-12", port_count: 24 });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.device.port_count, 12);
+    assert.equal(r.body.device.library_model, "generic-patch-12");
+    assert.equal(await count(frei), 12);
+
+    await db.pool.query(`INSERT INTO patch_outlets (customer_id, port_id, label, room) VALUES ($1, $2, '9.20', 'Büro')`, [f.kunde, await port(belegt, 20)]);
+    r = await json("PATCH", `/api/devices/${belegt}`, { library_model: "generic-patch-12", port_count: 24 });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /^Modell kann nicht gewechselt werden: /);
+    assert.match(r.body.error, /„PF-24-belegt“ ist die Dose „9\.20“ \(Büro\) aufgelegt – erst abnehmen/);
+    assert.deepEqual(r.body.ports, [20]);
+    assert.equal(await count(belegt), 24, "nichts wurde entfernt");
+    assert.equal((await db.pool.query(`SELECT library_model FROM devices WHERE id = $1`, [belegt])).rows[0].library_model, "generic-patch-24");
+
+    // Eine ausdrücklich geänderte Zahl bleibt, wie sie ist (hier: mehr als das Modell zeichnet).
+    r = await json("PATCH", `/api/devices/${frei}`, { library_model: "generic-patch-24", port_count: 16 });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(await count(frei), 16);
+  });
 }
