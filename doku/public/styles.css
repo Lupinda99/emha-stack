@@ -2562,7 +2562,7 @@
 }
 /* Portnummern bleiben in der verkleinerten Schrankansicht lesbar: mindestens 6 px auf dem Bildschirm (Schrift in
    Grundgröße gegen den Zoom gerechnet). Passt die Nummer nicht in den Anschluss, blendet racks-library-ui.js sie aus. */
-.rack-elevation .port.is-placed .port-nr { font-size: max(1em, calc(6px / var(--rack-zoom, 1))); line-height: 1; letter-spacing: -0.02em; }
+.rack-elevation .port.is-placed .port-nr { font-size: calc(max(1em, calc(6px / var(--rack-zoom, 1))) * var(--port-nr-fit, 1)); line-height: 1; letter-spacing: -0.02em; }
 /* Griff zum Umstellen eines Schranks im Raum (Review W3): bleibt auf dem Bildschirm 44 × 26 px groß, egal wie weit
    gezoomt ist; Ziehen anderswo verschiebt die Fläche. Ganz herausgezoomt (keine Namen mehr) ausgeblendet. */
 .rr-grip { cursor: grab; touch-action: none; }
@@ -2603,3 +2603,11 @@
 }
 /* Raum: Schrankname in lesbarer Bildschirmgröße (--rr-name-px setzt racks-room-ui.js je Maßstab), der Griff steht darüber. */
 .rc .rr-rack-name { font-size: calc(var(--rr-name-px, 13) * 1px); }
+/* Buchsen und Nummern von Geräten ohne Herstellerzeichnung in Raum und „nebeneinander“ (Live-Befund n7). Nummern erst in
+   lesbarer Nähe (data-rc-detail="near"); belegt = gefüllt UND helle Nummer, nie nur Farbe (Tooltip/Liste nennen es). */
+.rr-socket { fill: var(--card); stroke: var(--border-strong); stroke-width: 0.5; }
+.rr-socket.is-used { fill: var(--accent-solid); fill-opacity: 0.7; stroke: var(--accent-solid); }
+.rr-port-nr { fill: var(--text); font-family: var(--font-mono); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.rr-port-nr.is-used { fill: var(--accent-contrast); }
+.rc:not([data-rc-detail="near"]) .rr-port-nr { display: none; }
+@media print { .rr-port-nr { display: none; } }

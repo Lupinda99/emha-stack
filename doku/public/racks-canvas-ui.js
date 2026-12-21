@@ -405,6 +405,27 @@ function rcScrollToCanvas(container) {
   if (!target) return;
   const top = target.getBoundingClientRect().top + window.scrollY - rcStickyTop() - 8;
   if (top > 0) window.scrollTo({ top });
+  // Nachmessen (Live-Befund n7): die Kopfleiste kann nach dem ersten Zeichnen zweizeilig werden, die Leiste klebt erst
+  // nach dem Rollen — Ziel ist die tatsächliche Unterkante dessen, was oben klebt.
+  const settle = () => {
+    if (!target.isConnected) return;
+    const d = target.getBoundingClientRect().top - rcStickyBottom() - 8;
+    if (Math.abs(d) > 1 && window.scrollY + d >= 0) window.scrollBy(0, d);
+  };
+  requestAnimationFrame(settle);
+  setTimeout(settle, 350);
+}
+
+// Unterkante (Bildschirm) dessen, was oben klebt: Kopfleiste, am Handy die Kundenzeile, die klebende Patch-Leiste.
+function rcStickyBottom() {
+  let bottom = 0;
+  for (const el of document.querySelectorAll("header.app-header, .shell-customer-bar, #view .patch-bar.is-compact")) {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || !(cs.position === "sticky" || cs.position === "fixed")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height && r.top <= (parseFloat(cs.top) || 0) + 1) bottom = Math.max(bottom, r.bottom);
+  }
+  return bottom || rcStickyTop();
 }
 
 // Oberkante unter allem, was oben klebt: Kopfleiste der Shell und die kompakte Patch-Leiste.

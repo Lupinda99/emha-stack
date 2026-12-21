@@ -194,7 +194,7 @@ function idxList(v) {
   }
   return out;
 }
-function arrangedItems(rec, face, items, slots) {
+function arrangedItems(rec, face, items, slots, { minFlatH = 0 } = {}) {
   const spec = rec.faces[face] && rec.faces[face].arrange;
   if (!spec) return null;
   const used = new Set();
@@ -221,9 +221,10 @@ function arrangedItems(rec, face, items, slots) {
       const rows = b.rows;
       const cols = Math.ceil(its.length / rows);
       // Flache Buchsen (USB, HDMI) sind in der Oberfläche mindestens 11 px hoch: übereinander mit Luft für diese Mindesthöhe.
-      const pad = b.pad ?? (Math.max(...its.map((p) => p.h)) < 7 ? 3.4 : 1.6);
+      // minFlatH: Tischgeräte stehen gestaucht (racks-vendors.test.js, MIN_PORT_H_DESK_MM) — dort mehr Luft.
       const cw = Math.max(...its.map((p) => p.w));
       const rh = Math.max(...its.map((p) => p.h));
+      const pad = b.pad ?? Math.max(rh < 7 ? 3.4 : 1.6, minFlatH - rh);
       const kids = its.map((p, j) => {
         const c = b.fill === "row" ? j % cols : Math.floor(j / rows);
         const r = b.fill === "row" ? Math.floor(j / cols) : j % rows;
@@ -240,9 +241,9 @@ function numberingOrder(placed) {
   const ports = placed.filter((i) => i.t === "p").sort((a, b) => a._i - b._i).map(({ _i, ...p }) => p);
   return [...placed.filter((i) => i.t !== "p"), ...ports];
 }
-function placeArranged(rec, face, region, { align = "start", gap = 3 } = {}) {
+function placeArranged(rec, face, region, { align = "start", gap = 3, minFlatH = 0 } = {}) {
   const { items, slots } = portItems(rec.faces[face].ports);
-  const list = arrangedItems(rec, face, items, slots);
+  const list = arrangedItems(rec, face, items, slots, { minFlatH });
   if (!list) return null;
   return numberingOrder(flow(list, region, { gap, align }));
 }
@@ -447,8 +448,12 @@ const REF_PX_PER_MM = 1.5;
 const MIN_PORT_H_MM = 11 / REF_PX_PER_MM;
 const MIN_PORT_W_MM = 12 / REF_PX_PER_MM;
 const KEY_H_MM = 12.4 / REF_PX_PER_MM;
-function portBoxMin(p) {
-  const w = Math.max(p.w, MIN_PORT_W_MM), h = Math.max(p.h, MIN_PORT_H_MM);
+// Tischgeräte senkrecht (Live-Befund n7, Black Dwarf G5): die Front steht gestaucht auf dem Fachboden, in der Oberfläche
+// gemessen rund 0,8 px/mm — eine Buchse ist dort mindestens 9 px + Rand hoch, also bis 12,5 mm.
+const REF_DESK_V_PX_PER_MM = 0.8;
+const MIN_PORT_H_DESK_MM = 10 / REF_DESK_V_PX_PER_MM;
+function portBoxMin(p, { desk = false } = {}) {
+  const w = Math.max(p.w, MIN_PORT_W_MM), h = Math.max(p.h, desk ? MIN_PORT_H_DESK_MM : MIN_PORT_H_MM);
   const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
   return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
 }
@@ -768,6 +773,24 @@ function rackPanel(rec, model, dims) {
 
 // Platte eines Tischgeräts: Fläche = Breite × Höhe des Geräts (wie es steht). Seitliche Buchsen stehen
 // auf der Rückseite rechts, abgesetzt und „seitlich" benannt.
+// Tischgerät: angeordnete Buchsen mit Luft für die Mindesthöhe. Muss flow() den Block verkleinern, schrumpft die Luft mit —
+// dann mit etwas mehr Luft noch einmal, bis keine zwei Buchsen sich in der Mindestgröße mehr überdecken.
+function placeDeskArranged(rec, face, region, opts) {
+  let placed = null;
+  for (const k of [1, 1.08, 1.16, 1.25, 1.35]) {
+    placed = placeArranged(rec, face, region, { ...opts, minFlatH: MIN_PORT_H_DESK_MM * k });
+    if (!placed) return null;
+    const ps = placed.filter((p) => p.t === "p");
+    const clash = ps.some((a, i) => ps.slice(i + 1).some((b) => boxesOverlap(portBoxMin(a, { desk: true }), portBoxMin(b, { desk: true }), 0)));
+    if (!clash) return placed;
+  }
+  return placed;
+}
+// Zeilenabstand der Tischgeräte-Rückseite: flache Buchsen übereinander brauchen Luft für die Mindesthöhe (MIN_PORT_H_DESK_MM).
+function deskRowGap(items) {
+  const flat = items.filter((p) => p.t === "p" && p.h < 8).map((p) => p.h);
+  return flat.length ? Math.max(3, MIN_PORT_H_DESK_MM - Math.min(...flat)) : 3;
+}
 function deskPanel(rec, model, dims) {
   const d = dims || { w: 200, h: 45, d: 150 };
   const face = { w: r1(d.w), h: r1(d.h) };
@@ -811,7 +834,8 @@ function deskPanel(rec, model, dims) {
     front.push(text(5, face.h - 3.5, rec.model, Math.min(3.4, face.h / 8), "s", 0.5));
     // Unten bleibt ein Band für das Typenschild mit dem Namen (in der Oberfläche höher als gezeichnet).
     const nameBand = Math.min(14, face.h * 0.32);
-    front.push(...placeArranged(rec, "front", { x0: 24, y0: 3, x1: face.w - 5, y1: face.h - nameBand }, { align: "center" }));
+    // Übereinander liegende Buchsen mit so viel Abstand, dass sie auch in der Mindesthöhe der Oberfläche frei bleiben.
+    front.push(...placeDeskArranged(rec, "front", { x0: 24, y0: 3, x1: face.w - 5, y1: face.h - nameBand }, { align: "center" }));
   } else {
     const fl = featureLights(rec.faces.front.features);
     const names = fl.leds.length ? fl.leds : ["Power", "Status", "LAN"];
@@ -855,7 +879,7 @@ function deskPanel(rec, model, dims) {
     sideItems.forEach((p, i) => flowItems.push({ ...p, gap: i === 0 ? 12 : 3 }));
     const labelRoom = !tall && face.h >= 40 ? 6 : 0;
     const region = { x0: 5, y0: 3, x1: face.w - 5, y1: face.h - 3 - labelRoom };
-    const placed = placeArranged(rec, "rear", region, { align: "center" }) || flow(flowItems, region, { align: v === "CyberPower" ? "center" : model.category === "switch" ? "end" : "start" });
+    const placed = placeDeskArranged(rec, "rear", region, { align: "center" }) || flow(flowItems, region, { align: v === "CyberPower" ? "center" : model.category === "switch" ? "end" : "start", rowGap: deskRowGap(flowItems) });
     rear.push(...placed);
     if (labelRoom) {
       // Dosen einer Ausgangsgruppe tragen keine eigene Zeile (die Gruppe steht einmal darüber).
@@ -951,4 +975,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { build, flow, expandNames, shortName, fitTexts, textBox, keyBoxMin, portBoxMin, boxesOverlap, charW, HARD_TYPES, MIN_TEXT_MM, uniqueNames };
+module.exports = { build, flow, expandNames, shortName, fitTexts, textBox, keyBoxMin, portBoxMin, boxesOverlap, MIN_PORT_H_DESK_MM, charW, HARD_TYPES, MIN_TEXT_MM, uniqueNames };

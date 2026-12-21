@@ -32,9 +32,15 @@ const roomNamePx = (scale) => {
 function roomNamesSync(root, scale) {
   const px = Math.round(roomNamePx(scale) * 10) / 10;
   root.style.setProperty("--rr-name-px", String(px));
-  root.querySelectorAll(".rr-rack-name[data-full]").forEach((t) => {
-    const text = roomFitName(t.dataset.full, Number(t.dataset.w) || 0, px + 1);
-    if (t.textContent !== text) t.textContent = text;
+  // Unterscheidbar kürzen: gleiche Kurzform für verschiedene Namen → das Unterscheidende zeigen (Live-Befund n7).
+  const els = [...root.querySelectorAll(".rr-rack-name[data-full]")];
+  const texts = window.dokuRackCanvas.distinctNames(
+    els.map((t) => t.dataset.full),
+    els.map((t) => roomNameMax(Number(t.dataset.w) || 0, px + 1)),
+    roomFitNameMax
+  );
+  els.forEach((t, i) => {
+    if (t.textContent !== texts[i]) t.textContent = texts[i];
   });
 }
 
@@ -214,7 +220,10 @@ function roomCableDetailHtml(b) {
 // Endet der Name auf eine Nummer oder ein kurzes Kennwort („Schrank 23“, „Rack B“), bleibt dieses Ende stehen und gekürzt
 // wird in der Mitte („Hersteller-Vor… 23“) — sonst sähen zwei Schränke derselben Reihe gleich aus.
 function roomFitName(name, widthPx, fontPx) {
-  const max = Math.max(3, Math.floor(widthPx / (fontPx * 0.58)));
+  return roomFitNameMax(name, roomNameMax(widthPx, fontPx));
+}
+const roomNameMax = (widthPx, fontPx) => Math.max(3, Math.floor(widthPx / (fontPx * 0.58)));
+function roomFitNameMax(name, max) {
   const s = String(name || "").trim();
   if (s.length <= max) return s;
   const tail = (s.match(/[\s_-]([^\s_-]{1,6})$/) || [])[1] || "";
@@ -253,8 +262,8 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
           const d = b.device;
           // Eingebautes Gerät der gezeigten Seite: seine Blende („front“ des Modells). Tischgerät: von hinten seine Rückseite.
           const panel = b.own && b.h >= 6 ? roomPanelSvg(d, b.desk && side === "rear" ? "rear" : "front", b) : "";
-          // Im Patch-Modus läge der Name über den Anschlüssen: dann steht er nur im Tooltip und in der Anschlusswahl.
-          const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 && !(patching && withPorts.has(d.id)) ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
+          // Geräte mit Buchsen: der Name läge über den Anschlüssen — er steht im Tooltip und in der Anschlusswahl.
+          const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 && !withPorts.has(d.id) ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
           const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
           // Patch-Modus: Geräte mit Anschlüssen sind Knöpfe. Klick zoomt hinein, solange die Anschlüsse zu klein sind,
           // sonst (und immer mit Enter) öffnet er die Anschlusswahl — der Weg für Tastatur und Finger.
@@ -262,6 +271,12 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
           return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${pick ? " is-pick" : ""}" data-device-id="${d.id}"${pick} style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
         })
         .join("") + shelfNames;
+      // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht —
+      // mit und ohne Patch-Modus gleich (Live-Befund n7). Im Patch-Modus sind die Buchsen die Anschlüsse selbst.
+      const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.portPositions(b.device).panel?.[b.desk && side === "rear" ? "rear" : "front"])).map((b) => b.device.id));
+      const plainPorts = (r.ports || []).filter((p) => plain.has(p.deviceId));
+      const sockets = patching ? "" : plainPorts.map(rrSocketSvg).join("");
+      const numbers = plainPorts.map(rrPortNrSvg).join("");
       const ports = patching ? `<g class="rr-ports">${(r.ports || []).map((p) => rrPortSvg(p, pathPorts)).join("")}</g>` : "";
       // Name: so viel, wie über Schrank und halben Abstand passt; gekürzt in der Mitte, damit eine Endnummer bleibt.
       const name = roomFitName(r.rack.name, r.w + 14, fontPx + 1);
@@ -269,7 +284,7 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
         <text class="rr-rack-name" x="${r.x + r.w / 2}" y="${r.y - 6}" data-full="${escapeHtml(r.rack.name)}" data-w="${r.w + 14}">${escapeHtml(name)}</text>
         <rect class="rr-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3"/>
         <rect class="rr-body" x="${r.faceX}" y="${r.bodyTop}" width="${dr.faceW}" height="${r.rack.height_u * dr.unitPx}"/>
-        ${devs}${ports}`;
+        ${devs}<g class="rr-sockets" aria-hidden="true">${sockets}</g>${ports}<g class="rr-port-nrs" aria-hidden="true">${numbers}</g>`;
       if (patching || !link) return `<g class="rr-rack${patching ? " is-patching" : ""}" data-rack-id="${r.id}">${inner}</g>`;
       // Umstellen per Ziehen nur am Griff oben im Schrank (Review W3): sonst verschiebt Ziehen immer die Fläche.
       const grip = drag
@@ -280,6 +295,24 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
       </a>${grip}`;
     })
     .join("");
+}
+
+// Buchse eines Geräts ohne Herstellerzeichnung (außerhalb des Patch-Modus): nur Bild, belegt gefüllt.
+function rrSocketSvg(p) {
+  const w = Math.max(2.5, p.w);
+  const h = Math.max(2.5, p.h);
+  const used = patchUi.graph && patchUi.graph.connByPort.get(p.portId);
+  return `<rect class="rr-socket${used ? " is-used" : ""}" x="${Math.round((p.x - w / 2) * 10) / 10}" y="${Math.round((p.y - h / 2) * 10) / 10}" width="${w}" height="${h}" rx="0.8"/>`;
+}
+
+// Portnummer in der Buchse (nur Netzwerkanschlüsse mit Nummer), so groß, wie sie hineinpasst.
+function rrPortNrSvg(p) {
+  if (p.nr == null) return "";
+  const t = String(p.nr);
+  const size = Math.round(Math.min(p.h * 0.72, (p.w * 0.95) / (t.length * 0.62)) * 100) / 100;
+  if (!(size > 0)) return "";
+  const used = patchUi.graph && patchUi.graph.connByPort.get(p.portId);
+  return `<text class="rr-port-nr${used ? " is-used" : ""}" x="${p.x}" y="${p.y}" font-size="${size}">${t}</text>`;
 }
 
 // Ein Anschluss im Patch-Modus: Form je Zustand (Rahmenart, gefüllt, abgeblendet) UND Wort im Tooltip — nie nur Farbe.

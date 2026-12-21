@@ -172,6 +172,32 @@
     }
     return best;
   }
+  // Kurznamen, die unterscheidbar bleiben (Live-Befund n7): fit(name, max) kürzt einzeln; wo zwei verschiedene Namen
+  // dieselbe Kurzform bekämen, fällt der gemeinsame Anfang (bis zur Wortgrenze) weg und das Unterscheidende bleibt:
+  // „Demo-Schrank 3D (Test)“ / „Demo-Schrank 3D Gegenstelle (Test)“ → „…(Test)“ / „…Gegenstelle (Test)“.
+  function distinctNames(names, maxes, fit) {
+    const out = names.map((n, i) => fit(n, maxes[i]));
+    const groups = new Map();
+    out.forEach((t, i) => groups.set(t, [...(groups.get(t) || []), i]));
+    for (const idx of groups.values()) {
+      if (new Set(idx.map((i) => names[i])).size < 2) continue;
+      const full = idx.map((i) => String(names[i]));
+      let p = 0;
+      while (full.every((n) => n[p] !== undefined && n[p] === full[0][p])) p++;
+      const cut = Math.max(0, full[0].lastIndexOf(" ", p - 1) + 1, ...full.map((n) => (/[\s_-]/.test(n[p - 1] || "") ? p : 0)));
+      for (const i of idx) {
+        const rest = String(names[i]).slice(cut).trim();
+        if (!rest) continue;
+        const max = Math.max(3, maxes[i]);
+        // Anfang (erstes Wort, höchstens 6 Zeichen) bleibt stehen, wenn daneben noch etwas vom Unterscheidenden passt.
+        const head0 = (String(names[i]).match(/^[^\s_-]+/) || [""])[0].slice(0, 6);
+        const head = cut > 0 && max - head0.length - 1 >= Math.min(rest.length, 5) ? head0 : "";
+        const room = max - head.length - 1;
+        out[i] = rest.length <= room ? `${head}…${rest}` : `${head}…${rest.slice(0, Math.max(1, room - 1)).trimEnd()}…`;
+      }
+    }
+    return out;
+  }
   const hePxScale = (fitScale, unitPx) => round(clamp(fitScale * unitPx, HE_DEFAULT.min, HE_DEFAULT.max) / unitPx, 4);
   // Ziehen auf der Fläche: verschieben (pan) oder einen Schrank umstellen (move)? Review W3 (2026-12-21):
   // - Patch-Modus oder nicht am Griff: immer verschieben — ein Finger bewegt immer die Fläche.
@@ -286,7 +312,7 @@
   const api = {
     LIMITS, STEP, PAN_STEP, PORT_PX, HIT_PX, PAIR_HE, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, HE_DEFAULT, RACK_ZOOM,
     fit, clampPan, zoomAt, toStage, toScreen, zoomToBox, typicalPortPx, portsLive, scaleForPorts, detail, stack, crossCables,
-    rackFitZoom, rackDefaultZoom, hePxScale, pageScale, nearestPort, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
+    rackFitZoom, rackDefaultZoom, hePxScale, pageScale, nearestPort, distinctNames, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
     viewParam, parseViewParam, fromViewParam, withViewParam, sideBySideHash, parseSideBySide, uniqueIds, neighbourOrder, byName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

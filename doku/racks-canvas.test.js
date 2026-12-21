@@ -282,3 +282,31 @@ test("Live-Befund f6: Seite rollt, Tasten ohne Fokus, scharfe Vektoren, Kabel un
   // Portnummern je Anschlussfeld ganz oder gar nicht
   assert.match(pub("racks-library-ui.js"), /const allNumbers = over\.some\(numbered\)/);
 });
+
+test("Schranknamen bleiben unterscheidbar (Live-Befund n7)", () => {
+  const fit = (n, m) => (n.length <= m ? n : `${n.slice(0, m - 1).trimEnd()}…`);
+  const names = ["Demo-Schrank 3D (Test)", "Demo-Schrank 3D Gegenstelle (Test)", "Rack A"];
+  const out = C.distinctNames(names, [14, 14, 14], fit);
+  assert.equal(new Set(out).size, 3, out.join(" / "));
+  assert.equal(out[0], "Demo…(Test)");
+  assert.match(out[1], /^Demo…Gegenste/);
+  assert.equal(out[2], "Rack A");
+  for (let i = 0; i < 2; i++) assert.ok(out[i].length <= 14);
+  // Gleiche Namen bleiben gleich, ohne Kollision bleibt die einfache Kürzung
+  assert.deepEqual(C.distinctNames(["A", "A"], [5, 5], fit), ["A", "A"]);
+  assert.deepEqual(C.distinctNames(["Rack A Rechenzentrum", "Rack B Rechenzentrum"], [12, 12], fit), ["Rack A Rech…", "Rack B Rech…"]);
+});
+
+test("Live-Befund n7: Patchfelder ohne Herstellerzeichnung mit Buchsen und Nummern; Nummern am Handy kleiner statt weg", () => {
+  const room = pub("racks-room-ui.js");
+  assert.match(room, /function rrSocketSvg\(p\)/);
+  assert.match(room, /function rrPortNrSvg\(p\)/);
+  assert.match(room, /const sockets = patching \? "" : plainPorts\.map\(rrSocketSvg\)/);
+  assert.match(room, /const numbers = plainPorts\.map\(rrPortNrSvg\)/); // in beiden Modi
+  const lib = pub("racks-library-ui.js");
+  assert.match(lib, /const PORT_NR_MIN_PX = 5;/);
+  assert.match(lib, /--port-nr-fit/);
+  assert.match(pub("styles.css"), /\* var\(--port-nr-fit, 1\)\)/);
+  // Rollziel nach der tatsächlichen Unterkante der klebenden Leisten
+  assert.match(pub("racks-canvas-ui.js"), /function rcStickyBottom\(\)/);
+});

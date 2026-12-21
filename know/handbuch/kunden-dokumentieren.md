@@ -519,7 +519,7 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
   **−**/**+**, **Strg + Mausrad**, zwei Fingern oder den Tasten **+**/**−**; **0** oder **Alles zeigen**
   zeigt wieder alles. Verschieben durch Ziehen auf der Fläche oder mit den Pfeiltasten. Die Tasten wirken auch,
   ohne vorher in die Fläche zu klicken (nicht in Eingabefeldern und Dialogen). **Vollbild**
-  klappt Kopf, Kennzahlen und Listen ein. Gerätenamen erscheinen erst, wenn sie lesbar sind; Schranknamen bleiben in jeder Zoomstufe lesbar. Der
+  klappt Kopf, Kennzahlen und Listen ein. Gerätenamen erscheinen erst, wenn sie lesbar sind; Schranknamen bleiben in jeder Zoomstufe lesbar; zu lange Namen werden so gekürzt, dass zwei Schränke unterscheidbar bleiben (voller Name im Tooltip). Patchfelder ohne Herstellerzeichnung zeigen ihre Buchsen mit Nummern, mit und ohne Patch-Modus. Der
   gewählte Ausschnitt steht in der Adresse (`ausschnitt=`), ein geteilter Link zeigt dieselbe Stelle.
   Ein Klick auf einen Schrank öffnet ihn.
 - **Kabel zwischen Schränken** laufen über eine Trasse oberhalb der Reihe, mit Farbe, Strichmuster

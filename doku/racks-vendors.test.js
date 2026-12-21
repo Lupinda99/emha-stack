@@ -240,7 +240,9 @@ test("Typenschild und Buchsen: bei kleiner Zeichnung (Mindestgrößen der Oberfl
     for (let i = 0; i < ports.length; i++) {
       for (let j = i + 1; j < ports.length; j++) {
         pairs++;
-        assert.ok(!G.boxesOverlap(G.portBoxMin(ports[i]), G.portBoxMin(ports[j]), 0), `${where}: „${ports[i].n}“ und „${ports[j].n}“ liegen zu dicht`);
+        // Tischgeräte stehen gestaucht: senkrecht mit der dort gemessenen Mindesthöhe (Live-Befund n7, Black Dwarf G5).
+        const desk = { desk: w === "desk" };
+        assert.ok(!G.boxesOverlap(G.portBoxMin(ports[i], desk), G.portBoxMin(ports[j], desk), 0), `${where}: „${ports[i].n}“ und „${ports[j].n}“ liegen zu dicht`);
       }
     }
   }
@@ -286,4 +288,13 @@ test("Anordnungshinweis: überall derselbe Wortlaut (Schnellauswahl, Aus Bibliot
   assert.ok((ui.match(/rackLibraryModelNoteHtml\(/g) || []).length >= 4, "Aus Bibliothek, Modellwahl und Hinweis nutzen dieselbe Funktion");
   assert.match(read("device-file-ui.js"), /rackLibraryModelNoteHtml\(m\)/);
   for (const m of VENDOR_MODELS) assert.ok(L.lageText(L.findModel(m.id)), `${m.id}: Wortlaut vorhanden`);
+});
+
+test("Tischgeräte: übereinander liegende flache Buchsen haben Luft für die Mindesthöhe (Black Dwarf G5, Live-Befund n7)", () => {
+  const m = VENDOR_MODELS.find((x) => x.id === "securepoint-black-dwarf-g5");
+  const [u1, u2] = m.desk.front.items.filter((i) => i.t === "p");
+  assert.ok(u2.y + u2.h / 2 - (u1.y + u1.h / 2) >= G.MIN_PORT_H_DESK_MM - 1e-9, "Mittenabstand USB 1/2");
+  // Die alte Lage (Mitten 9 mm auseinander) hätte die Prüfung gefunden:
+  const old1 = { ...u1, y: 5.1 }, old2 = { ...u2, y: 14.1 };
+  assert.ok(G.boxesOverlap(G.portBoxMin(old1, { desk: true }), G.portBoxMin(old2, { desk: true }), 0));
 });

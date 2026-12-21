@@ -130,12 +130,31 @@ function rackPanelDetailSync(container) {
   // Kurztext einer Buchse nur, wenn er ganz hineinpasst — nie auf drei Zeichen gekürzt. Sonst bleibt die Buchse ohne Text;
   // der Name steht im Tooltip und im aria-label. Gemessen gegen die volle Innenbreite (zweistellige Nummern füllen sie bei
   // 32 px je HE genau) — und je Anschlussfeld ganz oder gar nicht: nie „1–9 sichtbar, 10–24 nicht“ (Live-Befund f6).
+  // Passen die Nummern nicht, wird ihre Schrift je Anschlussfeld verkleinert (--port-nr-fit) — höchstens bis
+  // PORT_NR_MIN_PX auf dem Bildschirm (Handy, Live-Befund n7); erst darunter bleiben die Buchsen ohne Nummer.
+  const PORT_NR_MIN_PX = 5;
+  // Platz für die Nummer: die Innenbreite, mindestens aber die Außenbreite ohne 1 px je Seite — am Touchscreen ist der Rand
+  // der Buchse dicker (2,5 px), die Nummer darf darüber stehen.
+  const room = (btn) => Math.max(btn.clientWidth, btn.offsetWidth - 2);
   container.querySelectorAll(".port-area").forEach((area) => {
     const btns = [...area.querySelectorAll(".port.is-placed, .port.is-extra")];
     btns.forEach((btn) => btn.classList.remove("is-bare"));
+    area.style.removeProperty("--port-nr-fit");
+    let fit = 1;
+    for (const btn of btns) {
+      const nr = btn.querySelector(".port-nr");
+      if (nr && btn.classList.contains("is-placed") && nr.scrollWidth > room(btn)) fit = Math.min(fit, room(btn) / nr.scrollWidth);
+    }
+    if (fit < 1) {
+      const probe = area.querySelector(".port.is-placed .port-nr");
+      const zoom = parseFloat(getComputedStyle(area.closest(".rack-elevation") || area).getPropertyValue("--rack-zoom")) || 1;
+      const screenPx = probe ? parseFloat(getComputedStyle(probe).fontSize) * zoom : 0;
+      const f = Math.floor(fit * 100) / 100;
+      if (screenPx * f >= PORT_NR_MIN_PX) area.style.setProperty("--port-nr-fit", String(f));
+    }
     const over = btns.filter((btn) => {
       const nr = btn.querySelector(".port-nr");
-      return nr && nr.scrollWidth > btn.clientWidth;
+      return nr && nr.scrollWidth > room(btn);
     });
     const numbered = (btn) => btn.classList.contains("is-placed") && /^\d+$/.test(btn.querySelector(".port-nr")?.textContent || "");
     const allNumbers = over.some(numbered);
