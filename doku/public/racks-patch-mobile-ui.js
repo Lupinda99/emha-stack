@@ -3,11 +3,11 @@
 // groß und tragen keine Nummer mehr — zum Nachschlagen und Stecken am Schrank taugt das nicht.
 //
 // Zwei Bildschirme unter derselben Adresse wie am Rechner (#/schrank/<id>?modus=patchen):
-//   1. Geräte des Schranks, von oben nach unten, mit „n/m belegt"
+//   1. Geräte des Schranks, von oben nach unten, mit „n/m belegt“
 //   2. Anschlüsse eines Geräts als Zeilen (mindestens 48 px hoch): Nummer, Zustand als Zeichen UND Wort, Beschriftung,
 //      Gegenstelle und ganzer Weg
 // Gesteckt, getrennt und umgesteckt wird über dieselben Funktionen wie am Rechner (racks-patch-ui.js: patchClick,
-// patchShowConnection, patchRun, patchUndo) — also mit denselben Prüfungen, Rechten und demselben „Rückgängig".
+// patchShowConnection, patchRun, patchUndo) — also mit denselben Prüfungen, Rechten und demselben „Rückgängig“.
 // Reihe patchen, Viele Kabel, Dosen auflegen und Drucken bleiben am Rechner.
 //
 // Klassisches Skript; Zeilen kommen aus racks-patch-mobile.js (window.dokuRackPatchMobile). Über 640 px wird nichts
@@ -148,7 +148,7 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
   const key = PM.startKey(patchUi);
   if (key && key !== patchMobile.startKey) {
     patchMobile.deviceId = null;
-    patchMobile.filter = "alle"; // das Ziel ist ein freier Anschluss — ein Filter „Belegt" würde ihn verstecken
+    patchMobile.filter = "alle"; // das Ziel ist ein freier Anschluss — ein Filter „Belegt“ würde ihn verstecken
   }
   patchMobile.startKey = key;
   const dev = patchMobile.deviceId !== null && g ? g.devices.get(patchMobile.deviceId) : null;
@@ -188,7 +188,7 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
       container.querySelector(`[data-pm-filter="${patchMobile.filter}"]`)?.focus({ preventScroll: true });
     })
   );
-  // „Details und Beschriftung" kennt nur die Anschlüsse dieses Schranks (app-racks.js onPortClick).
+  // „Details und Beschriftung“ kennt nur die Anschlüsse dieses Schranks (app-racks.js onPortClick).
   const foreign = !!dev && dev.rack_id !== rack.id;
   const portCtx = foreign ? { ...ctx, openDetails: null } : ctx;
   container.querySelectorAll("[data-pm-port]").forEach((b) => b.addEventListener("click", () => patchClick(Number(b.dataset.pmPort), portCtx)));
