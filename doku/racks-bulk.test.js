@@ -153,6 +153,14 @@ test("Schnell klicken: nächster freier, der Reihe nach auffüllen überspringt 
   assert.deepEqual(pairs, [{ a: 101, b: 201 }, { a: 103, b: 202 }, { a: 104, b: 204 }, { a: 105, b: 205 }]);
   const all = B.fillPairs(a, g.devices.get(12), 101, 301, taken);
   assert.equal(all.length, 7);
+  // Die Reihe bleibt bei der Art des ersten Anschlusses: 24 Kupferports füllen nicht in die SFP-Ports weiter.
+  const free = () => false;
+  const full = B.fillPairs(g.devices.get(11), a, 221, 101, free);
+  assert.deepEqual(full.map((p) => p.a), [221, 222, 223, 224]);
+  assert.equal(B.nextFree(b, 224, free, "rj45"), null);
+  assert.equal(B.nextFree(b, 224, free, "sfp"), 225);
+  assert.equal(B.nextFree(b, 224, free), 225);
+  assert.equal(B.kindOfPort(b, 225), "sfp");
   assert.ok(B.checkItems(g, all).every((x) => x.op));
 });
 

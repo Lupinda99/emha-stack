@@ -137,9 +137,18 @@ async function openPatchBulkDialog(ctx, keep = {}) {
   // Vorschlag für „Nächstes Paar": gewählter Anschluss links und der nächste freie rechts hinter dem zuletzt gesteckten.
   const suggestion = () => {
     if (st.dev.a === st.dev.b) return null;
-    const a = st.sel && st.sel.side === "a" ? st.sel.portId : B.nextFree(devOf("a"), null, taken);
-    const b = st.sel && st.sel.side === "b" ? st.sel.portId : B.nextFree(devOf("b"), st.lastB, taken) || B.nextFree(devOf("b"), null, taken);
-    return a && b ? { a, b } : null;
+    // Die Gegenseite bleibt bei der Art des gewählten Anschlusses (Kupfer zu Kupfer); erst wenn davon nichts mehr frei
+    // ist, kommt ein Anschluss anderer Art in Frage – die Prüfung zeigt dann den Hinweis.
+    const free = (side, after, kind) => B.nextFree(devOf(side), after, taken, kind) || B.nextFree(devOf(side), null, taken, kind);
+    if (st.sel && st.sel.side === "b") {
+      const b = st.sel.portId;
+      const a = free("a", null, B.kindOfPort(devOf("b"), b)) || free("a", null, null);
+      return a ? { a, b } : null;
+    }
+    const a = st.sel ? st.sel.portId : B.nextFree(devOf("a"), null, taken);
+    if (!a) return null;
+    const b = free("b", st.lastB, B.kindOfPort(devOf("a"), a)) || free("b", st.lastB, null);
+    return b ? { a, b } : null;
   };
 
   const portsHtml = (side) => {
@@ -242,6 +251,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     const drop = ev.target.closest("[data-bulk-drop]");
     if (drop) {
       st.staged.splice(Number(drop.dataset.bulkDrop), 1);
+      st.lastB = null;
       st.status = "Vormerkung entfernt.";
       return draw();
     }
@@ -255,6 +265,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
       st.status = `${B.portText(g, portId)} ist belegt (→ ${B.portText(g, other)}).`;
     } else if (stagedOf(portId) >= 0) {
       st.staged.splice(stagedOf(portId), 1);
+      st.lastB = null;
       st.status = "Vormerkung entfernt.";
     } else if (st.dev.a === st.dev.b) {
       st.status = "";

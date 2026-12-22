@@ -2426,6 +2426,7 @@
 .bulk-cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); align-items: start; }
 .bulk-col { min-width: 0; }
 .bulk-grid { grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); max-height: 17rem; overflow-y: auto; padding: 3px; }
+.bulk-grid .btn.patch-pick { min-height: 44px; }
 .bulk-grid .patch-pick.pt-belegt { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .bulk-grid .patch-pick.pt-passend { border: 2px dashed var(--accent-solid); background: var(--accent-wash); }
 .bulk-grid .patch-pick.pt-gewaehlt { outline: 3px solid var(--text); outline-offset: 1px; }

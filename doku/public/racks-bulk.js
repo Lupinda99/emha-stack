@@ -360,10 +360,16 @@
   const dataPorts = (device) => [...((device && device.ports) || [])].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
 
   // Nächster freier Anschluss hinter `afterId` (ohne `afterId`: der erste freie). `taken(portId)` = belegt oder vorgemerkt.
-  function nextFree(device, afterId, taken) {
+  // `kind` (z. B. "rj45") beschränkt auf Anschlüsse dieser Art: die schnelle Reihe springt nie von Kupfer auf SFP.
+  const kindKey = (k) => (!k ? "rj45" : k);
+  const kindOfPort = (device, portId) => {
+    const p = ((device && device.ports) || []).find((x) => x.id === portId);
+    return p ? kindKey(p.kind) : null;
+  };
+  function nextFree(device, afterId, taken, kind = null) {
     const list = dataPorts(device);
     const i0 = afterId ? list.findIndex((p) => p.id === afterId) + 1 : 0;
-    for (let i = i0; i < list.length; i++) if (!taken(list[i].id)) return list[i].id;
+    for (let i = i0; i < list.length; i++) if (!taken(list[i].id) && (!kind || kindKey(list[i].kind) === kind)) return list[i].id;
     return null;
   }
 
@@ -372,11 +378,13 @@
     const pairs = [];
     const mine = new Set();
     const isTaken = (id) => mine.has(id) || taken(id);
+    // Jede Seite bleibt bei der Art ihres ersten Anschlusses (24 Kupferports füllen nicht in die SFP-Ports weiter).
+    const kinds = new Map([[fromDevice, kindOfPort(fromDevice, fromStart)], [toDevice, kindOfPort(toDevice, toStart)]]);
     const step = (device, startId) => {
       const list = dataPorts(device);
       const i = list.findIndex((p) => p.id === startId);
       if (i < 0) return null;
-      for (let k = i; k < list.length; k++) if (!isTaken(list[k].id)) return list[k].id;
+      for (let k = i; k < list.length; k++) if (!isTaken(list[k].id) && kindKey(list[k].kind) === kinds.get(device)) return list[k].id;
       return null;
     };
     let a = fromStart;
@@ -428,7 +436,7 @@
 
   const api = {
     MAX_ROWS, norm, detectDelimiter, parseCsv, readTable, parseLength, parsePurpose, parseColor, parseVlan, findDevice, findPort,
-    portText, purposeFor, checkItems, resolveRows, summary, dataPorts, nextFree, fillPairs, templateCsv, deviceRows, TEMPLATE_HEAD,
+    portText, purposeFor, checkItems, resolveRows, summary, dataPorts, kindOfPort, nextFree, fillPairs, templateCsv, deviceRows, TEMPLATE_HEAD,
   };
   if (NODE) module.exports = api;
   else root.dokuRackBulk = api;
