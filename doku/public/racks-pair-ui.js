@@ -132,6 +132,7 @@ function drawRackPair() {
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
+          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "pair-bulk-btn" }] : []),
           { label: "Patchliste dieser Schränke …", id: "pair-patchlist-btn" },
           { label: "Kabel-Beschriftung drucken", id: "pair-cablelabels-btn" },
           ...(meState.canWrite && allFree ? [{ label: "In einen Raum legen …", id: "pair-room-btn" }] : []),
@@ -204,6 +205,7 @@ function wireRackPair(pd, between) {
     })
   );
   document.getElementById("pair-add-btn")?.addEventListener("click", () => openRackPairPicker(d.racks[d.racks.length - 1], d.ids, d.sides));
+  document.getElementById("pair-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(patchCtx));
   document.getElementById("pair-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: d.ids, title: d.racks.map((r) => r.name).join(" + ") }));
   document.getElementById("pair-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: d.ids, title: d.racks.map((r) => r.name).join(" + ") }));
   // Schränke ohne Raum: das vorhandene Angebot „in einen Raum legen“, diese Schränke vorgewählt.

@@ -610,6 +610,25 @@ Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das 
   oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕) und nennt oben die Zahl der
   **Konflikte**; die Konflikte stehen zuerst, dann die Zeilen mit Hinweis, dann die sauberen. Gesteckt
   wird erst, wenn kein Konflikt mehr da ist, und dann alles in einem Schritt (oder nichts).
+- **Viele Kabel …** (im Patch-Modus und unter **Mehr** in Schrank, Raum und Nebeneinander-Ansicht)
+  steckt eine große Menge in einem Schritt, auf zwei Wegen:
+  - **Anklicken**: links und rechts je ein Gerät wählen (Vorgabe: ein Patchfeld und ein Switch mit
+    freien Anschlüssen). Anschluss links anklicken, dann rechts: das Kabel ist vorgemerkt, und links
+    ist der nächste freie schon gewählt, sodass rechts ein Klick je Kabel genügt. **Nächstes Paar**
+    merkt das vorgeschlagene Paar vor, **Der Reihe nach auffüllen** alle freien 1:1. Ein Klick auf
+    einen vorgemerkten Anschluss nimmt die Vormerkung zurück. Nach dem Stecken bleibt der Dialog für
+    das nächste Gerät offen.
+  - **Liste / CSV**: eine Zeile je Kabel mit *Von Gerät, Von Port, Nach Gerät, Nach Port*, dazu nach
+    Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz. Einfügen (auch
+    direkt aus Excel kopiert) oder als CSV-Datei wählen; **Vorlage herunterladen** liefert die
+    Kopfzeile mit Beispielzeilen aus den Geräten des Kunden. Die Namen müssen so heißen wie in doku;
+    heißt ein Gerät in zwei Schränken gleich, gehört der Schrank dazu. Ein Port ist die Nummer oder
+    der Name am Gerät („14“, „SFP 1“, „LAN 2“). Länge mit Einheit („2 m“, „150 cm“); ohne Einheit
+    gelten Werte bis 60 als Meter.
+  Die Vorschau prüft jede Zeile (✓, !, ✕). Kabel, die genau so schon stecken, werden übersprungen;
+  eine Liste lässt sich also gefahrlos noch einmal einlesen. Beim Anklicken muss jeder Fehler weg, bei
+  einer Liste kannst du Zeilen mit Fehler auslassen. Höchstens 200 Kabel je Durchgang. **Strg+Z** im
+  Patch-Modus nimmt den ganzen Durchgang zurück.
 - doku prüft vor dem Speichern: Anschluss belegt, gleiches Gerät, Strom nur mit Strom, Ports desselben
   Kunden. Ungewöhnliche Paare (RJ45 auf SFP, Kupfer auf Glasfaser) gehen mit **Trotzdem stecken**.
 - Lesende sehen keinen Patch-Modus; Weg, Patchliste und Dosenliste stehen ihnen offen.

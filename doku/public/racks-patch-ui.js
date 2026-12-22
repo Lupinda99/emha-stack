@@ -337,6 +337,7 @@ function patchBarHtml(kind) {
   const buttons = `      <div class="cluster">
         <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="${last ? `${escapeHtml(last.label)} — ` : ""}Strg+Z">Rückgängig${last && kind !== "room" ? `: ${escapeHtml(last.label)}` : ""}</button>
         <button type="button" class="btn btn-secondary btn-sm" data-patch-row>Reihe patchen …</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-patch-bulk>Viele Kabel …</button>
         <button type="button" class="btn btn-primary btn-sm" data-patch-off>Fertig</button>
       </div>
 `;
@@ -398,6 +399,7 @@ function patchWireBar(container, ctx) {
   });
   container.querySelector("[data-patch-undo]")?.addEventListener("click", () => patchUndo(ctx));
   container.querySelector("[data-patch-row]")?.addEventListener("click", () => openPatchRowDialog(ctx));
+  container.querySelector("[data-patch-bulk]")?.addEventListener("click", () => openPatchBulkDialog(ctx));
   container.querySelector("[data-patch-off]")?.addEventListener("click", () => ctx.setMode(false));
   container.querySelector("[data-patch-cancel]")?.addEventListener("click", () => patchCancel(ctx));
 }

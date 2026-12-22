@@ -595,6 +595,7 @@ function renderRackView(rack, devices, connections, templates) {
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Drucken", id: "print-btn" },
           { label: "Schrankblatt drucken (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
+          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
           { label: "Patchliste dieses Schranks …", id: "rack-patchlist-btn" },
           { label: "Kabel-Beschriftung drucken", id: "rack-cablelabels-btn" },
           { label: "Dosenliste des Kunden …", id: "rack-outlets-btn" },
@@ -745,6 +746,7 @@ function renderRackView(rack, devices, connections, templates) {
     openRackPairPicker({ ...rack, ...(rackRoomContext ? { room_id: rackRoomContext.id, room_row: rackRoomContext.row, room_pos: rackRoomContext.pos } : {}) }, [rack.id], [rackViewSide]));
   if (patchUi.on) patchWireBar(view, patchCtx);
   patchWirePathBar(view, patchCtx.redraw);
+  document.getElementById("rack-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(patchCtx));
   document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));
   document.getElementById("rack-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: [rack.id], title: rack.name }));
   document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name));

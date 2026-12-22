@@ -116,6 +116,7 @@ function drawRoomView(data) {
         ${toolsMenuHtml([
           { label: "Raumblatt drucken (Reihen vorn, Kabel zwischen Schränken)", id: "room-sheet-btn" },
           { label: "Änderungsverlauf", href: `#/verlauf/${room.customer_id}` },
+          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }] : []),
           { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
           { label: "Kabel-Beschriftung drucken", id: "room-cablelabels-btn" },
           { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
@@ -531,6 +532,7 @@ function wireRoomView(data, between) {
   if (patchUi.on) patchWireBar(view, patchCtx);
   patchWirePathBar(view, redraw);
   patchHighlightPath(view);
+  document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(patchCtx));
   document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: patchCtx.rackIds, title: room.name }));
   document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: patchCtx.rackIds, title: room.name }));
   document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name));
