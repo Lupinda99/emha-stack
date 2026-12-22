@@ -1,0 +1,196 @@
+// racks-patch-mobile-ui.js — Patchen am Handy (2026-12-22): unter 640 px zeigt der Patch-Modus der Schrankansicht
+// Listen statt der Zeichnung. Die Zeichnung wird dort auf rund 40 % verkleinert, Anschlüsse sind dann wenige Pixel
+// groß und tragen keine Nummer mehr — zum Nachschlagen und Stecken am Schrank taugt das nicht.
+//
+// Zwei Bildschirme unter derselben Adresse wie am Rechner (#/schrank/<id>?modus=patchen):
+//   1. Geräte des Schranks, von oben nach unten, mit „n/m belegt"
+//   2. Anschlüsse eines Geräts als Zeilen (mindestens 48 px hoch): Nummer, Zustand als Zeichen UND Wort, Beschriftung,
+//      Gegenstelle und ganzer Weg
+// Gesteckt, getrennt und umgesteckt wird über dieselben Funktionen wie am Rechner (racks-patch-ui.js: patchClick,
+// patchShowConnection, patchRun, patchUndo) — also mit denselben Prüfungen, Rechten und demselben „Rückgängig".
+// Reihe patchen, Viele Kabel, Dosen auflegen und Drucken bleiben am Rechner.
+//
+// Klassisches Skript; Zeilen kommen aus racks-patch-mobile.js (window.dokuRackPatchMobile). Über 640 px wird nichts
+// davon gezeichnet (app-racks.js renderRackView verzweigt nur bei schmalem Bildschirm).
+
+const patchMobile = {
+  rackId: null,
+  deviceId: null, // null = Geräteliste
+  filter: "alle",
+  startKey: "", // racks-patch-mobile.js startKey: erkennt einen neu begonnenen Schritt
+  defaultsOpen: false,
+};
+
+const PATCH_MOBILE_QUERY = "(max-width: 640px)";
+const patchMobileNarrow = () => !!(window.matchMedia && window.matchMedia(PATCH_MOBILE_QUERY).matches);
+
+const PATCH_MOBILE_WORDS = { frei: "frei", belegt: "belegt", gewaehlt: "ausgewählt", passend: "frei, passt", hinweis: "frei, mit Hinweis", unpassend: "passt nicht" };
+
+function patchMobileStatusHtml() {
+  const PM = window.dokuRackPatchMobile;
+  const cancel = ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>`;
+  if (patchUi.moving) return `Umstecken: <strong>${escapeHtml(patchUi.moving.text)}</strong> – jetzt das neue Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
+  if (patchUi.pending) return `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> – jetzt das Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
+  const status = PM.statusForTouch(patchUi.status);
+  if (status) return escapeHtml(status);
+  return meState.canWrite
+    ? "Gerät antippen, dann einen freien Anschluss – danach das Ziel. Ein belegter Anschluss zeigt Gegenstelle und Weg."
+    : "Gerät antippen: Anschlüsse mit Nummer, Zustand und Weg.";
+}
+
+// Vorgaben für neue Kabel (dieselben wie in der Vorgabeleiste am Rechner, gemerkt in patchDefaults).
+function patchMobileDefaultsHtml() {
+  if (!meState.canWrite) return "";
+  const M = window.dokuRackModel;
+  const P = window.dokuRackPatch;
+  const d = patchDefaults();
+  const opt = (v, label, sel) => `<option value="${escapeHtml(v)}"${v === sel ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  return `<details class="fold is-plain patch-m-defaults" data-pm-defaults${patchMobile.defaultsOpen ? " open" : ""}>
+    <summary>Vorgaben für neue Kabel</summary>
+    <div class="form-grid patch-m-fields">
+      <label class="field"><span>Zweck</span><select data-patch-default="purpose">${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], d.purpose)).join("")}</select></label>
+      <label class="field"><span>Farbe</span><select data-patch-default="cable_color">${opt("", "—", d.cable_color)}${P.COLORS.map((c) => opt(c.id, c.label, d.cable_color)).join("")}</select></label>
+      <label class="field"><span>Kabelart</span><select data-patch-default="cable_type">${opt("", "—", d.cable_type)}${CABLE_TYPES.map((t) => opt(t, t, d.cable_type)).join("")}</select></label>
+      <label class="field"><span>Länge</span><select data-patch-default="length">${opt("auto", "aus der Lage schätzen", d.length)}${opt("none", "ohne Angabe", d.length)}${PATCH_LENGTHS.map((cm) => opt(String(cm), window.dokuRackCables.lengthText(cm), d.length)).join("")}</select></label>
+    </div>
+  </details>`;
+}
+
+function patchMobileDeviceRowHtml(row) {
+  const sub = [row.place, row.rear ? "hinten eingebaut" : ""].filter(Boolean).join(" · ");
+  return `<li><button type="button" class="patch-m-row" data-pm-device="${row.id}">
+      <span class="patch-m-main"><span class="patch-m-name">${escapeHtml(row.name)}</span>${sub ? `<span class="patch-m-sub">${escapeHtml(sub)}</span>` : ""}</span>
+      <span class="patch-m-count">${row.busy}/${row.total} belegt</span>
+      <span class="patch-m-go" aria-hidden="true">›</span>
+    </button></li>`;
+}
+
+function patchMobileDevicesHtml(rack) {
+  const PM = window.dokuRackPatchMobile;
+  const g = patchUi.graph;
+  const rows = PM.deviceRows(g, rack.id);
+  const picking = !!(patchUi.pending || patchUi.moving);
+  // Andere Schränke nur, solange ein Ziel gesucht wird — sonst bleibt die Liste so kurz wie der Schrank.
+  const others = picking ? PM.otherRacks(g, rack.id) : [];
+  return `<h2 class="patch-m-h" tabindex="-1" data-pm-focus>${picking ? "Ziel: Gerät wählen" : "Geräte in diesem Schrank"}</h2>
+    ${rows.length ? `<ul class="patch-m-list">${rows.map(patchMobileDeviceRowHtml).join("")}</ul>` : `<p class="muted">In diesem Schrank hat kein Gerät Anschlüsse.</p>`}
+    ${others
+      .map(
+        (r) => `<details class="fold is-plain patch-m-other">
+      <summary>Schrank ${escapeHtml(r.name)} <span class="fold-count">${r.devices.length} ${r.devices.length === 1 ? "Gerät" : "Geräte"}</span></summary>
+      <ul class="patch-m-list">${r.devices.map(patchMobileDeviceRowHtml).join("")}</ul>
+    </details>`
+      )
+      .join("")}`;
+}
+
+function patchMobilePortRowHtml(row, dev, pathIds) {
+  const st = patchPortState(row.id);
+  const word = PATCH_MOBILE_WORDS[st.state] || st.state;
+  // Zweite Zeile: was am Anschluss hängt. Belegt → der ganze Weg; frei mit Dose/Strecke hinten → das; dazu die Beschriftung.
+  const lines = [];
+  if (row.label) lines.push(row.label);
+  if (row.busy) lines.push(row.path && row.path.includes("→") ? row.path : `→ ${row.peer}`);
+  else if (row.rear) lines.push(`hinten: ${row.rear}`);
+  if (st.state === "unpassend" || st.state === "hinweis") lines.push(st.word.replace(/^passt (nicht|mit Hinweis): /, ""));
+  const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}`;
+  const inner = `<span class="patch-m-nr">${escapeHtml(row.name)}</span>
+      <span class="patch-m-main">
+        <span class="patch-m-state"><span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> ${escapeHtml(word)}</span>
+        ${lines.map((l) => `<span class="patch-m-sub">${escapeHtml(l)}</span>`).join("")}
+      </span>`;
+  const cls = `patch-m-row is-port is-${st.state}${pathIds.has(row.id) ? " is-path" : ""}`;
+  // Lesende können einen freien Anschluss nur ansehen: keine Schaltfläche, die nichts tut.
+  if (!meState.canWrite && !row.busy) return `<li><div class="${cls} is-static" aria-label="${escapeHtml(aria)}">${inner}</div></li>`;
+  return `<li><button type="button" class="${cls}" data-pm-port="${row.id}" aria-label="${escapeHtml(aria)}">${inner}
+      <span class="patch-m-go" aria-hidden="true">›</span></button></li>`;
+}
+
+function patchMobilePortsHtml(dev) {
+  const PM = window.dokuRackPatchMobile;
+  const g = patchUi.graph;
+  const rows = PM.portRows(g, dev.id, patchMobile.filter);
+  const way = patchPathFor(patchUi.pathPortId);
+  const pathIds = new Set(way ? way.path.hops.filter((h) => h.type === "port").map((h) => h.portId) : []);
+  const rack = g.racks.get(dev.rack_id);
+  const foreign = dev.rack_id !== patchMobile.rackId;
+  const seg = (id, label) =>
+    `<button type="button" class="seg-btn${patchMobile.filter === id ? " is-active" : ""}" aria-pressed="${patchMobile.filter === id}" data-pm-filter="${id}">${label} <span class="chip-count">${rows.counts[id]}</span></button>`;
+  const list = (items) => `<ul class="patch-m-list">${items.map((r) => patchMobilePortRowHtml(r, dev, pathIds)).join("")}</ul>`;
+  const none = !rows.data.length && !rows.power.length;
+  return `<div class="patch-m-devhead">
+      <button type="button" class="btn btn-ghost btn-sm" data-pm-back><span aria-hidden="true">‹</span> Geräte</button>
+      <h2 class="patch-m-h" tabindex="-1" data-pm-focus>${escapeHtml(dev.name)}</h2>
+      ${foreign && rack ? `<p class="muted text-sm patch-m-foreign">in Schrank ${escapeHtml(rack.name)}</p>` : ""}
+    </div>
+    <div class="segmented patch-m-filter" role="group" aria-label="Anschlüsse filtern">${seg("alle", "Alle")}${seg("frei", "Frei")}${seg("belegt", "Belegt")}</div>
+    ${none ? `<p class="muted">${patchMobile.filter === "frei" ? "Kein freier Anschluss an diesem Gerät." : patchMobile.filter === "belegt" ? "An diesem Gerät ist nichts gesteckt." : "Dieses Gerät hat keine Anschlüsse."}</p>` : ""}
+    ${rows.data.length ? list(rows.data) : ""}
+    ${rows.power.length ? `<h3 class="patch-pick-head">Strom</h3>${list(rows.power)}` : ""}`;
+}
+
+// Zeichnet den Patch-Modus als Liste in `container`. `headHtml` ist der Seitenkopf (app-racks.js), `ctx` der
+// Rückruf-Satz des Patch-Modus (redraw, reload, setMode, focusPort, openDetails).
+function renderPatchMobile(container, rack, ctx, headHtml) {
+  const PM = window.dokuRackPatchMobile;
+  const g = patchUi.graph;
+  if (patchMobile.rackId !== rack.id) {
+    patchMobile.rackId = rack.id;
+    patchMobile.deviceId = null;
+    patchMobile.filter = "alle";
+  }
+  // Startpunkt gewählt oder Umstecken begonnen: zur Geräteliste, dort wird das Ziel gewählt.
+  const key = PM.startKey(patchUi);
+  if (key && key !== patchMobile.startKey) patchMobile.deviceId = null;
+  patchMobile.startKey = key;
+  const dev = patchMobile.deviceId !== null && g ? g.devices.get(patchMobile.deviceId) : null;
+  if (!dev) patchMobile.deviceId = null;
+
+  const last = patchUi.undo[patchUi.undo.length - 1];
+  container.innerHTML = `${headHtml}
+    <section class="card patch-m no-print" aria-label="Patchen">
+      <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml()}</p>
+      ${meState.canWrite ? `<div class="cluster patch-m-tools">
+        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"}>Rückgängig${last ? `: ${escapeHtml(last.label)}` : ""}</button>
+      </div>` : ""}
+      ${patchMobileDefaultsHtml()}
+      ${patchPathBarHtml()}
+      ${dev ? patchMobilePortsHtml(dev) : patchMobileDevicesHtml(rack)}
+    </section>`;
+
+  // Rückgängig, Abbrechen, Fertig und die Vorgaben: dieselbe Verdrahtung wie die Vorgabeleiste am Rechner.
+  patchWireBar(container, ctx);
+  patchWirePathBar(container, ctx.redraw);
+  container.querySelector("[data-pm-defaults]")?.addEventListener("toggle", (ev) => {
+    patchMobile.defaultsOpen = ev.currentTarget.open;
+  });
+  const show = (deviceId) => {
+    patchMobile.deviceId = deviceId;
+    ctx.redraw();
+    window.scrollTo(0, 0);
+    container.querySelector("[data-pm-focus]")?.focus({ preventScroll: true });
+  };
+  container.querySelectorAll("[data-pm-device]").forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.pmDevice))));
+  container.querySelector("[data-pm-back]")?.addEventListener("click", () => show(null));
+  container.querySelectorAll("[data-pm-filter]").forEach((b) =>
+    b.addEventListener("click", () => {
+      patchMobile.filter = b.dataset.pmFilter;
+      ctx.redraw();
+      container.querySelector(`[data-pm-filter="${patchMobile.filter}"]`)?.focus({ preventScroll: true });
+    })
+  );
+  // „Details und Beschriftung" kennt nur die Anschlüsse dieses Schranks (app-racks.js onPortClick).
+  const foreign = !!dev && dev.rack_id !== rack.id;
+  const portCtx = foreign ? { ...ctx, openDetails: null } : ctx;
+  container.querySelectorAll("[data-pm-port]").forEach((b) => b.addEventListener("click", () => patchClick(Number(b.dataset.pmPort), portCtx)));
+}
+
+// Bildschirm gedreht oder Fenster über die Grenze gezogen: die offene Patch-Ansicht wechselt zwischen Liste und
+// Zeichnung. Lesende haben den Patch-Modus nur als Liste — über der Grenze endet er für sie.
+if (window.matchMedia) {
+  window.matchMedia(PATCH_MOBILE_QUERY).addEventListener("change", (ev) => {
+    if (!patchUi.on || !patchUi.ctx || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
+    if (!ev.matches && !meState.canWrite) patchUi.ctx.setMode(false);
+    else patchUi.ctx.redraw();
+  });
+}

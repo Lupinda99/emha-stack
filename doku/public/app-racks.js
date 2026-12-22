@@ -500,8 +500,42 @@ function rackHintHtml(pendingInfo) {
   </p>`;
 }
 
+// Patchen am Handy (2026-12-22, racks-patch-mobile-ui.js): unter 640 px zeigt der Patch-Modus Listen statt der
+// Zeichnung — Geräte des Schranks, dann die Anschlüsse eines Geräts mit Nummer, Zustand und Weg. Gesteckt wird über
+// dieselben Funktionen wie am Rechner; über 640 px wird diese Funktion nie aufgerufen.
+function renderRackPatchMobile(rack, devices, connections, templates) {
+  setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
+  pendingPortId = null;
+  const ctx = {
+    rackIds: [rack.id],
+    redraw: () => renderRackView(rack, devices, connections, templates),
+    reload: () => renderRackEditor(rack.id, { quiet: true }),
+    setMode: (on) => {
+      patchUi.on = on;
+      patchUi.pending = on ? patchUi.pending : null;
+      patchUi.moving = on ? patchUi.moving : null;
+      patchUi.status = "";
+      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, on));
+      renderRackView(rack, devices, connections, templates);
+      if (!on) window.scrollTo(0, 0);
+    },
+    focusPort: (id) => view.querySelector(`[data-pm-port="${id}"]`)?.focus({ preventScroll: true }),
+    openDetails: (id) => onPortClick(id, rack, devices, connections, templates),
+  };
+  patchUi.ctx = ctx;
+  const headHtml = pageHeadHtml({
+    crumbs: rackCrumbs(rack, rackRoomContext),
+    title: rack.name,
+    intro: meState.canWrite ? "Patchen: Anschlüsse als Liste." : "Anschlüsse als Liste.",
+    actionsCls: "no-print",
+    actions: `<button type="button" class="btn btn-primary" data-patch-off>${meState.canWrite ? "Fertig" : "Zur Schrankansicht"}</button>`,
+  });
+  renderPatchMobile(view, rack, ctx, headHtml);
+}
+
 function renderRackView(rack, devices, connections, templates) {
   rack3dClose();
+  if (patchUi.on && !rackView3d && patchMobileNarrow()) return renderRackPatchMobile(rack, devices, connections, templates);
   const RM = window.dokuRackModel;
   // Vorder-/Rückansicht (Stufe 1): voll gezeichnet werden die Geräte der gezeigten Seite, die der
   // anderen Seite nur angedeutet — mit den Ports, die zu dieser Seite zeigen (Netzteile eines vorn
@@ -605,6 +639,7 @@ function renderRackView(rack, devices, connections, templates) {
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
         ])}
         ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
+    ${rackView3d ? "" : `<p class="patch-m-entry no-print"><button type="button" class="btn btn-secondary" id="rack-patch-mobile">${meState.canWrite ? "Patchen: Anschlüsse als Liste" : "Anschlüsse als Liste"}</button></p>`}
     <div class="rack-toolbar no-print">
       ${rackSideSwitchHtml(devices, side, rackView3d)}
       ${rackCableLegendHtml(connections)}
@@ -740,6 +775,8 @@ function renderRackView(rack, devices, connections, templates) {
   patchUi.ctx = patchUi.on ? patchCtx : null;
   pendingPortId = patchUi.on ? null : pendingPortId;
   document.getElementById("rack-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
+  // Nur unter 640 px sichtbar (styles.css .patch-m-entry): öffnet den Patch-Modus als Liste, auch für Lesende.
+  document.getElementById("rack-patch-mobile")?.addEventListener("click", () => patchCtx.setMode(true));
   if (!rackView3d) wireRackZoomTools(view, zoom, patchCtx.redraw);
   // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.
   document.getElementById("rack-pair-btn")?.addEventListener("click", () =>

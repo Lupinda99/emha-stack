@@ -2624,3 +2624,56 @@
 .rr-port-nr.is-used { fill: var(--accent-contrast); }
 .rc:not([data-rc-detail="near"]) .rr-port-nr { display: none; }
 @media print { .rr-port-nr { display: none; } }
+
+/* --- Patchen am Handy (racks-patch-mobile-ui.js, 2026-12-22) ---------------------------------------------------------
+   Unter 640 px zeigt der Patch-Modus Listen statt der Zeichnung. Diese Klassen stehen nur in jener Ansicht; über
+   640 px wird sie nie gezeichnet. Der Einstiegsknopf über der Zeichnung ist dort ausgeblendet. */
+.patch-m-entry { display: none; }
+@media (max-width: 640px) {
+  .patch-m-entry { display: block; margin: 0 0 var(--space-3); }
+  .patch-m-entry .btn { width: 100%; min-height: 48px; }
+}
+.patch-m { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
+.patch-m-status { line-height: 1.45; }
+.patch-m-fields { margin-top: var(--space-2); }
+.patch-m-h { margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.patch-m-h:focus { outline: none; }
+.patch-m-devhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.patch-m-devhead .btn { min-height: 44px; }
+.patch-m-foreign { flex-basis: 100%; margin: 0; }
+.patch-m-filter { align-self: flex-start; max-width: 100%; }
+.patch-m-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.patch-m-list > li + li { border-top: 1px solid var(--border); }
+.patch-m-other .patch-m-list { margin-top: var(--space-2); }
+/* Eine Zeile ist ein Tippziel: mindestens 48 px hoch, über die ganze Breite. */
+.patch-m-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.patch-m-row.is-static { cursor: default; }
+.patch-m-row:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: -2px; }
+.patch-m-row:active { background: var(--surface-subtle); }
+.patch-m-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.patch-m-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.patch-m-sub { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.patch-m-count { flex-shrink: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.patch-m-go { flex-shrink: 0; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
+/* Die Nummer des Anschlusses: groß und in fester Spalte, damit sie beim Durchscrollen untereinander steht. */
+.patch-m-nr { flex: 0 0 3.25rem; font-family: var(--font-mono); font-size: var(--fs-md); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.patch-m-state { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
+.patch-m-state .patch-key { flex-shrink: 0; margin: 0; }
+.patch-m-row.is-unpassend .patch-m-nr, .patch-m-row.is-unpassend .patch-m-state { color: var(--muted); }
+.patch-m-row.is-gewaehlt { background: var(--accent-wash); }
+/* Weg zeigen: die Anschlüsse des gezeigten Wegs tragen links einen Doppelstrich (wie der Doppelrahmen in der Zeichnung). */
+.patch-m-row.is-path { box-shadow: inset 4px 0 0 var(--text); }

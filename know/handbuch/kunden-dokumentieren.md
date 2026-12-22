@@ -577,6 +577,15 @@ Raum legen …** an.
 Mit **Patchen** (Knopf neben der Legende, im Schrank und im Raum; Adresse `?modus=patchen`) steckst du
 Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das Kabel ist gesteckt.
 
+- **Am Handy** (Bildschirm schmaler als 640 px) ist der Patch-Modus im Schrank eine Liste statt der Zeichnung:
+  oben auf der Schrankseite **Patchen: Anschlüsse als Liste** antippen. Zuerst stehen die Geräte des Schranks von
+  oben nach unten mit „belegt 12/24“, ein Gerät zeigt seine Anschlüsse als Zeilen mit Nummer, Zustand (Zeichen und
+  Wort), Beschriftung und dem ganzen Weg bis zur Dose. **Alle / Frei / Belegt** grenzt ein. Stecken: freien
+  Anschluss antippen, dann das Zielgerät (auch in einem anderen Schrank des Kunden) und dort einen freien
+  Anschluss. Ein belegter Anschluss zeigt Gegenstelle und Weg mit **Trennen** und **Umstecken**; **Rückgängig**
+  steht über der Liste, die Vorgaben für neue Kabel zum Aufklappen darunter. Ohne Schreibrecht heißt der Knopf
+  **Anschlüsse als Liste** und zeigt dasselbe zum Nachschlagen. Reihe patchen, Viele Kabel, Dosen auflegen und
+  Drucken gibt es nur in der Zeichnung; **Fertig** führt dorthin zurück. Der Patch-Modus im Raum bleibt die Zeichnung.
 - **Vorgabeleiste** oben: Zweck, Farbe, Kabelart und Länge gelten für jedes neue Kabel. Länge „aus der
   Lage schätzen“ rechnet aus Höhe, Seite und Abstand der beiden Anschlüsse (im Raum über die Trasse) und
   rundet auf eine gängige Patchkabellänge auf; ändern lässt sie sich danach in der Verbindung.

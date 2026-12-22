@@ -1051,7 +1051,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     const seite = query.get("seite");
     // Patchen (2026-12-21, racks-patch-ui.js): ?modus=patchen schaltet den Patch-Modus ein (nur mit Schreibrecht),
     // ?weg=<port-id> zeigt den Weg dieses Ports (Sprung aus Suche, Dosenliste, Geräteakte).
-    patchUi.on = query.get("modus") === "patchen" && meState.canWrite;
+    // Am Handy (unter 640 px) ist der Patch-Modus eine Liste der Anschlüsse und steht auch Lesenden offen.
+    patchUi.on = query.get("modus") === "patchen" && (meState.canWrite || patchMobileNarrow());
     patchUi.pathPortId = Number(query.get("weg")) || null;
     // Schränke nebeneinander (2026-12-21, racks-pair-ui.js): ?neben=<id>[,<id> …][&seiten=vorn,hinten …].
     const pair = window.dokuRackCanvas.parseSideBySide(parts[1], query);
