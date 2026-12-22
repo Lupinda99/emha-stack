@@ -527,6 +527,7 @@ function renderRackPatchMobile(rack, devices, connections, templates) {
     crumbs: rackCrumbs(rack, rackRoomContext),
     title: rack.name,
     intro: meState.canWrite ? "Patchen: Anschlüsse als Liste." : "Anschlüsse als Liste.",
+    cls: "patch-m-head",
     actionsCls: "no-print",
     actions: `<button type="button" class="btn btn-primary" data-patch-off>${meState.canWrite ? "Fertig" : "Zur Schrankansicht"}</button>`,
   });

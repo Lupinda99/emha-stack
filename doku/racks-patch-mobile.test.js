@@ -102,13 +102,19 @@ test("Einbindung: Liste nur unter 640 px und nur im Patch-Modus, gesteckt wird �
   assert.doesNotMatch(ui, /api\(/, "die Handy-Ansicht schreibt nie selbst");
   // Zustand als Zeichen UND Wort.
   assert.match(ui, /patch-key pt pt-\$\{st\.state\}/);
+  assert.match(ui, /st\.state === "frei" \? ""/, "frei steht nur als Wort: das leere K채stchen s채he wie ein Ankreuzfeld aus");
   assert.match(ui, /PATCH_MOBILE_WORDS/);
   // Lesende: freie Anschl체sse sind keine Schaltfl채che.
   assert.match(ui, /!meState\.canWrite && !row\.busy/);
   const html = read("public/index.html");
   const order = ["racks-patch-ui.js", "racks-patch-mobile.js", "racks-patch-mobile-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
   assert.ok(order.every((i) => i > 0) && order.every((v, i) => i === 0 || v > order[i - 1]), "Ladereihenfolge");
-  assert.match(read("public/app.js"), /modus"\) === "patchen" && \(meState\.canWrite \|\| patchMobileNarrow\(\)\)/);
+  const app = read("public/app.js");
+  assert.match(app, /const patchList = patchMobileNarrow\(\) && seite !== "3d" && !query\.has\("neben"\);/, "Lesende nur in der einzelnen Schrankansicht");
+  assert.match(app, /modus"\) === "patchen" && \(meState\.canWrite \|\| patchList\)/);
+  // Der Wechsel 체ber die 640-px-Grenze zeichnet nur neu, solange die Schrankansicht offen ist.
+  assert.match(ui, /document\.querySelector\("\.patch-m"\)/);
+  assert.match(ui, /patchMobile\.filter = "alle"; \/\/ das Ziel/);
 });
 
 test("Stile: Einstiegsknopf nur unter 640 px sichtbar, Zeilen mindestens 48 px hoch", () => {

@@ -26,13 +26,15 @@ const patchMobileNarrow = () => !!(window.matchMedia && window.matchMedia(PATCH_
 
 const PATCH_MOBILE_WORDS = { frei: "frei", belegt: "belegt", gewaehlt: "ausgewählt", passend: "frei, passt", hinweis: "frei, mit Hinweis", unpassend: "passt nicht" };
 
-function patchMobileStatusHtml() {
+// `brief` (Anschlussliste): ohne den Erklärsatz — dort sollen die Anschlüsse im ersten Bildschirm stehen.
+function patchMobileStatusHtml(brief) {
   const PM = window.dokuRackPatchMobile;
   const cancel = ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>`;
   if (patchUi.moving) return `Umstecken: <strong>${escapeHtml(patchUi.moving.text)}</strong> – jetzt das neue Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
   if (patchUi.pending) return `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> – jetzt das Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
   const status = PM.statusForTouch(patchUi.status);
   if (status) return escapeHtml(status);
+  if (brief) return "";
   return meState.canWrite
     ? "Gerät antippen, dann einen freien Anschluss – danach das Ziel. Ein belegter Anschluss zeigt Gegenstelle und Weg."
     : "Gerät antippen: Anschlüsse mit Nummer, Zustand und Weg.";
@@ -89,19 +91,22 @@ function patchMobilePortRowHtml(row, dev, pathIds) {
   const word = PATCH_MOBILE_WORDS[st.state] || st.state;
   // Zweite Zeile: was am Anschluss hängt. Belegt → der ganze Weg; frei mit Dose/Strecke hinten → das; dazu die Beschriftung.
   const lines = [];
-  if (row.label) lines.push(row.label);
+  // Bei benannten Anschlüssen (Herstellermodell) ist die Beschriftung oft der Name selbst — nicht doppelt zeigen.
+  if (row.label && row.label !== row.name) lines.push(row.label);
   if (row.busy) lines.push(row.path && row.path.includes("→") ? row.path : `→ ${row.peer}`);
   else if (row.rear) lines.push(`hinten: ${row.rear}`);
   if (st.state === "unpassend" || st.state === "hinweis") lines.push(st.word.replace(/^passt (nicht|mit Hinweis): /, ""));
-  const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}`;
+  if (pathIds.has(row.id)) lines.push("liegt auf dem gezeigten Weg");
+  const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}${pathIds.has(row.id) ? " · liegt auf dem gezeigten Weg" : ""}`;
   const inner = `<span class="patch-m-nr">${escapeHtml(row.name)}</span>
       <span class="patch-m-main">
-        <span class="patch-m-state"><span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> ${escapeHtml(word)}</span>
+        <span class="patch-m-state">${st.state === "frei" ? "" : `<span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> `}${escapeHtml(word)}</span>
         ${lines.map((l) => `<span class="patch-m-sub">${escapeHtml(l)}</span>`).join("")}
       </span>`;
-  const cls = `patch-m-row is-port is-${st.state}${pathIds.has(row.id) ? " is-path" : ""}`;
-  // Lesende können einen freien Anschluss nur ansehen: keine Schaltfläche, die nichts tut.
-  if (!meState.canWrite && !row.busy) return `<li><div class="${cls} is-static" aria-label="${escapeHtml(aria)}">${inner}</div></li>`;
+  const onPath = pathIds.has(row.id);
+  const cls = `patch-m-row is-port is-${st.state}${onPath ? " is-path" : ""}`;
+  // Lesende können einen freien Anschluss nur ansehen: keine Schaltfläche, die nichts tut (der Text der Zeile sagt alles).
+  if (!meState.canWrite && !row.busy) return `<li><div class="${cls} is-static">${inner}</div></li>`;
   return `<li><button type="button" class="${cls}" data-pm-port="${row.id}" aria-label="${escapeHtml(aria)}">${inner}
       <span class="patch-m-go" aria-hidden="true">›</span></button></li>`;
 }
@@ -119,7 +124,7 @@ function patchMobilePortsHtml(dev) {
   const list = (items) => `<ul class="patch-m-list">${items.map((r) => patchMobilePortRowHtml(r, dev, pathIds)).join("")}</ul>`;
   const none = !rows.data.length && !rows.power.length;
   return `<div class="patch-m-devhead">
-      <button type="button" class="btn btn-ghost btn-sm" data-pm-back><span aria-hidden="true">‹</span> Geräte</button>
+      <button type="button" class="btn btn-ghost" data-pm-back><span aria-hidden="true">‹</span> Geräte</button>
       <h2 class="patch-m-h" tabindex="-1" data-pm-focus>${escapeHtml(dev.name)}</h2>
       ${foreign && rack ? `<p class="muted text-sm patch-m-foreign">in Schrank ${escapeHtml(rack.name)}</p>` : ""}
     </div>
@@ -141,7 +146,10 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
   }
   // Startpunkt gewählt oder Umstecken begonnen: zur Geräteliste, dort wird das Ziel gewählt.
   const key = PM.startKey(patchUi);
-  if (key && key !== patchMobile.startKey) patchMobile.deviceId = null;
+  if (key && key !== patchMobile.startKey) {
+    patchMobile.deviceId = null;
+    patchMobile.filter = "alle"; // das Ziel ist ein freier Anschluss — ein Filter „Belegt" würde ihn verstecken
+  }
   patchMobile.startKey = key;
   const dev = patchMobile.deviceId !== null && g ? g.devices.get(patchMobile.deviceId) : null;
   if (!dev) patchMobile.deviceId = null;
@@ -149,13 +157,14 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
   const last = patchUi.undo[patchUi.undo.length - 1];
   container.innerHTML = `${headHtml}
     <section class="card patch-m no-print" aria-label="Patchen">
-      <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml()}</p>
-      ${meState.canWrite ? `<div class="cluster patch-m-tools">
-        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"}>Rückgängig${last ? `: ${escapeHtml(last.label)}` : ""}</button>
+      <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml(!!dev)}</p>
+      ${meState.canWrite && last ? `<div class="cluster patch-m-tools">
+        <button type="button" class="btn btn-secondary" data-patch-undo>Rückgängig: ${escapeHtml(last.label)}</button>
       </div>` : ""}
-      ${patchMobileDefaultsHtml()}
+      ${dev ? "" : patchMobileDefaultsHtml()}
       ${patchPathBarHtml()}
       ${dev ? patchMobilePortsHtml(dev) : patchMobileDevicesHtml(rack)}
+      ${dev ? patchMobileDefaultsHtml() : ""}
     </section>`;
 
   // Rückgängig, Abbrechen, Fertig und die Vorgaben: dieselbe Verdrahtung wie die Vorgabeleiste am Rechner.
@@ -189,7 +198,10 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
 // Zeichnung. Lesende haben den Patch-Modus nur als Liste — über der Grenze endet er für sie.
 if (window.matchMedia) {
   window.matchMedia(PATCH_MOBILE_QUERY).addEventListener("change", (ev) => {
-    if (!patchUi.on || !patchUi.ctx || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
+    // Nur solange die Schrankansicht selbst offen ist (patchUi bleibt nach dem Verlassen stehen) — Raum und Schränke
+    // nebeneinander zeichnen ohnehin nur die Zeichnung.
+    const open = ev.matches ? document.getElementById("rack-patch-toggle") || document.getElementById("rack-patch-mobile") : document.querySelector(".patch-m");
+    if (!open || !patchUi.on || !patchUi.ctx || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
     if (!ev.matches && !meState.canWrite) patchUi.ctx.setMode(false);
     else patchUi.ctx.redraw();
   });
