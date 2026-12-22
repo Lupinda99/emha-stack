@@ -100,7 +100,13 @@
       .trim();
   }
 
-  const api = { FILTERS, placeOf, deviceRows, otherRacks, portRows, startKey, statusForTouch };
+  // „Schrank › Gerät, Port“ ohne den Namen des gezeigten Schranks (racks-patch-ui.js patchPortText setzt ihn davor).
+  function withoutRack(text, rackName) {
+    const name = String(rackName || "");
+    return name ? String(text || "").split(`${name} › `).join("") : String(text || "");
+  }
+
+  const api = { FILTERS, placeOf, deviceRows, otherRacks, portRows, startKey, statusForTouch, withoutRack };
   if (NODE) module.exports = api;
   else root.dokuRackPatchMobile = api;
 })(typeof window !== "undefined" ? window : globalThis);

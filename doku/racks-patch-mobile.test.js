@@ -90,6 +90,9 @@ test("Neu begonnener Schritt und Meldungen ohne Tastenhinweise", () => {
   assert.equal(PM.statusForTouch("Gesteckt: A → B (2 m). Strg+Z nimmt es zurück."), "Gesteckt: A → B (2 m).");
   assert.equal(PM.statusForTouch("Getrennt: A ↔ B (liegt im Papierkorb). Strg+Z steckt es wieder."), "Getrennt: A ↔ B (liegt im Papierkorb).");
   assert.equal(PM.statusForTouch(""), "");
+  assert.equal(PM.withoutRack("Gesteckt: EG-01 › SW1, Port 3 → EG-01 › PF1, Port 3.", "EG-01"), "Gesteckt: SW1, Port 3 → PF1, Port 3.");
+  assert.equal(PM.withoutRack("EG-01 › SW1 → OG-01 › SW2", "EG-01"), "SW1 → OG-01 › SW2", "ein anderer Schrank bleibt stehen");
+  assert.equal(PM.withoutRack("EG-01 › SW1", ""), "EG-01 › SW1");
 });
 
 test("Einbindung: Liste nur unter 640 px und nur im Patch-Modus, gesteckt wird über dieselben Funktionen wie am Rechner", () => {

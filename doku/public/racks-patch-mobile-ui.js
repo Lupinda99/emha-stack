@@ -27,12 +27,15 @@ const patchMobileNarrow = () => !!(window.matchMedia && window.matchMedia(PATCH_
 const PATCH_MOBILE_WORDS = { frei: "frei", belegt: "belegt", gewaehlt: "ausgewählt", passend: "frei, passt", hinweis: "frei, mit Hinweis", unpassend: "passt nicht" };
 
 // `brief` (Anschlussliste): ohne den Erklärsatz — dort sollen die Anschlüsse im ersten Bildschirm stehen.
-function patchMobileStatusHtml(brief) {
+// Der Name des eigenen Schranks fällt aus den Meldungen heraus („Schrank › Gerät, Port“ → „Gerät, Port“): er steht
+// schon im Seitenkopf und füllte am Handy sonst zwei Zeilen.
+function patchMobileStatusHtml(brief, rackName) {
   const PM = window.dokuRackPatchMobile;
+  const short = (text) => PM.withoutRack(text, rackName);
   const cancel = ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>`;
-  if (patchUi.moving) return `Umstecken: <strong>${escapeHtml(patchUi.moving.text)}</strong> – jetzt das neue Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
-  if (patchUi.pending) return `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> – jetzt das Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
-  const status = PM.statusForTouch(patchUi.status);
+  if (patchUi.moving) return `Umstecken: <strong>${escapeHtml(short(patchUi.moving.text))}</strong> – jetzt das neue Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
+  if (patchUi.pending) return `Startpunkt: <strong>${escapeHtml(short(patchUi.pending.text))}</strong> – jetzt das Ziel wählen: Gerät antippen, dann einen freien Anschluss.${cancel}`;
+  const status = short(PM.statusForTouch(patchUi.status));
   if (status) return escapeHtml(status);
   if (brief) return "";
   return meState.canWrite
@@ -157,9 +160,9 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
   const last = patchUi.undo[patchUi.undo.length - 1];
   container.innerHTML = `${headHtml}
     <section class="card patch-m no-print" aria-label="Patchen">
-      <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml(!!dev)}</p>
+      <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml(!!dev, rack.name)}</p>
       ${meState.canWrite && last ? `<div class="cluster patch-m-tools">
-        <button type="button" class="btn btn-secondary" data-patch-undo>Rückgängig: ${escapeHtml(last.label)}</button>
+        <button type="button" class="btn btn-secondary" data-patch-undo aria-label="Rückgängig: ${escapeHtml(last.label)}">Rückgängig</button>
       </div>` : ""}
       ${dev ? "" : patchMobileDefaultsHtml()}
       ${patchPathBarHtml()}

@@ -2638,8 +2638,7 @@
 .patch-m-status:empty { display: none; }
 /* Tippziele: Knöpfe und die Aufklappzeile der Vorgaben mindestens 44 px hoch. */
 .patch-m-head .page-actions .btn, .patch-m .btn { min-height: 44px; }
-.patch-m-tools .btn { white-space: normal; text-align: left; }
-.patch-m-defaults > summary { min-height: 44px; display: flex; align-items: center; }
+.patch-m-defaults > summary, .patch-m-other > summary { min-height: 44px; display: flex; align-items: center; }
 .patch-m-fields { margin-top: var(--space-2); }
 .patch-m-h { margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
 .patch-m-h:focus { outline: none; }
@@ -2675,7 +2674,7 @@
 .patch-m-count { flex-shrink: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .patch-m-go { flex-shrink: 0; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
 /* Die Nummer des Anschlusses: groß und in fester Spalte, damit sie beim Durchscrollen untereinander steht. */
-.patch-m-nr { flex: 0 0 2.75rem; font-family: var(--font-mono); font-size: var(--fs-md); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.patch-m-nr { flex: 0 1 auto; min-width: 2.75rem; max-width: 45%; font-family: var(--font-mono); font-size: var(--fs-md); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 .patch-m-state { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
 .patch-m-state .patch-key { flex-shrink: 0; margin: 0; }
 .patch-m-row.is-unpassend .patch-m-nr, .patch-m-row.is-unpassend .patch-m-state { color: var(--muted); }
