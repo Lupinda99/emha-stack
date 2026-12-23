@@ -292,7 +292,7 @@ if (!enabled) {
     const { status, body } = await json("GET", `/api/devices/${f.pf}/detail`);
     assert.equal(status, 200);
     assert.deepEqual(body.audit.map((x) => x.title).sort(), [
-      "Kabel gesteckt: PF1 Port 7 ↔ SW1 Port 3", "Kabel gesteckt: SW1 Port 4 ↔ PF1 Port 8", "Gerät im Schrank „PF1“ angelegt",
+      "Gerät im Schrank „PF1“ angelegt", "Kabel gesteckt: PF1 Port 7 ↔ SW1 Port 3", "Kabel gesteckt: SW1 Port 4 ↔ PF1 Port 8",
     ]);
     assert.equal(body.audit.filter((x) => x.sub === "cable.created").length, 2);
   });
