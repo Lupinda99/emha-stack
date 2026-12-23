@@ -14,6 +14,8 @@ let dragGrabOffsetPx = 0;
 // Per-viewer display preference (not shared data), same reasoning as the theme toggle — fine to
 // keep in localStorage rather than the database.
 let vlanColorMode = localStorage.getItem("doku_vlan_mode") === "1";
+// Rückruf-Satz des Patch-Modus der gerade gezeichneten Schrankansicht (für „Umstecken“ aus dem Verbindungsdialog).
+let rackPatchCtx = null;
 // Vorder- oder Rückansicht (Schrank Stufe 1): steht in der Adresse (#/schrank/<id>?seite=hinten),
 // renderRackEditor übernimmt sie von dort.
 let rackViewSide = "front";
@@ -773,6 +775,7 @@ function renderRackView(rack, devices, connections, templates) {
     focusPort: (id) => view.querySelector(`.port[data-port-id="${id}"]`)?.focus({ preventScroll: true }),
     openDetails: (id) => onPortClick(id, rack, devices, connections, templates),
   };
+  rackPatchCtx = patchCtx;
   patchUi.ctx = patchUi.on ? patchCtx : null;
   pendingPortId = patchUi.on ? null : pendingPortId;
   document.getElementById("rack-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
@@ -1431,13 +1434,15 @@ async function onPortClick(portId, rack, devices, connections, templates) {
         meState.canWrite
           ? `<form id="p-extra-form">
                ${rackConnPurposeFieldsHtml("pe", existingConn, { power: isPower })}
+               ${isPower ? "" : rackConnNetFieldsHtml("pe", existingConn)}
+               <label for="pe-note">Notiz <span class="muted">(optional)</span></label>
+               <input id="pe-note" name="note" type="text" maxlength="2000" value="${escapeHtml(existingConn.note || "")}" placeholder="z.B. Access Point Flur 2">
                <div id="pe-error" class="form-error field-error"></div>
-               <div class="actions"><button type="submit" class="btn btn-secondary btn-sm">Zweck und Länge speichern</button></div>
+               <div class="actions"><button type="submit" class="btn btn-primary btn-sm">Änderungen speichern</button></div>
              </form>`
           : `<p><span class="rack-cable-badge ${window.dokuRackCables.purposeClass(purpose)}">${RM.PURPOSE_MARKS[purpose]}</span> ${RM.PURPOSE_LABELS[purpose]}${
               Number.isInteger(existingConn.length_cm) ? ` · ${window.dokuRackCables.lengthText(existingConn.length_cm)}` : ""
-            }</p>`
-      }
+            }</p>
       ${
         existingConn.trunk
           ? `<p class="muted">Trunk · native VLAN ${existingConn.vlan || "—"}${
@@ -1449,7 +1454,8 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       }
       ${existingConn.speed ? `<p class="muted">${escapeHtml(existingConn.speed)}</p>` : ""}
       ${existingConn.cable_type ? `<p class="muted">Kabel: ${escapeHtml(existingConn.cable_type)}</p>` : ""}
-      ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}
+      ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}`
+      }
       ${patchPortBlockHtml(portId)}
       <hr>
       <h3>Beschriftung</h3>
@@ -1473,6 +1479,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       }
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
+        ${meState.canWrite && patchMayDelete() && patchUi.graph && rackPatchCtx ? `<button type="button" class="btn btn-secondary" id="p-move">Umstecken</button>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
       </div>
     `);
@@ -1490,9 +1497,12 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     if (otherPort) wireRackPortLabelField("pl-b", otherPort, markChanged);
     document.getElementById("p-extra-form")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const values = rackConnPurposeValues(new FormData(ev.target));
+      const fd = new FormData(ev.target);
+      const values = rackConnPurposeValues(fd);
       const errEl = document.getElementById("pe-error");
       if (values.error) return stackDialog.fieldError(errorScope(errEl), values.error);
+      values.note = fd.get("note");
+      if (!isPower) Object.assign(values, rackConnNetValues(fd));
       try {
         await api(`/api/connections/${existingConn.id}`, { method: "PATCH", body: JSON.stringify(values) });
       } catch (err) {
@@ -1500,6 +1510,16 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       }
       closeDialog();
       renderRackEditor(rackId);
+    });
+    wireRackConnNetFields("pe");
+    // Umstecken: dieses Ende lösen und auf einen anderen Anschluss setzen — derselbe Weg wie im Patch-Modus (das Kabel
+    // behält Zweck, VLAN, Farbe und Länge). Der Patch-Modus geht dafür an, der nächste Klick wählt den neuen Anschluss.
+    document.getElementById("p-move")?.addEventListener("click", () => {
+      closeDialog();
+      patchUi.pending = null;
+      patchUi.moving = { connId: existingConn.id, fromPortId: portId, keepPortId: otherId, text: patchPortText(portId) };
+      if (!patchUi.on) rackPatchCtx.setMode(true);
+      else rackPatchCtx.redraw();
     });
     document.getElementById("p-close").addEventListener("click", () => {
       closeDialog();
@@ -1545,6 +1565,41 @@ async function onPortClick(portId, rack, devices, connections, templates) {
 // erreichen: zwei Klicks im selben Schrank (wie bisher) und die Kaskade „Gegenstelle in anderem
 // Schrank". `bText` ist gesetzt, wenn die Gegenstelle NICHT in diesem Schrank steht und deshalb
 // nicht aus `devices` benannt werden kann.
+// Netz-Angaben einer Verbindung zum Bearbeiten (Trunk, VLAN, getaggte VLANs, Geschwindigkeit, Kabeltyp) — dieselben
+// Felder wie beim Anlegen, mit den gespeicherten Werten. Ein Wert, den die Auswahlliste nicht kennt, bleibt wählbar.
+function rackConnNetFieldsHtml(p, conn) {
+  const withCurrent = (list, v) => (v && !list.includes(v) ? [v, ...list] : list);
+  return `<div class="checkbox-row">
+      <input id="${p}-trunk" name="trunk" type="checkbox"${conn.trunk ? " checked" : ""}>
+      <label for="${p}-trunk">Trunk (mehrere VLANs)</label>
+    </div>
+    <label for="${p}-vlan" id="${p}-vlan-label">${conn.trunk ? "Native/Untagged VLAN" : "VLAN"} <span class="muted">(optional)</span></label>
+    <input id="${p}-vlan" name="vlan" type="number" min="1" max="4094" list="${p}-vlan-datalist" value="${conn.vlan || ""}">
+    <datalist id="${p}-vlan-datalist">${rackVlansCache.map((v) => `<option value="${escapeHtml(v.vlan_id)}">${escapeHtml(v.vlan_id)}${v.name ? " – " + escapeHtml(v.name) : ""}</option>`).join("")}</datalist>
+    <div id="${p}-tagged-row"${conn.trunk ? "" : ' class="hidden"'}>
+      <label for="${p}-tagged">Getaggte VLANs <span class="muted">(kommagetrennt, optional)</span></label>
+      <input id="${p}-tagged" name="tagged_vlans" type="text" placeholder="z.B. 10,20,30" value="${escapeHtml(conn.tagged_vlans || "")}">
+      ${rackVlansCache.length > 0 ? `<p class="mt-1 mb-0 mx-0 text-xs muted">Angelegte VLANs: ${rackVlansCache.map((v) => `${escapeHtml(v.vlan_id)}${v.name ? " (" + escapeHtml(v.name) + ")" : ""}`).join(", ")}</p>` : ""}
+    </div>
+    <label for="${p}-speed">Geschwindigkeit <span class="muted">(optional)</span></label>
+    <select id="${p}-speed" name="speed">${selectOptions(withCurrent(SPEED_OPTIONS, conn.speed), conn.speed || "")}</select>
+    <label for="${p}-cable">Kabeltyp <span class="muted">(optional)</span></label>
+    <select id="${p}-cable" name="cable_type">${selectOptions(withCurrent(CABLE_TYPES, conn.cable_type), conn.cable_type || "")}</select>`;
+}
+
+function rackConnNetValues(fd) {
+  return { vlan: fd.get("vlan"), trunk: fd.get("trunk") === "on", tagged_vlans: fd.get("tagged_vlans"), speed: fd.get("speed"), cable_type: fd.get("cable_type") };
+}
+
+function wireRackConnNetFields(p) {
+  const trunk = document.getElementById(`${p}-trunk`);
+  if (!trunk) return;
+  trunk.addEventListener("change", () => {
+    document.getElementById(`${p}-tagged-row`).classList.toggle("hidden", !trunk.checked);
+    document.getElementById(`${p}-vlan-label`).innerHTML = `${trunk.checked ? "Native/Untagged VLAN" : "VLAN"} <span class="muted">(optional)</span>`;
+  });
+}
+
 function openCreateConnectionDialog(rack, devices, connections, templates, aId, bId, bText) {
   const aFound = findPort(devices, aId);
   const bFound = findPort(devices, bId);
