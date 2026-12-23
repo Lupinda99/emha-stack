@@ -731,25 +731,66 @@ function openPatchOutletDialog(deviceId, ctx) {
   if (!dev) return;
   const P = window.dokuRackPatch;
   const M = window.dokuRackModel;
-  const ports = [...dev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
+  const dataPorts = (d) => [...d.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
+  const ports = dataPorts(dev);
   const locs = (patchUi.data.locations || []).map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("");
   const otherPanels = [...g.devices.values()].filter((d) => d.type === "patchpanel" && d.id !== dev.id);
+  const panelLabel = (d) => `${(g.racks.get(d.rack_id) || {}).name || ""} › ${d.name}`;
   const mayDelete = patchMayDelete();
-  const rowHtml = (p) => {
+  // Zustand je Port: was hinten aufliegen SOLL. Vorhandene Strecken sind genauso änderbar wie neue (Ziel-Patchfeld und
+  // Ziel-Port je Zeile); der Server ersetzt beim Speichern, was bisher dort hing (Papierkorb, mit Nachfrage).
+  const state = new Map();
+  for (const p of ports) {
     const o = g.outletByPort.get(p.id);
-    const peer = o && o.peer_port_id ? P.hopPortText(g, o.peer_port_id) : "";
-    return `<tr data-port="${p.id}">
-      <th scope="row">${escapeHtml(M.portShort(p, dev))}</th>
-      <td>${peer ? `<span class="muted" data-peer="${o.peer_port_id}">Strecke → ${escapeHtml(peer)}</span>` : `<input type="text" name="label" maxlength="${P.LIMITS.outletLabel}" value="${escapeHtml(o ? o.label : "")}" aria-label="Dose an ${escapeHtml(M.portShort(p, dev))}">`}</td>
-      <td>${peer ? "" : `<input type="text" name="room" maxlength="${P.LIMITS.outletRoom}" value="${escapeHtml(o ? o.room : "")}" aria-label="Raum/Ort">`}</td>
-      <td>${peer ? "" : `<select name="location_id" aria-label="Standort"><option value="">—</option>${locs}</select>`}</td>
-      <td>${peer ? (mayDelete ? `<button type="button" class="btn btn-ghost btn-sm" data-unlink="${p.id}">Strecke lösen</button>` : "") : `<input type="text" name="note" maxlength="${P.LIMITS.outletNote}" value="${escapeHtml(o ? o.note : "")}" aria-label="Notiz">`}</td>
-    </tr>`;
+    const peer = o && o.peer_port_id ? g.ports.get(o.peer_port_id) : null;
+    state.set(p.id, {
+      mode: o && o.peer_port_id ? "trunk" : "dose",
+      label: o && !o.peer_port_id ? o.label || "" : "", room: o && !o.peer_port_id ? o.room || "" : "",
+      loc: o && !o.peer_port_id && o.location_id ? String(o.location_id) : "", note: o && !o.peer_port_id ? o.note || "" : "",
+      peerDev: peer ? peer.device.id : otherPanels[0] ? otherPanels[0].id : null,
+      peerPort: o && o.peer_port_id ? o.peer_port_id : null,
+      // Ohne Löschrecht bleibt Vorhandenes in seiner Art stehen (Texte einer Dose lassen sich trotzdem ändern).
+      locked: !!o && !mayDelete,
+      had: o ? (o.peer_port_id ? "trunk" : "dose") : "",
+    });
+  }
+  const peerOptions = (st) => {
+    const pd = g.devices.get(st.peerDev);
+    if (!pd) return `<option value="">—</option>`;
+    return `<option value="">Port wählen</option>${dataPorts(pd).map((q) => {
+      const busy = g.outletByPort.has(q.id) && !(g.outletByPort.get(q.id).peer_port_id && state.has(g.outletByPort.get(q.id).peer_port_id));
+      return `<option value="${q.id}"${q.id === st.peerPort ? " selected" : ""}>${escapeHtml(M.portShort(q, pd))}${busy ? " (hinten belegt)" : ""}</option>`;
+    }).join("")}`;
+  };
+  const rowInner = (p) => {
+    const st = state.get(p.id);
+    const short = escapeHtml(M.portShort(p, dev));
+    const panels = [...otherPanels];
+    const cur = g.devices.get(st.peerDev);
+    if (cur && !panels.includes(cur)) panels.push(cur);
+    const canTrunk = panels.length > 0;
+    const modeLock = st.locked ? " disabled" : "";
+    const modeCell = canTrunk
+      ? `<select name="mode" aria-label="Rückseite von ${short}"${modeLock}><option value="dose"${st.mode === "dose" ? " selected" : ""}>Dose</option><option value="trunk"${st.mode === "trunk" ? " selected" : ""}>Strecke</option></select>`
+      : `<span class="muted">Dose</span>`;
+    if (st.mode === "trunk") {
+      return `<th scope="row" data-label="Port">${short}</th><td data-label="Hinten">${modeCell}</td>
+        <td colspan="4" data-label="Strecke zu"><div class="patch-outlet-trunk">
+          <select name="peer_dev" aria-label="Ziel-Patchfeld für ${short}"${modeLock}>${panels.map((d) => `<option value="${d.id}"${d.id === st.peerDev ? " selected" : ""}>${escapeHtml(panelLabel(d))}</option>`).join("")}</select>
+          <select name="peer_port" aria-label="Ziel-Port für ${short}"${modeLock}>${peerOptions(st)}</select>
+          ${st.locked ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-unlink>Strecke lösen</button>`}
+        </div></td>`;
+    }
+    return `<th scope="row" data-label="Port">${short}</th><td data-label="Hinten">${modeCell}</td>
+      <td data-label="Dose"><input type="text" name="label" maxlength="${P.LIMITS.outletLabel}" value="${escapeHtml(st.label)}" aria-label="Dose an ${short}"></td>
+      <td data-label="Raum/Ort"><input type="text" name="room" maxlength="${P.LIMITS.outletRoom}" value="${escapeHtml(st.room)}" aria-label="Raum/Ort"></td>
+      <td data-label="Standort"><select name="location_id" aria-label="Standort"><option value="">—</option>${locs}</select></td>
+      <td data-label="Notiz"><input type="text" name="note" maxlength="${P.LIMITS.outletNote}" value="${escapeHtml(st.note)}" aria-label="Notiz"></td>`;
   };
   openDialog(`
     <h2>${escapeHtml(dev.name)}: Dosen und Rückseite</h2>
-    <p class="muted">Was hinten an den Ports aufliegt (Gebäudeverkabelung, freiwillig): eine Dose mit Bezeichnung und Raum, oder eine Strecke zu einem anderen Patchfeld. Der Port gilt als durchgehend — vorn gesteckt, hinten aufgelegt.</p>
-    ${mayDelete ? "" : `<p class="muted text-sm">Neue Dosen anlegen und Texte ändern geht. Vorhandene Dosen oder Strecken abnehmen oder ersetzen braucht das Recht „Einträge in den Papierkorb legen“.</p>`}
+    <p class="muted">Was hinten an den Ports aufliegt (Gebäudeverkabelung, freiwillig): eine Dose mit Bezeichnung und Raum, oder eine Strecke zu einem anderen Patchfeld. Beides lässt sich hier jederzeit ändern – je Port oder für mehrere auf einmal. Der Port gilt als durchgehend — vorn gesteckt, hinten aufgelegt.</p>
+    ${mayDelete ? "" : `<p class="muted text-sm">Neue Dosen und Strecken anlegen und Texte ändern geht. Vorhandene Dosen oder Strecken abnehmen, umlegen oder ersetzen braucht das Recht „Einträge in den Papierkorb legen“.</p>`}
     <fieldset class="patch-outlet-fill">
       <legend>Mehrere auf einmal</legend>
       <div class="form-grid">
@@ -761,32 +802,80 @@ function openPatchOutletDialog(deviceId, ctx) {
       </div>
       <button type="button" class="btn btn-secondary btn-sm" id="po-fill">In die Liste übernehmen</button>
       ${otherPanels.length ? `<div class="form-grid patch-trunk">
-        <label class="field"><span>Oder Strecke zu Patchfeld</span><select id="po-peer-dev">${otherPanels.map((d) => `<option value="${d.id}">${escapeHtml(`${(g.racks.get(d.rack_id) || {}).name || ""} › ${d.name}`)}</option>`).join("")}</select></label>
+        <label class="field"><span>Oder Strecke zu Patchfeld</span><select id="po-peer-dev">${otherPanels.map((d) => `<option value="${d.id}">${escapeHtml(panelLabel(d))}</option>`).join("")}</select></label>
         <label class="field"><span>ab Port</span><input type="number" id="po-peer-from" min="1" value="1"></label>
         <button type="button" class="btn btn-secondary btn-sm" id="po-trunk">Ports von–bis als Strecke auflegen</button>
       </div>` : ""}
     </fieldset>
-    <div class="table-scroll"><table class="data-table patch-outlet-table"><thead><tr><th>Port</th><th>Dose</th><th>Raum/Ort</th><th>Standort</th><th>Notiz</th></tr></thead>
-      <tbody>${ports.map(rowHtml).join("")}</tbody></table></div>
+    <div class="table-scroll"><table class="data-table patch-outlet-table"><thead><tr><th>Port</th><th>Hinten</th><th>Dose</th><th>Raum/Ort</th><th>Standort</th><th>Notiz</th></tr></thead>
+      <tbody>${ports.map((p) => `<tr data-port="${p.id}">${rowInner(p)}</tr>`).join("")}</tbody></table></div>
     <div id="po-error" class="form-error field-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="po-cancel">Abbrechen</button>
       <button type="button" class="btn btn-primary" id="po-save">Speichern</button>
     </div>`, { wide: true });
   const scope = dialogContent;
-  // Standort-Auswahl der vorhandenen Dosen setzen.
-  scope.querySelectorAll("tr[data-port]").forEach((tr) => {
-    const o = g.outletByPort.get(Number(tr.dataset.port));
+  const tbody = scope.querySelector(".patch-outlet-table tbody");
+  const rowOf = (portId) => tbody.querySelector(`tr[data-port="${portId}"]`);
+  // Eingaben einer Zeile in den Zustand übernehmen (vor dem Neuzeichnen und vor dem Speichern).
+  const sync = (portId) => {
+    const tr = rowOf(portId);
+    const st = state.get(portId);
+    if (!tr || !st) return st;
+    const val = (name) => tr.querySelector(`[name="${name}"]`);
+    if (val("label")) {
+      st.label = val("label").value.trim();
+      st.room = val("room").value.trim();
+      st.loc = val("location_id").value;
+      st.note = val("note").value.trim();
+    }
+    if (val("peer_port")) {
+      st.peerDev = Number(val("peer_dev").value) || null;
+      st.peerPort = Number(val("peer_port").value) || null;
+    }
+    return st;
+  };
+  const draw = (portId) => {
+    const tr = rowOf(portId);
+    const p = ports.find((x) => x.id === portId);
+    if (!tr || !p) return;
+    tr.innerHTML = rowInner(p);
     const sel = tr.querySelector('select[name="location_id"]');
-    if (o && sel && o.location_id) sel.value = String(o.location_id);
-  });
+    if (sel) sel.value = state.get(portId).loc;
+  };
+  ports.forEach((p) => draw(p.id));
   const errEl = document.getElementById("po-error");
+  // Eine Verdrahtung für alle Zeilen: Art wechseln, Ziel-Patchfeld wechseln, Strecke lösen.
+  tbody.addEventListener("change", (ev) => {
+    const tr = ev.target.closest("tr[data-port]");
+    if (!tr) return;
+    const portId = Number(tr.dataset.port);
+    const st = sync(portId);
+    if (ev.target.name === "mode") {
+      st.mode = ev.target.value;
+      draw(portId);
+      rowOf(portId).querySelector(st.mode === "trunk" ? '[name="peer_port"]' : '[name="label"]')?.focus();
+    } else if (ev.target.name === "peer_dev") {
+      st.peerPort = null;
+      draw(portId);
+      rowOf(portId).querySelector('[name="peer_port"]')?.focus();
+    }
+  });
+  tbody.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-unlink]");
+    if (!btn) return;
+    const portId = Number(btn.closest("tr[data-port]").dataset.port);
+    const st = sync(portId);
+    st.mode = "dose";
+    st.peerPort = null;
+    draw(portId);
+    rowOf(portId).querySelector('[name="label"]')?.focus();
+  });
   const range = () => {
     const from = Math.max(1, Number(document.getElementById("po-from").value) || 1);
     const to = Math.min(ports.length, Number(document.getElementById("po-to").value) || ports.length);
     return ports.filter((_, i) => i + 1 >= from && i + 1 <= to);
   };
-  const unlinked = new Set();
   document.getElementById("po-fill").addEventListener("click", () => {
     const list = range();
     const start = document.getElementById("po-start").value.trim();
@@ -794,67 +883,61 @@ function openPatchOutletDialog(deviceId, ctx) {
     const labels = P.outletSeries(start, list.length);
     const room = document.getElementById("po-room").value.trim();
     const loc = document.getElementById("po-loc").value;
+    if (list.some((p) => state.get(p.id).locked && state.get(p.id).had === "trunk")) {
+      return stackDialog.fieldError(errorScope(errEl), `Mindestens ein Port trägt hinten eine Strecke. ${PATCH_NO_DELETE}`);
+    }
     list.forEach((p, i) => {
-      const tr = scope.querySelector(`tr[data-port="${p.id}"]`);
-      if (!tr || tr.querySelector("[data-peer]")) return;
-      tr.querySelector('input[name="label"]').value = labels[i];
-      if (room) tr.querySelector('input[name="room"]').value = room;
-      if (loc) tr.querySelector('select[name="location_id"]').value = loc;
+      const st = sync(p.id);
+      st.mode = "dose";
+      st.peerPort = null;
+      st.label = labels[i];
+      if (room) st.room = room;
+      if (loc) st.loc = loc;
+      draw(p.id);
     });
   });
-  // Je Port höchstens eine neue Strecke: ein zweiter Klick ersetzt die Vormerkung statt sie doppelt anzuhängen (K6).
-  const trunkByPort = new Map();
   document.getElementById("po-trunk")?.addEventListener("click", () => {
     const peerDev = g.devices.get(Number(document.getElementById("po-peer-dev").value));
-    const peerPorts = [...peerDev.ports].filter((p) => p.kind !== "power").sort((a, b) => a.port_number - b.port_number);
+    const peerPorts = dataPorts(peerDev);
     const from = Math.max(1, Number(document.getElementById("po-peer-from").value) || 1);
-    const list = range();
-    const planned = list.map((p, i) => [p, peerPorts[from - 1 + i]]).filter(([, q]) => q);
+    const planned = range().map((p, i) => [p, peerPorts[from - 1 + i]]).filter(([, q]) => q);
     // Ohne Löschrecht nur auf freie Rückseiten (beide Enden) – sonst gleich erklären statt später abgelehnt zu werden.
     if (!mayDelete && planned.some(([p, q]) => g.outletByPort.has(p.id) || g.outletByPort.has(q.id))) {
       return stackDialog.fieldError(errorScope(errEl), `Mindestens ein Port ist hinten schon belegt. ${PATCH_NO_DELETE}`);
     }
     for (const [p, q] of planned) {
-      trunkByPort.set(p.id, { port_id: p.id, peer_port_id: q.id });
-      const tr = scope.querySelector(`tr[data-port="${p.id}"]`);
-      tr.innerHTML = `<th scope="row">${escapeHtml(M.portShort(p, dev))}</th><td colspan="4"><span class="muted" data-peer="${q.id}">Strecke → ${escapeHtml(P.hopPortText(g, q.id))} (neu)</span></td>`;
+      const st = sync(p.id);
+      st.mode = "trunk";
+      st.peerDev = peerDev.id;
+      st.peerPort = q.id;
+      draw(p.id);
     }
   });
-  scope.querySelectorAll("[data-unlink]").forEach((b) =>
-    b.addEventListener("click", () => {
-      unlinked.add(Number(b.dataset.unlink));
-      b.closest("tr").querySelector("td").innerHTML = `<span class="muted">Strecke wird gelöst</span>`;
-      b.remove();
-    })
-  );
   document.getElementById("po-cancel").addEventListener("click", closeDialog);
   const saveBtn = document.getElementById("po-save");
   saveBtn.addEventListener("click", async () => {
     if (saveBtn.disabled) return; // Doppelklick (K6)
-    const trunkItems = [...trunkByPort.values()];
-    const items = [...trunkItems];
+    const items = [];
     const clear = [];
-    const trunkPorts = new Set(trunkItems.flatMap((t) => [t.port_id, t.peer_port_id]));
-    for (const tr of scope.querySelectorAll("tr[data-port]")) {
-      const portId = Number(tr.dataset.port);
-      if (trunkPorts.has(portId)) continue;
-      const o = g.outletByPort.get(portId);
-      if (unlinked.has(portId)) {
-        clear.push(portId);
+    const targets = new Map(); // Ziel-Port → Port dieser Liste (je Ziel nur eine Strecke)
+    for (const p of ports) {
+      const st = sync(p.id);
+      const o = g.outletByPort.get(p.id);
+      const short = M.portShort(p, dev);
+      if (st.mode === "trunk") {
+        if (!st.peerPort) return stackDialog.fieldError(errorScope(errEl), `${short}: Bitte den Ziel-Port der Strecke wählen (oder die Zeile auf „Dose“ stellen).`);
+        if (targets.has(st.peerPort)) return stackDialog.fieldError(errorScope(errEl), `${short} und ${targets.get(st.peerPort)} führen auf denselben Ziel-Port (${P.hopPortText(g, st.peerPort)}).`);
+        targets.set(st.peerPort, short);
+        if (o && o.peer_port_id === st.peerPort) continue; // unverändert
+        items.push({ port_id: p.id, peer_port_id: st.peerPort });
         continue;
       }
-      const labelEl = tr.querySelector('input[name="label"]');
-      if (!labelEl) continue; // bestehende Strecke, unverändert
-      const v = {
-        label: labelEl.value.trim(), room: tr.querySelector('input[name="room"]').value.trim(),
-        location_id: tr.querySelector('select[name="location_id"]').value || null, note: tr.querySelector('input[name="note"]').value.trim(),
-      };
-      if (!v.label) {
-        if (o && !o.peer_port_id) clear.push(portId);
+      if (!st.label) {
+        if (o) clear.push(p.id); // Dose ohne Bezeichnung bzw. gelöste Strecke: abnehmen
         continue;
       }
-      const same = o && !o.peer_port_id && o.label === v.label && o.room === v.room && String(o.location_id || "") === String(v.location_id || "") && o.note === v.note;
-      if (!same) items.push({ port_id: portId, ...v });
+      const same = o && !o.peer_port_id && o.label === st.label && o.room === st.room && String(o.location_id || "") === st.loc && o.note === st.note;
+      if (!same) items.push({ port_id: p.id, label: st.label, room: st.room, location_id: st.loc || null, note: st.note });
     }
     if (!items.length && !clear.length) {
       closeDialog();

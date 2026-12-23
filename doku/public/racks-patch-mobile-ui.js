@@ -130,6 +130,7 @@ function patchMobilePortsHtml(dev) {
       <button type="button" class="btn btn-ghost" data-pm-back><span aria-hidden="true">‹</span> Geräte</button>
       <h2 class="patch-m-h" tabindex="-1" data-pm-focus>${escapeHtml(dev.name)}</h2>
       ${foreign && rack ? `<p class="muted text-sm patch-m-foreign">in Schrank ${escapeHtml(rack.name)}</p>` : ""}
+      ${meState.canWrite && dev.type === "patchpanel" && dev.ports.length ? `<button type="button" class="btn btn-secondary patch-m-rear" data-pm-outlets="${dev.id}">Dosen und Rückseite …</button>` : ""}
     </div>
     <div class="segmented patch-m-filter" role="group" aria-label="Anschlüsse filtern">${seg("alle", "Alle")}${seg("frei", "Frei")}${seg("belegt", "Belegt")}</div>
     ${none ? `<p class="muted">${patchMobile.filter === "frei" ? "Kein freier Anschluss an diesem Gerät." : patchMobile.filter === "belegt" ? "An diesem Gerät ist nichts gesteckt." : "Dieses Gerät hat keine Anschlüsse."}</p>` : ""}
@@ -184,6 +185,7 @@ function renderPatchMobile(container, rack, ctx, headHtml) {
   };
   container.querySelectorAll("[data-pm-device]").forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.pmDevice))));
   container.querySelector("[data-pm-back]")?.addEventListener("click", () => show(null));
+  container.querySelector("[data-pm-outlets]")?.addEventListener("click", (ev) => openPatchOutletDialog(Number(ev.currentTarget.dataset.pmOutlets), ctx));
   container.querySelectorAll("[data-pm-filter]").forEach((b) =>
     b.addEventListener("click", () => {
       patchMobile.filter = b.dataset.pmFilter;
