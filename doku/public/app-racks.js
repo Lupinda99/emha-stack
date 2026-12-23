@@ -1348,7 +1348,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const titleBits = [`Einbau ${sideWord}`, device.depth_mm ? `${device.depth_mm} mm tief` : ""].filter(Boolean).join(", ");
 
   return `
-    <div class="device${showPortLabels ? " has-port-labels" : ""}${ghost ? " is-ghost" : ""}${opts.desk ? " is-desk" : ""}${shelfCls}" data-device-id="${
+    <div class="device${showPortLabels ? " has-port-labels" : ""}${panelFace && layout.full && !ghost && !opts.desk && !opts.simple ? ` is-fullpanel is-tone-${layout.tone === "light" ? "light" : "dark"}` : ""}${ghost ? " is-ghost" : ""}${opts.desk ? " is-desk" : ""}${shelfCls}" data-device-id="${
     device.id
   }" style="${deskStyle}; --type-color:var(--type-${device.type})">
       <div class="device-header">

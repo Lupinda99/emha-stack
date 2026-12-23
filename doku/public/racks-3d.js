@@ -46,9 +46,9 @@ export const DEFAULT_PALETTE = {
     sonstiges: "#6b7280",
   },
   // Herstellerplatten (racks-panel.js, Marken --pn-* in styles.css)
-  pn: { bodyDark: "#3a4048", bodyLight: "#f4f5f6", ear: "#b8bec5", sock: "#6b7480", hole: "#16191d", bay: "#5b636d", lcd: "#2f5566", led: "#2f8f5b", inkDark: "#f4f5f6", inkLight: "#171b20" },
+  pn: { bodyDark: "#3a4048", bodyLight: "#f4f5f6", ear: "#b8bec5", sock: "#6b7480", hole: "#16191d", bay: "#5b636d", lcd: "#2f5566", led: "#2f8f5b", inkDark: "#f4f5f6", inkLight: "#171b20", brand: "#bb5a0b" },
 };
-const PN_TOKENS = { bodyDark: "--pn-body-dark", bodyLight: "--pn-body-light", ear: "--pn-ear", sock: "--pn-sock", hole: "--pn-hole", bay: "--pn-bay", lcd: "--pn-lcd", led: "--pn-led", inkDark: "--pn-ink-dark", inkLight: "--pn-ink-light" };
+const PN_TOKENS = { bodyDark: "--pn-body-dark", bodyLight: "--pn-body-light", ear: "--pn-ear", sock: "--pn-sock", hole: "--pn-hole", bay: "--pn-bay", lcd: "--pn-lcd", led: "--pn-led", inkDark: "--pn-ink-dark", inkLight: "--pn-ink-light", brand: "--pn-brand" };
 
 const TOKENS = { card: "--card", body: "--surface-subtle", ground: "--border", text: "--text", muted: "--muted", border: "--border", borderStrong: "--border-strong", accent: "--accent" };
 
@@ -233,7 +233,7 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
             body: light ? pn.bodyLight : pn.bodyDark, ear: pn.ear, socket: pn.sock, hole: pn.hole, grille: pn.sock,
             bay: pn.bay, lcd: pn.lcd, led: pn.led, ink: light ? pn.inkLight : pn.inkDark,
             // Umriss-Buchsen (Instant On): Blockfläche zwischen Gehäuse und Buchsenton, Buchse dunkel.
-            blk: Lay.mixHex(light ? pn.bodyLight : pn.bodyDark, pn.sock, 0.45), cage: pn.sock, jack: pn.hole,
+            blk: Lay.mixHex(light ? pn.bodyLight : pn.bodyDark, pn.sock, 0.45), cage: pn.sock, jack: pn.hole, brand: pn.brand,
           });
         }
         if (spec.mounted) {

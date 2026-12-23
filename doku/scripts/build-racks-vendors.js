@@ -296,99 +296,136 @@ function featureLights(features) {
 
 // 19"-Switch (Aruba 1930/1960, HPE 1820/1810): Ports in zwei Reihen, Nummern spaltenweise (oben ungerade,
 // unten gerade), Gruppen zu je 6 Spalten, Uplinks als Block rechts, LEDs und Reset ganz rechts.
-// Aruba Instant On 1930/1960 (19"): gezeichnet wie die Gerätegrafik der Weboberfläche des Switches — weißes Gehäuse,
-// graue Portblöcke zu je 6 Spalten, Buchsen als Umriss (obere Reihe Raste oben, untere Raste unten), Link-LEDs als
-// Streifen über jedem Block, Uplinks als eigene Blöcke mit Lochreihen dazwischen, rechts das Feld mit LEDs und Tasten.
-// Das Portfeld sitzt rechts am LED-Feld; bei 24 Ports bleibt die linke Gehäusehälfte frei (Herstellerfoto 1960 24G,
-// Recherche 1930: „linker Teil der Front ohne Ports“). Eigene Zeichnung aus Grundformen, kein Logo, keine fremde Grafik.
-const ION = { pitch: 14.3, jackW: 11.6, jackH: 10, rowGap: 1.6, pad: 0.9, ledH: 1.8, blockGap: 2, zone: 30, vent: 4.4, sfpW: 13.2, sfpBlock: 15.6, xgtBlock: 14.2 };
+// Aruba Instant On 1930/1960 (19"): gezeichnet wie die Gerätegrafik der Weboberfläche des Switches. Alle Maße sind an
+// dieser Grafik abgenommen (1960 48G: 975 px für 442,5 mm Gehäuse; 1930 48G aus dem Handbuch „Switch Panel View“):
+// weißes Gehäuse mit Doppelkontur, graue Portblöcke zu je 6 Spalten, Buchsen als Umriss (obere Reihe Raste oben, untere
+// Raste unten), je Buchse zwei Link-LEDs neben der Raste der oberen Reihe, Uplinks als eigene Blöcke mit Lochreihen,
+// rechts das Feld mit Schriftzug, Status-LEDs, LED-Mode- und Reset-Taste, Aufdrucke in Originalgröße (t: pr — sie
+// werden mit der Zeichnung skaliert, anders als die Beschriftungen t: tx). Das Portfeld sitzt rechts am LED-Feld; bei
+// 24 Ports bleibt die linke Gehäusehälfte frei (Herstellerfoto 1960 24G; Recherche 1930: „linker Teil der Front ohne
+// Ports“). Eigene Zeichnung aus Grundformen und Text, kein Logo, keine fremde Grafik.
+const ION = {
+  pitch: 14.52, jackW: 12.7, jackH: 11.1, rowGap: 2.5, padL: 1.4, padR: 1.6, blockGap: 1.6,
+  top: 10.4, jackTop: 10.9, blockH: 26.4, ledW: 2.5, ledH: 1.5,
+  sfpW: 13.4, sfpH: 10.9, sfpBlock: 16, xgtBlock: 16.3, vent: 2.3,
+};
 function instantOnSwitch(rec, face, body) {
   const front = rec.faces.front;
   const lay = (front.layout || {}).rj45 || {};
+  const is1930 = /1930/.test(rec.series || rec.id);
   const all = [];
+  const pr = (x, y, v, s, a = "m", extra = {}) => all.push({ t: "pr", x: r1(x), y: r1(y), s, v, a, ...extra });
   let nr = 1;
   const groups = (front.ports || []).map((p) => {
     const sh = shapeOf(p.type, p.note);
     const names = Array.from({ length: p.count }, () => String(nr++));
     return { p, sh, names, uplink: p.type !== "rj45" || /XGT/i.test(p.label || "") };
   });
-  const main = groups.filter((g) => !g.uplink).flatMap((g) => g.names.map((n) => ({ g, n })));
+  const main = groups.filter((g) => !g.uplink).flatMap((g) => g.names.map((n) => ({ sh: g.sh, n, poe: g.p.poe })));
   const up = groups.filter((g) => g.uplink);
   const rows = lay.rows || (main.length > 12 ? 2 : 1);
   const cols = Math.ceil(main.length / rows);
   const colGroups = Array.isArray(lay.column_groups) && lay.column_groups.reduce((s, n) => s + n, 0) === cols ? lay.column_groups : [cols];
-  const mid = face.h / 2 + 1.8;
-  const rowsH = (n) => n * ION.jackH + (n - 1) * ION.rowGap;
-  // Ein Block: Fläche, LED-Streifen, Buchsen. `cells` = Spalten mit je `n` Buchsen untereinander.
-  const block = (x, w, n, colsOf) => {
-    const h = rowsH(n) + ION.ledH + 1.2 + 2 * ION.pad;
-    const y = mid - h / 2;
-    all.push({ t: "blk", x: r1(x), y: r1(y), w: r1(w), h: r1(h) });
-    const yJack = y + ION.pad + ION.ledH + 1.2;
+  // Senkrechte Lage: zwei Reihen wie gemessen; eine Reihe mittig in derselben Blockmitte.
+  const oneRow = ION.jackH + 1.6;
+  const yBlock = (n) => (n > 1 ? ION.top : ION.top + (ION.blockH - oneRow) / 2);
+  const hBlock = (n) => (n > 1 ? ION.blockH : oneRow);
+  // Ein Block mit RJ45-Spalten: Fläche, je Buchse der oberen Reihe zwei LEDs neben der Raste, Buchsen, Nummern darüber.
+  const jackBlock = (x, n, colsOf, { w = null, numY = null } = {}) => {
+    const bw = w || colsOf.length * ION.pitch - (ION.pitch - ION.jackW) + ION.padL + ION.padR;
+    const y = yBlock(n);
+    all.push({ t: "blk", x: r1(x), y: r1(y), w: r1(bw), h: r1(hBlock(n)), ...(n > 1 ? { sep: r1(y + 0.5 + ION.jackH + ION.rowGap / 2 - 0.2) } : {}) });
     colsOf.forEach((col, c) => {
-      const cw = (w - 2 * ION.pad) / colsOf.length;
-      const cx = x + ION.pad + c * cw;
+      const jx = w ? x + (bw - ION.jackW) / 2 : x + ION.padL + c * ION.pitch;
+      const jy = y + (ION.jackTop - ION.top);
+      all.push({ t: "pl", x: r1(jx - 0.3), y: r1(jy), w: ION.ledW, h: ION.ledH }, { t: "pl", x: r1(jx + ION.jackW - ION.ledW + 0.3), y: r1(jy), w: ION.ledW, h: ION.ledH });
       col.forEach((cell, r) => {
-        const isSfp = cell.sh.s === "sfp";
-        const pw = isSfp ? ION.sfpW : ION.jackW;
-        if (!isSfp) all.push({ t: "pl", x: r1(cx + (col.length > 1 ? (r === 0 ? 0.7 : cw - 3.7) : cw / 2 - 1.5)), y: r1(y + ION.pad), w: 3, h: ION.ledH });
-        all.push({
-          t: "p", k: cell.sh.k, s: cell.sh.s, n: cell.n, sh: cell.n, ...(cell.poe ? { poe: 1 } : {}),
-          o: isSfp ? "c" : n > 1 && r === n - 1 ? "d" : "u",
-          x: r1(cx + (cw - pw) / 2), y: r1(yJack + r * (ION.jackH + ION.rowGap)), w: pw, h: ION.jackH,
-        });
+        all.push({ t: "p", k: cell.sh.k, s: cell.sh.s, n: cell.n, sh: cell.n, ...(cell.poe ? { poe: 1 } : {}), o: r === 0 ? "u" : "d", x: r1(jx), y: r1(jy + r * (ION.jackH + ION.rowGap)), w: ION.jackW, h: ION.jackH });
       });
+      const ny = numY ?? y - 1.8;
+      if (col.length > 1) {
+        pr(jx + 0.4, ny, `${col[0].n}▲`, 1.9, "s");
+        pr(jx + ION.jackW - 0.4, ny, `▼${col[1].n}`, 1.9, "e");
+      } else pr(jx + ION.jackW / 2, ny, col[0].n, 1.9, "m");
     });
-    return { y, h };
+    return bw;
   };
-  // Breite von rechts her: LED-Feld, Uplink-Blöcke (vor jedem SFP-Block und am Ende eine Lochreihe), Hauptblöcke.
+  const sfpBlock = (x, cells) => {
+    all.push({ t: "blk", x: r1(x), y: ION.top - 0.2, w: ION.sfpBlock, h: ION.blockH + 0.2 });
+    cells.forEach((cell, r) => {
+      all.push({ t: "p", k: cell.sh.k, s: cell.sh.s, n: cell.n, sh: cell.n, o: "c", x: r1(x + (ION.sfpBlock - ION.sfpW) / 2), y: r1(ION.top + 0.7 + r * (ION.sfpH + 2.4)), w: ION.sfpW, h: ION.sfpH });
+    });
+    // 1930: Nummern mit Pfeil (oben/unten) wie an den RJ45-Spalten; 1960: nur die Nummern.
+    pr(x + 2.6, ION.top - 2.5, cells[0].n + (is1930 && cells[1] ? "▲" : ""), 1.9, "m");
+    if (cells[1]) pr(x + ION.sfpBlock - 2.6, ION.top - 2.5, (is1930 ? "▼" : "") + cells[1].n, 1.9, "m");
+  };
+  const ventCol = (cx) => all.push({ t: "vt", x: r1(cx - ION.vent / 2), y: ION.top + 0.2, w: ION.vent, h: ION.blockH - 0.2, n: 9 });
+  // Uplink-Abschnitt (Folge von Lücken, Lochreihen und Blöcken, wie gemessen) und LED-Feld — Breiten von rechts her.
   const upBlocks = up.flatMap((g) => {
     const out = [];
-    for (let k = 0; k < g.p.count; k += 2) out.push({ g, cells: g.names.slice(k, k + 2).map((n) => ({ sh: g.sh, n })) });
+    for (let k = 0; k < g.p.count; k += 2) out.push({ g, sfp: g.sh.s === "sfp", cells: g.names.slice(k, k + 2).map((n) => ({ sh: g.sh, n })) });
     return out;
   });
-  const upW = upBlocks.reduce((s, b) => s + (b.g.sh.s === "sfp" ? ION.vent + ION.sfpBlock : ION.xgtBlock), 0) + (upBlocks.length ? ION.vent + 3 : 0);
-  const mainW = colGroups.reduce((s, n) => s + n * ION.pitch + 2 * ION.pad, 0) + (colGroups.length - 1) * ION.blockGap;
-  const zoneX = body.x + body.w - ION.zone;
+  const zone = is1930 ? 32.5 : 31.8;
+  const seq = [];
+  upBlocks.forEach((b, k) => {
+    if (b.sfp) seq.push({ gap: k === 0 ? 0.5 : 0 }, { vent: k === 0 ? 4.5 : upBlocks[k - 1].sfp ? 5.5 : 6.4 }, { block: b, w: ION.sfpBlock });
+    else seq.push({ gap: k === 0 ? 3.6 : 1.6 }, { block: b, w: ION.xgtBlock });
+  });
+  if (upBlocks.length) seq.push({ vent: 4.5 });
+  const upW = seq.reduce((s, e) => s + (e.gap ?? e.vent ?? e.w), 0);
+  const blockW = (n) => n * ION.pitch - (ION.pitch - ION.jackW) + ION.padL + ION.padR;
+  const mainW = colGroups.reduce((s, n) => s + blockW(n), 0) + (colGroups.length - 1) * ION.blockGap;
+  const zoneX = body.x + body.w - zone;
   let x = zoneX - upW - mainW;
-  if (x < body.x + 5) throw new Error(`${rec.id}: Switch-Front zu breit (${(body.x + 5 - x).toFixed(1)} mm über)`);
-  const firstX = x;
+  if (x < body.x + 4) throw new Error(`${rec.id}: Switch-Front zu breit (${(body.x + 4 - x).toFixed(1)} mm über)`);
   let i = 0;
-  let mainBox = null;
   for (const n of colGroups) {
-    const w = n * ION.pitch + 2 * ION.pad;
-    const colsOf = Array.from({ length: n }, () => main.slice(i, (i += rows)).map(({ g, n: name }) => ({ sh: g.sh, n: name, poe: g.p.poe })));
-    mainBox = block(x, w, rows, colsOf);
-    x += w + ION.blockGap;
+    const colsOf = Array.from({ length: n }, () => main.slice(i, (i += rows)));
+    x += jackBlock(x, rows, colsOf) + ION.blockGap;
   }
-  if (main.some((m) => m.g.p.poe)) {
-    const poeCount = main.filter((m) => m.g.p.poe).length;
-    all.push(text(firstX, mainBox.y - 1.2, poeCount === main.length ? "PoE+" : `PoE+ 1–${poeCount}`, 2.2, "s", 2));
-  }
-  x += 3 - ION.blockGap;
-  const ventCol = (vx) => all.push({ t: "vt", x: r1(vx + 0.9), y: r1(mid - 12.6), w: 2.6, h: 25.2, n: 9 });
-  for (const b of upBlocks) {
-    const isSfp = b.g.sh.s === "sfp";
-    if (isSfp) { ventCol(x); x += ION.vent; }
-    const w = isSfp ? ION.sfpBlock : ION.xgtBlock;
-    const box = block(x, w, 2, [b.cells]);
-    if (b === upBlocks.find((o) => o.g === b.g)) {
-      const span = upBlocks.filter((o) => o.g === b.g).length;
-      const label = /XGT/i.test(b.g.p.label || "") ? "10G Base-T" : b.g.p.type === "sfp+" ? "SFP+" : "SFP";
-      all.push(text(x + (span * w + (span - 1) * (isSfp ? ION.vent : 0)) / 2, box.y + box.h + 3.4, label, 2, "m", 2));
+  x -= ION.blockGap;
+  for (const e of seq) {
+    if (e.gap != null) x += e.gap;
+    else if (e.vent != null) { ventCol(x + e.vent / 2); x += e.vent; }
+    else {
+      if (e.block.sfp) sfpBlock(x, e.block.cells);
+      else jackBlock(x, 2, [e.block.cells], { w: e.w, numY: ION.top - 2.5 });
+      // Aufdruck unter der Gruppe (zweizeilig), mittig über alle Blöcke derselben Gruppe.
+      const same = upBlocks.filter((o) => o.g === e.block.g);
+      if (same[0] === e.block) {
+        const span = same.length * e.w + (same.length - 1) * 5.5;
+        const word = /XGT/i.test(e.block.g.p.label || "") ? "10G Base-T" : e.block.g.p.type === "sfp+" ? "10GbE SFP+" : "1G SFP";
+        if (is1930) pr(x + span / 2, 41.2, `${word} Ports`, 1.9, "m");
+        else {
+          pr(x + span / 2, 40.3, word, 1.9, "m");
+          pr(x + span / 2, 43, "Ports", 1.9, "m");
+        }
+      }
+      x += e.w;
     }
-    x += w;
   }
-  if (upBlocks.length) ventCol(x);
-  // Links unten: Baureihe und Lasche des Auszugsschilds. Rechts: Schriftzug als Text, Status-LEDs, LED-Mode- und Reset-Taste.
-  all.push(text(body.x + 8, face.h - 2.6, `${(/\b(19\d0)\b/.exec(rec.series || rec.model) || ["", ""])[1]} Switch`.trim(), 2.2, "s", 0));
-  all.push({ t: "tab", x: r1(body.x + 46), y: r1(face.h - 2.4), w: 30, h: 1.6 });
-  const zc = zoneX + ION.zone / 2 + 1;
-  all.push(text(zc, 10.4, "Instant On", 2.4, "m", 0));
-  all.push({ t: "led", x: r1(zc - 6.6), y: 16, w: 2.4, h: 2.4, n: "Cloud", off: 1 });
-  all.push({ t: "btn", x: r1(zc - 7.2), y: 23.4, w: 3.6, h: 3.6, n: "LED Mode" });
-  all.push({ t: "btn", x: r1(zc - 6.4), y: 34.6, w: 2, h: 2, n: "Reset" });
-  ["Power", "Global", "Speed"].forEach((n, k) => all.push({ t: "led", x: r1(zc + 3.6), y: r1(16 + k * 5.4), w: 2.4, h: 2.4, n, ...(k ? { off: 1 } : {}) }));
+  // Links unten: Baureihe (beim 1930 mit Kurzbeschreibung) und die Lasche des Auszugsschilds; links oben das PoE-Zeichen.
+  const series = is1930 ? "1930" : "1960";
+  pr(body.x + 10, 41.5, `${series} Switch`, 2.4, "s", { b: 1 });
+  if (is1930) {
+    const poe = main.some((m) => m.poe);
+    const upWord = up.map((g) => `${g.p.count}p ${g.p.type === "sfp+" ? "10G SFP+" : "1G SFP"}`).join(" / ");
+    pr(body.x + 31, 41.5, `${main.length}p 1G Base-T${poe ? " Class 4 PoE" : ""}${upWord ? " / " + upWord : ""}`, 1.9, "s");
+  } else all.push({ t: "tab", x: r1(body.x + 40), y: 42.9, w: 32, h: 1.5 });
+  if (main.some((m) => m.poe)) pr(body.x + 3.6, 7, "PoE", 1.7, "m", { b: 1 });
+  // Rechts: Schriftzug als Text, links die Cloud-Anzeige, LED-Mode-Taste und Reset, rechts vier Status-LEDs (die erste an).
+  const lx = zoneX + zone / 2 - 1.4;
+  const rx = zoneX + zone / 2 + 6.3;
+  pr(zoneX + zone / 2 + 1.3, 8.9, "aruba", 5.2, "m", { b: 1, c: "brand" });
+  pr(zoneX + zone / 2 + 1.3, 13.3, "Instant On", 2.9, "m");
+  all.push({ t: "led", x: r1(lx - 1.8), y: 16.8, w: 3.6, h: 3.6, n: "Cloud", off: 1, sq: 1 });
+  pr(lx, 26.6, "LED", 1.5, "m");
+  pr(lx, 28.4, "Mode", 1.5, "m");
+  all.push({ t: "btn", x: r1(lx - 2.25), y: 30.1, w: 4.5, h: 4.5, n: "LED Mode", ring: 1 });
+  all.push({ t: "btn", x: r1(lx - 0.8), y: 38.4, w: 1.6, h: 1.6, n: "Reset" });
+  pr(lx, 43.3, "Reset", 1.5, "m");
+  [["Power", 16.4], ["Global", 21.8], ["Speed", 27.3], ["Stacking", 37.3]].forEach(([n, y], k) => all.push({ t: "led", x: r1(rx - 1.8), y, w: 3.6, h: 3.6, n, sq: 1, ...(k ? { off: 1 } : {}) }));
   return all;
 }
 
@@ -782,6 +819,9 @@ function build(rec) {
     desk: null,
   };
   if (isRack) model.panel = fitPanel(rackPanel(rec, model, dims));
+  // Maßstäblich: die Platte füllt in der 2D-Ansicht die ganze Höheneinheit (die Kopfzeile liegt darüber), statt unter der
+  // Kopfzeile gestaucht zu werden — die Zeichnung ist für die volle Fronthöhe angelegt.
+  if (isRack && cat === "switch" && /^aruba-instanton-/.test(rec.id)) model.full = true;
   if (!isRack) model.desk = fitPanel(deskPanel(rec, model, dims));
   if (deskRackable) model.panel = fitPanel(wrapDeskInRack(model.desk));
   return model;
@@ -798,7 +838,7 @@ function rackPanel(rec, model, dims) {
   let front = [];
   let rear = [];
   // Instant On: Gehäuse mit deutlich gerundeten Ecken (wie die Gerätegrafik der Weboberfläche).
-  const bodyEl = (f) => ({ t: "body", x: body.x, y: body.y, w: body.w, h: body.h, f, ...(/^aruba-instanton-/.test(rec.id) ? { r: 3.5 } : {}) });
+  const bodyEl = (f) => ({ t: "body", x: body.x, y: body.y, w: body.w, h: body.h, f, ...(/^aruba-instanton-/.test(rec.id) ? { r: 5.5, rim: 1.3 } : {}) });
   if (model.category === "switch") {
     front = rackSwitch(rec, face, body);
     const fanless = /lüfterlos/.test(JSON.stringify((rec.faces.front.layout || {}).fan || "")) || v === "HPE";

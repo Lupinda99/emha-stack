@@ -320,7 +320,14 @@ test("Instant On 1930/1960 (19 Zoll): gezeichnet wie die Gerätegrafik der Webob
     const svg = P.svg(m.panel.front, { tone: m.tone });
     assert.match(svg, /class="pn-blk"/);
     assert.match(svg, /class="pn-jack"/);
-    assert.doesNotMatch(P.svg(m.panel.front, { detail: "simple" }), /pn-pled|pn-vent|pn-tab/);
+    assert.doesNotMatch(P.svg(m.panel.front, { detail: "simple" }), /pn-pled|pn-vent|pn-tab|pn-print|pn-rim/);
+    // Maßstäblich über die ganze Höheneinheit; Aufdrucke in Originalgröße, alle innerhalb des Gehäuses; Nummer je Buchse.
+    assert.equal(m.full, true, m.id);
+    assert.equal(L.findModel(m.id).full, true, m.id);
+    const prints = items.filter((i) => i.t === "pr");
+    for (const p of prints) assert.ok(p.x > body.x && p.x < body.x + body.w && p.y > 2 && p.y <= m.panel.front.h - 0.5 && p.s >= 1.5, `${m.id}: Aufdruck ${p.v}`);
+    for (const p of ports) assert.ok(prints.some((t) => t.v.replace(/[▲▼]/g, "") === p.n), `${m.id}: Nummer ${p.n} aufgedruckt`);
+    assert.match(svg, /<text class="pn-print/);
   }
   // 24 Ports: das Portfeld sitzt rechts, die linke Gehäusehälfte bleibt frei.
   const m24 = ion.find((m) => /1960-24g-2xgt/.test(m.id));

@@ -182,7 +182,7 @@
       height_u: v.height_u || 1, width: v.width || "full", depth_mm: v.depth_mm, power_w: v.power_w ?? null, poe: !!v.poe,
       ports: [], note: v.hinweis || "", series: v.series || "", article: v.article || [], mount: v.mount,
       dims: v.dims, dimsEstimated: !!v.dimsEstimated, lage: v.lage, quelle: v.quelle || [], hinweis: v.hinweis || "",
-      tone: v.tone, src: v.src, panel: v.panel, desk: v.desk, ups_va: v.ups_va || null,
+      tone: v.tone, src: v.src, panel: v.panel, desk: v.desk, ups_va: v.ups_va || null, full: !!v.full,
     });
   }
   const BY_ID = new Map(MODELS.map((m) => [m.id, m]));
@@ -492,7 +492,7 @@
     out.sort((a, b) => a.portNumber - b.portNumber);
     return {
       source, modelId: m ? m.id : null, widthMm: dims.widthMm, heightMm: dims.heightMm, ports: out,
-      panel, tone: panel && m ? m.tone || "dark" : null, lage: m ? m.lage || "" : "",
+      panel, tone: panel && m ? m.tone || "dark" : null, lage: m ? m.lage || "" : "", full: !!(panel && m && m.full && panel === m.panel),
     };
   }
 

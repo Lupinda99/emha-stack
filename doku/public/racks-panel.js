@@ -22,14 +22,15 @@
 
   // Buchse als Umriss (Geräte, die wie ihre Weboberfläche gezeichnet sind): RJ45 mit gestufter Raste oben (o: u)
   // oder unten (o: d), als Ecken in Anteilen der Buchsenfläche; SFP als Käfig (o: c).
-  const JACK_UP = [[0, 1], [0, 0.26], [0.2, 0.26], [0.2, 0.12], [0.32, 0.12], [0.32, 0], [0.68, 0], [0.68, 0.12], [0.8, 0.12], [0.8, 0.26], [1, 0.26], [1, 1]];
+  const JACK_UP = [[0, 1], [0, 0.34], [0.17, 0.34], [0.17, 0.18], [0.3, 0.18], [0.3, 0], [0.7, 0], [0.7, 0.18], [0.83, 0.18], [0.83, 0.34], [1, 0.34], [1, 1]];
+  const CAGE_IN = 1; // Rahmen des SFP-Käfigs in mm
   function jackPoints(p) {
     return JACK_UP.map(([fx, fy]) => [p.x + p.w * fx, p.y + p.h * (p.o === "d" ? 1 - fy : fy)]);
   }
   function outlineSocketSvg(p) {
     if (p.o === "c") {
-      return `<rect class="pn-cage" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="0.5"/>`
-        + `<rect class="pn-jack" x="${r2(p.x + p.w * 0.1)}" y="${r2(p.y + p.h * 0.12)}" width="${r2(p.w * 0.8)}" height="${r2(p.h * 0.76)}"/>`;
+      return `<rect class="pn-cage" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="0.4"/>`
+        + `<rect class="pn-jack" x="${r2(p.x + CAGE_IN)}" y="${r2(p.y + CAGE_IN * 0.7)}" width="${r2(p.w - 2 * CAGE_IN)}" height="${r2(p.h - 1.4 * CAGE_IN)}"/>`;
     }
     return `<path class="pn-jack" d="M${jackPoints(p).map(([x, y]) => `${r2(x)} ${r2(y)}`).join("L")}Z"/>`;
   }
@@ -106,7 +107,9 @@
   function itemSvg(it, detail) {
     switch (it.t) {
       case "body":
-        return `<rect class="pn-body" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r || 1}"/>`;
+        return `<rect class="pn-body${it.rim ? " is-soft" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r || 1}"/>`
+          // Doppelkontur: zweite Linie innen.
+          + (it.rim && detail === "full" ? `<rect class="pn-rim" x="${r2(it.x + it.rim)}" y="${r2(it.y + it.rim)}" width="${r2(it.w - 2 * it.rim)}" height="${r2(it.h - 2 * it.rim)}" rx="${r2(Math.max(0.5, (it.r || 1) - it.rim))}"/>` : "");
       case "ear": {
         if (it.b) {
           // Montagewinkel eines Tischgeräts im 19"-Schrank: Blechfläche mit Schraublöchern an beiden Enden und einer Sicke.
@@ -135,10 +138,14 @@
       case "lcd":
         return `<rect class="pn-lcd" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>`;
       case "led":
-        return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>` : "";
+        return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.sq ? 0.4 : r2(it.w / 2)}"/>` : "";
       case "blk":
-        // Portblock: abgesetzte Fläche hinter einer Buchsengruppe.
-        return `<rect class="pn-blk" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.6"/>`;
+        // Portblock: abgesetzte Fläche hinter einer Buchsengruppe, bei zwei Reihen mit heller Trennlinie.
+        return `<rect class="pn-blk" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.4"/>`
+          + (it.sep && detail === "full" ? `<rect class="pn-sep" x="${it.x}" y="${it.sep}" width="${it.w}" height="0.45"/>` : "");
+      case "pr":
+        // Aufdruck in Originalgröße: wird mit der Zeichnung skaliert (nur in der vollen Stufe).
+        return detail === "full" ? `<text class="pn-print${it.b ? " is-bold" : ""}${it.c ? " is-" + it.c : ""}" x="${it.x}" y="${it.y}" font-size="${it.s}" text-anchor="${it.a === "m" ? "middle" : it.a === "e" ? "end" : "start"}">${esc(it.v)}</text>` : "";
       case "pl":
         // Link-LED über einer Buchse (aus).
         return detail === "full" ? `<rect class="pn-pled" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>` : "";
@@ -149,7 +156,7 @@
         // Lasche des Auszugsschilds.
         return detail === "full" ? `<rect class="pn-tab" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.4"/>` : "";
       case "btn":
-        return `<rect class="pn-btn" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>`;
+        return `<rect class="pn-btn${it.ring ? " is-ring" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>`;
       case "slot":
         return `<rect class="pn-slot" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.5"/>`;
       case "p":
@@ -202,6 +209,16 @@
           ctx.fill();
         } else rect(it, tones.body);
       } else if (it.t === "blk") rect(it, tones.blk || tones.socket);
+      else if (it.t === "pr") {
+        const px = it.s * sy;
+        if (px < 5) continue;
+        ctx.font = `${it.b ? 700 : 500} ${px}px system-ui, sans-serif`;
+        ctx.fillStyle = it.c === "brand" ? tones.brand || tones.ink : tones.ink;
+        ctx.textAlign = it.a === "m" ? "center" : it.a === "e" ? "right" : "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(it.v, X(it.x), Y(it.y));
+        ctx.textAlign = "left";
+      }
       else if (it.t === "pl") rect(it, tones.jack || tones.hole);
       else if (it.t === "tab") rect(it, tones.blk || tones.socket);
       else if (it.t === "vt") {
@@ -253,7 +270,7 @@
         if (it.o === "c") {
           rect(it, tones.cage || tones.socket);
           ctx.fillStyle = tones.jack || tones.hole;
-          ctx.fillRect(X(it.x + it.w * 0.1), Y(it.y + it.h * 0.12), it.w * 0.8 * sx, it.h * 0.76 * sy);
+          ctx.fillRect(X(it.x + CAGE_IN), Y(it.y + CAGE_IN * 0.7), (it.w - 2 * CAGE_IN) * sx, (it.h - 1.4 * CAGE_IN) * sy);
         } else {
           ctx.fillStyle = tones.jack || tones.hole;
           ctx.beginPath();
