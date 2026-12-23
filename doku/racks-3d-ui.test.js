@@ -214,11 +214,8 @@ test("Anbindung: Reiter 3D, Adresse, Aufräumen beim Verlassen, Legende und Kabe
   assert.ok(app.indexOf("rack3dClose()") < app.indexOf("const [rawHash, queryString]"), "vor jeder anderen Ansicht");
   assert.match(racks, /function renderRackView\(rack, devices, connections, templates\) \{\n  rack3dClose\(\);/, "jedes Neuzeichnen schließt die alte Szene");
   assert.match(racks, /rackView3d \? rack3dPanelHtml\(rack, devices, connections\)/);
-  assert.match(racks, /if \(!rackView3d\) wireRackCables\(/, "Legende in 3D nur von wireRack3d verdrahtet");
-  assert.match(racks, /if \(!rackView3d\) setupDragAndDrop\(rack, devices\);/);
-  assert.match(racks, /wireRack3d\(view, rack, devices, connections, \{/);
+  assert.match(racks, /wireRack3d\(view, rack, devices, connections, \{[\s\S]*?\n  \} else rackWorkMount\(ws\);/, "Legende in 3D nur von wireRack3d verdrahtet, Fläche und Ziehen nur in 2D");
   assert.match(racks, /function rackShowIn2d\(sel, rack, devices, connections, templates\)/);
-  assert.match(racks, /rackView3d \? "" : rackHintHtml/, "2D-Hinweis zu Ports entfällt in 3D");
   // Reihenfolge der Skripte
   const html = read("index.html");
   const at = (f) => html.indexOf(`/${f}?v=__BUILD__`);

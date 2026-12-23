@@ -305,12 +305,35 @@ Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor eine
 - **IP-Plan**: je Standort, aus den erfassten Geräten abgeleitet, zeigt belegte und freie
   Adressen.
 
-## Vorderseite und Rückseite
+## Aufbau der Schrankansicht
 
-Über dem Schrank schaltest du zwischen **Vorderseite** und **Rückseite** um; die Zahl daneben sagt,
+Links steht der Schrank, **rechts am Rand die Kabelübersicht**, darüber eine schmale Leiste, die beim Rollen oben
+stehen bleibt. Nebeneinander gezeigte Schränke sehen genauso aus wie ein einzelner und teilen sich den Platz links; auch
+der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
+
+- **Schrank**: Name, Kurzangaben und das Menü **⋯** eines Geräts stehen neben dem Schrank, die Blende gehört der
+  Zeichnung. Zeigst du auf ein Schild, siehst du den vollen Namen und alle Angaben. **Klick auf den Namen** bearbeitet
+  das Gerät, **Ziehen am Namen** verschiebt es (die Zielzeile ist markiert), **Rechtsklick** öffnet dasselbe Menü wie ⋯.
+- **Anschluss**: Zeigst du darauf, nennt ein Hinweis Zustand, Gegenstelle, Zweck, Kabel und was hinten aufliegt; beide
+  Enden des Kabels werden umrandet. Klick auf einen belegten Anschluss öffnet seine Verbindung, Klick auf einen freien
+  beginnt ein Kabel: ein Streifen unten nennt den Startpunkt, der zweite Klick öffnet „Verbindung anlegen“. Der zweite
+  Anschluss darf auch in einem anderen Schrank liegen (**In anderem Schrank …**). **Esc** bricht ab.
+- **Kabel sind zuerst nicht eingezeichnet**, auch keine Uplinks. **Kabel zeigen** in der Leiste schaltet sie je Zweck
+  ein; die Wahl gilt, bis du die Seite neu lädst.
+- **Kabelübersicht**: alle Kabel, nach Gerätepaaren zusammengefasst: Kabel zwischen den gezeigten Schränken, dann je
+  Schrank, dann die nach außerhalb. Ein Klick auf eine Zeile wählt das Kabel: beide Enden sind im Schrank umrandet, nur
+  dieses Kabel wird gezeichnet, und darunter stehen **Umstecken** (an jedem Ende), **Bearbeiten …** und **Trennen**. Die
+  Suche findet Gerät, Anschluss („A 15“), VLAN und Notiz. Darunter klappen **Strom** und **Zeichen und Bedienung** auf.
+  **Kabelübersicht »** in der Leiste blendet sie aus, wenn der Schrank mehr Platz haben soll.
+- **VLAN-Farben** (sobald an einem Kabel ein VLAN steht) färbt belegte Anschlüsse nach ihrem VLAN; welche Farbe welches ist, steht unter „Zeichen und
+  Bedienung“.
+
+## Vorn und hinten
+
+Über dem Schrank schaltest du zwischen **Vorn** und **Hinten** um; die Zahl daneben sagt,
 wie viele Geräte auf der Seite eingebaut sind. Die Adresse merkt sich die Ansicht
 (`?seite=hinten`), ein Lesezeichen öffnet also wieder dieselbe Seite. Geräte der anderen Seite stehen
-gestrichelt mit „von vorn eingebaut“ bzw. „von hinten eingebaut“ da und zeigen nur die Anschlüsse,
+gestrichelt mit „vorn eingebaut“ bzw. „hinten eingebaut“ da und zeigen nur die Anschlüsse,
 die zu dieser Seite zeigen: die Netzteile eines vorn eingebauten Servers siehst du hinten.
 
 Im Gerätedialog stehen dafür **Einbauseite**, **Einbautiefe** (mm), **Leistung** (Watt) und
@@ -353,9 +376,9 @@ ihn am Gerät ein.
   Stelle, an der sie am Gerät sitzen, und die Kabel enden genau dort. Ein Server zeigt seine
   Netzwerkanschlüsse und Netzteile auf der Rückseite, ein Switch seine Ports vorn. Hat ein Gerät kein
   Modell oder mehr Ports, als das Modell kennt, ordnet die Ansicht die Ports gleichmäßig an. Die
-  Beschriftung eines Ports steht bei Geräten mit Modell nur im Tooltip und in der Kabelliste.
-- **Belegt**: Ein belegter Port ist gefüllt und trägt zusätzlich ein „•“; im Tooltip steht „verbunden“
-  mit der Gegenstelle.
+  Beschriftung eines Ports steht im Hinweis beim Zeigen und in der Kabelübersicht.
+- **Belegt**: Ein belegter Port ist blau gefüllt, seine Nummer weiß und kräftiger; ein freier zeigt die leere Buchse
+  bzw. ein helles Kästchen. Im Hinweis steht „belegt“ mit der Gegenstelle.
 
 ## Herstellermodelle
 
@@ -369,7 +392,7 @@ Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower**
   Artikelnummer tippen („7690“, „JL682A“, „DS224+“, „1500 VA“).
 - **Zeichnung**: Ein Herstellermodell zeigt vorn und hinten seine echte Frontplatte: Buchsen in
   ihrer Form (RJ45, SFP, DSL, TAE, USB, Kaltgeräte, Schuko …), Schächte, Lüftergitter, Display, LEDs,
-  Tasten und die Beschriftung der Ports (ab normaler Größe; im Kompaktmodus und in großen Schränken
+  Tasten und die Beschriftung der Ports (sobald sie lesbar ist; klein gezeichnet und in sehr vollen Schränken
   nur Gehäuse, Schächte und Buchsen). Dieselbe Zeichnung steht in der 3D-Ansicht und schwarz-weiß
   auf dem Schrankblatt.
 - **Ports mit Namen**: Beim Einbau bekommen die Ports die Namen aus der Vorlage („WAN“, „LAN 1“,
@@ -382,8 +405,7 @@ Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower**
   bleibt, wie er im Dialog steht.
 - **Kürzel auf den Buchsen**: Auf den Kästchen steht nur, was man ohne Nachschlagen versteht
   („L1“, „WAN“, „DSL“, „USB“). Andere Anschlüsse (USV-Ausgänge, serielle Schnittstelle, Not-Aus)
-  zeigen nur die Buchse; der volle Name steht im Tooltip und in der Kabelliste. Flache Buchsen wie
-  „USB (seitlich)“ haben eine Mindestgröße und lassen sich anklicken.
+  zeigen nur die Buchse; der volle Name steht im Hinweis beim Zeigen und in der Kabelübersicht.
 - **Herkunft der Anordnung**: Am Modell steht leise, woher die Lage der Buchsen stammt: „Anordnung
   nach Handbuch“, „nach Herstellerfoto“ oder „nach Schwestermodell der Baureihe“ (dann kann die
   genaue Reihenfolge an der Platte abweichen). Die **Quelle** steht als Text am Modell.
@@ -407,39 +429,41 @@ nebeneinander, ihre Lage zählt in Millimetern von links (Blick von vorn), die N
   Im Menü „⋯“ eines Bodens stellt **Tischgerät auf diesen Boden stellen …** direkt dorthin.
 - **Prüfung**: Zu breit, zu hoch für den Freiraum, zu tief für den Boden oder überlappend mit einem
   Nachbarn lehnt doku ab und sagt warum (die Vorschau zeigt es vorher mit ✓ bzw. ✕).
-- **Umstellen**: Gerät am Griff auf einen Boden ziehen (der Boden gilt auf seiner ganzen Höhe, auch knapp
+- **Umstellen**: Gerät am Namen auf einen Boden ziehen (der Boden gilt auf seiner ganzen Höhe, auch knapp
   daneben trifft den nächsten), oder ohne Maus „⋯“ › **Auf Fachboden
   umstellen …** (Boden wählen, Lage in mm oder leer für den ersten freien Platz). Verschiebst du den
   Boden selbst, ziehen seine Geräte mit; niedriger machen geht nur, solange sie noch darunter passen.
 - **Ausbauen**: Ein leerer Boden geht wie jedes Gerät in den Papierkorb. Stehen Geräte darauf, nennt
   die Rückfrage sie, und sie gehen zusammen mit dem Boden in den Papierkorb. Zurückholen: erst den
   Boden, dann die Geräte.
-- Tischgeräte erscheinen in Kabelliste, Stromsumme, Patchliste, Suche, Schrank-PDF („auf Fachboden“)
+- Am Schild eines Bodens stehen zuerst die Geräte darauf, darunter der Boden selbst.
+- Tischgeräte erscheinen in Kabelübersicht, Stromsumme, Patchliste, Suche, Schrank-PDF („auf Fachboden“)
   und auf dem Schrankblatt im Kasten ihres Bodens; in 3D stehen sie als eigene Körper auf der Platte.
 
 ## Kabel und Kabelzweck
 
-Verbindungen im Schrank stehen als Linien in den seitlichen Kabelwegen. Jede Verbindung hat einen
-**Zweck**: Daten (D), Management (M), Uplink (U), HA/Cluster (HA), Storage (S), Strom A (A),
-Strom B (B) und Sonstiges (X). Der Zweck steht dreifach am Kabel: Farbe, Strichmuster und
-Kurzzeichen. Die Legende über dem Schrank blendet Zwecke ein und aus (in der 3D-Ansicht dieselbe Legende).
+Jede Verbindung hat einen **Zweck**: Daten (D), Management (M), Uplink (U), HA/Cluster (HA), Storage (S), Strom A (A),
+Strom B (B) und Sonstiges (X). Eingezeichnet wird das gewählte Kabel und jeder Zweck, den du unter **Kabel zeigen**
+einschaltest. Der Zweck steht dreifach am Kabel: Farbe, Strichmuster und Kurzzeichen (liegen viele Kabel dicht
+beieinander, trägt nur ein Teil das Kurzzeichen). In der 3D-Ansicht sind alle Zwecke an, bis du sie ausblendest.
 
-- Ein Klick auf ein Kabel hebt beide Enden hervor und öffnet die Verbindung. Dort änderst du
-  **Zweck**, **Länge** und **Kabelfarbe**. Ohne Maus öffnest du sie über die **Kabelliste** in der Seitenleiste.
-- Kabel zu einem anderen Schrank oder zur anderen Seite enden als kurzer Stummel mit Ziel daneben.
+- Kabel im Schrank laufen in den seitlichen Kabelwegen, Kabel zwischen zwei gezeigten Schränken als Bogen. Kabel zu einem
+  nicht gezeigten Schrank oder zur anderen Seite enden als kurzer Stummel mit Ziel daneben.
+- Ein Klick auf eine Linie wählt das Kabel, wie ein Klick in der Kabelübersicht. **Bearbeiten …** ändert Zweck, Länge,
+  Kabelfarbe, Kabeltyp, VLAN und Notiz.
 - Stromanschlüsse lassen sich nur mit Stromanschlüssen verbinden; Zweck ist dann Strom A, Strom B
   oder Sonstiges.
 
 ## Stromsumme
 
-Die Seitenleiste zeigt die Summe der eingetragenen Leistung und wie viele Geräte noch ohne Angabe
-sind (Patchfelder und Steckdosenleisten zählen nicht mit). Sind Stromkabel mit Strom A oder B
+**Strom** unter der Kabelübersicht nennt die Summe der eingetragenen Leistung und wie viele Geräte noch ohne Angabe
+sind (Patchfelder und Steckdosenleisten zählen nicht mit), bei mehreren Schränken aufgeklappt je Schrank. Sind Stromkabel mit Strom A oder B
 eingetragen, kommt die Summe je Kreis dazu. Ein Gerät an beiden Kreisen zählt auf beiden voll, weil
 bei Ausfall eines Kreises der andere alles trägt.
 
 ## 3D-Ansicht
 
-Neben **Vorderseite** und **Rückseite** gibt es den dritten Reiter **3D**. Er zeigt denselben Schrank
+Neben **Vorn** und **Hinten** gibt es den dritten Reiter **3D**. Er zeigt denselben Schrank
 räumlich: Rahmen mit Schienen, Lochraster und Höheneinheiten, jedes Gerät als Quader mit abgeflachten Kanten in seiner Höhe und Tiefe (Gehäuse in einem gedeckten Ton je Geräteart, die Frontblende dunkler mit dem Namen; ist die Blende zu schmal, wird die Schrift kleiner und zuletzt mit „…“ gekürzt), Vorderseite und
 Rückseite mit Buchsen (frei = hohle Mulde, belegt = gefüllt in der Farbe des Kabelzwecks mit Punkt), die Kabel als runde Röhren entlang der seitlichen
 Kabelwege. 3D ist nur eine Ansicht: bearbeitet wird weiter in 2D, alles, was die Szene zeigt, steht
@@ -471,32 +495,29 @@ auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
 
 ## Schrankblatt drucken
 
-Werkzeuge › **Schrankblatt drucken** gibt ein Blatt mit Vorder- und Rückseite nebeneinander, der
+Mehr › **Schrankblatt** gibt ein Blatt mit Vorder- und Rückseite nebeneinander, der
 Stromsumme, der **Geräteliste** (voller Name, Höheneinheit, Seite, Typ, Leistung; im Raster stehen
 lange Namen gekürzt) und der Kabelliste (von, nach, Port, Zweck, Typ, Länge, VLAN) aus. Teilen sich
 ein vorn und ein hinten eingebautes Gerät eine Höheneinheit, steht jedes nur auf der Ansicht seiner
-eigenen Seite. Als PDF speichern geht über den Druckdialog des Browsers. **Drucken** im selben Menü
-druckt wie bisher die gezeigte Ansicht, die Patchliste eines Geräts steht im Menü „⋯“ des Geräts.
+eigenen Seite. Als PDF speichern geht über den Druckdialog des Browsers. **Ansicht drucken** im selben Menü
+druckt die gezeigte Ansicht, verkleinert auf ein A4-Blatt (auch zwei Schränke nebeneinander); die Patchliste eines
+Geräts steht im Menü „⋯“ des Geräts.
 
 ## Größe der Schrankansicht
 
 Beim Öffnen zeigt doku den Schrank in einer **lesbaren Größe**: so groß, wie er ins Fenster passen würde, aber eine
-Höheneinheit mindestens 32 und höchstens 40 Pixel hoch. Am Notebook scrollst du bei einem 42-HE-Schrank also
-senkrecht; auf großen Monitoren und bei kleinen Schränken wird nichts aufgeblasen. Die Portnummern der Patchfelder
-bleiben dabei lesbar. Die Leiste mit Vorder-/Rückseite, Legende und Größe bleibt beim Scrollen oben stehen, die
-Übersicht (Strom, Kabelliste, Verbindungen) bleibt neben dem Schrank sichtbar.
+Höheneinheit mindestens 36 und höchstens 40 Pixel hoch. Am Notebook rollst du bei einem 42-HE-Schrank also
+senkrecht; auf großen Monitoren und bei kleinen Schränken wird nichts aufgeblasen. Stehen mehrere Schränke nebeneinander,
+werden sie so weit kleiner, dass alle in die Breite passen (nicht unter 22 Pixel je Höheneinheit, danach rollt die Fläche
+waagerecht). Namen und Höheneinheiten behalten in jeder Größe eine lesbare Schrift.
 
 - **Normal**: die lesbare Größe (Vorgabe).
-- **Einpassen**: der ganze Schrank passt ins Fenster (darf dafür klein werden); die Seite rollt zum Schrank.
-- **−**, **+** und **100 %** (Grundgröße).
+- **Einpassen**: der ganze Schrank passt ins Fenster (darf dafür klein werden).
+- **−** und **+** ändern die Größe in Schritten.
 
-Deine Wahl merkt sich doku für alle Schränke. Am Handy nutzt der Schrank die Breite, aber nie weniger als 32 px je
-Höheneinheit (was breiter wird, lässt sich waagerecht schieben); im Patch-Modus startet er dort mit 2×. Gedruckt wird
-immer in Grundgröße. Portnummern stehen je Anschlussfeld ganz oder gar nicht da (nie nur 1–9).
-
-Tischgeräte auf Fachböden zeigen einen kurzen Namen ohne Hersteller („Black Dwarf“ statt
-„Securepoint Black Dwarf“); der volle Name steht im Tooltip. In der Verbindungsübersicht neben dem
-Schrank brechen lange Namen nur zwischen Wörtern um.
+Deine Wahl merkt sich doku in diesem Browser, für einen Schrank und für mehrere nebeneinander getrennt. Ist ein Anschluss
+zu klein für seine Nummer, nennt sie der Hinweis beim Zeigen; mehr Platz schafft **Kabelübersicht »**. Am Handy rollt der
+Schrank seitlich, Namen und Höheneinheiten bleiben stehen.
 
 ## Räume mit mehreren Schränken
 
@@ -513,24 +534,25 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
   Schränke „Ohne Raum“. Sind es zwei oder mehr ohne Raum, öffnet **Alle N Schränke nebeneinander** sie
   zusammen (siehe „Schränke nebeneinander“).
 - **Raumansicht** (`#/raum/<Nummer>`): alle Schränke einer Reihe nebeneinander im selben Maßstab,
-  unten bündig, mit den Geräten in derselben Zeichnung wie im Schrank. **Vorderseite**, **Rückseite**
+  unten bündig, mit den Geräten in derselben Zeichnung wie im Schrank. **Vorn**, **Hinten**
   (von hinten ist die Reihenfolge gespiegelt) und **3D**. Beim Öffnen zeigt der Raum **alles** auf einen
   Blick (mehrere Reihen untereinander oder nebeneinander, je nachdem, was größer zeigt). Zoomen mit
   **−**/**+**, **Strg + Mausrad**, zwei Fingern oder den Tasten **+**/**−**; **0** oder **Alles zeigen**
   zeigt wieder alles. Verschieben durch Ziehen auf der Fläche oder mit den Pfeiltasten. Die Tasten wirken auch,
   ohne vorher in die Fläche zu klicken (nicht in Eingabefeldern und Dialogen). **Vollbild**
-  klappt Kopf, Kennzahlen und Listen ein. Gerätenamen erscheinen erst, wenn sie lesbar sind; Schranknamen bleiben in jeder Zoomstufe lesbar; zu lange Namen werden so gekürzt, dass zwei Schränke unterscheidbar bleiben (voller Name im Tooltip). Patchfelder ohne Herstellerzeichnung zeigen ihre Buchsen mit Nummern, mit und ohne Patch-Modus. Der
+  klappt Kopf, Kennzahlen und Listen ein. Gerätenamen erscheinen erst, wenn sie lesbar sind; Schranknamen bleiben in jeder Zoomstufe lesbar; zu lange Namen werden so gekürzt, dass zwei Schränke unterscheidbar bleiben (voller Name im Tooltip). Patchfelder ohne Herstellerzeichnung zeigen ihre Buchsen mit Nummern. Der
   gewählte Ausschnitt steht in der Adresse (`ausschnitt=`), ein geteilter Link zeigt dieselbe Stelle.
   Ein Klick auf einen Schrank öffnet ihn.
-- **Kabel zwischen Schränken** laufen über eine Trasse oberhalb der Reihe, mit Farbe, Strichmuster
-  und Kurzzeichen ihres Zwecks. Klick auf ein Kabel (oder in der Liste darunter) zeigt Von, Nach,
-  Kabel, Länge und Notiz. Kabel zu Schränken in anderen Reihen oder Räumen enden als Stummel mit der
-  Gegenstelle im Tooltip.
-- **Kennzahlen**: Schränke, belegte und freie Höheneinheiten, Leistung gesamt und je Schrank, Kabel
-  zwischen Schränken.
+- **Arbeiten**: **Nebeneinander** zeigt alle Schränke des Raums groß nebeneinander, **Patchen** dasselbe im Patch-Modus.
+- **Kabelübersicht** rechts wie im Schrank: alle Kabel des Raums, die zwischen den Schränken zuerst. Im Bild laufen
+  Kabel zwischen Schränken über eine Trasse oberhalb der Reihe, mit Farbe, Strichmuster und Kurzzeichen ihres Zwecks;
+  auch hier sind sie erst zu sehen, wenn du eines wählst oder unter **Kabel zeigen** einen Zweck einschaltest. Kabel zu
+  Schränken in anderen Reihen oder Räumen enden als Stummel mit der Gegenstelle im Tooltip.
+- **Kennzahlen**: Standort, Schränke, Belegung und Leistung stehen unter dem Namen des Raums, je Schrank in der Tabelle
+  „Schränke im Raum“.
 - **Umstellen**: am **Griff** (die sechs Punkte über dem Schranknamen) ziehen, an den neuen Platz, auch in eine
   andere Reihe. Außerhalb einer Reihe losgelassen bleibt der Schrank stehen, ein kurzer Hinweis sagt es. Am Touchscreen den Griff erst lange drücken, dann ziehen; ein normaler Wisch verschiebt immer
-  nur die Fläche. Im Patch-Modus und ganz herausgezoomt gibt es keinen Griff. Per Tastatur: Fokus auf den Schrank, **Alt + Pfeil links/rechts** verschiebt um einen Platz.
+  nur die Fläche. Ganz herausgezoomt gibt es keinen Griff. Per Tastatur: Fokus auf den Schrank, **Alt + Pfeil links/rechts** verschiebt um einen Platz.
   Oder **Verschieben …** in der Tabelle „Schränke im Raum“ bzw. im Schrank unter Mehr › **Im Raum
   verschieben …**: Raum, Reihe und Platz wählen, auch „Ohne Raum“. Die Nachbarn rücken nach.
 - **Neuer Schrank im Raum**: **+ Schrank in diesem Raum** legt ihn am rechten Ende der gewählten Reihe
@@ -539,7 +561,7 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
   übernimmt er den des Raums (der Dialog sagt es vorher, der Verlauf hält es fest); seinen Standort
   einzeln zu ändern lehnt doku ab, solange er im Raum steht.
 - **Im Schrank** steht der Raum im Pfad (Kunde › Schränke › Raum › Schrank), darunter die
-  **Nachbarschränke** links und rechts als Links.
+  **Nachbarschränke** links und rechts als Links; **beide zeigen** stellt den Nachbarn daneben.
 - **3D**: der ganze Raum mit Boden, Reihen und Namensschildern über den Türen. **Raum** und **Vorn**
   wählen den Blick, **Hinein in** fährt vor einen Schrank. Klick auf ein Namensschild öffnet den
   Schrank. Weit entfernte Schränke zeigen ihre Geräte ohne Frontzeichnung, damit die Ansicht flüssig
@@ -547,7 +569,7 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
 - **Raumblatt drucken** (Mehr): die Reihen von vorn (jedes Gerät mit einer Nummer), die Liste
   „Geräte im Bild“ zu diesen Nummern, die Schränke mit Belegung und Leistung und die Liste der Kabel
   zwischen Schränken.
-- **Vorderseite/Rückseite/3D** legen je einen Eintrag im Browserverlauf an: **Zurück** führt zur
+- **Vorn/Hinten/3D** legen je einen Eintrag im Browserverlauf an: **Zurück** führt zur
   vorigen Seite, nicht aus dem Raum hinaus (im Schrank genauso). Liegen Kabel nur auf der anderen
   Seite, sagt die Reihe, wie viele es sind, mit einem Knopf dorthin.
 - **Papierkorb**: Mehr › **Raum in den Papierkorb** (Recht „Löschen“). Die Schränke bleiben mit allen
@@ -557,64 +579,55 @@ gesehen). Schränke ohne Raum bleiben, wie sie sind.
 
 ## Schränke nebeneinander
 
-Im Schrank öffnet **Zweiten Schrank daneben …** die Auswahl (Nachbarn in der Reihe zuerst, dann der
+Im Schrank öffnet **Schrank daneben …** die Auswahl (Nachbarn in der Reihe zuerst, dann der
 Raum, der Standort, die übrigen Schränke des Kunden; nie Schränke eines anderen Kunden). Beide Schränke
-stehen dann nebeneinander und füllen zusammen die Breite (32 bis 56 px je Höheneinheit, oben bündig; nach unten
-rollt die Seite) (Adresse `#/schrank/<a>?neben=<b>`), jeder mit eigenem
-**Vorn**/**Hinten**; **Weiteren Schrank daneben …** nimmt bis zu zwölf dazu, **Aus der Ansicht**
-nimmt einen wieder heraus. Das geht auch ohne Raum und für Schränke an verschiedenen Standorten. Kabel
-zwischen den gezeigten Schränken hängen als Bogen von Anschluss zu Anschluss, die Liste darunter nennt
-sie alle. Mit **Patchen** steckst du direkt zwischen den Schränken: Anschluss anklicken, Anschluss im anderen Schrank
-anklicken — fertig (ein Klick knapp neben einen Anschluss trifft den nächstgelegenen; der Anschluss geht vor dem
-Kabel). Ein Kabel in der Liste darunter bietet **Weg, Trennen, Umstecken …**. Zoomen wie im Raum; **Alles zeigen**
-(oder **0**) passt alle Schränke ins Fenster. Mehr Schränke, als bei 32 px je Höheneinheit in die Breite passen,
-verschiebst du waagerecht.
-Unter 900 Pixel Breite stehen die Schränke untereinander. Stehen sie ohne Raum, bietet Mehr **In einen
-Raum legen …** an.
+stehen dann nebeneinander (Adresse `#/schrank/<a>?neben=<b>`), jeder genau so, wie er allein aussieht: mit seinen Namen,
+eigenem **Vorn**/**Hinten** und allen Möglichkeiten (Geräte einbauen, verschieben, bearbeiten). Rechts steht dieselbe
+Kabelübersicht, Kabel **zwischen den Schränken** zuerst.
+
+**Weiteren Schrank daneben …** nimmt bis zu zwölf dazu, das **✕** an einem Schrank nimmt ihn wieder heraus, ein Klick auf
+seinen Namen zeigt ihn allein. Das geht auch ohne Raum und für Schränke an verschiedenen Standorten. Am Handy stehen die
+Schränke untereinander. Stehen sie ohne Raum, bietet Mehr **In einen Raum legen …** an.
 
 ## Patchen
 
-Mit **Patchen** (Knopf neben der Legende, im Schrank und im Raum; Adresse `?modus=patchen`) steckst du
-Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das Kabel ist gesteckt.
+Mit **Patchen** (Knopf oben rechts im Schrank, bei Schränken nebeneinander und im Raum; Adresse `?modus=patchen`) steckst
+du Kabel ohne Dialog: ersten freien Anschluss anklicken, zweiten anklicken — das Kabel ist gesteckt, auch von Schrank zu
+Schrank. **Fertig** beendet den Modus.
 
-- **Am Handy** (Bildschirm schmaler als 640 px) ist der Patch-Modus im Schrank eine Liste statt der Zeichnung:
-  oben auf der Schrankseite **Patchen: Anschlüsse als Liste** antippen. Zuerst stehen die Geräte des Schranks von
-  oben nach unten mit „belegt 12/24“, ein Gerät zeigt seine Anschlüsse als Zeilen mit Nummer, Zustand (Zeichen und
-  Wort), Beschriftung und dem ganzen Weg bis zur Dose. **Alle / Frei / Belegt** grenzt ein. Stecken: freien
-  Anschluss antippen, dann das Zielgerät (auch in einem anderen Schrank des Kunden) und dort einen freien
+- **Was du siehst**: Lange freie Abschnitte fallen zu einem Streifen („HE 11–42 frei“) zusammen, die Anschlüsse werden
+  größer. Eine Zeile unter der Leiste sagt immer, was gerade dran ist und was zuletzt geschah. Geräte lassen sich in
+  diesem Modus nicht verschieben.
+- **Nächstes Kabel** (rechts über der Kabelübersicht): Zweck, Farbe, Kabelart und Länge gelten für jedes neue Kabel.
+  Länge „schätzen“ rechnet aus Höhe, Seite und Abstand der beiden Anschlüsse und rundet auf eine gängige
+  Patchkabellänge auf; ändern lässt sie sich danach in der Verbindung.
+- **Am Handy** (Bildschirm schmaler als 640 px) ist der Patch-Modus eine Liste statt der Zeichnung:
+  oben auf der Schrankseite **Patchen: Anschlüsse als Liste** antippen. Zuerst stehen die Geräte des Schranks (oder der
+  Schränke nebeneinander) von oben nach unten mit „belegt 12/24“, ein Gerät zeigt seine Anschlüsse als Zeilen mit Nummer,
+  Zustand (Zeichen und Wort), Beschriftung und dem ganzen Weg bis zur Dose. **Alle / Frei / Belegt** grenzt ein. Stecken:
+  freien Anschluss antippen, dann das Zielgerät (auch in einem anderen Schrank des Kunden) und dort einen freien
   Anschluss. Ein belegter Anschluss zeigt Gegenstelle und Weg mit **Trennen** und **Umstecken**; **Rückgängig**
   steht über der Liste, die Vorgaben für neue Kabel zum Aufklappen darunter. Ohne Schreibrecht heißt der Knopf
   **Anschlüsse als Liste** und zeigt dasselbe zum Nachschlagen. Reihe patchen, Viele Kabel, Dosen auflegen und
-  Drucken gibt es nur in der Zeichnung; **Fertig** führt dorthin zurück. Der Patch-Modus im Raum bleibt die Zeichnung.
-- **Vorgabeleiste** oben: Zweck, Farbe, Kabelart und Länge gelten für jedes neue Kabel. Länge „aus der
-  Lage schätzen“ rechnet aus Höhe, Seite und Abstand der beiden Anschlüsse (im Raum über die Trasse) und
-  rundet auf eine gängige Patchkabellänge auf; ändern lässt sie sich danach in der Verbindung.
-- **Zustände** stehen als Form und Wort am Anschluss (Tooltip, Vorleser) und in der Legende: frei,
-  belegt (Punkt), ausgewählt (dicker Rahmen, ›), passt (gestrichelt, ✓), passt mit Hinweis (gepunktet,
-  !), passt nicht (abgeblendet, ✕). Nach dem ersten Klick sind passende Anschlüsse markiert, unpassende
-  abgeblendet. **nur freie** und **nur Zweck** blenden den Rest ab.
-- Über **Vorderseite/Rückseite** hinweg steckst du einfach weiter (der Startpunkt bleibt gewählt), im
-  **Raum** und bei **Schränken nebeneinander** auch von Schrank zu Schrank, direkt Anschluss auf
-  Anschluss. Im Raum und bei **Schränken nebeneinander** steht der Patch-Modus als eine schmale Zeile, die beim Rollen oben
-  bleibt (Vorgaben und Filter zum Aufklappen); die Seite rollt gleich zur Zeichnung. Sind die Anschlüsse noch zu
-  klein (im Raum, am Handy), sagt das die Zeile über der Fläche, und der erste Klick auf ein Gerät zoomt dorthin. Nach dem ersten Anschluss folgt eine Linie dem
-  Zeiger, passende freie Anschlüsse sind in allen Schränken markiert; du kannst dazwischen zoomen und
-  verschieben. **Enter** auf einem Gerät öffnet die Anschlusswahl (für die Tastatur).
-- **Belegter Anschluss**: zeigt Gegenstelle und Weg, mit **Trennen** (Papierkorb) und **Umstecken**
-  (danach den neuen Anschluss anklicken). Beides braucht wie das Löschen einer Verbindung das Recht
-  „Einträge in den Papierkorb legen“; ohne das Recht steht dort ein Hinweis statt der Knöpfe.
+  Drucken gibt es nur in der Zeichnung; **Fertig** führt dorthin zurück.
+- **Zustände**: Nach dem ersten Klick ist der Startpunkt dunkel mit kräftigem Rahmen, passende Anschlüsse haben einen
+  kräftigen Rand, solche mit Hinweis (z. B. RJ45 auf SFP) einen gestrichelten, unpassende treten zurück. Das Wort dazu
+  steht im Hinweis beim Zeigen, für Vorleser am Anschluss und unter **Zeichen und Filter**; dort blenden **nur freie**
+  und **nur Zweck** den Rest ab.
+- Ein Klick knapp neben einen Anschluss trifft den nächstgelegenen. Tippst du mit dem Finger auf einen kleinen Anschluss,
+  öffnet sich zuerst die Liste der Anschlüsse dieses Geräts. Über **Vorn/Hinten** hinweg steckst du einfach weiter, der
+  Startpunkt bleibt gewählt.
+- **Belegter Anschluss**: Ein Klick öffnet daneben ein kleines Fenster mit Gegenstelle und Weg, dazu **Umstecken**
+  (danach den neuen Anschluss anklicken), **Trennen** (Papierkorb) und **Bearbeiten …**. Umstecken und Trennen brauchen
+  wie das Löschen einer Verbindung das Recht „Einträge in den Papierkorb legen“; ohne das Recht steht dort ein Hinweis
+  statt der Knöpfe.
 - **Rückgängig** (Knopf oder **Strg+Z**) nimmt die letzten Schritte zurück; ein zurückgenommenes Kabel
   liegt danach im Papierkorb. Ein Kabel, das du in diesem Patch-Modus selbst gesteckt hast, nimmst du
   auch ohne Löschrecht zurück. Hat es inzwischen jemand umgesteckt oder bearbeitet, lehnt doku das
   Rückgängig mit einem Hinweis ab (nichts wird überschrieben); ein getrenntes Kabel kommt nur zurück,
   wenn beide Anschlüsse noch frei sind. Nach einem Neuladen der Seite beginnt der Stapel neu.
   **Esc** bricht die Auswahl ab.
-  Ohne Maus: Tab auf den Anschluss, Enter wählt. Im Schrank gilt der Zoom der Schrankansicht (siehe
-  „Größe der Schrankansicht“): Auf dem Handy und anderen Touch-Geräten startet der Patch-Modus mit
-  mindestens 2×, damit die Anschlüsse groß genug für den Finger sind; mit **+** geht es weiter.
-- Am Handy ist die **Vorgabeleiste** zu Beginn eingeklappt (Überschrift „Vorgaben und Filter“ mit den
-  aktuellen Werten dahinter) und die **Statuszeile** darunter bleibt beim Scrollen oben am Bildschirm
-  stehen, damit du nach jedem Klick siehst, was gewählt ist.
+  Ohne Maus: Tab auf den Anschluss, Enter wählt.
 - **Reihe patchen …**: von Gerät und Anschluss, nach Gerät und Anschluss, Anzahl und Schritt (jeder
   oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕) und nennt oben die Zahl der
   **Konflikte**; die Konflikte stehen zuerst, dann die Zeilen mit Hinweis, dann die sauberen. Gesteckt

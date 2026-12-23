@@ -299,9 +299,6 @@ const TYPE_DEFAULT_HEIGHT = {
 };
 const CABLE_TYPES = ["Cat5e", "Cat6", "Cat6a", "Cat7", "Cat8", "Fiber LC/LC", "Fiber SC/SC", "DAC/Direct Attach"];
 const SPEED_OPTIONS = ["100 Mbit/s", "1 Gbit/s", "2.5 Gbit/s", "5 Gbit/s", "10 Gbit/s", "25 Gbit/s", "40 Gbit/s", "100 Gbit/s"];
-// Die Höhe einer Höheneinheit in Pixeln steht seit Runde 3 (Kompakt-Umschalter, Spec §5.4) in
-// rack-tools.js: `rackUnitPx()` liefert 76 px oder 44 px, je nach gespeicherter Vorliebe, und
-// `.rack-body`/`.rack-body.compact` in styles.css tragen dieselben zwei Zahlen für die Lochreihe.
 
 const EYE_ICON =
   stackIcon("eye", 14);
@@ -818,14 +815,13 @@ window.opsAssistantAllowedActions = [
 // --- Scrollposition: zentral in shared/scroll-memory.js (seit 2026-09-29 für alle Apps; vorher
 // eine eigene Fassung hier). Zurück stellt her, dieselbe Ansicht hält, sonst oben.
 
+// Zählt die Seitenwechsel: wer Daten lädt und danach zeichnet, prüft damit, ob seine Seite noch offen ist.
+let routeTurn = 0;
 function route() {
+  routeTurn++;
   // Eine offene Portauswahl im Schrank-Editor gehört an die jeweilige Seite — beim Verlassen
   // (auch per Zurück-Link, nicht nur Esc) verfällt sie, statt unsichtbar hängen zu bleiben.
-  if (pendingPortId !== null) pendingPortId = null;
-  if (rackEscHandler) {
-    document.removeEventListener("keydown", rackEscHandler);
-    rackEscHandler = null;
-  }
+  pendingPortId = null;
   window.opsAssistantContext = null;
   // Offene 3D-Szene des Schranks freigeben (racks-3d-ui.js), bevor irgendeine andere Ansicht gezeichnet wird.
   if (typeof rack3dClose === "function") rack3dClose();
@@ -1051,10 +1047,10 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     const seite = query.get("seite");
     // Patchen (2026-12-21, racks-patch-ui.js): ?modus=patchen schaltet den Patch-Modus ein (nur mit Schreibrecht),
     // ?weg=<port-id> zeigt den Weg dieses Ports (Sprung aus Suche, Dosenliste, Geräteakte).
-    // Am Handy (unter 640 px) ist der Patch-Modus eine Liste der Anschlüsse und steht auch Lesenden offen.
-    // Nur die einzelne Schrankansicht hat diese Liste: nicht 3D, nicht Schränke nebeneinander.
-    const patchList = patchMobileNarrow() && seite !== "3d" && !query.has("neben");
+    // Am Handy (unter 640 px) ist der Patch-Modus eine Liste der Anschlüsse und steht auch Lesenden offen (nicht in 3D).
+    const patchList = patchMobileNarrow() && seite !== "3d";
     patchUi.on = query.get("modus") === "patchen" && (meState.canWrite || patchList);
+    patchUi.status = ""; // die Meldung gehört zum Schritt davor, nicht zur neu geöffneten Seite
     patchUi.pathPortId = Number(query.get("weg")) || null;
     // Schränke nebeneinander (2026-12-21, racks-pair-ui.js): ?neben=<id>[,<id> …][&seiten=vorn,hinten …].
     const pair = window.dokuRackCanvas.parseSideBySide(parts[1], query);
@@ -1063,10 +1059,12 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   }
   // Raum mit mehreren Schränken (2026-12-20): ?seite=hinten Rückseite der Reihen, ?seite=3d Raum in 3D (racks-room-ui.js).
   if (parts[0] === "raum" && parts.length === 2 && /^\d+$/.test(parts[1])) {
-    const seite = query.get("seite");
-    patchUi.on = query.get("modus") === "patchen" && meState.canWrite;
+    const side = { hinten: "rear", "3d": "3d" }[query.get("seite")] || "front";
+    patchUi.on = false;
     patchUi.pathPortId = Number(query.get("weg")) || null;
-    return dispatchRoute(renderRoomView(parts[1], { side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front" }));
+    // Gepatcht wird in der Schrankansicht mit den Schränken nebeneinander: ?modus=patchen führt dorthin.
+    if (query.get("modus") === "patchen" && meState.canWrite) return dispatchRoute(openRoomPatch(parts[1], side));
+    return dispatchRoute(renderRoomView(parts[1], { side }));
   }
   // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).
   stackShell.unknownRoute({ home: "#/" });

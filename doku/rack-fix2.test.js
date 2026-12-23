@@ -74,12 +74,12 @@ test("Punkt 5: Modellwechsel mit Kabel: verständlicher Satz mit Anschluss und G
 });
 
 test("Punkt 1: die Rückansicht zeichnet auch die Platte eines Geräts der anderen Seite; Chip-Texte werden nicht auf drei Zeichen gekürzt", () => {
-  const racks = read("public/app-racks.js");
-  assert.match(racks, /const panelFace = layout && layout\.panel \? layout\.panel/);
-  assert.ok(!/\.slice\(0, 3\)/.test(racks), "app-racks.js kürzt noch auf drei Zeichen");
+  const stage = read("public/racks-stage-ui.js");
+  assert.match(stage, /layout\.panel\[m\.side === M\.sideOf\(d\) \? "front" : "rear"\]/);
+  assert.ok(!/\.slice\(0, 3\)/.test(stage), "racks-stage-ui.js kürzt noch auf drei Zeichen");
   assert.ok(!/\.slice\(0, 3\)/.test(read("public/racks-library-ui.js")), "racks-library-ui.js kürzt noch auf drei Zeichen");
-  assert.match(racks, /aria-label="\$\{escapeHtml\(title\)\}"/);
-  assert.match(read("public/racks-library-ui.js"), /is-bare/);
+  assert.match(stage, /data-name="\$\{escapeHtml\(name\)\}" aria-label=/, "voller Name für Vorleser, auch wo die Nummer nicht hineinpasst");
+  assert.match(stage, /nr \? "" : "is-bare"/);
   assert.match(read("public/styles.css"), /\.port\.is-bare \.port-nr \{ visibility: hidden; \}/);
 });
 
@@ -150,7 +150,7 @@ test("Punkt 8: Fronten ohne Anschlüsse: Typenschild mit Namen, LED mit Beschrif
   assert.ok(front.filter((i) => i.t === "led").every((i) => i.w >= 3));
   const css = read("public/styles.css");
   assert.match(css, /\.rk-panel\.tone-light \.pn-body \{ stroke: var\(--muted\)/);
-  assert.match(css, /is-tiny:not\(\.is-micro\) \.pn-text:where\(\.is-key, \.is-cap\) \{ display: block; \}/);
+  assert.match(css, /is-tiny \.pn-text:where\(\.is-key, \.is-cap\) \{ display: block; \}/);
   const P = require("./public/racks-panel.js");
   assert.ok(!/pn-plate/.test(P.svg(fb.desk.front)), "2D: das Typenschild kommt aus dem Text, nicht aus der Zeichnung");
   assert.match(P.textsHtml(fb.desk.front), /pn-text is-middle is-key/);

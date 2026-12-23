@@ -516,27 +516,6 @@
     return M.portFace(device, port);
   }
 
-  // Kleinster waagerechter Abstand zweier Ports in einer Reihe (Anteil der Breite) — daraus die
-  // Mindestbreite einer 2D-Ansicht, in der jeder Port `stepPx` Platz hat. 0, wenn kein Paar da ist.
-  function minPitch(placements) {
-    const rows = new Map();
-    for (const p of placements) {
-      const key = `${p.face}:${Math.round(p.y * 1000)}`;
-      if (!rows.has(key)) rows.set(key, []);
-      rows.get(key).push(p.x);
-    }
-    let best = Infinity;
-    for (const xs of rows.values()) {
-      xs.sort((a, b) => a - b);
-      for (let i = 1; i < xs.length; i++) best = Math.min(best, xs[i] - xs[i - 1]);
-    }
-    return Number.isFinite(best) ? best : 0;
-  }
-  function layoutMinWidth(placements, stepPx, maxPx = 1400) {
-    const pitch = minPitch(placements);
-    return pitch > 0 ? Math.min(maxPx, Math.ceil(stepPx / pitch)) : 0;
-  }
-
   // Kurzzeichen im Port-Kästchen (2D) aus dem Kurznamen einer Herstellervorlage. Nur, was man ohne Handbuch versteht:
   // ein Buchstabe für LAN/USB/SFP/Power mit Nummer („L1“, „U2“, „S9“, „P1“) oder ein gängiges Wort („WAN“, „DSL“, „USB“).
   // Alles andere („RS23“, „F1“, „RJ11“, „NETZ“, „CRIT“ …) bleibt leer: das Kästchen zeigt dann nur die Buchse, der volle Name
@@ -562,7 +541,7 @@
     chipLabel, CHIP_WORDS, groupNote,
     MODELS, OFFERED, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
-    modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,
+    modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace,
     lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

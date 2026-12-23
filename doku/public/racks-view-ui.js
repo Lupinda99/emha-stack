@@ -1,12 +1,12 @@
 // racks-view-ui.js — Bausteine der Schrankansicht (Schrank Stufe 1, 2026-12-19): freie HE als
-// Ziel für das Schnell-Hinzufügen, Umschalter vorn/hinten, Strombilanz.
+// Ziel für das Schnell-Hinzufügen, Umschalter vorn/hinten, Zusatzfelder im Gerätedialog, Strombilanz.
 //
-// Klassisches Skript im globalen Bereich der App; app-racks.js ruft die Funktionen beim Zeichnen
-// auf. Regeln aus racks-model.js (window.dokuRackModel).
+// Klassisches Skript im globalen Bereich der App; app-racks.js und racks-stage-ui.js rufen die Funktionen beim
+// Zeichnen auf. Regeln aus racks-model.js (window.dokuRackModel).
 
 // Freie Höheneinheiten der gezeigten Seite als Knöpfe unter den Geräten. Nur mit Schreibrecht.
 // Tastatur: genau ein Knopf ist per Tab erreichbar (wandernder Fokus), Pfeil hoch/runter wechselt
-// die HE, Enter oder Leertaste öffnet das Schnell-Hinzufügen.
+// die HE (rackSlotKey), Enter oder Leertaste öffnet das Schnell-Hinzufügen.
 function rackSlotsHtml(rack, devices, side) {
   if (!meState.canWrite) return "";
   const M = window.dokuRackModel;
@@ -14,7 +14,7 @@ function rackSlotsHtml(rack, devices, side) {
   const sideWord = M.SIDE_LABELS[side];
   return free
     .map(
-      (u, i) => `<button type="button" class="rack-slot no-print" data-u="${u}" style="--slot-u: ${u - 1}" tabindex="${i === 0 ? 0 : -1}"
+      (u, i) => `<button type="button" class="rack-slot no-print" data-u="${u}" style="--at:${u - 1}" tabindex="${i === 0 ? 0 : -1}"
         aria-label="HE ${u} frei (${sideWord}): Gerät einbauen"><span class="rack-slot-plus" aria-hidden="true">+</span><span class="rack-slot-text">HE ${u} · Gerät einbauen</span></button>`
     )
     .join("");
@@ -53,7 +53,7 @@ function rackSideSwitchHtml(devices, side, mode3d) {
   };
   // Dritter Reiter: 3D (Stufe 3) — eine Ansicht derselben Daten, bearbeitet wird in 2D.
   const btn3d = `<button type="button" class="seg-btn${mode3d ? " is-active" : ""}" aria-pressed="${!!mode3d}" data-rack-side="3d" title="Schrank räumlich ansehen">3D</button>`;
-  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorderseite")}${btn("rear", "Rückseite")}${btn3d}</div>`;
+  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorn")}${btn("rear", "Hinten")}${btn3d}</div>`;
 }
 
 // Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten bzw. ?seite=3d), ohne den Schrank neu zu laden
@@ -112,57 +112,16 @@ function rackDeviceExtraValues(fd) {
   };
 }
 
-function wireRackSlots(container, onPick) {
-  const slots = [...container.querySelectorAll(".rack-slot")];
-  slots.forEach((btn, i) => {
-    btn.addEventListener("click", () => onPick(Number(btn.dataset.u)));
-    btn.addEventListener("keydown", (ev) => {
-      let next = null;
-      if (ev.key === "ArrowDown") next = slots[i + 1];
-      else if (ev.key === "ArrowUp") next = slots[i - 1];
-      else if (ev.key === "Home") next = slots[0];
-      else if (ev.key === "End") next = slots[slots.length - 1];
-      if (!next) return;
-      ev.preventDefault();
-      btn.tabIndex = -1;
-      next.tabIndex = 0;
-      next.focus();
-    });
-  });
-}
-
-// Breite, die der Schrank samt Lineal, Kabelwegen und Zielangaben auf der Seite haben darf (Innenbreite der Seite
-// ohne Karten-Innenabstand, Rahmen und Lineal). Ohne Messung (kein Layout) großzügig.
-function rackAvailableWidth() {
-  const host = document.getElementById("view");
-  if (!host || !host.clientWidth) return 100000;
-  const cs = window.getComputedStyle(host);
-  return host.clientWidth - parseFloat(cs.paddingLeft || "0") - parseFloat(cs.paddingRight || "0") - 72;
-}
-
-// Übersicht (Strom, Kabelliste, Verbindungen) neben dem Schrank, wenn beide nebeneinander passen; sonst als Band
-// über dem Schrank (auch im DOM davor, damit die Tab-Reihenfolge der Anzeige folgt). Nach dem Zeichnen der Kabel
-// und bei Größenänderung aufrufen.
-function rackArrangeSummary() {
-  const layout = document.querySelector(".rack-layout");
-  if (!layout) return;
-  const el = layout.querySelector(".rack-elevation");
-  const sum = layout.querySelector(".device-summary");
-  if (!el || !sum) return;
-  // Erst nebeneinander messen, dann entscheiden; verschoben wird nur, wenn sich die Lage ändert (Fokus bleibt).
-  if (layout.classList.contains("is-stacked")) {
-    layout.classList.remove("is-stacked");
-    layout.appendChild(sum);
-  }
-  // Auf dem Handy (unter 640 px) bleibt die Übersicht unter dem Schrank: er soll dort zuerst kommen.
-  // Seit der Höchstgröße (2026-12-21) ist der Schrank per CSS zoom verkleinert: seine Maße in Seitenpixeln umrechnen,
-  // sonst landet die Übersicht über einem schmalen Schrank statt daneben.
-  const z = parseFloat(getComputedStyle(el).zoom) || 1;
-  const stacked = layout.clientWidth >= 640 && Math.max(el.scrollWidth, el.offsetWidth) * z + 16 + 260 > layout.clientWidth;
-  if (stacked) {
-    layout.classList.add("is-stacked");
-    layout.insertBefore(sum, el);
-  }
+// Tasten in der Spalte der freien HE: sie ist ein einziger Tab-Stopp, die Pfeiltasten wandern darin.
+function rackSlotKey(ev, slot) {
+  const slots = [...slot.closest(".rack-body").querySelectorAll(".rack-slot")];
+  const i = slots.indexOf(slot);
+  const next = { ArrowDown: slots[i + 1], ArrowUp: slots[i - 1], Home: slots[0], End: slots[slots.length - 1] }[ev.key];
+  if (!next) return;
+  ev.preventDefault();
+  slot.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
 }
 
 // Stromsumme des Schranks (Stufe 1): Summe der eingetragenen Leistung, wie viele Verbraucher ohne

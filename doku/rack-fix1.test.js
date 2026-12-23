@@ -124,6 +124,6 @@ test("Ziehen: ein Tischgerät trifft den Boden auf seiner ganzen Höhe (Platte +
   assert.equal(SH.shelfForDrop([], 10, U, "front"), null);
   assert.equal(SH.shelfForDrop([{ id: 9, library_model: "generic-switch-24", position_u: 3, height_u: 1 }], top(3) + 5, U, "front"), null);
   const ui = read("public/racks-shelf-ui.js");
-  assert.match(ui, /SH\.shelfForDrop\(devices, ev\.clientY - rect\.top, unit, rackViewSide\) \|\| SH\.shelfForDrop\(devices, boxMid, unit, rackViewSide\)/);
+  assert.match(ui, /SH\.shelfForDrop\(m\.devices, ev\.clientY - rect\.top, u, m\.side\)/, "gerechnet wird in der gezeichneten Größe einer HE");
   assert.ok(!/rackShelfAt/.test(ui), "alte, knappe Trefferprüfung ist weg");
 });

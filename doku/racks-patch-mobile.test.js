@@ -113,10 +113,10 @@ test("Einbindung: Liste nur unter 640 px und nur im Patch-Modus, gesteckt wird �
   const order = ["racks-patch-ui.js", "racks-patch-mobile.js", "racks-patch-mobile-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
   assert.ok(order.every((i) => i > 0) && order.every((v, i) => i === 0 || v > order[i - 1]), "Ladereihenfolge");
   const app = read("public/app.js");
-  assert.match(app, /const patchList = patchMobileNarrow\(\) && seite !== "3d" && !query\.has\("neben"\);/, "Lesende nur in der einzelnen Schrankansicht");
+  assert.match(app, /const patchList = patchMobileNarrow\(\) && seite !== "3d";/, "Lesende öffnen die Liste, auch mit mehreren Schränken");
   assert.match(app, /modus"\) === "patchen" && \(meState\.canWrite \|\| patchList\)/);
   // Der Wechsel über die 640-px-Grenze zeichnet nur neu, solange die Schrankansicht offen ist.
-  assert.match(ui, /document\.querySelector\("\.patch-m"\)/);
+  assert.match(ui, /document\.querySelector\(ev\.matches \? "#view \.patch-strip" : "#view \.patch-m"\)/);
   assert.match(ui, /patchMobile\.filter = "alle"; \/\/ das Ziel/);
 });
 

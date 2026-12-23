@@ -1,5 +1,5 @@
 // Korrekturen nach der Live-Prüfung Patchen (2026-12-21): Luft zwischen zwei Anschlussreihen (alle Modelle), Reihe patchen mit
-// Konflikten zuerst, Rückseite eines Anschlusses (Dose/Strecke), Patchliste mit beiden Enden einer Strecke, Zoom-Vorgabe am Handy,
+// Konflikten zuerst, Rückseite eines Anschlusses (Dose/Strecke), Patchliste mit beiden Enden einer Strecke, gemerkte Vorgaben,
 // einmalige Ablehnung Strom↔Daten. Ohne Datenbank und Browser.
 "use strict";
 
@@ -136,7 +136,7 @@ test("Patchliste: eine Strecke zeigt beide Patchfeld-Anschlüsse und beide aktiv
   assert.deepEqual(simple.actives, []);
 });
 
-// --- Oberfläche in einer vm: Zoom-Vorgabe, Rückseitenzeichen ------------------------------------------------------------------
+// --- Oberfläche in einer vm: Vorgaben, Rückseitenzeichen ------------------------------------------------------------------
 
 function patchUiContext({ touch, saved }) {
   const store = new Map(saved ? [["doku_patch_defaults", JSON.stringify(saved)]] : []);
@@ -153,25 +153,14 @@ function patchUiContext({ touch, saved }) {
   return { ctx, store };
 }
 
-// Seit 2026-12-21 gibt es einen Zoom für die Schrankansicht (racks-canvas.js rackZoomFrom, gemerkt in doku_rack_zoom);
-// der Patch-Modus hat keinen eigenen mehr. Am Handy startet er weiter mit mindestens 2×.
-test("Patch-Modus: Zoom kommt aus dem gemeinsamen Schrank-Zoom (Handy ≥ 2×, gemerkte Wahl gewinnt); Vorgabeleiste am Handy zu", () => {
-  const C = require("./public/racks-canvas");
-  const phone = patchUiContext({ touch: true });
-  assert.equal(vm.runInContext("typeof patchZoom", phone.ctx), "undefined", "kein zweiter Zoom-Mechanismus");
-  assert.equal(vm.runInContext("patchBarDefaultOpen()", phone.ctx), false, "Vorgabeleiste am Handy zu");
-  const desk = patchUiContext({ touch: false });
-  assert.equal(vm.runInContext("patchBarDefaultOpen()", desk.ctx), true);
-  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: true }), 2);
-  assert.equal(C.rackZoomFrom("fit", { fitZoom: 0.4, patching: true, touch: false }), 0.4);
-  assert.equal(C.rackZoomFrom(1, { fitZoom: 0.4, patching: true, touch: true }), 1, "gemerkte Wahl gewinnt");
-  assert.equal(C.parseRackZoomChoice("7"), "auto", "Unbekanntes wird ignoriert");
-  // ein alter zoom-Eintrag in den Patch-Vorgaben stört nicht, andere Vorgaben bleiben
+test("Patch-Vorgaben: gemerkte Werte gelten, ein alter zoom-Eintrag stört nicht", () => {
   const old = patchUiContext({ touch: true, saved: { zoom: 3, purpose: "uplink" } });
   assert.equal(vm.runInContext("patchDefaults().purpose", old.ctx), "uplink");
-  vm.runInContext('patchSaveDefaults({ ...patchDefaults(), purpose: "daten" })', phone.ctx);
-  assert.equal(vm.runInContext("patchDefaults().purpose", phone.ctx), "daten");
+  const fresh = patchUiContext({ touch: false });
+  vm.runInContext('patchSaveDefaults({ ...patchDefaults(), purpose: "daten" })', fresh.ctx);
+  assert.equal(vm.runInContext("patchDefaults().purpose", fresh.ctx), "daten");
 });
+
 
 test("Weg ausblenden: nimmt weg= aus der Adresse, lässt Modus und Seite stehen", () => {
   const calls = [];
@@ -220,7 +209,7 @@ test("Anschlusswahl im Raum: Strom steht in einer eigenen Gruppe mit Überschrif
   assert.ok(!/patch-pick-head/.test(plain));
 });
 
-test("Rückseitenzeichen: Dose und Strecke bekommen Form und Wort im Tooltip, im Patch-Modus und danach", () => {
+test("Rückseitenzeichen: Dose und Strecke bekommen Form und Wort (aria-label), im Patch-Modus und danach", () => {
   const { ctx } = patchUiContext({ touch: false });
   ctx.__g = P.buildGraph(trunkSample());
   vm.runInContext("patchUi.graph = __g; patchUi.on = false", ctx);
@@ -242,16 +231,14 @@ test("Rückseitenzeichen: Dose und Strecke bekommen Form und Wort im Tooltip, im
   vm.runInContext("patchMarkRear(__c); patchMarkRear(__c)", ctx); // zweimal: nichts doppelt
   assert.match(b102.inserted, /port-rear is-dose/);
   assert.equal(b102.aria, "Port 2 — frei · hinten: Dose 2.05, Büro 2");
-  assert.equal(b102.title, b102.aria);
   assert.match(b101.inserted, /port-rear is-strecke/);
   assert.equal(b101.aria, "Port 1 — frei · hinten: Strecke → PF Haupt/1");
   assert.equal(b103.inserted, "");
   assert.equal(b103.aria, "Port 3 — frei");
-  // Legende nennt Anzahl je Art
-  const legend = vm.runInContext("patchRearLegendHtml([10])", ctx);
-  assert.match(legend, /Dose \(1\)/);
-  assert.match(legend, /Strecke \(1\)/);
-  assert.equal(vm.runInContext("patchRearLegendHtml([999])", ctx), "");
+  // Die Zeichenerklärung nennt die Anzahl je Art (Schrank 10: eine Dose, eine Strecke)
+  const counts = (id) => JSON.stringify(vm.runInContext(`patchRearCounts([${id}])`, ctx));
+  assert.equal(counts(10), '{"dose":1,"strecke":1}');
+  assert.equal(counts(999), '{"dose":0,"strecke":0}');
   // 3D-Infozeile
   ctx.__dev = P.buildGraph(trunkSample()).devices.get(1);
   const info = vm.runInContext("patchRearInfoHtml(__dev)", ctx);

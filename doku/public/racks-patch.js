@@ -90,7 +90,7 @@
     return { errors, warnings };
   }
 
-  // Vorgaben aus der Vorgabeleiste bzw. dem Rumpf: Zweck, Farbe, Länge (cm), Kabelart. Rückgabe { error } oder Werte.
+  // Vorgaben aus „Nächstes Kabel“ bzw. dem Rumpf: Zweck, Farbe, Länge (cm), Kabelart. Rückgabe { error } oder Werte.
   function cableDefaultsFrom(body) {
     const b = body || {};
     const color = String(b.cable_color || "").trim();

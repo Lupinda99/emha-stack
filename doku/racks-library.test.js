@@ -202,7 +202,7 @@ test("Port-Layout: mehr Ports als das Modell kennt → Ersatzraster; weniger →
   assert.equal(L.portPositions(deviceOf(m), null).source, "fallback");
 });
 
-test("Port-Layout: Größe folgt der Bauform, Mindestbreite und Raster-Kennzahlen", () => {
+test("Port-Layout: Größe folgt der Bauform, Kennzahlen des Rasters", () => {
   const sw = L.portPositions(deviceOf(L.findModel("generic-switch-48")));
   const rj = sw.ports.find((p) => p.kind === "rj45");
   // 15 mm Öffnung auf 482,6 mm Breite, im engen 48-Port-Raster auf 92 % des Rasterfelds begrenzt.
@@ -213,13 +213,6 @@ test("Port-Layout: Größe folgt der Bauform, Mindestbreite und Raster-Kennzahle
   assert.equal(sw.heightMm, L.U_MM);
   const half = L.portPositions(deviceOf(L.findModel("generic-switch-8-half")));
   assert.equal(half.widthMm, L.HALF_WIDTH_MM);
-  // 48 Port in zwei Reihen mit 24 Spalten: bei 24 px je Port rund 0,03 Rasterbreite → ~800 px.
-  const front = L.portsOnRackFace(sw, "front").filter((p) => p.kind === "rj45");
-  const need = L.layoutMinWidth(front, 24);
-  assert.ok(need >= 700 && need <= 900, `Mindestbreite ${need}`);
-  assert.equal(L.layoutMinWidth([], 24), 0);
-  assert.equal(L.layoutMinWidth([{ face: "front", x: 0.5, y: 0.5 }], 24), 0, "ein Port allein braucht keine Mindestbreite");
-  assert.equal(L.layoutMinWidth(front, 24, 500), 500, "Obergrenze");
 });
 
 test("Suche und Filter: Wörter, Art, Hersteller; Anbindung an Vorlage und Gerät", () => {
@@ -345,20 +338,18 @@ test("Oberfläche: Bibliothek geladen, im Schnell-Hinzufügen und auf der Vorlag
   assert.match(ui, /aria-live="polite"/);
 });
 
-test("2D: Gerät mit Modell zeigt Ports an ihren Plätzen, Kabel messen die Ports aus, belegt hat ein Zeichen", () => {
+test("2D: Anschlüsse sitzen an ihren Plätzen aus der Bibliothek, Kabel messen sie aus (Zeichnung: racks-stage.test.js)", () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
-  const racks = read("public/app-racks.js");
-  assert.match(racks, /LIB\.portPositions\(d\)/);
-  assert.match(racks, /rackLibraryPortsHtml\(device, opts\.layout, opts\.face, portButton\)/);
-  assert.match(racks, /layoutMinWidth\(placedOnSide\(d\)/);
-  assert.doesNotMatch(racks, /RM\.portFace/, "die Seitenzuordnung kommt aus portPositions");
-  assert.match(read("public/racks-cables-ui.js"), /dokuRackLibrary\.portRackFace\(/);
-  assert.match(read("public/racks-cables-ui.js"), /querySelectorAll\("\.port\[data-port-id\]"\)/, "Kabel enden an den ausgemessenen Ports");
+  const stage = read("public/racks-stage-ui.js");
+  assert.match(stage, /window\.dokuRackLibrary\.portPositions\(d\)/);
+  assert.match(stage, /rackLibraryPortsHtml\(d, layout, m\.side,/);
+  assert.doesNotMatch(stage + read("public/app-racks.js"), /RM\.portFace|M\.portFace/, "die Seitenzuordnung kommt aus portPositions");
+  assert.match(stage, /querySelectorAll\("\.port\[data-port-id\]"\)/, "Kabel enden an den ausgemessenen Ports");
   const css = read("public/styles.css");
-  assert.match(css, /\.port\.is-placed\s*\{[^}]*left: calc\(var\(--px\) \* 100%\)/);
-  assert.match(css, /\.port\.connected::after\s*\{[^}]*content: "•"/, "belegt: Zeichen zusätzlich zur Farbe");
-  // Keine nackten Hexwerte in den neuen Regeln.
-  const block = css.slice(css.indexOf("/* Belegt (Stufe 2)"), css.indexOf(".rack-lib-results"));
+  assert.match(css, /\n\.port \{[^}]*left: calc\(var\(--px\) \* 100%\)/);
+  // Keine nackten Hexwerte in den Regeln der Anschlüsse und Zustände.
+  const block = css.slice(css.indexOf("/* --- Anschlüsse ---"), css.indexOf("/* --- Kabel ---"));
+  assert.ok(block.length > 1000);
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/);
 });
 
@@ -406,50 +397,12 @@ test("Ladeprobe: racks-library-ui.js läuft in einer Browser-Attrappe und liefer
   win.__dev = dev;
   win.__layout = win.dokuRackLibrary.portPositions(dev);
   const html = vm.runInContext(
-    'rackLibraryPortsHtml(window.__dev, window.__layout, "front", (p, label, placed) => `<b data-id="${p.id}" data-label="${label}" style="${placed.place}"></b>`)',
+    'rackLibraryPortsHtml(window.__dev, window.__layout, "front", (p, label, placed) => `<b data-id="${p.id}" data-label="${label}" data-at="${placed.x} ${placed.y} ${placed.w} ${placed.h}"></b>`)',
     ctx
   );
   const buttons = html.match(/<b /g) || [];
   assert.equal(buttons.length, 24, "24 Datenports vorn; das Netzteil sitzt hinten");
-  assert.match(html, /style="--px:[\d.]+;--py:[\d.]+;--pw:[\d.]+;--ph:[\d.]+"/);
+  assert.equal((html.match(/data-at="0?\.\d+ 0?\.\d+ 0?\.\d+ 0?\.\d+"/g) || []).length, 24, "Mitte und Größe als Anteil der Blende");
   const rear = vm.runInContext('rackLibraryPortsHtml(window.__dev, window.__layout, "rear", (p, label) => `<b data-label="${label}"></b>`)', ctx);
   assert.equal(rear, '<b data-label="P1"></b>');
-});
-
-test("Ladeprobe: renderDevice zeichnet ein Gerät mit Modell an Port-Plätzen, ohne Modell wie in Stufe 1", () => {
-  const vm = require("node:vm");
-  const win = { addEventListener() {} };
-  win.window = win;
-  const ctx = vm.createContext({
-    window: win, console, localStorage: { getItem: () => null, setItem() {} },
-    document: { addEventListener() {}, getElementById: () => null },
-    escapeHtml: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
-    meState: { canWrite: true },
-    rackUnitPx: () => 76, TYPE_LABELS: { switch: "Switch", server: "Server", other: "Sonstiges" },
-    stackIcon: () => "<svg></svg>", rackPeerText: () => "", inventoryTitle: () => "",
-  });
-  for (const f of ["public/racks-model.js", "public/racks-vendors.js", "public/racks-library.js", "public/racks-panel.js", "public/racks-shelf.js", "public/racks-library-ui.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace('typeof window !== "undefined" ? window : globalThis', "window"), ctx, { filename: f });
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "public/app-racks.js"), "utf8"), ctx, { filename: "app-racks.js" });
-
-  const model = L.findModel("generic-switch-24");
-  const dev = deviceOf(model, { position_u: 1, power_w: 30, depth_mm: 250 });
-  win.__dev = dev;
-  win.__layout = win.dokuRackLibrary.portPositions(dev);
-  win.__conns = [{ id: 5, port_a_id: dev.ports[0].id, port_b_id: 9999, purpose: "" }];
-  const html = vm.runInContext('renderDevice(window.__dev, window.__conns, { customer_id: 1 }, false, { ports: window.__dev.ports.filter((p) => p.kind !== "power"), layout: window.__layout, face: "front" })', ctx);
-  assert.match(html, /<div class="port-area is-layout">/);
-  assert.equal((html.match(/class="port[^"]*is-placed/g) || []).length, 24);
-  assert.match(html, /class="port is-placed is-multirow connected" data-port-id="100" style="--px:/); // 24 Ports = zwei Reihen: eigene Klasse ohne Mindesthöhe
-  assert.match(html, /title="Port 1 — verbunden/);
-  assert.doesNotMatch(html, /class="port-row"/);
-
-  // Dasselbe Gerät ohne Modell: Reihen wie bisher, keine Plätze.
-  const plain = { ...dev, library_model: null };
-  win.__plain = plain;
-  win.__plainLayout = win.dokuRackLibrary.portPositions(plain);
-  const old = vm.runInContext('renderDevice(window.__plain, [], { customer_id: 1 }, false, { ports: window.__plain.ports.filter((p) => p.kind !== "power"), layout: window.__plainLayout, face: "front" })', ctx);
-  assert.match(old, /class="port-row"/);
-  assert.doesNotMatch(old, /is-placed|is-layout/);
 });

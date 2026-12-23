@@ -1,7 +1,7 @@
-// racks-canvas.js — Zeichenfläche für Raum und „Schränke nebeneinander“: Einpassen, Zoomen, Verschieben, Adresse; dazu die
-// Höchstgröße der Schrankansicht (2026-12-21, Nutzerwünsche „ein Raum auf einmal sehen und direkt zwischen zwei Schränken
-// patchen“ und „maximale Anzeigegröße für die Schränke“). Ohne DOM, damit die Rechnung getestet werden kann
-// (racks-canvas.test.js); die Oberfläche steht in racks-canvas-ui.js.
+// racks-canvas.js — Zeichenfläche der Raumansicht: Einpassen, Zoomen, Verschieben, Adresse; dazu, was „Schränke
+// nebeneinander“ braucht: Bögen zwischen Schränken, nächstgelegener Anschluss, Adresse und Auswahl daneben (2026-12-21).
+// Ohne DOM, damit die Rechnung getestet werden kann (racks-canvas.test.js); die Oberfläche der Fläche steht in
+// racks-canvas-ui.js, die Schrankansicht (Größe, Zeichnung) in racks-stage.js und racks-stage-ui.js.
 //
 // Eine Ansicht („Bühne“) hat eine natürliche Größe { w, h } in Zeichen-Pixeln. Gezeigt wird sie mit einer Verschiebung
 // und einem Maßstab: Bildschirmpunkt = (x + s · Zeichenpunkt). Zoomen ändert nur diese drei Zahlen (CSS transform), die
@@ -12,23 +12,13 @@
   const LIMITS = { min: 0.15, max: 8 };
   const STEP = 1.25; // ein Zoomschritt (Knopf, Taste)
   const PAN_STEP = 60; // Pfeiltaste: Bildschirm-Pixel
-  // Anschlüsse sind direkt klickbar, sobald ihre kleinere Seite auf dem Bildschirm so groß ist (Maus / Finger). Die
-  // Trefferfläche ist unsichtbar größer: ein Klick bis HIT_PX neben einem Anschluss trifft den nächstgelegenen (f6).
-  const PORT_PX = { fine: 6, coarse: 12 };
+  // Ein Klick bis HIT_PX neben einem Anschluss trifft den nächstgelegenen (Patch-Modus der Schrankansicht).
   const HIT_PX = { fine: 10, coarse: 16 };
   // Beschriftungen erscheinen, sobald die Schrift auf dem Bildschirm mindestens so groß ist.
   const LABEL_PX = 7.5;
   const MAX_SIDE_BY_SIDE = 12;
-  // Größe eines Schranks (Entscheidung 2026-12-21): Vorgabe beim Öffnen ist eine LESBARE Größe — so viel Höhe je HE, wie
-  // der ganze Schrank im Fenster bekäme, aber mindestens HE_DEFAULT.min und höchstens HE_DEFAULT.max Bildschirm-Pixel (am
-  // Notebook also 32 px mit senkrechtem Scrollen, auf großen Monitoren und für kleine Schränke höchstens 40 px).
-  // Gemessen am 24-Port-Switch (Aruba Instant On 1930 24G) und am 24er-Patchfeld: bei 32 px je HE sind die Anschlüsse
-  // rund 9 × 6 px und die Portnummern noch lesbar, bei 40 px rund 11 × 8 px. „Einpassen“ zeigt den ganzen Schrank (darf
-  // kleiner werden), aber auch dort nie größer als HE_MAX_PX je HE.
-  const HE_DEFAULT = { min: 32, max: 40 };
+  // Größte Höhe einer HE beim Einpassen eines Raums: kleine Räume werden nicht aufgeblasen.
   const HE_MAX_PX = 40;
-  // Schrankansicht: Zoom relativ zur Grundgröße (100 % = 76 px je HE), Stufen für + und −.
-  const RACK_ZOOM = { min: 0.15, max: 3, steps: [0.15, 0.2, 0.25, 0.33, 0.4, 0.5, 0.6, 0.75, 0.9, 1, 1.25, 1.5, 2, 2.5, 3] };
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const round = (n, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
@@ -60,44 +50,12 @@
   const toStage = (t, p) => ({ x: (p.x - t.x) / t.scale, y: (p.y - t.y) / t.scale });
   const toScreen = (t, p) => ({ x: t.x + p.x * t.scale, y: t.y + p.y * t.scale });
 
-  // Auf einen Kasten (Gerät, Schrank) zoomen, mittig: mit `scale` genau dieser Maßstab, sonst so groß, dass er ins Fenster passt.
-  function zoomToBox(box, viewport, { scale, pad = 24, max = LIMITS.max } = {}) {
-    const fitScale = Math.min((viewport.w - 2 * pad) / Math.max(1, box.w), (viewport.h - 2 * pad) / Math.max(1, box.h));
-    const s = round(clamp(scale || fitScale, LIMITS.min, max), 4);
-    return { scale: s, x: round(viewport.w / 2 - (box.x + box.w / 2) * s, 1), y: round(viewport.h / 2 - (box.y + box.h / 2) * s, 1) };
-  }
-
-  // Typische Anschlussgröße einer Zeichnung (Median der kleineren Seite) — ein einzelner winziger Anschluss soll das
-  // direkte Klicken nicht für alle sperren.
-  function typicalPortPx(ports) {
-    const list = (ports || []).map((p) => Math.min(p.w, p.h)).filter((n) => n > 0).sort((a, b) => a - b);
-    return list.length ? list[Math.floor(list.length / 2)] : 0;
-  }
-
-  // Sind die Anschlüsse bei diesem Maßstab direkt klickbar? Und welcher Maßstab macht sie es?
-  const pointerPx = (pointer) => PORT_PX[pointer === "coarse" ? "coarse" : "fine"];
-  const portsLive = (scale, portPx, pointer = "fine") => portPx > 0 && scale * portPx >= pointerPx(pointer) - 1e-9;
-  const scaleForPorts = (portPx, pointer = "fine") => (portPx > 0 ? round((pointerPx(pointer) / portPx) * 1.15, 4) : 1);
   // Beschriftungen ab lesbarer Größe: near = alle, mid = nur Schrank- und Reihennamen, far = nur Reihennamen.
   function detail(scale, fontPx) {
     const px = scale * fontPx;
     if (px >= LABEL_PX) return "near";
     if (px * 1.6 >= LABEL_PX) return "mid";
     return "far";
-  }
-
-  // Blöcke (Schränke einer Ansicht) nebeneinander oder untereinander. Rückgabe Versatz je Block und Gesamtgröße.
-  function stack(blocks, { direction = "row", gap = 0 } = {}) {
-    let pos = 0;
-    let cross = 0;
-    const list = blocks || [];
-    const offsets = list.map((b, i) => {
-      const o = direction === "row" ? { x: pos, y: 0 } : { x: 0, y: pos };
-      pos += (direction === "row" ? b.w : b.h) + (i < list.length - 1 ? gap : 0);
-      cross = Math.max(cross, direction === "row" ? b.h : b.w);
-      return o;
-    });
-    return { offsets, w: direction === "row" ? pos : cross, h: direction === "row" ? cross : pos };
   }
 
   // Kabel zwischen Schränken der Ansicht „nebeneinander“: hängender Bogen von Anschluss zu Anschluss. `ends` = Map
@@ -135,25 +93,6 @@
     return { cables: out, hidden };
   }
 
-  // ------------------------------------------------------------------ Schrankansicht: Höchstgröße und Zoom
-
-  // Einpassen: der ganze Schrank in die verfügbare Höhe, aber eine HE nie größer als HE_MAX_PX (kleine Schränke werden
-  // nicht aufgeblasen). unitPx = Grundgröße einer HE (76 bzw. 44 kompakt), Rückgabe der Zoom relativ dazu.
-  function rackFitZoom({ heightU, unitPx, availH, maxHePx = HE_MAX_PX, extraPx = 4 }) {
-    const u = Math.max(1, unitPx);
-    const byHeight = (Math.max(80, availH) - extraPx) / (Math.max(1, heightU) * u);
-    return round(clamp(Math.min(byHeight, maxHePx / u), RACK_ZOOM.min, RACK_ZOOM.max), 3);
-  }
-  // Vorgabe beim Öffnen: Einpass-Höhe je HE, begrenzt auf HE_DEFAULT (Zoom relativ zur Grundgröße unitPx).
-  function rackDefaultZoom({ heightU, unitPx, availH, extraPx = 4 }) {
-    const u = Math.max(1, unitPx);
-    const hePx = (Math.max(80, availH) - extraPx) / Math.max(1, heightU);
-    return round(clamp(clamp(hePx, HE_DEFAULT.min, HE_DEFAULT.max) / u, RACK_ZOOM.min, RACK_ZOOM.max), 3);
-  }
-  // Dasselbe für eine Fläche, die mit unitPx je HE gezeichnet ist (Schränke nebeneinander): Maßstab aus dem Einpass-Maßstab.
-  // Schränke nebeneinander (f6): Vorgabe = die Schränke füllen zusammen die Breite, je HE zwischen PAIR_HE.min und .max px.
-  const PAIR_HE = { min: 32, max: 56 };
-  const pageScale = (widthScale, unitPx) => round(clamp(widthScale * unitPx, PAIR_HE.min, PAIR_HE.max) / unitPx, 4);
   // Nächster Anschluss zum Klickpunkt: Abstand zum Rechteck (0 = darin) höchstens radius, bei Gleichstand die nähere Mitte.
   function nearestPort(rects, point, radius) {
     let best = null;
@@ -198,40 +137,20 @@
     }
     return out;
   }
-  const hePxScale = (fitScale, unitPx) => round(clamp(fitScale * unitPx, HE_DEFAULT.min, HE_DEFAULT.max) / unitPx, 4);
   // Ziehen auf der Fläche: verschieben (pan) oder einen Schrank umstellen (move)? Review W3 (2026-12-21):
-  // - Patch-Modus oder nicht am Griff: immer verschieben — ein Finger bewegt immer die Fläche.
+  // - Nicht am Griff: immer verschieben — ein Finger bewegt immer die Fläche.
   // - Maus/Stift am Griff: umstellen, sobald der Zeiger MIN_DRAG_PX weit bewegt wurde (kurzer Klick stellt nichts um).
   // - Finger am Griff: nur nach langem Druck (LONG_PRESS_MS ohne Bewegung) umstellen; wer vorher wischt, verschiebt.
   // `pending` = noch keine Entscheidung. heldMs = Druckdauer, als der Weg erreicht wurde bzw. bisher.
   const MIN_DRAG_PX = 8;
   const LONG_PRESS_MS = 450;
-  function dragIntent({ pointerType = "mouse", onGrip = false, patching = false, heldMs = 0, movedPx = 0 } = {}) {
-    if (patching || !onGrip) return "pan";
+  function dragIntent({ pointerType = "mouse", onGrip = false, heldMs = 0, movedPx = 0 } = {}) {
+    if (!onGrip) return "pan";
     if (pointerType === "touch") {
       if (heldMs >= LONG_PRESS_MS) return movedPx >= MIN_DRAG_PX ? "move" : "pending";
       return movedPx >= MIN_DRAG_PX ? "pan" : "pending";
     }
     return movedPx >= MIN_DRAG_PX ? "move" : "pending";
-  }
-  // Nächste Zoomstufe nach oben (dir = 1) oder unten (dir = -1).
-  function rackZoomStep(z, dir) {
-    const s = RACK_ZOOM.steps;
-    if (dir > 0) return s.find((x) => x > z + 1e-6) ?? s[s.length - 1];
-    return [...s].reverse().find((x) => x < z - 1e-6) ?? s[0];
-  }
-  // Gemerkte Wahl („auto“ = Vorgabe, „fit“ = Einpassen, oder eine Zahl) → wirksamer Zoom. Eine Zahl gewinnt immer. Im
-  // Patch-Modus auf Finger-/Schmalgeräten ohne eigene Zahl mindestens 2× (Anschlüsse ≥ 44 px) — derselbe Regler.
-  function rackZoomFrom(choice, { fitZoom, defaultZoom, patching = false, touch = false } = {}) {
-    if (typeof choice === "number" && Number.isFinite(choice)) return round(clamp(choice, RACK_ZOOM.min, RACK_ZOOM.max), 3);
-    const z = choice === "fit" ? fitZoom : defaultZoom ?? fitZoom;
-    return patching && touch ? Math.max(2, z) : z;
-  }
-  function parseRackZoomChoice(v) {
-    if (v === "fit") return "fit";
-    if (v === null || v === undefined || v === "" || v === "auto") return "auto";
-    const n = Number(v);
-    return Number.isFinite(n) && n >= RACK_ZOOM.min && n <= RACK_ZOOM.max ? n : "auto";
   }
 
   // ------------------------------------------------------------------ Adressen
@@ -310,9 +229,8 @@
   const byName = (racks) => [...(racks || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), "de", { numeric: true }) || a.id - b.id);
 
   const api = {
-    LIMITS, STEP, PAN_STEP, PORT_PX, HIT_PX, PAIR_HE, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX, HE_DEFAULT, RACK_ZOOM,
-    fit, clampPan, zoomAt, toStage, toScreen, zoomToBox, typicalPortPx, portsLive, scaleForPorts, detail, stack, crossCables,
-    rackFitZoom, rackDefaultZoom, hePxScale, pageScale, nearestPort, distinctNames, rackZoomStep, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS, rackZoomFrom, parseRackZoomChoice,
+    LIMITS, STEP, PAN_STEP, HIT_PX, LABEL_PX, MAX_SIDE_BY_SIDE, HE_MAX_PX,
+    fit, clampPan, zoomAt, toStage, toScreen, detail, crossCables, nearestPort, distinctNames, dragIntent, MIN_DRAG_PX, LONG_PRESS_MS,
     viewParam, parseViewParam, fromViewParam, withViewParam, sideBySideHash, parseSideBySide, uniqueIds, neighbourOrder, byName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

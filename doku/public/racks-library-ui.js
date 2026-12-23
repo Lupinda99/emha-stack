@@ -1,6 +1,6 @@
 // racks-library-ui.js — Oberfläche zur Modellbibliothek (Schrank Stufe 2, 2026-12-19): Filterfelder
 // (Art, Hersteller), Auswahl „Vorlage aus der Bibliothek", Modellfeld im Geräte-Dialog und die
-// Port-Plätze in der 2D-Ansicht.
+// Port-Plätze in der Zeichnung.
 //
 // Klassisches Skript im globalen Bereich der App. Rechenteil: racks-library.js
 // (window.dokuRackLibrary), Suche: racks-quickadd.js (window.dokuRackQuickAdd).
@@ -118,50 +118,6 @@ function rackLibraryModelNoteHtml(m) {
   return `<div class="rack-lib-lage"><span class="muted">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
 }
 
-// Beschriftung der Herstellerplatten nur, wo sie lesbar ist: unter 2,6 Bildpunkten je mm (schmale Tischgeräte,
-// schmal gezeichneter Schrank) wäre die Schrift breiter als der Abstand der Buchsen. Einmal nach dem Zeichnen
-// gemessen (eine Breite je Gerät), nicht bei jeder Bewegung.
-function rackPanelDetailSync(container) {
-  container.querySelectorAll(".port-area.is-panel[data-mm]").forEach((el) => {
-    const mm = Number(el.dataset.mm) || 0;
-    el.classList.toggle("is-tiny", mm > 0 && el.clientWidth / mm < 2.6);
-    el.classList.toggle("is-micro", mm > 0 && el.clientWidth / mm < 1.3);
-  });
-  // Kurztext einer Buchse nur, wenn er ganz hineinpasst — nie auf drei Zeichen gekürzt. Sonst bleibt die Buchse ohne Text;
-  // der Name steht im Tooltip und im aria-label. Gemessen gegen die volle Innenbreite (zweistellige Nummern füllen sie bei
-  // 32 px je HE genau) — und je Anschlussfeld ganz oder gar nicht: nie „1–9 sichtbar, 10–24 nicht“ (Live-Befund f6).
-  // Passen die Nummern nicht, wird ihre Schrift je Anschlussfeld verkleinert (--port-nr-fit) — höchstens bis
-  // PORT_NR_MIN_PX auf dem Bildschirm (Handy, Live-Befund n7); erst darunter bleiben die Buchsen ohne Nummer.
-  const PORT_NR_MIN_PX = 5;
-  // Platz für die Nummer: die Innenbreite, mindestens aber die Außenbreite ohne 1 px je Seite — am Touchscreen ist der Rand
-  // der Buchse dicker (2,5 px), die Nummer darf darüber stehen.
-  const room = (btn) => Math.max(btn.clientWidth, btn.offsetWidth - 2);
-  container.querySelectorAll(".port-area").forEach((area) => {
-    const btns = [...area.querySelectorAll(".port.is-placed, .port.is-extra")];
-    btns.forEach((btn) => btn.classList.remove("is-bare"));
-    area.style.removeProperty("--port-nr-fit");
-    let fit = 1;
-    for (const btn of btns) {
-      const nr = btn.querySelector(".port-nr");
-      if (nr && btn.classList.contains("is-placed") && nr.scrollWidth > room(btn)) fit = Math.min(fit, room(btn) / nr.scrollWidth);
-    }
-    if (fit < 1) {
-      const probe = area.querySelector(".port.is-placed .port-nr");
-      const zoom = parseFloat(getComputedStyle(area.closest(".rack-elevation") || area).getPropertyValue("--rack-zoom")) || 1;
-      const screenPx = probe ? parseFloat(getComputedStyle(probe).fontSize) * zoom : 0;
-      const f = Math.floor(fit * 100) / 100;
-      if (screenPx * f >= PORT_NR_MIN_PX) area.style.setProperty("--port-nr-fit", String(f));
-    }
-    const over = btns.filter((btn) => {
-      const nr = btn.querySelector(".port-nr");
-      return nr && nr.scrollWidth > room(btn);
-    });
-    const numbered = (btn) => btn.classList.contains("is-placed") && /^\d+$/.test(btn.querySelector(".port-nr")?.textContent || "");
-    const allNumbers = over.some(numbered);
-    btns.forEach((btn) => btn.classList.toggle("is-bare", over.includes(btn) || (allNumbers && numbered(btn))));
-  });
-}
-
 // Hinweis unter dem Modellfeld beim Wechsel des Modells nachziehen.
 function wireRackLibraryModelField(p) {
   const sel = document.getElementById(`${p}-model`);
@@ -202,9 +158,9 @@ function rackChipShort(short) {
   return window.dokuRackLibrary.chipLabel(short);
 }
 
-// Die Ports einer Gerätefläche an ihren Plätzen (2D, Gerät mit Bibliotheksmodell): ein Rechteck, auf
-// dem jeder Port per Prozentwert sitzt. `portButton(port, label)` kommt aus renderDevice (app-racks.js).
-// `layout` = portPositions(device); `face` = gezeigte Schrankseite.
+// Die Ports einer Gerätefläche an ihren Plätzen: ein Rechteck, auf dem jeder Port als Anteil sitzt (Mitte x/y, Größe w/h).
+// `portButton(port, label, placed)` kommt aus der Zeichnung (racks-stage-ui.js). `layout` = portPositions(device) — mit
+// Bibliotheksmodell dessen Raster, sonst das Ersatzraster; `face` = gezeigte Schrankseite.
 function rackLibraryPortsHtml(device, layout, face, portButton) {
   const byId = new Map((device.ports || []).map((p) => [p.id, p]));
   return layout.ports
@@ -216,8 +172,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
       const label = pl.short
         ? escapeHtml(rackChipShort(pl.short))
         : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : pl.kind === "extra" ? escapeHtml(port.label || "") : String(pl.portNumber);
-      const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
-      return portButton(port, label, { place, group: window.dokuRackLibrary.groupNote(pl.name, pl.groupLabel), name: pl.name, multi: pl.multi, orient: pl.orient });
+      return portButton(port, label, { kind: pl.kind, x: pl.x, y: pl.y, w: pl.w, h: pl.h, group: window.dokuRackLibrary.groupNote(pl.name, pl.groupLabel), name: pl.name, multi: pl.multi, orient: pl.orient });
     })
     .join("");
 }

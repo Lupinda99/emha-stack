@@ -84,9 +84,6 @@
   overflow: hidden;
 }
 .rack-usage-bar > span { display: block; height: 100%; background: var(--accent-solid); }
-/* Im Seitenkopf des Schrank-Details steht dieselbe Angabe — dort darf der Balken nicht über die
-   ganze Breite laufen. */
-.view-header .rack-usage { max-width: 220px; margin-top: var(--space-1); }
 
 /* --- Standortgruppen auf der Schrankseite -------------------------------- */
 .location-group { margin-bottom: var(--space-5); }
@@ -233,147 +230,479 @@
 
 
 /* ============================================================================
-   Schrankansicht — die eigentliche Fachsprache dieser App
+   Schrankansicht — die eigentliche Fachsprache dieser App (neu geordnet 2026-12-23)
    ----------------------------------------------------------------------------
-   Eine Geräteblende, wie sie von vorn aussieht: Beschriftungsstreifen oben,
-   Portblock darunter. Nicht "eine Karte mit Daten", sondern das Gerät selbst.
+   Ein Schrank, wie er dasteht: maßstäbliche Blenden zwischen zwei Holmen, die Namen
+   daneben. Gezeichnet in Zielgröße (racks-stage-ui.js): --u = px je Höheneinheit; alles, was
+   auf einer HE liegt, bekommt --at (Oberkante in HE) und --span (Höhe in HE). Schrift und
+   Linien behalten dadurch in jeder Größe ihr Maß.
+   Aufbau: Leiste (klebt) · links die Fläche, rechts am Rand die Kabelübersicht.
    ========================================================================= */
+:root {
+  --rack-rail: color-mix(in srgb, var(--text) 26%, var(--card));
+  --rack-inside: color-mix(in srgb, var(--text) 5%, var(--card));
+  --rack-plate: color-mix(in srgb, var(--text) 9%, var(--card));
+}
+.rack-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.rack-toolbar-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.rack-zoom { display: inline-flex; align-items: center; gap: var(--space-1); }
+.rack-side-toggle { display: inline-flex; align-items: center; gap: var(--space-1-5); }
 
-.rack-toolbar {
+/* Laufender Schritt: im Patch-Modus eine schmale Zeile unter den Werkzeugen, sonst schwebt sie unten im Fenster. Beides
+   lässt den Schrank stehen, wo er ist. */
+.patch-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.rack-elevation {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
-  display: flex;
-  gap: var(--space-2);
-  overflow-x: auto;
-}
-.rack-ruler {
-  flex-shrink: 0;
-  width: 30px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  text-align: right;
-  position: relative;
-}
-.rack-ruler .tick { position: absolute; right: 4px; transform: translateY(-50%); }
-/* Der waagerechte Streifen je Höheneinheit ist keine Zierlinie — er ist die
-   Lochreihe, an der man im echten Schrank abzählt. */
-.rack-body {
-  /* Die beiden Höhen und die Portmaße stehen als Marken hier, nicht mehr inline am Element:
-     „Kompakt" (Spec Runde 3 §5.4) ist damit ein Klassenwechsel. rack-tools.js kennt dieselben
-     zwei Zahlen (rackUnitPx), weil die Gerätekästen ihre Position in Pixeln gesetzt bekommen. */
-  --u: 76px;
-  --port-w: 22px;
-  --port-h: 22px;
-  position: relative;
-  flex-shrink: 0;
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--bg) 0,
-    var(--bg) calc(var(--u) - 1px),
-    var(--border) calc(var(--u) - 1px),
-    var(--border) var(--u)
-  );
-  border: 1px solid var(--border);
+  gap: var(--space-1) var(--space-3);
+  min-height: 42px;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-3);
+  border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
 }
-/* Kompakt: 44 px je HE. Damit auch ein 48-Port-Switch (zwei Portreihen auf 1 HE) noch
-   vollständig in seine Blende passt, schrumpfen Kopfzeile, Abstände und Kästchen mit — sonst
-   schneidet das overflow:hidden des Geräts die zweite Reihe ab. Die Nummern bleiben lesbar; der
-   Zustand steht wie überall zusätzlich im `title` als Wort. */
-.rack-body.compact { --u: 44px; --port-w: 18px; --port-h: 11px; }
-.rack-body.compact .device-header { padding: 0 5px; gap: 4px; }
-.rack-body.compact .device-name,
-.rack-body.compact .device-type,
-.rack-body.compact .device-ip { font-size: 8px; line-height: 1.25; }
-/* Das ⋯-Symbol gibt der Kopfzeile sonst ihre Höhe vor und drückt die zweite Portreihe heraus. */
-.rack-body.compact .device-more-btn svg { width: 10px; height: 10px; }
-.rack-body.compact .port-area { padding: 1px 5px; }
-.rack-body.compact .port-rows { gap: 1px; }
-.rack-body.compact .port { font-size: 8px; }
-/* Ein Gerät mit beschrifteten Ports bekommt breitere und höhere Kästchen — aber nur dieses eine,
-   sonst zöge eine einzige Dosenbeschriftung den ganzen Schrank auseinander. Im Kompakt-Modus gibt
-   es die zweite Zeile nicht, deshalb hängt die Marke an .rack-body und wird hier überschrieben. */
-.device.has-port-labels { --port-w: 44px; --port-h: 30px; }
-/* Schmale Bildschirme: der Schrank scrollt waagerecht in seiner Karte (nie die Seite); der Hinweis sagt es. */
-.rack-scroll-hint { display: none; margin: 0 0 var(--space-2); font-size: var(--fs-xs); }
-.rack-elevation { overscroll-behavior-x: contain; }
-@media (max-width: 640px) {
-  .rack-body { min-width: 320px; }
-  .rack-scroll-hint { display: block; }
+.patch-strip.is-floating {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-3));
+  transform: translateX(-50%);
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+.patch-status { margin: 0; }
+.patch-strip .patch-status { flex: 1 1 20rem; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.patch-step { font-weight: var(--fw-semibold); color: var(--accent); }
+.rack-bars .patch-path-bar { margin: var(--space-2) 0 0; }
+
+.rack-work {
+  --rack-side-w: clamp(280px, 19vw, 360px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--rack-side-w);
+  gap: var(--space-4);
+  align-items: start;
+}
+.rack-work.is-side-hidden { grid-template-columns: minmax(0, 1fr); }
+.rack-work.is-side-hidden > .rack-side { display: none; }
+.rack-bars { margin-bottom: var(--space-3); }
+/* Die Statuszeile (Belegung, Platz, Nachbarn) nutzt die Breite, statt nach 60 Zeichen umzubrechen. */
+.rack-head .page-status { max-width: none; }
+@media screen and (min-width: 641px) {
+  .rack-bars { position: sticky; top: var(--shell-header-h, var(--header-h, 64px)); z-index: 20; margin-bottom: 0; padding-block: var(--space-2) var(--space-3); background: var(--bg); }
 }
 
-.device {
+/* --- Fläche --------------------------------------------------------------- */
+.rack-stage.is-wide { overflow-x: auto; overscroll-behavior-x: contain; }
+.rack-stage-inner { position: relative; display: flex; gap: var(--rack-gap, 16px); align-items: flex-start; width: max-content; min-width: 100%; }
+.rack-unit { flex: 1 1 0; box-sizing: border-box; min-width: max-content; padding: var(--rack-pad, 12px); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+/* width 0 + min-width 100 %: der Kopf nimmt die Breite des Schranks, ein langer Name macht die Karte nicht breiter. */
+.rack-unit-head { display: flex; align-items: center; gap: var(--space-1) var(--space-3); width: 0; min-width: 100%; min-height: 38px; margin-bottom: var(--space-3); }
+.rack-unit-head > * { flex: none; }
+.rack-unit-head h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.rack-unit-head h2 a { color: inherit; text-decoration: none; }
+.rack-unit-head h2 a:hover { color: var(--accent); text-decoration: underline; }
+.rack-unit-head .muted { font-size: var(--fs-sm); }
+.rack-unit-side { margin-left: auto; }
+/* Zwei Zeilen: Name und ✕, darunter Belegung und Seite. */
+.has-tall-heads .rack-unit-head { flex-wrap: wrap; }
+.has-tall-heads .rack-unit-head h2 { flex: 1 1 calc(100% - 4rem); }
+.has-tall-heads .rack-unit-head > .muted { order: 1; }
+.has-tall-heads .rack-unit-side { order: 2; }
+
+.rack-elevation { display: flex; justify-content: center; }
+
+.rack-tags, .rack-ruler, .rack-body { height: var(--rack-h); }
+.rack-ruler { position: relative; flex: none; width: var(--rack-ruler, 22px); font-family: var(--font-mono); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+.rack-ruler .tick { position: absolute; right: 2px; top: calc(var(--at) * var(--u)); height: var(--u); display: flex; align-items: center; }
+.rack-elevation.is-mini .rack-ruler { font-size: 9px; }
+
+/* Schild eines Geräts: Name, darunter Kurzangaben, zum Schrank hin ausgerichtet wie die Beschriftung einer Achse. Der
+   farbige Strich zeigt die Geräteart und wie viele HE das Gerät einnimmt. Was nicht hineinpasst, zeigt das Schild beim
+   Zeigen oder mit dem Fokus ganz. */
+.rack-tags { position: relative; flex: none; width: var(--tag-w); }
+.rack-tag {
   position: absolute;
-  left: 0;
-  right: 0;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--type-color, var(--muted));
+  inset-inline: 0;
+  top: calc(var(--at) * var(--u));
+  height: calc(var(--span) * var(--u) - 1px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  justify-content: safe center;
   overflow: hidden;
-  cursor: default;
+  padding: 0 var(--space-1) 0 var(--space-1);
+  border-right: 3px solid var(--type-color, var(--muted));
+  line-height: 1.2;
+  text-align: right;
 }
-.device.dragging { opacity: 0.5; }
-
-/* Gerät der anderen Seite (Vorder-/Rückansicht, Schrank Stufe 1): nur angedeutet — gestrichelt,
-   schraffiert, ohne Fläche. Klicks fallen bis auf Name, Menü und Ports durch, damit die freie HE
-   darunter (.rack-slot) erreichbar bleibt. Das Wort „von vorn/hinten eingebaut" steht im Kopf. */
-.device.is-ghost {
-  background: repeating-linear-gradient(135deg, transparent 0 6px, var(--surface-subtle) 6px 8px);
-  border-style: dashed;
-  border-left-width: 2px;
-  color: var(--muted);
-  pointer-events: none;
-}
-.device.is-ghost .device-header { border-bottom-style: dashed; }
-.device.is-ghost :where(.device-name, .device-more-btn, .device-know-link, .port) { pointer-events: auto; }
-.device.is-ghost .device-name { font-weight: var(--fw-normal); }
-.device.is-ghost .port-area { justify-content: flex-end; }
-.device-side-mark { font-size: var(--fs-3xs); color: var(--muted); white-space: nowrap; }
-
-/* --- Schnell-Hinzufügen (Schrank Stufe 1): freie HE als Knopf unter den Geräten ----------------
-   Die Lage kommt als --slot-u (Index der HE ab 0) vom Element, die Höhe ist eine HE. Das „+" steht
-   immer da, das Wort erst bei Zeiger oder Fokus — sonst wäre ein leerer Schrank eine Textwand. */
-.rack-slot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(var(--slot-u) * var(--u));
-  height: var(--u);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
-  border: 1px dashed transparent;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--fs-xs);
+.rack-tag.is-ghost { border-right-style: dashed; color: var(--muted); }
+.rack-tag-row { display: flex; align-items: center; gap: var(--space-0-5); min-width: 0; }
+.device-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--lines, 1);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: var(--fw-semibold);
   cursor: pointer;
-  text-align: left;
 }
-.rack-slot-plus { font-weight: var(--fw-semibold); opacity: 0.55; }
+.rack-tag:has(.rack-tag-row + .rack-tag-row) .device-name { font-size: var(--fs-xs); }
+.device-name.is-cut { padding-right: 0.95em; }
+.rack-tag-row.is-sub .device-name { -webkit-line-clamp: 1; font-weight: var(--fw-normal); color: var(--muted); }
+.device-name.device-handle { cursor: grab; }
+.device-name.device-handle:active { cursor: grabbing; }
+.device-name:not(.is-static):hover { color: var(--accent); text-decoration: underline; }
+/* Lesende: Name ist nur Text, nicht ziehbar und nicht klickbar. */
+.device-name.is-static { cursor: default; }
+.rack-tag-facts { overflow: hidden; padding-right: 22px; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; text-overflow: ellipsis; }
+.rack-tag-facts.is-extra { display: none; }
+.rack-tag-facts a { color: var(--accent); }
+.device-more-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.device-more-btn:hover { background: var(--accent-wash-strong); color: var(--text); }
+/* Enger Platz: zwei kleine Zeilen Name über die ganze Spalte, das ⋯ erscheint beim Zeigen darüber. */
+.rack-elevation.is-tight .rack-ruler { font-size: var(--fs-3xs); }
+.rack-tag.is-small .device-name { font-size: 11px; line-height: 1.12; }
+.rack-elevation.is-tight .rack-tag-facts { display: none; }
+.rack-elevation.is-tight .device-name { font-size: 10.5px; line-height: 1.05; }
+@media (hover: hover) {
+  .rack-elevation.is-tight .device-more-btn { position: absolute; right: 2px; background: var(--card); opacity: 0; }
+  .rack-elevation.is-tight .rack-tag:hover .device-more-btn, .rack-elevation.is-tight .device-more-btn:focus-visible { opacity: 1; }
+}
+.rack-elevation.is-mini .device-name { font-size: 10px; }
+.rack-elevation.is-mini .device-more-btn { height: 12px; }
+@media (hover: hover) {
+  .rack-tag:hover { z-index: 6; height: auto; min-height: calc(var(--span) * var(--u) - 1px); overflow: visible; background: var(--card); box-shadow: var(--shadow-md); }
+  .rack-tag:hover .device-name { -webkit-line-clamp: 6; padding-right: 0; }
+  .rack-tag:hover .rack-tag-facts { display: block; white-space: normal; }
+}
+.rack-tag:focus-within { z-index: 6; height: auto; min-height: calc(var(--span) * var(--u) - 1px); overflow: visible; background: var(--card); }
+
+/* Der Schrank: zwei Holme, dazwischen die Höheneinheiten. */
+.rack-body {
+  position: relative;
+  flex: none;
+  width: var(--face-w);
+  margin-inline: var(--lane, 10px);
+  background: var(--rack-inside);
+  box-shadow: 0 0 0 1px var(--rack-rail), -4px 0 0 1px var(--rack-rail), 4px 0 0 1px var(--rack-rail);
+}
+.rack-slot,
+.rack-free,
+.rack-strip,
+.rack-drop { position: absolute; inset-inline: 0; top: calc(var(--at) * var(--u)); height: calc(var(--span, 1) * var(--u)); box-sizing: border-box; }
+.rack-slot,
+.rack-free { border: 0; border-bottom: 1px solid var(--border); }
+/* Freie HE als Knopf (Schnell-Hinzufügen). Das „+“ steht immer da, das Wort erst bei Zeiger oder Fokus — sonst wäre ein
+   leerer Schrank eine Textwand. */
+.rack-slot { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.rack-slot-plus { font-weight: var(--fw-semibold); opacity: 0.45; }
 .rack-slot-text { opacity: 0; }
 .rack-slot:hover,
-.rack-slot:focus-visible { border-color: var(--accent-solid); background: var(--accent-wash); color: var(--text); }
-.rack-slot:hover .rack-slot-text,
-.rack-slot:focus-visible .rack-slot-text,
-.rack-slot:hover .rack-slot-plus,
-.rack-slot:focus-visible .rack-slot-plus { opacity: 1; }
+.rack-slot:focus-visible { background: var(--accent-wash-strong); color: var(--text); outline: 1px dashed var(--accent-solid); outline-offset: -1px; }
+.rack-slot:hover > *,
+.rack-slot:focus-visible > * { opacity: 1; }
 @media (hover: none) { .rack-slot-text { opacity: 0.7; } }
+.rack-elevation.is-mini .rack-slot { font-size: 9px; }
+/* Patch-Modus: ein langer freier Abschnitt als Streifen. */
+.rack-strip { display: grid; place-items: center; border-block: 1px solid var(--border); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--border) 5px 6px); color: var(--muted); font-size: var(--fs-3xs); line-height: 1.1; }
+.rack-strip > span { padding: 0 var(--space-2); background: var(--rack-inside); }
+/* Ziel beim Ziehen eines Geräts. */
+.rack-drop { z-index: 5; display: grid; place-items: center; border: 2px dashed var(--accent-solid); background: var(--accent-wash-strong); color: var(--accent); font-size: var(--fs-xs); font-weight: var(--fw-semibold); pointer-events: none; }
+.rack-drop > span { padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--card); }
 
+.device { position: absolute; inset-inline: 0; top: var(--top); height: var(--h); box-sizing: border-box; border: 1px solid var(--border-strong); background: var(--rack-plate); }
+.device.has-panel { border: 0; background: none; }
+.device.dragging { opacity: 0.4; }
+.device-plain { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 5%; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
+/* Blende ohne Herstellerzeichnung: Montagewinkel links und rechts, damit sie zu den gezeichneten Geräten passt. */
+.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::before,
+.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 3.2%;
+  border-right: 1px solid var(--border-strong);
+  background: radial-gradient(circle at 50% 50%, var(--card) 0 1.5px, transparent 2px), var(--rack-rail);
+}
+.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::after { left: auto; right: 0; border-right: 0; border-left: 1px solid var(--border-strong); }
+/* Gerät der anderen Seite: nur angedeutet. Klicks fallen bis auf die Anschlüsse durch, damit die freie HE darunter
+   (.rack-slot) erreichbar bleibt; „hinten eingebaut“ steht auf dem Schild. */
+.device.is-ghost { border-style: dashed; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--border) 6px 7px); pointer-events: none; }
+.device.is-ghost .port { pointer-events: auto; }
+.device.is-ghost .rk-panel { opacity: 0.35; }
+/* Fachboden: oben frei, unten die Platte; Tischgeräte stehen als eigene Geräte darauf (--dl, --dw = Lage und Breite als Anteil). */
+.device.is-shelf { border: 0; border-bottom: max(3px, calc(var(--u) * 0.1)) solid var(--rack-rail); background: none; pointer-events: none; }
+.device.is-desk { left: calc(var(--dl) * 100%); right: auto; width: calc(var(--dw) * 100%); z-index: 2; border-radius: 2px; }
+
+.port-area { position: absolute; inset: 0; }
+.port-area.is-panel { container-type: size; }
+
+/* --- Anschlüsse -------------------------------------------------------------
+   Lage als Anteil der Blende (--px, --py = Mitte), Größe und Schrift in px (--pw, --ph, --nr; racks-stage.js). */
+.port {
+  --port-fill: var(--accent-solid); /* belegt; mit „VLAN-Farben“ die Farbe des VLANs */
+  position: absolute;
+  left: calc(var(--px) * 100%);
+  top: calc(var(--py) * 100%);
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: var(--pw);
+  height: var(--ph);
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--nr, 8px);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+}
+.port-nr { white-space: nowrap; letter-spacing: -0.02em; }
+.port.is-bare .port-nr { visibility: hidden; }
+.port.sfp { border-style: dashed; }
+.port.power { border-radius: 50%; }
+.port.is-extra { border-style: dotted; }
+.port.connected { border-style: solid; border-color: var(--port-fill); background: var(--port-fill); color: var(--accent-contrast); font-weight: var(--fw-semibold); }
+.port.pending { border-style: solid; border-color: var(--text); background: var(--text); color: var(--card); }
+/* Zeigen, Tastatur, gewähltes Kabel: Ring mit Abstand, damit er auf belegten wie auf freien Anschlüssen zu sehen ist. */
+.port:focus-visible { z-index: 4; outline: 2px solid var(--text); outline-offset: 1px; }
+.port:hover,
+.port.is-hover { z-index: 4; outline: 2px solid var(--warn-fill); outline-offset: 1px; }
+.port.is-linked,
+.port.pending,
+.port.pt-gewaehlt { z-index: 4; outline: 3px solid var(--warn-fill); outline-offset: 1px; }
+/* Gezeigter Weg: doppelt umrandet — auch ohne Farbe erkennbar. */
+.port.is-path { z-index: 3; outline: 3px double var(--text); outline-offset: 2px; }
+/* Rückseite eines Patchfeld-Anschlusses, unter dem Kästchen: hohles Rechteck = Dose, Dreieck = Strecke. */
+.port-rear { position: absolute; left: 50%; top: calc(100% + 2px); width: 5px; height: 4px; box-sizing: border-box; transform: translateX(-50%); pointer-events: none; color: var(--text); }
+.port-rear.is-dose { border: 1px solid currentColor; }
+.port-rear.is-strecke { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.port-rear.is-key { position: static; display: inline-block; width: 9px; height: 8px; transform: none; }
+
+/* Patch-Modus. Solange kein Startpunkt gewählt ist, sieht der Schrank aus wie sonst. Danach treten Anschlüsse zurück, die
+   als Ziel nicht in Frage kommen, und was passt, steht hell mit kräftigem Rand da; „passt mit Hinweis“ ist gestrichelt.
+   Das Wort steht im Hinweis am Anschluss, im aria-label und in der Zeichenerklärung. */
+.port.pt-gewaehlt, .patch-key.pt-gewaehlt { border-color: var(--text); background: var(--text); color: var(--card); }
+.port.pt-passend { border: 1.5px solid var(--accent-solid); background: var(--card); color: var(--text); }
+.port.pt-hinweis { border: 1.5px dashed var(--text); background: var(--card); color: var(--text); }
+.port.pt-unpassend { opacity: 0.3; }
+.rack-stage-inner:has(.pt-gewaehlt) .port.pt-belegt { opacity: 0.4; }
+.port.pt-filtered { opacity: 0.15; }
+
+.patch-key { display: inline-block; box-sizing: border-box; width: 15px; height: 14px; border: 1px solid var(--border-strong); border-radius: 2px; background: var(--card); vertical-align: -2px; }
+.patch-key.pt-belegt { border-color: var(--accent-solid); background: var(--accent-solid); }
+.patch-key.pt-gewaehlt { outline: 2px solid var(--warn-fill); outline-offset: 1px; }
+.patch-key.pt-passend { border: 2px solid var(--accent-solid); }
+.patch-key.pt-hinweis { border: 2px dashed var(--text); }
+.patch-key.pt-unpassend { opacity: 0.4; }
+
+/* Hinweis beim Zeigen auf einen Anschluss; dieselbe Aufmachung trägt das Fenster an einem belegten Anschluss (Patch-Modus). */
+.rack-tip { position: fixed; z-index: 70; max-width: min(24rem, calc(100vw - 16px)); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-lg); font-size: var(--fs-sm); line-height: 1.4; }
+.rack-tip:not(.port-popover) { pointer-events: none; }
+.rack-tip[hidden] { display: none; }
+.rack-tip-head { display: flex; align-items: baseline; gap: var(--space-2); }
+.rack-tip-state { margin-left: auto; padding-left: var(--space-3); color: var(--muted); font-size: var(--fs-xs); }
+.rack-tip-to { overflow-wrap: anywhere; }
+.rack-tip-way { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.rack-tip-note { font-weight: var(--fw-medium); }
+.port-popover.rack-pop { max-width: min(27rem, calc(100vw - 16px)); padding: var(--space-2) var(--space-3); }
+.rack-pop-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+
+/* --- Kabel ----------------------------------------------------------------- */
+.rack-wires { position: absolute; inset: 0; z-index: 3; overflow: visible; pointer-events: none; }
+.rack-cable { --cable: var(--cable-daten); color: var(--cable); cursor: pointer; }
+.cable-daten { --cable: var(--cable-daten); }
+.cable-management { --cable: var(--cable-management); }
+.cable-uplink { --cable: var(--cable-uplink); }
+.cable-ha { --cable: var(--cable-ha); }
+.cable-storage { --cable: var(--cable-storage); }
+.cable-strom-a { --cable: var(--cable-strom-a); }
+.cable-strom-b { --cable: var(--cable-strom-b); }
+.cable-sonstiges { --cable: var(--cable-sonstiges); }
+.rack-cable-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; opacity: 0.85; }
+.rack-cable-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.rack-cable-end { fill: currentColor; }
+.rack-cable-mark {
+  fill: currentColor;
+  font-family: var(--font-mono);
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-semibold);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 3px;
+}
+.rack-cable-label { fill: var(--text); font-size: var(--fs-2xs); dominant-baseline: middle; }
+.rack-cable:hover .rack-cable-line,
+.rack-cable.is-selected .rack-cable-line,
+.rack-cable.is-path .rack-cable-line { stroke-width: 3; opacity: 1; }
+/* Im Patch-Modus hat der Anschluss Vorrang: Linien fangen dort keine Klicks. */
+.rack-wires.is-quiet .rack-cable-hit { pointer-events: none; }
+.rack-cable-legend { margin: 0; }
+/* Heller Untergrund: die Linie liegt sonst auf der Füllfarbe des aktiven Chips (Daten dunkelblau auf dunkelblau). */
+.rack-cable-swatch { color: var(--cable); flex-shrink: 0; background: var(--card); border-radius: 3px; padding: 2px 3px; box-sizing: content-box; }
+.rack-cable-swatch line { stroke: currentColor; stroke-width: 2; }
+.rack-cable-mark-text { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
+.rack-cable-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  margin-right: var(--space-1);
+  padding: 0 0.2rem;
+  border: 1.5px solid var(--cable);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+}
+
+/* --- Kabelübersicht am rechten Rand (racks-side-ui.js) ------------------------
+   Klebt unter der Leiste und ist höchstens so hoch wie das Fenster; nur die Liste rollt, „Nächstes Kabel“ darüber und die
+   Klappzeilen darunter bleiben stehen. Am Handy steht sie unter dem Schrank. */
+.rack-side { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+@media screen and (min-width: 641px) {
+  .rack-side {
+    position: sticky;
+    top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--rack-bars-h, 110px));
+    max-height: var(--rack-side-h, 70vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+  }
+  .rack-side-cables { flex: 1 1 auto; min-height: 9rem; }
+  .rack-side-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .rack-side-fold[open] > .fold-body { max-height: 34vh; overflow-y: auto; }
+}
+.rack-side h2 { margin: 0; font-size: var(--fs-base); }
+.rack-side-cables { display: flex; flex-direction: column; gap: var(--space-2); }
+.rack-side-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 30px; }
+.rack-side-head h2 { white-space: nowrap; }
+.rack-side-search { width: 100%; }
+.rack-side-list { margin-inline: calc(-1 * var(--space-1)); padding-inline: var(--space-1); }
+.rack-side-empty { margin: 0; font-size: var(--fs-sm); }
+.rack-side-section { margin: var(--space-3) 0 var(--space-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); }
+.rack-side-section:first-child { margin-top: 0; }
+
+.rack-pair { border-top: 1px solid var(--border); }
+.rack-side-section + .rack-pair, .rack-pair:first-child { border-top: 0; }
+.rack-side .rack-pair > summary { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: var(--space-1) var(--space-1); color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.rack-pair > summary:hover { background: var(--accent-wash); }
+.rack-pair-names { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1-5); }
+.rack-pair-a { flex: none; max-width: 50%; }
+.rack-pair-b { flex: 0 1 auto; }
+.rack-pair-a, .rack-pair-b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-pair-arrow { color: var(--muted); font-weight: var(--fw-normal); }
+
+/* Eine Zeile je Kabel: Anschluss → Anschluss, dahinter die Angaben. Die Spalten gehören zur Liste, damit sie untereinander stehen. */
+.rack-links { display: grid; grid-template-columns: minmax(1.75rem, max-content) auto minmax(1.75rem, max-content) minmax(0, 1fr); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.rack-links > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.rack-link { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 28px; padding: 2px var(--space-2); border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.rack-link:hover, .rack-link.is-hover, .rack-link:focus-visible { background: var(--accent-wash-strong); }
+.rack-link.is-selected { background: var(--accent-wash-strong); font-weight: var(--fw-medium); }
+.rack-link-from, .rack-link-to { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
+.rack-link-from { text-align: right; }
+.rack-link-arrow { padding-inline: var(--space-1-5); color: var(--muted); }
+.rack-link-facts { min-width: 0; overflow: hidden; padding-left: var(--space-3); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); text-overflow: ellipsis; white-space: nowrap; }
+.rack-link-detail { grid-column: 1 / -1; margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-left: 3px solid var(--warn-fill); font-size: var(--fs-sm); }
+.rack-link-detail p { margin: var(--space-1) 0 var(--space-2); overflow-wrap: anywhere; }
+.rack-link-end { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; overflow-wrap: anywhere; }
+.rack-link-end > .btn { flex: none; }
+.rack-link-way { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+.rack-side-foot { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.rack-side-foot .fold > summary { font-size: var(--fs-sm); }
+.rack-side-foot h4 { margin: var(--space-2) 0 var(--space-1); font-size: var(--fs-xs); color: var(--muted); }
+.rack-side-foot h4:first-child { margin-top: 0; }
+.rack-side-more { padding: var(--space-1) 0; }
+.rack-key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; padding: 0; list-style: none; color: var(--text); font-size: var(--fs-xs); }
+.rack-key.is-lines { flex-direction: column; }
+.rack-key > li { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.rack-key.is-lines > li { display: block; }
+.rack-key-type { display: inline-block; width: 3px; height: 13px; background: var(--type-color); }
+.rack-key-vlan { display: inline-block; width: 13px; height: 13px; background: var(--vlan); border-radius: 2px; vertical-align: -2px; }
+.rack-key-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); color: var(--text); }
+.patch-filter-purpose { display: inline-flex; align-items: center; gap: var(--space-2); }
+.patch-filter-purpose select { width: auto; }
+
+/* „Nächstes Kabel“ (Patch-Modus): vier Angaben in zwei Zeilen, immer zu sehen. */
+.rack-next { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.rack-next-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.rack-next-fields .field { gap: 2px; font-size: var(--fs-xs); }
+.rack-next-fields .field > span { color: var(--muted); }
+.rack-next-fields select { min-width: 0; min-height: 32px; padding-block: 0.2rem; font-size: var(--fs-sm); }
+
+/* Stromsumme (Klappzeile der Kabelübersicht, Schrankblatt). Zeile: Bezeichnung, Watt, Zahl, Hinweis. */
+.rack-power-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--fs-sm); padding: 2px 0; }
+.rack-power-row > span:first-child { min-width: 4.5rem; }
+.rack-power-w { font-family: var(--font-mono); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
+.rack-power .st-text { flex-basis: 100%; font-size: var(--fs-xs); }
+.rack-side .rack-power > h2 { display: none; }
+
+@media (max-width: 640px) {
+  .rack-work { grid-template-columns: minmax(0, 1fr); }
+  .rack-stage-inner { flex-direction: column; align-items: stretch; width: auto; }
+  .rack-unit { flex: none; min-width: 0; padding: 12px 8px; overflow-x: auto; }
+  .rack-elevation { justify-content: flex-start; }
+  /* Der Schrank rollt seitlich, Namen und HE-Zahlen bleiben stehen. */
+  .rack-tags, .rack-ruler { position: sticky; z-index: 5; background: var(--card); }
+  .rack-tags { left: -8px; }
+  .rack-ruler { left: calc(var(--tag-w) - 8px); }
+  /* Der einzelne Schrank hat darunter den Einstieg „Anschlüsse als Liste“ (.patch-m-entry). */
+  .view-header:has(+ .patch-m-entry) #rack-patch-toggle { display: none; }
+  .rack-side-toggle { display: none; }
+  .rack-work.is-side-hidden > .rack-side { display: flex; }
+}
+/* Finger: Zeilen der Kabelübersicht und das ⋯ am Schild bekommen Tippgröße; das Menü ragt dafür über seine Zeile hinaus. */
+@media (max-width: 640px), (pointer: coarse) {
+  .rack-link { min-height: 44px; }
+  .rack-side .rack-pair > summary { min-height: 44px; }
+  .device-more-btn { position: relative; }
+  .device-more-btn::after { content: ""; position: absolute; top: 50%; right: -4px; width: 40px; height: max(30px, var(--u)); transform: translateY(-50%); }
+  .rack-cable-legend { row-gap: var(--space-4); }
+}
+@media (hover: none) { .rack-hint-mouse { display: none; } }
+/* Druck („Ansicht drucken“): nur der Schrank, verkleinert auf ein Blatt (--rack-print aus racks-stage.js). */
+@media print {
+  .rack-work { display: block; }
+  .rack-stage { overflow: visible; }
+  .rack-stage-inner { zoom: var(--rack-print, 0.55); }
+  .rack-tag-facts { padding-right: 0; }
+  .rack-unit { border: 0; padding: 0; }
+  /* Kabel im Schrank drucken mit; die Bögen zwischen Schränken sind auf den Bildschirm ausgemessen und passen dort nicht. */
+  .rack-stage-inner > .rack-wires { display: none; }
+}
+
+/* --- Schnell-Hinzufügen: Trefferliste und Vorschau (racks-quickadd-ui.js, racks-library-ui.js, racks-shelf-ui.js) --- */
 .rack-qa-results { max-height: 14rem; overflow-y: auto; margin-top: var(--space-2); }
 /* Trefferzeilen behalten ihre Höhe und scrollen; sonst quetscht der Flex-Container sie auf die Mindesthöhe und der Text läuft in die nächste Zeile. */
 .rack-qa-results > * { flex-shrink: 0; }
@@ -394,61 +723,12 @@
 .rack-qa-u.is-target { border-color: var(--ok); background: var(--ok-fill); }
 .rack-qa-u.is-clash { border-color: var(--danger); background: var(--danger-fill); }
 .rack-qa-nr { font-family: var(--font-mono); color: var(--muted); }
-.device-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 6px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-}
-.device-name {
-  font-weight: var(--fw-semibold);
-  font-size: var(--fs-3xs);
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 50%;
-  cursor: pointer;
-}
-.device-name:hover { text-decoration: underline; color: var(--accent); cursor: grab; }
-.device-name:active { cursor: grabbing; }
-/* Lesende: Name ist nur Text, nicht ziehbar und nicht klickbar. */
-.device-name.is-static, .device-name.is-static:hover, .device-name.is-static:active { cursor: default; text-decoration: none; color: inherit; }
-.device-type {
-  font-size: var(--fs-3xs);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Überfallmenü eines Geräts (⋯) — seit Runde 3 anstelle der beiden Kürzel-Knöpfe QR und ×,
-   weil Patchliste und Inventar-Sprung dazugekommen sind. */
-.device-more-btn {
-  margin-left: auto;
-  flex-shrink: 0;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  color: var(--muted);
-  padding: 0 3px;
-  cursor: pointer;
-  line-height: 1;
-}
-.device-more-btn:hover { border-color: var(--border); color: var(--text); }
-/* IP des verknüpften Inventargeräts (Spec Runde 3 §5.5) — MAC, OS und Standort stehen im title. */
-.device-ip {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-3xs);
-  color: var(--muted);
-  white-space: nowrap;
-}
-/* Kleines umrandetes Etikett zum Wissensdatenbank-Eintrag des Geräts — liest
-   wie eine Kabelbeschriftung und benutzt dieselbe Sprache wie die .tag in know. */
+.rack-lib-filter { margin-top: var(--space-2); }
+.rack-lib-results { max-height: 22rem; }
+.rack-lib-lage { font-size: var(--fs-xs); }
+
+/* Kleines umrandetes Etikett: Verweis eines Eintrags auf Schrank, Gerät oder Wissensdatenbank — liest wie eine
+   Kabelbeschriftung und benutzt dieselbe Sprache wie die .tag in know. */
 .device-know-link {
   flex-shrink: 0;
   font-family: var(--font-mono);
@@ -461,197 +741,6 @@
   text-decoration: none;
 }
 .device-know-link:hover { background: var(--accent); color: var(--on-accent); }
-
-/* --- Ports ---------------------------------------------------------------
-   Der senkrechte Innenabstand muss den Fokus-/Hervorhebungsring freihalten
-   (2px Rahmen + 1px Abstand), sonst schneidet das overflow:hidden des
-   Elternelements ihn ab. */
-.port-area {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 6px;
-  overflow: hidden;
-  min-height: 0;
-}
-.port-rows { display: flex; flex-direction: column; gap: 5px; justify-content: center; flex-shrink: 0; }
-.port-row { display: flex; gap: 2px; }
-.port {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  font-variant-numeric: tabular-nums;
-  width: var(--port-w, 22px);
-  height: var(--port-h, 22px);
-  text-align: center;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--muted);
-  background: var(--bg);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  line-height: 1.15;
-  overflow: hidden;
-  position: relative;
-}
-/* Die Beschriftung unter der Portnummer (Spec Runde 3 §5.2). Sie wird gekürzt — der volle Text
-   steht im `title` und in der Kabelliste. */
-.port-nr { display: block; }
-.port.is-placed .port-nr, .port.is-extra .port-nr { display: inline-block; white-space: nowrap; }
-.port.is-bare .port-nr { visibility: hidden; }
-.port-label {
-  display: block;
-  max-width: 100%;
-  font-size: 8px;
-  line-height: 1.1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  opacity: 0.85;
-}
-.port:hover { border-color: var(--accent-solid); color: var(--text); }
-.port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
-.port.pending {
-  position: relative;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  outline: 2px solid var(--accent-solid);
-  outline-offset: 1px;
-}
-/* Startpunkt-Zeichen (Nutzerwunsch 2026-09-23): Status nie nur per Farbe, deshalb zusätzlich ein
-   Zeichen aus dem erlaubten Satz (✓ ✕ ! – • ›). Innerhalb des 22px/18px-Kästchens platziert, damit
-   das overflow:hidden der Elternelemente (.port-area) es nicht abschneidet. */
-.port.pending::before {
-  content: "›";
-  position: absolute;
-  top: -1px;
-  right: 1px;
-  font-size: 8px;
-  line-height: 1;
-  font-weight: 700;
-}
-/* Der Hinweisstreifen während der Portauswahl: deutlich abgesetzt, mit denselben zwei Knöpfen, die
-   vorher im entfallenen Popover steckten (Gegenstelle in anderem Schrank / Abbrechen). */
-.rack-hint-pending {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--accent-wash);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-md);
-  color: var(--text);
-}
-/* Das Gegenstück des gerade überfahrenen Ports — so findet man das andere
-   Kabelende, ohne die Schrankansicht zu verlassen. */
-.port.highlight { outline: 2px solid var(--danger); outline-offset: 1px; }
-/* SFP-Uplinks sind eine andere Bauart auf derselben Blende — gestrichelt, damit
-   sie sich ohne zweite Farbe von der RJ45-Gruppe abheben. */
-.port.sfp { border-style: dashed; }
-.port.sfp.connected, .port.sfp.pending { border-style: solid; }
-/* Stromanschluss (Stufe 1): rund und mit „P" beschriftet, als Gruppe am rechten Rand der Blende. */
-.port.power { border-radius: 50%; }
-.port-rows-power { margin-left: auto; }
-.port-divider { width: 1px; align-self: stretch; background: var(--border); flex-shrink: 0; }
-
-/* Belegt (Stufe 2): neben der Füllfarbe ein „•" in der Ecke — der Zustand steht nie nur in der Farbe
-   (zusätzlich im title als Wort „verbunden"). */
-.port.connected::after {
-  content: "•";
-  position: absolute;
-  right: 1px;
-  bottom: -3px;
-  font-size: 10px;
-  line-height: 1;
-}
-.rack-body.compact .port.connected::after { right: 1px; bottom: -2px; font-size: 8px; }
-
-/* Port-Plätze (Schrank Stufe 2): ein Gerät mit Bibliotheksmodell zeigt seine Ports an der Stelle, an
-   der sie am Gerät sitzen. Die Blende ist das Bezugsrechteck, --px/--py sind der Mittelpunkt, --pw/--ph
-   die Größe als Anteil davon (racks-library.js portPositions). Größer als die Rastermaße (--port-w/-h)
-   werden die Kästchen nie. Die Kabel messen die Ports aus und enden daher an genau diesen Plätzen. */
-.port-area.is-layout { display: block; position: relative; padding: 0; }
-.port.is-placed {
-  position: absolute;
-  left: calc(var(--px) * 100%);
-  top: calc(var(--py) * 100%);
-  width: min(var(--port-w, 22px), calc(var(--pw) * 100%));
-  height: min(var(--port-h, 22px), calc(var(--ph) * 100%));
-  /* Flache Buchsen (USB seitlich, 5 mm hoch) blieben sonst ein Strich von 3 px — mindestens klickbar groß. */
-  min-width: 10px;
-  min-height: 9px;
-  transform: translate(-50%, -50%);
-}
-/* Zwei und mehr Reihen (Schalter, Firewall …): die Mindesthöhe würde die Reihen in der Kompaktansicht (44 px je HE) wieder
-   ineinanderschieben — hier gilt die Höhe aus dem Modell (racks-library.js cellsOf lässt 20 % Luft zwischen den Reihen). */
-.port.is-placed.is-multirow { min-height: 0; }
-.rack-lib-filter { margin-top: var(--space-2); }
-.rack-lib-results { max-height: 22rem; }
-
-/* --- Verbindungsübersicht neben dem Schrank ------------------------------
-   stretch statt flex-start: bei einem niedrigen Schrank blieb sonst unter der
-   Übersicht eine große Lücke stehen. */
-.rack-layout { display: flex; gap: var(--space-4); align-items: stretch; flex-wrap: wrap; }
-.rack-layout .rack-elevation { flex: 0 1 auto; max-width: 100%; }
-.device-summary {
-  width: 260px;
-  flex-shrink: 0;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
-}
-.device-summary h2 { margin: 0 0 var(--space-3); font-size: var(--fs-base); }
-.summary-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--fs-sm);
-  padding: 0.35rem 0.3rem;
-  border-top: 1px solid var(--border);
-  border-left: none;
-  border-right: none;
-  border-bottom: none;
-  width: 100%;
-  font-family: inherit;
-  color: inherit;
-  background: none;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-  text-align: left;
-}
-.summary-row:first-of-type { border-top: none; }
-.summary-row:not(.is-external):hover { background: var(--accent-wash); }
-/* Bis Runde 3 wurden beide Namen hier abgeschnitten — bei „Serverschrank Archivraum / Switch EG"
-   blieb „Serversch…" übrig, also genau das, was man wissen wollte, nicht. Jetzt umbrechen sie
-   (Spec §5.3). */
-.summary-row span:nth-child(1),
-.summary-row span:nth-child(3) { overflow-wrap: break-word; flex: 1 1 6rem; }
-/* Nachzug 2026-12-20: `anywhere` + min-width 0 brach in der schmalen Spalte mitten im Wort („Firew/all“). Jetzt
-   umbrechen nur die Zeilen zwischen den Wörtern; reicht der Platz nicht, rutscht die Gegenstelle in die nächste Zeile. */
-.summary-row { flex-wrap: wrap; }
-/* Gegenstelle in einem ANDEREN Schrank: kein Knopf, weil der Paardialog nur Geräte dieses
-   Schranks kennt. */
-.summary-row.is-external { cursor: default; }
-.summary-count {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-
-.rack-legend { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--fs-xs); color: var(--muted); }
-.rack-legend .item { display: flex; align-items: center; gap: var(--space-1); }
-.rack-legend .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 
 /* Kleines Popover am Port bzw. am ⋯ eines Geräts (rack-tools.js). Es hängt an <body>, nicht im
    Schrank — dessen overflow:hidden würde es abschneiden — und liegt per position:fixed über dem
@@ -1162,8 +1251,6 @@
     --border: #999;
     --texture-dot: transparent;
   }
-  .rack-layout { display: block; }
-  .rack-elevation { overflow: visible !important; }
   .device { break-inside: avoid; }
 
   /* Patchliste eines Geräts (Spec Runde 3 §5.2) — dasselbe Verfahren wie das Asset-Etikett:
@@ -2019,98 +2106,6 @@
   #audit-filter > :where(input, select) { flex: 1 1 100%; width: 100%; min-width: 0; }
 }
 
-/* ============================================================================
-   Kabel in der Schrankansicht (Schrank Stufe 1, racks-cables-ui.js)
-   ============================================================================
-   Das SVG liegt über dem Schrankkörper und ragt links und rechts in die Kabelwege hinaus; die
-   Breiten setzt racks-cables-ui.js nach dem Ausmessen als --cable-lane-l/-r/--cable-labels. */
-.rack-body { margin-left: var(--cable-lane-l, 0px); margin-right: calc(var(--cable-lane-r, 0px) + var(--cable-labels, 0px)); }
-.rack-cables {
-  position: absolute;
-  top: 0;
-  left: calc(-1 * var(--cable-lane-l, 0px));
-  overflow: visible;
-  pointer-events: none;
-  z-index: 3;
-}
-.rack-cable { --cable: var(--cable-daten); color: var(--cable); cursor: pointer; }
-.cable-daten { --cable: var(--cable-daten); }
-.cable-management { --cable: var(--cable-management); }
-.cable-uplink { --cable: var(--cable-uplink); }
-.cable-ha { --cable: var(--cable-ha); }
-.cable-storage { --cable: var(--cable-storage); }
-.cable-strom-a { --cable: var(--cable-strom-a); }
-.cable-strom-b { --cable: var(--cable-strom-b); }
-.cable-sonstiges { --cable: var(--cable-sonstiges); }
-.rack-cable-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; opacity: 0.85; }
-.rack-cable-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
-.rack-cable-end { fill: currentColor; }
-.rack-cable-mark {
-  fill: currentColor;
-  font-family: var(--font-mono);
-  font-size: var(--fs-3xs);
-  font-weight: var(--fw-semibold);
-  text-anchor: middle;
-  dominant-baseline: middle;
-  paint-order: stroke;
-  stroke: var(--card);
-  stroke-width: 3px;
-}
-.rack-cable-label { fill: var(--text); font-size: var(--fs-3xs); dominant-baseline: middle; }
-.rack-cable:hover .rack-cable-line,
-.rack-cable.is-selected .rack-cable-line { stroke-width: 3; opacity: 1; }
-.rack-cable.is-selected .rack-cable-end { r: 4; }
-
-.rack-cable-legend { margin: 0; }
-/* Heller Untergrund: die Linie liegt sonst auf der Füllfarbe des aktiven Chips (Daten dunkelblau auf dunkelblau). */
-.rack-cable-swatch { color: var(--cable); flex-shrink: 0; background: var(--card); border-radius: 3px; padding: 2px 3px; box-sizing: content-box; }
-.rack-cable-swatch line { stroke: currentColor; stroke-width: 2; }
-.chip[aria-pressed="false"] .rack-cable-swatch { opacity: 0.35; }
-.rack-cable-mark-text { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
-.rack-cable-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.6rem;
-  padding: 0 0.25rem;
-  border: 1.5px solid var(--cable);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-semibold);
-}
-.rack-cable-list { margin-bottom: var(--space-3); }
-.rack-cable-rows { display: flex; flex-direction: column; gap: 2px; max-height: 18rem; overflow-y: auto; }
-.rack-cable-row {
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
-  width: 100%;
-  padding: var(--space-1);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font: inherit;
-  font-size: var(--fs-xs);
-  text-align: left;
-  cursor: pointer;
-}
-.rack-cable-row:hover,
-.rack-cable-row:focus-visible { background: var(--accent-wash); }
-.rack-cable-ends { min-width: 0; overflow-wrap: anywhere; }
-@media print {
-  .rack-cable-legend, .rack-cable-list { display: none; }
-}
-
-/* Stromsumme in der Seitenleiste des Schranks (Stufe 1). Zeile: Bezeichnung, Watt, Zahl, Hinweis. */
-.rack-power { margin-bottom: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
-.rack-power-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--fs-sm); padding: 2px 0; }
-.rack-power-row > span:first-child { min-width: 4.5rem; }
-.rack-power-w { font-family: var(--font-mono); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
-.rack-power .st-text { flex-basis: 100%; font-size: var(--fs-xs); }
-
 /* 3D-Ansicht des Schranks (Stufe 3): Leiste mit Blickrichtungen, Bühne links, Geräte- und Kabelliste rechts
    (dieselben Daten wie 2D), darunter die Auswahlleiste. Die Szene färbt sich selbst aus den Variablen. */
 .rack-3d { display: grid; gap: var(--space-3); }
@@ -2131,7 +2126,8 @@
 .rack-3d-stage.is-pick { cursor: pointer; }
 .rack-3d-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .rack-3d-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
-.rack-3d-side { width: 18rem; max-width: 100%; max-height: 46rem; overflow-y: auto; }
+.rack-3d-side { width: 18rem; max-width: 100%; max-height: 46rem; box-sizing: border-box; overflow-y: auto; padding: var(--space-4); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.rack-3d-side h2 { margin: 0 0 var(--space-3); font-size: var(--fs-base); }
 .rack-3d-side h2 + .rack-3d-list, .rack-3d-side h2 + .rack-cable-rows { margin-bottom: var(--space-3); }
 .rack-3d-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .rack-3d-item {
@@ -2149,12 +2145,14 @@
   cursor: pointer;
 }
 .rack-3d-item .muted { font-size: var(--fs-xs); }
-.rack-3d-item:hover, .rack-3d-item:focus-visible, .rack-3d-side .rack-cable-row:hover { background: var(--accent-wash); }
+.rack-3d-item:hover, .rack-3d-item:focus-visible, .rack-3d-side .rack-cable-row:hover, .rack-3d-side .rack-cable-row:focus-visible { background: var(--accent-wash); }
 .rack-3d-item[aria-pressed="true"], .rack-3d-side .rack-cable-row[aria-pressed="true"] {
   background: var(--accent-wash-strong);
   border-color: var(--accent);
 }
-.rack-3d-side .rack-cable-rows { max-height: none; }
+.rack-cable-rows { display: flex; flex-direction: column; gap: 2px; }
+.rack-cable-row { display: flex; align-items: flex-start; gap: var(--space-2); width: 100%; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.rack-cable-ends { min-width: 0; overflow-wrap: anywhere; }
 .rack-3d-side .rack-cable-row { border: 1px solid transparent; }
 .rack-3d-info {
   display: flex;
@@ -2177,21 +2175,6 @@
   .rack-3d-side { width: 100%; max-height: none; }
 }
 
-/* Übersicht über dem Schrank, wenn sie nicht daneben passt (racks-view-ui.js rackArrangeSummary): ein Band
-   aus Spalten statt einer schmalen Karte am Ende der Seite; kein Loch, nichts überlagert. */
-.rack-layout.is-stacked { flex-direction: column; align-items: stretch; }
-.rack-layout.is-stacked .rack-elevation { flex: 0 1 auto; align-self: flex-start; }
-.rack-layout.is-stacked .device-summary {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: var(--space-3) var(--space-5);
-  align-items: start;
-}
-.rack-layout.is-stacked .device-summary > * { min-width: 0; margin: 0; }
-.rack-layout.is-stacked .rack-power { border-bottom: 0; padding-bottom: 0; }
-.rack-layout.is-stacked .rack-cable-list { margin: 0; }
-
 /* Sprungmarke zu den freien Höheneinheiten: unsichtbar, bis sie den Fokus hat (Tastatur). */
 .rack-skip:not(:focus) {
   position: absolute;
@@ -2208,11 +2191,11 @@
 /* ============================================================================
    Frontplatten der Herstellermodelle (racks-panel.js, 2026-12-20)
    ----------------------------------------------------------------------------
-   Die Zeichnung liegt unter den Port-Knöpfen (.port-area.is-panel), gestreckt auf die Blende
-   (preserveAspectRatio none, Linien mit non-scaling-stroke). Gehäuse „dunkel"/„hell" ist die Art des
+   Die Zeichnung liegt unter den Port-Knöpfen (.port-area.is-panel) und füllt die Blende, die selbst
+   maßstäblich ist (Linien mit non-scaling-stroke). Gehäuse „dunkel"/„hell" ist die Art des
    Geräts, keine Markenfarbe. Alle Farben aus vorhandenen Marken gemischt, je Thema eigene Mischung,
    damit Gehäuse, Buchsen und Schrift hell wie dunkel unterscheidbar bleiben. Text steht als HTML
-   darüber (.pn-text), damit er nicht mitgezerrt wird, und nur ab der normalen HE-Höhe (nicht kompakt).
+   darüber (.pn-text), und nur dort, wo er lesbar ist (racks-stage-ui.js rechnet Bildpunkte je mm).
    ========================================================================= */
 :root {
   --pn-body-dark: color-mix(in srgb, var(--text) 70%, var(--card));
@@ -2226,7 +2209,8 @@
   --pn-ink-dark: var(--card);
   --pn-ink-light: var(--text);
   --pn-blk: color-mix(in srgb, var(--text) 22%, var(--card));
-  --pn-jack: color-mix(in srgb, var(--text) 68%, var(--card));
+  --pn-jack: color-mix(in srgb, var(--text) 84%, var(--card));
+  --pn-used: var(--accent-solid);
   --pn-brand: color-mix(in srgb, var(--type-firewall) 60%, var(--warn-fill));
 }
 :root[data-theme="dark"] {
@@ -2241,6 +2225,12 @@
   --pn-ink-light: var(--bg);
   --pn-blk: color-mix(in srgb, var(--text) 46%, var(--bg));
   --pn-jack: color-mix(in srgb, var(--text) 8%, var(--bg));
+  --pn-used: var(--accent-solid);
+}
+/* Belegt auf einer dunklen Buchse: derselbe Farbton wie --accent-solid, aber heller — sonst sähen frei und belegt im hellen
+   Thema fast gleich aus. (Im dunklen Thema ist --accent-solid schon hell genug.) */
+@supports (color: oklch(from red l c h)) {
+  :root:not([data-theme="dark"]) { --pn-used: oklch(from var(--accent-solid) 0.56 0.125 h); }
 }
 .rk-panel { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
 .rk-panel :where(rect, path) { vector-effect: non-scaling-stroke; }
@@ -2274,7 +2264,6 @@
 /* Zeichen im LED-Kästchen (Wolke, Blitz, UID/Spd/Stk/PoE): hell auf dem Kästchen, in beiden Themen. */
 .pn-ledic { fill: var(--pn-body-light); font-family: var(--font-sans, system-ui, sans-serif); font-weight: 700; }
 .pn-ledic.is-line { fill: none; stroke: var(--pn-body-light); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.rack-body.compact .pn-ledic { display: none; }
 .pn-vent, .pn-tab, .pn-rim { fill: none; stroke: var(--pn-sock); stroke-width: 1; }
 .rk-panel.tone-light .pn-body.is-soft { stroke: var(--pn-sock); stroke-width: 1; }
 .pn-btn.is-ring { fill: var(--pn-body); stroke: var(--pn-sock); stroke-width: 2; }
@@ -2283,8 +2272,6 @@
 .pn-print { fill: color-mix(in srgb, var(--pn-ink) 78%, var(--pn-body)); font-family: var(--font-sans, system-ui, sans-serif); font-weight: 500; }
 .pn-print.is-bold { font-weight: 700; }
 .pn-print.is-brand { fill: var(--pn-brand); }
-.rack-body.compact .pn-print { display: none; }
-.port-area.is-panel { container-type: size; }
 .pn-text {
   position: absolute;
   left: calc(var(--tx) * 100%);
@@ -2300,10 +2287,9 @@
 .pn-text.is-end { transform: translate(-100%, -85%); }
 .port-area.is-panel.tone-dark { --pn-ink: var(--pn-ink-dark); --pn-body: var(--pn-body-dark); }
 .port-area.is-panel.tone-light { --pn-ink: var(--pn-ink-light); --pn-body: var(--pn-body-light); }
-.rack-body.compact .pn-text, .port-area.is-panel.is-simple .pn-text, .port-area.is-panel.is-tiny .pn-text { display: none; }
-/* Der Name auf dem Typenschild bleibt auch bei kleiner Zeichnung stehen (erst unter 1,3 px je mm nicht mehr). */
-.port-area.is-panel.is-tiny:not(.is-micro) .pn-text:where(.is-key, .is-cap) { display: block; }
-.rack-body.compact .port-area.is-panel .pn-text:where(.is-key, .is-cap) { display: none; }
+.port-area.is-panel.is-simple .pn-text, .port-area.is-panel.is-tiny .pn-text { display: none; }
+/* Der Name auf dem Typenschild bleibt auch bei kleiner Zeichnung stehen (erst unter 1,3 px je mm wird gar nichts beschriftet). */
+.port-area.is-panel.is-tiny .pn-text:where(.is-key, .is-cap) { display: block; }
 /* Typenschild: der Name auf einer abgesetzten Fläche, mindestens 8 px groß. */
 .pn-text.is-key {
   font-size: max(8px, min(12px, calc(var(--ts) * 100cqh)));
@@ -2313,95 +2299,34 @@
   border: 1px solid color-mix(in srgb, var(--pn-ink) 30%, var(--pn-body));
   border-radius: 2px;
 }
-/* Knöpfe über der Zeichnung: durchsichtig, die gezeichnete Buchse bleibt sichtbar; die Nummer hell auf der
-   dunklen Mulde. Belegt/ausgewählt wie überall (Füllung + Zeichen), Sonderanschlüsse gepunktet umrandet. */
-.port-area.is-panel .port.is-placed { background: transparent; border-color: transparent; color: var(--pn-ink-dark); font-size: 8px; }
-.port-area.is-panel .port.is-placed:hover, .port-area.is-panel .port.is-placed:focus-visible { border-color: var(--accent-solid); }
-.port-area.is-panel .port.is-placed.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
-.port-area.is-panel .port.is-placed.pending { background: var(--accent); color: var(--on-accent); }
-/* Maßstäbliche Platte (Instant On): die Zeichnung füllt die ganze Höheneinheit, Breite zu Höhe wie am Gerät. Die
-   Kopfzeile liegt als schmale Zeile ohne Fläche auf dem freien oberen Rand des Gehäuses (dort sitzt am Gerät nichts),
-   Schriftfarbe nach der Gehäuseart. In der Kompaktansicht (44 px je HE) bleibt es bei Kopfzeile über der Platte. */
-.rack-body:not(.compact) .device.is-fullpanel .device-header {
-  position: absolute;
-  inset: 0 0 auto 0;
-  z-index: 3;
-  height: 10px;
-  padding: 0 4px 0 5.6%;
-  border-bottom: 0;
-  background: transparent;
-}
-.rack-body:not(.compact) .device.is-fullpanel .device-name,
-.rack-body:not(.compact) .device.is-fullpanel .device-type { font-size: 8px; line-height: 10px; }
-.rack-body:not(.compact) .device.is-fullpanel.is-tone-light .device-header { color: var(--pn-ink-light); }
-.rack-body:not(.compact) .device.is-fullpanel.is-tone-light .device-type { color: color-mix(in srgb, var(--pn-ink-light) 70%, var(--pn-body-light)); }
-.rack-body:not(.compact) .device.is-fullpanel.is-tone-dark .device-header { color: var(--pn-ink-dark); }
-/* Der Knopf einer Umriss-Buchse ist genau so groß wie die gezeichnete Buchse (ohne die Obergrenze der Rastermaße),
-   damit die Füllung „belegt“ die Form deckt. */
-.port-area.is-panel .port.is-placed.is-jack-u,
-.port-area.is-panel .port.is-placed.is-jack-d,
-.port-area.is-panel .port.is-placed.is-jack-c { width: calc(var(--pw) * 100%); height: calc(var(--ph) * 100%); border-radius: 0; }
-/* Umriss-Buchsen: belegt und Startpunkt füllen die Buchsenform statt eines Rechtecks (drei Flächen: Körper, Stufe, Raste;
-   Raste oben = is-jack-u, unten = is-jack-d). Das Zeichen in der Ecke bleibt, der Zustand steht nie nur in der Farbe. */
-.port-area.is-panel .port.is-placed.is-jack-u.connected,
-.port-area.is-panel .port.is-placed.is-jack-u.pending,
-.port-area.is-panel .port.is-placed.is-jack-d.connected,
-.port-area.is-panel .port.is-placed.is-jack-d.pending {
-  --jack-fill: var(--accent-solid);
+/* Knöpfe über der Zeichnung: durchsichtig, die gezeichnete Buchse bleibt sichtbar. Frei: gedämpfte Nummer auf der dunklen
+   Mulde; belegt: gefüllt, Nummer weiß und kräftiger — so stechen die belegten auch ohne Farbe heraus. */
+.port-area.is-panel .port { --port-fill: var(--pn-used); border-color: transparent; background: transparent; color: color-mix(in srgb, var(--pn-ink-dark) 76%, var(--pn-jack)); }
+.port-area.is-panel .port.connected { border-color: var(--port-fill); background: var(--port-fill); color: var(--accent-contrast); }
+.port-area.is-panel .port:is(.pending, .pt-gewaehlt) { border-color: var(--text); background: var(--text); color: var(--card); }
+.port-area.is-panel .port.pt-passend { border: 1.5px solid var(--accent); background: transparent; color: var(--pn-ink-dark); }
+.port-area.is-panel .port.pt-hinweis { border: 1.5px dashed var(--pn-ink-dark); background: transparent; color: var(--pn-ink-dark); }
+/* Umriss-Buchsen (Instant On): belegt und Startpunkt füllen die Buchsenform statt eines Rechtecks (drei Flächen: Körper,
+   Stufe, Raste; Raste oben = is-jack-u, unten = is-jack-d). */
+.port-area.is-panel .port:where(.is-jack-u, .is-jack-d, .is-jack-c) { border-radius: 0; }
+.port-area.is-panel .port:is(.is-jack-u, .is-jack-d):is(.connected, .pending, .pt-gewaehlt) {
+  --jack-fill: var(--port-fill);
   --jack-at: 100%;
   border-color: transparent;
-  border-radius: 0;
   background:
     linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 100% 66% no-repeat,
     linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 66% 82% no-repeat,
     linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 40% 100% no-repeat;
 }
-.port-area.is-panel .port.is-placed.is-jack-d.connected, .port-area.is-panel .port.is-placed.is-jack-d.pending { --jack-at: 0%; }
-.port-area.is-panel .port.is-placed.is-jack-u.pending, .port-area.is-panel .port.is-placed.is-jack-d.pending { --jack-fill: var(--accent); }
-/* Das Zustandszeichen steht im gefüllten Teil der Buchse, nicht in der freien Ecke neben der Raste (dort wäre es hell auf
-   hellem Portblock): „•“ bei Raste unten nach oben, „›“ bei Raste oben nach unten. */
-.port-area.is-panel .port.is-placed.is-jack-d.connected::after { bottom: auto; top: -2px; }
-.port-area.is-panel .port.is-placed.is-jack-u.pending::before { top: auto; bottom: 0; }
-.port.is-extra { border-style: dotted; }
-.rack-lib-lage { font-size: var(--fs-xs); }
-
-/* Fachböden und Tischgeräte (2026-12-20, racks-shelf-ui.js). Ein Boden ist ein Gerät über seine HE: oben frei
-   (gestrichelter Rahmen, durchsichtig), unten die Platte — die Kopfzeile des Bodens. Tischgeräte stehen als eigene
-   Geräte darauf: Lage und Breite als Anteil der Bodenbreite (--dl, --dw), Höhe nach mm. */
-.device.is-shelf {
-  background: transparent;
-  border-style: dashed;
-  border-left-style: solid;
-  justify-content: flex-end;
-}
-.device.is-shelf .device-header {
-  min-height: 18px;
-  background: color-mix(in srgb, var(--muted) 22%, var(--card));
-  border-top: 2px solid var(--border-strong);
-  border-bottom: 0;
-}
-.rack-body.compact .device.is-shelf .device-header { min-height: 12px; }
-.device.is-desk {
-  left: calc(var(--dl) * 100%);
-  right: auto;
-  width: calc(var(--dw) * 100%);
-  z-index: 2;
-  border-left-width: 3px;
-}
-.device.is-desk .device-header { padding-inline: 4px; }
-.device.is-desk .device-type { display: none; }
+.port-area.is-panel .port.is-jack-d:is(.connected, .pending, .pt-gewaehlt) { --jack-at: 0%; }
+.port-area.is-panel .port:is(.is-jack-u, .is-jack-d):is(.pending, .pt-gewaehlt) { --jack-fill: var(--text); }
 
 /* ---- Räume mit mehreren Schränken (2026-12-20, racks-room-ui.js) ---------------------------------------------- */
-.rack-neighbours { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
 .room-notes { margin: 0 0 var(--space-3); }
 .room-group + .room-group { margin-top: var(--space-4); }
 .room-group-title { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; margin: 0 0 var(--space-2); font-size: var(--fs-base); }
 .room-suggest { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; justify-content: space-between; margin-bottom: var(--space-4); }
 .room-suggest p { margin: 0; flex: 1 1 20rem; }
-.room-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
-.room-metric { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
-.room-metric-value { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
-.room-metric-label { color: var(--muted); font-size: var(--fs-xs); }
 .room-row { margin-bottom: var(--space-3); }
 .room-row.is-drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .room-row-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
@@ -2423,14 +2348,10 @@
 .rr-panel { pointer-events: none; }
 .room-drop-mark { stroke: var(--accent); stroke-width: 3; }
 .room-row-empty { margin: 0; padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-md); }
-.room-lower { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 40rem), 1fr)); gap: var(--space-3); align-items: start; }
-.room-lower > * { min-width: 0; }
-.room-lower h2 { margin-top: 0; font-size: var(--fs-md); }
-.room-cable-detail:empty { display: none; }
-.room-cable-detail { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
-.room-cable-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0; }
-.room-cable-facts dt { color: var(--muted); }
-.room-cable-facts dd { margin: 0; overflow-wrap: anywhere; }
+.room-main { min-width: 0; }
+.room-racks h2 { margin-top: 0; font-size: var(--fs-md); }
+.rr-dev.is-linked .rr-dev-box { stroke: var(--warn-fill); stroke-width: 3; }
+.room-other-side { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .room-rack-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .room-3d-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin-bottom: var(--space-2); }
 .room-3d-into { display: inline-flex; gap: var(--space-2); align-items: center; }
@@ -2450,42 +2371,12 @@
 .rack-card .meta .nowrap { white-space: nowrap; }
 
 /* ---- Patchen (2026-12-21, racks-patch-ui.js) ----------------------------------------------------------------------
-   Zustände der Anschlüsse im Patch-Modus: Form UND Wort. Das Wort steht im title/aria-label jedes Anschlusses und in der
-   Legende der Vorgabeleiste; die Form unterscheidet sich ohne Farbe (Rahmenart, Zeichen in der Ecke, Abblenden). */
-.patch-bar { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
-.patch-bar-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
-.patch-bar-title { margin: 0; font-size: var(--fs-md); }
-.patch-bar-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
-.patch-bar-tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
-.patch-filter-purpose { display: inline-flex; gap: var(--space-2); align-items: center; }
-.patch-status { margin: 0; }
-.patch-legend { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); }
-.patch-key { display: inline-block; width: 16px; height: 14px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); position: relative; vertical-align: middle; }
-.patch-key + .patch-key, .patch-legend .patch-key { margin-left: var(--space-2); }
-.port.pt-belegt, .patch-key.pt-belegt { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
-.patch-key.pt-belegt::after { content: "•"; position: absolute; right: 1px; bottom: -3px; font-size: 10px; line-height: 1; color: var(--accent-contrast); }
-.port.pt-gewaehlt, .patch-key.pt-gewaehlt { outline: 3px solid var(--text); outline-offset: 1px; }
-.patch-key.pt-gewaehlt::before, .port.pt-gewaehlt::before { content: "›"; position: absolute; top: -1px; right: 1px; font-size: 9px; line-height: 1; font-weight: 700; }
-.port.pt-passend, .patch-key.pt-passend { border: 2px dashed var(--accent-solid); }
-.port.pt-passend::before, .patch-key.pt-passend::before { content: "✓"; position: absolute; top: -1px; right: 1px; font-size: 8px; line-height: 1; font-weight: 700; color: var(--text); }
-.port.pt-hinweis, .patch-key.pt-hinweis { border: 2px dotted var(--text); }
-.port.pt-hinweis::before, .patch-key.pt-hinweis::before { content: "!"; position: absolute; top: -1px; right: 2px; font-size: 8px; line-height: 1; font-weight: 700; color: var(--text); }
-.port.pt-unpassend, .patch-key.pt-unpassend { opacity: 0.35; border-style: dotted; }
-.port.pt-unpassend::before, .patch-key.pt-unpassend::before { content: "✕"; position: absolute; top: -1px; right: 1px; font-size: 7px; line-height: 1; }
-.port.pt-filtered { opacity: 0.18; }
-/* Gezeigter Weg: Ports doppelt umrandet, Kabel dick — auch ohne Farbe erkennbar. */
-.port.is-path { outline: 3px double var(--text); outline-offset: 2px; z-index: 2; }
-.rack-cable.is-path .rack-cable-line { stroke-width: 4; opacity: 1; }
-.rack-cable.is-path .rack-cable-end { r: 4.5; }
+   Zustände der Anschlüsse stehen oben bei der Schrankansicht (.port.pt-*), hier Wege, Dialoge und Listen. */
 .rr-dev.is-path .rr-dev-box { stroke: var(--text); stroke-width: 2.5; stroke-dasharray: none; }
-.rr-dev.is-pick { cursor: pointer; }
-.rr-dev.is-pick:hover .rr-dev-box, .rr-dev.is-pick:focus-visible .rr-dev-box { stroke: var(--accent-solid); stroke-width: 2.5; }
-.rr-dev.is-pick:focus-visible { outline: none; }
-.rr-dev.is-patch-start .rr-dev-box { stroke: var(--text); stroke-width: 3; stroke-dasharray: 4 2; }
 .patch-path-bar .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .patch-path-line { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .patch-port-block { margin: var(--space-2) 0; }
-/* Anschluss wählen in der Raumansicht: große Knöpfe (≥ 44 px), Zustand als Wort im Knopf. */
+/* Anschluss eines Geräts wählen (Finger): große Knöpfe (≥ 44 px), Zustand als Wort im Knopf. */
 .patch-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
 .btn.patch-pick { min-height: 48px; flex-direction: column; gap: 0; padding: var(--space-1); font-family: var(--font-mono); position: relative; border: 1px solid var(--border); }
 .patch-pick-word { font-family: var(--font-sans); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
@@ -2519,7 +2410,6 @@
 }
 .patch-list-path { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .patch-list-tools { margin-bottom: var(--space-2); }
-.room-other-side { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 @media print {
   .patch-sheet .data-table { font-size: 8pt; }
   /* Kabel-Beschriftung: zwei Schilder je Kabel, schwarz-weiß, zum Ausschneiden. */
@@ -2530,72 +2420,31 @@
   .pl-label small { font-size: 7pt; }
 }
 .patch-file-paths > li { padding: var(--space-1) 0; overflow-wrap: anywhere; }
-/* Patch-Modus mit Zoom: Anschlüsse nie kleiner als 22 px, damit sie bei 2× ≥ 44 px groß sind (Finger). */
-.rack-elevation.is-patching .port { min-width: 22px; min-height: 22px; }
 /* Tippziele der Raumansicht am Handy (Befund 2026-12-20): Zeilenknopf in der Tabelle selbst 44 px hoch (die
    unsichtbare Fläche schneidet die Tabellenhülle ab), Kabel-Chips mit so viel Zeilenabstand, dass ihre Fläche
    (Chip + 2 × 6 px) nicht vom Chip der nächsten Zeile überdeckt wird. */
 @media (max-width: 640px), (pointer: coarse) {
   .room-rack-table [data-room-move] { min-height: 44px; }
-  .rack-cable-legend { row-gap: var(--space-4); }
 }
 
 /* ---- Korrekturen nach der Live-Prüfung Patchen (2026-12-21) ---------------------------------------------------------- */
-/* Rückseite eines Patchfeld-Anschlusses (Dose / Strecke): kleines Zeichen links unten am Anschluss — Form statt Farbe:
-   hohles Quadrat = Dose, Dreieck nach rechts = Strecke. Das Wort steht im Tooltip und im aria-label („hinten: Dose 2.05, Büro 2"). */
-.port-rear { position: absolute; left: 1px; bottom: 1px; width: 5px; height: 5px; box-sizing: border-box; pointer-events: none; color: currentColor; }
-.port-rear.is-dose { border: 1.5px solid currentColor; border-radius: 1px; }
-.port-rear.is-strecke { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.rack-body.compact .port-rear { width: 4px; height: 4px; }
-.rear-legend { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--fs-xs); color: var(--muted); }
-.rear-legend .port-rear.is-key { position: static; display: inline-block; width: 9px; height: 9px; margin-left: var(--space-1); color: var(--text); }
 .rack-3d-rear { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
 
-/* Zwei Reihen im Patch-Modus: die Mindestgröße von 22 px würde die Reihen eines 1-HE-Geräts ineinanderschieben. */
-.rack-elevation.is-patching .port.is-multirow { min-height: 0; }
-
-/* Vorgabeleiste: klappt zu (am Handy zu Beginn), die Zusammenfassung der Vorgaben steht in der Zeile. Die Statuszeile ist ein
-   eigener Streifen, der am Handy oben am Bildschirm kleben bleibt, solange man an den Anschlüssen steht. */
-.patch-bar { margin-bottom: var(--space-2); }
-.patch-defaults > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
-.patch-defaults-sum { font-weight: var(--fw-normal); font-size: var(--fs-sm); }
-.patch-defaults > .patch-bar-fields, .patch-defaults > .patch-bar-tools { margin-top: var(--space-2); }
-.patch-statusbar { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
-@media (max-width: 640px), (pointer: coarse) {
-  .patch-statusbar { position: sticky; top: var(--shell-header-h, var(--header-h, 0px)); z-index: 30; box-shadow: var(--shadow-sm); }
-  /* Unter der Kopfleiste klebt am Handy die Kundenzeile der Shell (Chip 44 px + Polster + Rand, wie scroll-padding-top in tokens.css). */
-  html:has(.shell-customer-bar) .patch-statusbar { top: calc(var(--shell-header-h, var(--header-h, 0px)) + 44px + 2 * var(--space-2) + 1px); }
-}
-.patch-bar-tools .patch-filter-purpose { flex-direction: row; align-items: center; }
-.patch-bar-tools .patch-filter-purpose select { width: auto; }
-
-/* Legende: „frei" und „passt nicht" waren in hell kaum zu sehen — kräftiger Rand aus dem Token, „passt nicht" ohne Abblenden. */
-.patch-key.pt-frei { background: var(--card); border-color: var(--border-strong); }
-.patch-key.pt-unpassend { opacity: 1; border: 2px dotted var(--border-strong); color: var(--text); }
-.patch-key.pt-unpassend::before { color: var(--text); font-size: 10px; top: -2px; }
-.patch-key.pt-passend { color: var(--text); }
-
-/* Anschluss wählen (Raum): Strom in eigener Gruppe, lange Namen („AC-Eingang") bleiben in ihrer Kachel. */
+/* Anschluss wählen: Strom in eigener Gruppe, lange Namen („AC-Eingang") bleiben in ihrer Kachel. */
 .patch-pick-head { margin: var(--space-3) 0 0; font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semibold); }
 .patch-pick-grid.is-power { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
 .btn.patch-pick { min-width: 0; overflow: hidden; }
 .patch-pick-name, .patch-pick-word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Handy und Finger: ⋯ am Gerät bekommt eine unsichtbare Fläche von 44 px (rechts oben, ohne die Kopfzeile zu vergrößern);
-   Name und Links der Kopfzeile bleiben darüber klickbar, ebenso die Anschlüsse darunter. Dosen-Dialog: Knöpfe 44 px. */
+/* Dosen-Dialog mit dem Finger: Knöpfe 44 px. */
 @media (max-width: 640px), (pointer: coarse) {
-  .device-more-btn { position: relative; }
-  .device-more-btn::after { content: ""; position: absolute; top: -3px; right: -3px; z-index: 1; width: var(--hit-min, 44px); height: var(--hit-min, 44px); }
-  .device .port { z-index: 2; }
-  .device-header > :where(.device-name, .device-ip, .device-know-link, .device-type) { position: relative; z-index: 1; }
   .patch-outlet-fill .btn, .patch-outlet-table .btn { min-height: 44px; }
 }
 
-/* ---- Fläche mit Zoom: Raum auf einen Blick, Schränke nebeneinander, Höchstgröße der Schrankansicht (2026-12-21) ----------
-   racks-canvas-ui.js: die Bühne wird per transform gezoomt und verschoben (nicht neu gezeichnet). Beschriftungen erst ab
-   lesbarer Größe (data-rc-detail), Anschlüsse erst ab klickbarer Größe (is-ports-live). Zustände der Anschlüsse als Form:
-   frei = dünner Rahmen, belegt = gefüllt, passt = gestrichelt, Hinweis = gepunktet, passt nicht = abgeblendet ohne Rahmen,
-   gewählt = dicker Rahmen; das Wort steht im Tooltip und in der Legende der Vorgabeleiste. */
+/* ---- Fläche mit Zoom: Raum auf einen Blick (2026-12-21) ---------------------------------------------------------------
+   racks-canvas-ui.js: die Bühne wird per transform gezoomt und verschoben (nicht neu gezeichnet; ohne will-change, damit
+   sie bei jedem Maßstab Vektor bleibt). Beschriftungen erst ab lesbarer Größe (data-rc-detail). Gepatcht wird in der
+   Schrankansicht, auch mit mehreren Schränken nebeneinander. */
 .rc { margin-bottom: var(--space-3); }
 .rc-tools { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; margin-bottom: var(--space-2); }
 .rc-zoom-value { min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
@@ -2603,59 +2452,18 @@
 .rc-viewport.is-panning { cursor: grabbing; }
 .rc-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rc-stage { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; }
-.rc-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.rc-rubber { stroke: var(--text); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .rc-help { margin: var(--space-1) 0 0; }
-.rc-ports-note:empty { display: none; }
 .rc .room-row { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .rc .room-row:last-child { margin-bottom: 0; }
 .rc[data-rc-detail="mid"] .rr-dev-name,
 .rc[data-rc-detail="far"] :where(.rr-dev-name, .rack-cable-mark) { display: none; }
-/* Vollbild: Kopf, Kennzahlen, Notiz und Listen klappen ein; Werkzeugleiste, Patch-Leiste und Fläche bleiben. */
+/* Vollbild: Kopf, Kennzahlen, Notiz und Listen klappen ein; Werkzeugleiste und Fläche bleiben. */
 #view:has(.rc.is-full) :where(.view-header, [data-rc-collapse]) { display: none; }
 .rc.is-full .rc-help { display: none; }
-.rr-port { fill: transparent; stroke: var(--border-strong); stroke-width: 0.5; pointer-events: none; }
-.rc.is-ports-live .rr-port { pointer-events: all; cursor: pointer; }
-.rc.is-ports-live .rr-port:hover { stroke: var(--accent-solid); stroke-width: 1.4; }
-.rr-port.pt-belegt { fill: var(--accent-solid); fill-opacity: 0.7; stroke: var(--accent-solid); }
-.rr-port.pt-passend { fill: var(--accent-wash-strong); stroke: var(--accent-solid); stroke-width: 0.9; stroke-dasharray: 1.2 0.6; }
-.rr-port.pt-hinweis { stroke: var(--text); stroke-width: 0.8; stroke-dasharray: 0.4 0.6; }
-.rr-port.pt-unpassend { fill: var(--text); fill-opacity: 0.18; stroke: none; }
-.rr-port.pt-gewaehlt, .rr-port.is-start { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-dasharray: none; }
-.rr-port.pt-filtered { opacity: 0.15; }
-.rr-port.is-path { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: none; }
-.rc:not(.is-ports-live) .rr-dev.is-pick { cursor: zoom-in; }
-.pair-heads { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
-.pair-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.pair-stage { padding: var(--space-2); }
 .room-side-by-side { margin: 0 0 var(--space-2); }
 .room-group-title .room-side-by-side { margin: 0; }
-/* Schrankansicht: ein Zoom für Höchstgröße und Patch-Modus (racks-canvas-ui.js rackViewZoom); gedruckt in Grundgröße. */
-.rack-elevation { zoom: var(--rack-zoom, 1); }
-.rack-zoom-tools { margin: 0; }
-@media print { .rack-elevation { zoom: 1; } }
 .rc-stage.is-across { display: flex; align-items: flex-start; gap: var(--space-3); }
 .rc-stage.is-across .room-row { margin: 0; }
-/* Patch-Modus mit klickbaren Anschlüssen: die breite Klickfläche der Kabel läge über Nachbaranschlüssen. Ein Kabel
-   zeigt sich dann über seinen belegten Anschluss. */
-.rc.is-ports-live :where(.rack-cable-hit, .rack-cable-end) { pointer-events: none; }
-/* Schrankansicht (Entscheidung 2026-12-21): die Werkzeugleiste mit Seite, Legende und Größe klebt unter der Kopfleiste;
-   die Übersicht (Strom, Kabelliste, Verbindungen) bleibt neben dem Schrank sichtbar und scrollt bei Bedarf selbst.
-   --rack-toolbar-h misst racks-canvas-ui.js (rackZoomSettle). Am Handy und im Druck nichts davon. */
-@media screen and (min-width: 640px) {
-  .rack-toolbar { position: sticky; top: var(--shell-header-h, var(--header-h, 64px)); z-index: 5; background: var(--bg); padding-block: var(--space-2); }
-  .rack-layout:not(.is-stacked) { align-items: flex-start; }
-  .rack-layout:not(.is-stacked) .device-summary {
-    position: sticky;
-    top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--rack-toolbar-h, 56px) + var(--space-2));
-    max-height: calc(100vh - var(--shell-header-h, var(--header-h, 64px)) - var(--rack-toolbar-h, 56px) - var(--space-4));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-}
-/* Portnummern bleiben in der verkleinerten Schrankansicht lesbar: mindestens 6 px auf dem Bildschirm (Schrift in
-   Grundgröße gegen den Zoom gerechnet). Passt die Nummer nicht in den Anschluss, blendet racks-library-ui.js sie aus. */
-.rack-elevation .port.is-placed .port-nr { font-size: calc(max(1em, calc(6px / var(--rack-zoom, 1))) * var(--port-nr-fit, 1)); line-height: 1; letter-spacing: -0.02em; }
 /* Griff zum Umstellen eines Schranks im Raum (Review W3): bleibt auf dem Bildschirm 44 × 26 px groß, egal wie weit
    gezoomt ist; Ziehen anderswo verschiebt die Fläche. Ganz herausgezoomt (keine Namen mehr) ausgeblendet. */
 .rr-grip { cursor: grab; touch-action: none; }
@@ -2667,36 +2475,14 @@
 .rc[data-rc-detail="far"] .rr-grip { display: none; }
 @media print { .rr-grip { display: none; } }
 
-/* ── Live-Befunde f6 (Raum + Schränke nebeneinander) ─────────────────────────────────────────────────────────────
-   Nebeneinander: die Fläche ist so hoch wie die Zeichnung, die Seite rollt (Höhe setzt racks-canvas-ui.js). Ohne
-   will-change bleibt die Zeichnung bei jedem Maßstab Vektor (kein hochskaliertes Rasterbild). Patch-Modus in Raum und
-   nebeneinander: eine kompakte Zeile, die oben klebt; Kabel fangen dort keine Klicks (der Anschluss hat Vorrang). */
-.rc.is-page-scroll .rc-viewport { height: auto; }
-.rc.is-page-scroll [data-rc-full] { display: none; }
-.rc.is-patching .rack-cable { pointer-events: none; }
-.patch-bar.is-compact { gap: 0; padding: var(--space-2) var(--space-3); }
-.patch-compact-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
-.patch-compact-row .patch-status { flex: 1 1 16rem; margin: 0; }
-.patch-bar.is-compact .patch-defaults > summary { font-size: var(--fs-sm); }
-.patch-bar.is-compact { position: sticky; top: var(--shell-header-h, var(--header-h, 0px)); z-index: 30; box-shadow: var(--shadow-sm); }
-.patch-bar.is-compact .patch-defaults[open] { max-height: 50vh; overflow: auto; }
-/* Unter 641 px klebt unter der Kopfleiste die Kundenzeile der Shell (app-shell.css), darüber gibt es sie nicht. */
-@media (max-width: 640px) {
-  html:has(.shell-customer-bar) .patch-bar.is-compact { top: calc(var(--shell-header-h, var(--header-h, 0px)) + 44px + 2 * var(--space-2) + 1px); }
-  .patch-bar.is-compact .patch-compact-row .patch-status { font-size: var(--fs-sm); }
-}
 .rr-rack.is-snapback .rr-frame { stroke: var(--warn); stroke-width: 3; }
 @media (prefers-reduced-motion: no-preference) {
   .rr-rack.is-snapback { animation: rr-snapback 0.5s ease-out; }
   @keyframes rr-snapback { 0% { opacity: 0.4; } 100% { opacity: 1; } }
 }
-.rc-tools .pair-heads { margin: 0; gap: var(--space-1) var(--space-3); }
-@media (max-width: 640px) {
-  .patch-bar.is-compact .patch-defaults-sum { display: none; }
-}
 /* Raum: Schrankname in lesbarer Bildschirmgröße (--rr-name-px setzt racks-room-ui.js je Maßstab), der Griff steht darüber. */
 .rc .rr-rack-name { font-size: calc(var(--rr-name-px, 13) * 1px); }
-/* Buchsen und Nummern von Geräten ohne Herstellerzeichnung in Raum und „nebeneinander“ (Live-Befund n7). Nummern erst in
+/* Buchsen und Nummern von Geräten ohne Herstellerzeichnung im Raum (Live-Befund n7). Nummern erst in
    lesbarer Nähe (data-rc-detail="near"); belegt = gefüllt UND helle Nummer, nie nur Farbe (Tooltip/Liste nennen es). */
 .rr-socket { fill: var(--card); stroke: var(--border-strong); stroke-width: 0.5; }
 .rr-socket.is-used { fill: var(--accent-solid); fill-opacity: 0.7; stroke: var(--accent-solid); }

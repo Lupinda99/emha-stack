@@ -75,7 +75,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
 
   openDialog(`
     <h2>Viele Kabel stecken</h2>
-    <p class="muted">Erst vormerken, dann in einem Schritt stecken — es wird alles gesteckt oder nichts. Vorgaben für Felder ohne Angabe: ${escapeHtml(defaultsText)} (änderbar in der Vorgabeleiste des Patch-Modus).</p>
+    <p class="muted">Erst vormerken, dann in einem Schritt stecken — es wird alles gesteckt oder nichts. Vorgaben für Felder ohne Angabe: ${escapeHtml(defaultsText)} (änderbar im Patch-Modus unter „Nächstes Kabel“).</p>
     <div class="segmented bulk-tabs" role="group" aria-label="Eingabe">
       <button type="button" class="seg-btn" data-bulk-tab="click">Anklicken</button>
       <button type="button" class="seg-btn" data-bulk-tab="csv">Liste / CSV</button>

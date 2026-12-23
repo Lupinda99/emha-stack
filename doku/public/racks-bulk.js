@@ -254,8 +254,8 @@
   }
 
   // Paare prüfen, der Reihe nach auf dem gedachten Zustand. `items`: [{ a, b (Port-IDs oder null), errors: [Text],
-  // fields: { purpose, cable_color, cable_type, length_cm, vlan, note } (null = Vorgabe) }]. `defaults` wie die
-  // Vorgabeleiste: { purpose, cable_color, cable_type }. `estimate(a, b)` liefert eine geschätzte Länge in cm oder null.
+  // fields: { purpose, cable_color, cable_type, length_cm, vlan, note } (null = Vorgabe) }]. `defaults` = Angaben
+  // aus „Nächstes Kabel“ { purpose, cable_color, cable_type }. `estimate(a, b)` liefert eine geschätzte Länge in cm oder null.
   // Rückgabe je Eintrag { …item, aText, bText, errors, warnings, exists, op }: `exists` = genau dieses Kabel steckt schon
   // (wird übersprungen, kein Fehler); `op` = Schritt für den Server, nur wenn die Zeile gesteckt werden kann.
   function checkItems(g, items, { defaults = {}, estimate = null, where = (it, i) => `Nr. ${i + 1}` } = {}) {

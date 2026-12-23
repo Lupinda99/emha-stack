@@ -3,19 +3,22 @@
 // Gültigkeitsbereich, in index.html direkt nach app-customers.js geladen — Reihenfolge nicht ändern.
 
 // --- Schrank-Editor (rack elevation view) ---
-let pendingPortId = null;
-// Esc bricht die Portauswahl ab (Nutzerwunsch 2026-09-23). Ein einziger, global registrierter
-// Zuhörer statt einem pro Render: vor jedem renderRackView() wird der alte abgemeldet und durch
-// einen neuen mit frischem Closure (rack/devices/connections/templates) ersetzt.
-let rackEscHandler = null;
+let pendingPortId = null; // Startpunkt eines neuen Kabels außerhalb des Patch-Modus
 let focusFirstSlotForRack = null; // gerade angelegter Schrank: Fokus auf die erste freie HE
-let draggedDeviceId = null;
-let dragGrabOffsetPx = 0;
 // Per-viewer display preference (not shared data), same reasoning as the theme toggle — fine to
 // keep in localStorage rather than the database.
 let vlanColorMode = localStorage.getItem("doku_vlan_mode") === "1";
-// Rückruf-Satz des Patch-Modus der gerade gezeichneten Schrankansicht (für „Umstecken“ aus dem Verbindungsdialog).
+// Rückruf-Satz der gerade gezeigten Schrankansicht (ein Schrank, mehrere nebeneinander, Liste am Handy): neu laden, neu
+// zeichnen, Patch-Modus umschalten, Anschluss anklicken. Dialoge kennen damit nur „dieselbe Ansicht noch einmal“.
 let rackPatchCtx = null;
+const rackReload = () => rackPatchCtx.reload();
+const rackRedraw = () => rackPatchCtx.redraw();
+// Rückruf, der nur wirkt, solange die Seite offen ist, auf der er entstand: Speichern dauert, und wer inzwischen weiter
+// geklickt hat, soll nicht den Schrank über der neuen Seite sehen.
+const whileHere = (fn) => {
+  const turn = routeTurn;
+  return () => (turn === routeTurn ? fn() : undefined);
+};
 // Vorder- oder Rückansicht (Schrank Stufe 1): steht in der Adresse (#/schrank/<id>?seite=hinten),
 // renderRackEditor übernimmt sie von dort.
 let rackViewSide = "front";
@@ -91,9 +94,10 @@ function openFreePortDialog(devices, connections) {
 // Anschlüsse eines Geräts der anderen Seite, die zur gezeigten Seite zeigen, aber hinter einem Gerät dieser Seite
 // auf derselben HE liegen (z. B. Netzteil eines vorn eingebauten Servers, hinten verdeckt von der Steckdosenleiste):
 // als Liste, aus der man den Anschluss wie am Gerät anklickt (Verbindung ansehen bzw. als Startpunkt wählen).
-function openCoveredPortsDialog(ghost, ports, rack, devices, connections, templates) {
+function openCoveredPortsDialog(ghost, ports, connections, ctx) {
   const RM = window.dokuRackModel;
   const sideWord = RM.SIDE_LABELS[RM.sideOf(ghost)];
+  const started = patchUi.on ? !!(patchUi.pending || patchUi.moving) : pendingPortId !== null;
   openDialog(`
     <h2>Anschlüsse von „${escapeHtml(ghost.name)}“</h2>
     <p class="muted">${escapeHtml(ghost.name)} ist ${sideWord} eingebaut; diese Anschlüsse liegen hinter einem Gerät auf derselben Höheneinheit.</p>
@@ -102,7 +106,7 @@ function openCoveredPortsDialog(ghost, ports, rack, devices, connections, templa
         .map((p) => {
           const conn = connectionForPort(connections, p.id);
           const state = conn ? `verbunden${rackPeerText(p.id) ? " → " + escapeHtml(rackPeerText(p.id)) : ""}` : p.id === pendingPortId ? "Startpunkt gewählt" : "frei";
-          const action = conn ? "Verbindung ansehen" : meState.canWrite ? (pendingPortId === null ? "Als Startpunkt wählen" : "Hier verbinden") : "";
+          const action = conn ? "Verbindung ansehen" : meState.canWrite ? (started ? "Hier verbinden" : "Als Startpunkt wählen") : "";
           const shown = RM.portDisplay(p, ghost);
           return `<div class="list-row"><div><div class="name">${escapeHtml(shown)}${p.label && p.label !== shown ? ` <span class="muted">(${escapeHtml(p.label)})</span>` : ""}</div><div class="meta">${state}</div></div>
             ${action ? `<button type="button" class="btn btn-secondary btn-sm" data-covered-port="${p.id}">${action}</button>` : ""}</div>`;
@@ -115,7 +119,7 @@ function openCoveredPortsDialog(ghost, ports, rack, devices, connections, templa
   document.querySelectorAll("[data-covered-port]").forEach((btn) =>
     btn.addEventListener("click", () => {
       closeDialog();
-      onPortClick(Number(btn.dataset.coveredPort), rack, devices, connections, templates);
+      ctx.clickPort(Number(btn.dataset.coveredPort));
     })
   );
 }
@@ -248,7 +252,7 @@ function openEditRackDialog(rack) {
       if (fd.get("location_id") !== null) body.location_id = fd.get("location_id");
       await api(`/api/racks/${rack.id}`, { method: "PATCH", body: JSON.stringify(body) });
       closeDialog();
-      renderRackEditor(rack.id);
+      rackReload();
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("re-error")), err.message);
     }
@@ -285,6 +289,21 @@ async function fillRackLocationSelect(rack) {
     </select>`;
 }
 
+// Was eine Schrankansicht über den Schrank hinaus braucht, je Kunde: VLAN-Liste, Gegenstellen mit Namen statt „anderer
+// Schrank" (die Schrankantwort kennt nur Port-Kennungen; Index in rack-tools.js), Wege, Dosen und Rückseiten der
+// Patchfelder (racks-patch-ui.js).
+async function loadRackSurroundings(customerId) {
+  const turn = routeTurn;
+  const [vlans, conns] = await Promise.all([
+    api(`/api/customers/${customerId}/vlans`),
+    api(`/api/customers/${customerId}/connections`).catch(() => ({ connections: [] })),
+    patchLoadGraph(customerId),
+  ]);
+  if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen — deren Daten bleiben
+  rackVlansCache = vlans.items;
+  buildRackPeerIndex(conns.connections);
+}
+
 // `openDeviceId` (Deep-Link `#/schrank/<id>?geraet=<geräte-id>`): ein Schrankgerät hat keinen
 // eigenen Datensatz wie die Geräte der IT-Doku — „Bearbeiten" aus der Geräteakte führt deshalb in
 // den Schrank und öffnet dort gleich den Bearbeiten-Dialog dieses Geräts (ohne Schreibrecht nur den
@@ -292,6 +311,7 @@ async function fillRackLocationSelect(rack) {
 // `side` ('front'|'rear') kommt aus der Adresse (?seite=hinten); fehlt es (Neuladen nach dem
 // Speichern), bleibt die gerade gezeigte Seite.
 async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, wayPortId = null, quiet = false } = {}) {
+  const turn = routeTurn;
   if (side === "front" || side === "rear") {
     rackViewSide = side;
     rackView3d = false;
@@ -299,28 +319,20 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackView3d = true;
     if (view3d !== undefined) rack3dViewKey = rack3dViewFrom(view3d);
   }
-  // quiet (Patch-Modus): kein Ladebild dazwischen, die Seite bleibt, wo sie war.
-  const scrollY = window.scrollY;
-  if (!quiet) view.innerHTML = loadingHtml("Lädt Schrank …");
+  // quiet (nach einer Änderung): kein Ladebild dazwischen, die Seite bleibt, wo sie war.
+  if (!quiet) {
+    rackSelectedCableId = null;
+    view.innerHTML = loadingHtml("Lädt Schrank …");
+  }
   const [{ rack, devices, connections, room }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
   ]);
+  await loadRackSurroundings(rack.customer_id);
+  if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke (racks-room-ui.js).
   rackRoomContext = room || null;
-  rackVlansCache = (await api(`/api/customers/${rack.customer_id}/vlans`)).items;
-  // Gegenstellen mit Namen statt „anderer Schrank" (Spec §5.3): die Schrankantwort kennt nur
-  // Port-Kennungen, die Kundenliste der Verbindungen kennt zu jedem Port Schrank, Gerät und
-  // Portnummer. Einmal je Schrankaufruf geholt, danach fragt jede Stelle den Index in
-  // rack-tools.js.
-  try {
-    buildRackPeerIndex((await api(`/api/customers/${rack.customer_id}/connections`)).connections);
-  } catch {
-    buildRackPeerIndex([]);
-  }
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
-  // Patchen (racks-patch-ui.js): Wege, Dosen und Rückseiten der Patchfelder des ganzen Kunden.
-  await patchLoadGraph(rack.customer_id);
   // Sprung auf einen Weg (?weg=<port-id>): die Seite zeigen, auf der dieser Port liegt.
   const wayHit = wayPortId ? findPort(devices, wayPortId) : null;
   if (wayHit && side === undefined) {
@@ -335,8 +347,9 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
       rackView3d = false;
     }
   }
-  renderRackView(rack, devices, connections, templates);
-  if (quiet) window.scrollTo(0, scrollY);
+  const render = () => renderRackView(rack, devices, connections, templates);
+  if (quiet) rackKeepPlace(render);
+  else render();
   if (wayHit) view.querySelector(`.port[data-port-id="${wayHit.port.id}"]`)?.scrollIntoView({ block: "center" });
   if (focusFirstSlotForRack === rack.id) {
     focusFirstSlotForRack = null;
@@ -387,573 +400,338 @@ function findPort(devices, portId) {
   return null;
 }
 
-// "Welches Patchfeld hängt an welchem Switch" — an aggregated overview, independent of the
-// port-level detail in the elevation itself.
-// Seit Runde 3 (Spec §5.3) fallen Verbindungen in einen ANDEREN Schrank nicht mehr stillschweigend
-// heraus: sie bekommen eine eigene Zeile mit Schrankname · Gerätename. Anklickbar sind sie nicht —
-// der Paardialog darunter arbeitet mit Gerätekennungen dieses Schranks, und die Gegenstelle liegt
-// per Definition außerhalb.
-function devicePairSummary(devices, connections) {
-  const pairs = new Map();
-  for (const c of connections) {
-    const a = findPort(devices, c.port_a_id);
-    const b = findPort(devices, c.port_b_id);
-    if (a && b) {
-      const key = [a.device.id, b.device.id].sort((x, y) => x - y).join("-");
-      if (!pairs.has(key)) pairs.set(key, { a: a.device, b: b.device, count: 0, external: false });
-      pairs.get(key).count++;
-      continue;
-    }
-    const local = a || b;
-    if (!local) continue;
-    const peer = rackPeerFor(local.port.id);
-    const peerName = peer ? `${peer.rack} / ${peer.device}` : "anderer Schrank";
-    const key = `ext:${local.device.id}:${peerName}`;
-    if (!pairs.has(key)) {
-      pairs.set(key, { a: local.device, b: { id: null, name: peerName }, count: 0, external: true });
-    }
-    pairs.get(key).count++;
-  }
-  return Array.from(pairs.values()).sort((x, y) => y.count - x.count);
-}
+// --- Arbeitsfläche der Schrankansicht -----------------------------------------------------------------------------------
+//
+// Gleicher Aufbau für einen Schrank und für mehrere nebeneinander (racks-pair-ui.js): oben eine klebende Leiste (Ansicht,
+// Kabel-Schalter, Größe) mit der schmalen Zeile für den laufenden Schritt, darunter links die Fläche (racks-stage-ui.js),
+// rechts am Rand die Kabelübersicht (racks-side-ui.js). `ws` = { units, devices, connections, customerId, ctx }.
 
-function connectionsForPair(devices, connections, deviceAId, deviceBId) {
-  const target = [deviceAId, deviceBId].sort((x, y) => x - y).join("-");
-  return connections.filter((c) => {
-    const a = findPort(devices, c.port_a_id);
-    const b = findPort(devices, c.port_b_id);
-    if (!a || !b) return false;
-    return [a.device.id, b.device.id].sort((x, y) => x - y).join("-") === target;
-  });
-}
-
-function openPairConnectionsDialog(rack, devices, connections, templates, deviceAId, deviceBId) {
-  const deviceA = devices.find((d) => d.id === deviceAId);
-  const deviceB = devices.find((d) => d.id === deviceBId);
-  const list = connectionsForPair(devices, connections, deviceAId, deviceBId);
-  openDialog(`
-    <h2>${escapeHtml(deviceA ? deviceA.name : "?")} ↔ ${escapeHtml(deviceB ? deviceB.name : "?")}</h2>
-    <div class="list">
-      ${list
-        .map((c) => {
-          const a = findPort(devices, c.port_a_id);
-          const b = findPort(devices, c.port_b_id);
-          if (!a || !b) return "";
-          const meta = [
-            c.trunk
-              ? "Trunk · native " + (c.vlan || "—") + (c.tagged_vlans ? " · getaggt " + escapeHtml(c.tagged_vlans) : "")
-              : c.vlan
-              ? "VLAN " + c.vlan
-              : "",
-            c.speed ? escapeHtml(c.speed) : "",
-            c.cable_type ? escapeHtml(c.cable_type) : "",
-            c.note ? escapeHtml(c.note) : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          return `<div class="list-row">
-            <div>
-              <div class="name">${escapeHtml(a.device.name)} ${escapeHtml(window.dokuRackModel.portDisplay(a.port, a.device))} ↔ ${escapeHtml(
-            b.device.name
-          )} ${escapeHtml(window.dokuRackModel.portDisplay(b.port, b.device))}</div>
-              ${meta ? `<div class="meta">${meta}</div>` : ""}
-            </div>
-            <button type="button" class="btn btn-danger" data-disconnect-id="${c.id}">Trennen</button>
-          </div>`;
-        })
-        .join("")}
-    </div>
-    <div class="actions"><button type="button" class="btn btn-ghost" id="p-close">Schließen</button></div>
-  `);
-  document.getElementById("p-close").addEventListener("click", closeDialog);
-  dialogContent.querySelectorAll("[data-disconnect-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try {
-        await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
-      } catch (err) {
-        stackDialog.error(err.message);
-        return;
+// Rückrufe einer Arbeitsfläche. reload = Daten neu holen (die Seite bleibt, wo sie war), render = mit denselben Daten ganz
+// neu zeichnen, hash(on) = Adresse mit bzw. ohne Patch-Modus.
+function rackWorkCtx(ws, { reload, render, hash }) {
+  const ctx = {
+    rackIds: ws.units.map((x) => x.rack.id),
+    reload: whileHere(reload),
+    render: whileHere(render),
+    redraw: whileHere(() => rackWorkSync(ws)),
+    setMode: (on) => {
+      patchUi.on = on;
+      if (!on) {
+        patchUi.pending = null;
+        patchUi.moving = null;
       }
-      closeDialog();
-      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
-      renderRackEditor(rack.id);
+      patchUi.status = "";
+      patchUi.filterFree = false;
+      patchUi.filterPurpose = "";
+      pendingPortId = null;
+      history.pushState(null, "", hash(on));
+      rackKeepPlace(render);
+      // Den Knopf „Patchen“ gibt es im Patch-Modus nicht: dort steht der Fokus auf seinem Gegenstück „Fertig“.
+      (on ? view.querySelector("[data-patch-off]") : document.getElementById("rack-patch-toggle"))?.focus({ preventScroll: true });
+    },
+    anchorFor: (id) => view.querySelector(`.rack-stage .port[data-port-id="${id}"]`),
+    focusPort: (id) => ctx.anchorFor(id)?.focus({ preventScroll: true }),
+    clickPort: (id) => (patchUi.on ? patchClick(id, ctx) : onPortClick(id, ws)),
+    openDetails: (id) => onPortClick(id, ws),
+  };
+  return ctx;
+}
+
+// Neu zeichnen, ohne dass etwas springt: Bildlauf der Seite, der Kabelübersicht und der Fläche, Fokus am Anschluss.
+function rackKeepPlace(render) {
+  const pageTop = window.scrollY;
+  const listTop = view.querySelector("[data-side-list]")?.scrollTop || 0;
+  const stageLeft = view.querySelector(".rack-stage")?.scrollLeft || 0;
+  const port = document.activeElement?.closest?.(".rack-stage .port")?.dataset.portId;
+  render();
+  const list = view.querySelector("[data-side-list]");
+  if (list) list.scrollTop = listTop;
+  const stage = view.querySelector(".rack-stage");
+  if (stage) stage.scrollLeft = stageLeft;
+  window.scrollTo(0, pageTop);
+  if (port) view.querySelector(`.rack-stage .port[data-port-id="${port}"]`)?.focus({ preventScroll: true });
+}
+
+// Laufender Schritt. Im Patch-Modus eine feste Zeile unter der Leiste. Sonst gibt es sie nur, solange ein Startpunkt gewählt
+// ist, und zwar unten schwebend — in der Leiste schöbe sie den Schrank beim ersten Klick unter dem Zeiger weg.
+function rackStripHtml(ws) {
+  if (patchUi.on) return patchStripHtml(ws.ctx.rackIds);
+  const start = pendingPortId !== null ? findPort(ws.devices, pendingPortId) : null;
+  if (!start) return "";
+  return `<div class="patch-strip is-floating" role="group" aria-label="Neues Kabel">
+    <p class="patch-status" role="status" aria-live="polite"><span class="patch-step">Von</span> <strong>${escapeHtml(start.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(start.port, start.device))}</strong> <span>→ jetzt den zweiten Anschluss anklicken</span></p>
+    <div class="cluster">
+      <button type="button" class="btn btn-ghost btn-sm" data-strip-cross title="Zweiten Anschluss in einem anderen Schrank wählen">In anderem Schrank …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-strip-cancel title="Esc">Abbrechen</button>
+    </div>
+  </div>`;
+}
+
+function rackBarsHtml(ws, { left, in3d = false }) {
+  // „VLAN-Farben“ nur, wo es VLANs einzufärben gibt.
+  const vlan = usedVlans(ws.connections).length
+    ? `<button type="button" class="chip" id="vlan-mode-btn" aria-pressed="${vlanColorMode}" title="Belegte Anschlüsse nach VLAN einfärben">VLAN-Farben</button>`
+    : "";
+  return `<div class="rack-bars no-print">
+    <div class="rack-toolbar">
+      ${left}
+      ${rackCableLegendHtml(ws.connections, { in3d })}
+      ${in3d ? "" : `${vlan}
+      <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackSideToggleHtml()}</div>`}
+    </div>
+    ${in3d ? "" : `<div data-rack-strip>${rackStripHtml(ws)}</div>`}
+    <div data-rack-path>${patchPathBarHtml()}</div>
+  </div>`;
+}
+
+function rackWorkHtml(ws) {
+  return `<div class="rack-work${rackSideVisible() ? "" : " is-side-hidden"}">
+    <div class="rack-stage" data-rack-stage></div>
+    ${rackSideHtml(ws)}
+  </div>`;
+}
+
+// Leiste, Kabelübersicht und Fläche nach dem Einsetzen verdrahten. Rückgabe: die Fläche (racks-stage-ui.js).
+function rackWorkMount(ws) {
+  const { ctx } = ws;
+  rackPatchCtx = ctx;
+  patchUi.ctx = patchUi.on ? ctx : null;
+  rackBarsWatch();
+  const stage = rackStageMount(view.querySelector("[data-rack-stage]"), ws);
+  ws.onSelect = (id, { scroll }) => {
+    rackStageWires(stage);
+    if (scroll && id != null) rackStageReveal(stage, id);
+  };
+  rackSideWire(view);
+  if (patchUi.on) patchWireBar(view.querySelector("#rack-side"), ctx);
+  rackStripWire(ws);
+  wireRackZoomTools(view, stage);
+  wireRackSideToggle(view, () => {
+    rackWorkSync(ws);
+    stage.draw();
+  });
+  wireRackCableLegend(view, () => stage.draw());
+  document.getElementById("vlan-mode-btn")?.addEventListener("click", (ev) => {
+    vlanColorMode = !vlanColorMode;
+    localStorage.setItem("doku_vlan_mode", vlanColorMode ? "1" : "0");
+    ev.currentTarget.setAttribute("aria-pressed", String(vlanColorMode));
+    rackSideVlanSync();
+    stage.draw();
+  });
+  document.getElementById("rack-patch-toggle")?.addEventListener("click", () => ctx.setMode(true));
+  return stage;
+}
+
+function rackStripWire(ws) {
+  patchWirePathBar(view.querySelector("[data-rack-path]"), ws.ctx.redraw);
+  const strip = view.querySelector("[data-rack-strip]");
+  if (!strip) return;
+  if (patchUi.on) patchWireBar(strip, ws.ctx);
+  strip.querySelector("[data-patch-show-next]")?.addEventListener("click", () => view.querySelector("[data-rack-side-toggle]")?.click());
+  strip.querySelector("[data-strip-cancel]")?.addEventListener("click", rackPendingCancel);
+  strip.querySelector("[data-strip-cross]")?.addEventListener("click", () => {
+    const startId = pendingPortId;
+    openRackTargetPicker(ws.customerId, {
+      excludePortId: startId,
+      onPick: (targetPortId, targetText) => openCreateConnectionDialog(ws, startId, targetPortId, targetText),
     });
   });
 }
 
-// Hinweiszeile über dem Schrank: normalerweise die kurze Erklärung, während eine Portauswahl
-// läuft stattdessen Startpunkt + Anleitung (Nutzerwunsch 2026-09-23 — ersetzt die frühere
-// Beschriftungsabfrage beim ersten Klick, die jetzt entfällt). `aria-live` sagt Screenreadern
-// auch ohne Fokuswechsel, dass jetzt ein Zielport gefragt ist.
-function rackHintHtml(pendingInfo) {
-  if (patchUi.on) return ""; // im Patch-Modus erklärt die Vorgabeleiste (racks-patch-ui.js)
-  if (!pendingInfo && !meState.canWrite) {
-    // Lesende Konten: nur das, was sie tun können (kein Verbinden, kein Verschieben).
-    return `<p class="muted no-print">Klick auf einen belegten Port zeigt die Verbindung.</p>`;
+// Nur der Zustand hat sich geändert (Startpunkt, Meldung, Weg, Filter): Zeile, Wegleiste und Anschlüsse nachziehen. Die Fläche
+// wird nicht neu gebaut — Zeiger, Fokus und Bildlauf bleiben.
+function rackWorkSync(ws) {
+  const strip = view.querySelector("[data-rack-strip]");
+  if (strip) strip.innerHTML = rackStripHtml(ws);
+  const path = view.querySelector("[data-rack-path]");
+  if (path) path.innerHTML = patchPathBarHtml();
+  rackStripWire(ws);
+  rackBarsSync();
+  if (rackStage && rackStage.host.isConnected) rackStageState(rackStage);
+}
+
+function rackPendingCancel() {
+  pendingPortId = null;
+  rackRedraw();
+}
+
+// Esc: erst einen vorgemerkten Startpunkt verwerfen (im Patch-Modus macht das racks-patch-ui.js), dann die Auswahl eines
+// Kabels aufheben. Einmal angemeldet; wirkt nur, solange eine Schrankansicht offen ist.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || ev.defaultPrevented || !view.querySelector("#rack-side") || document.querySelector(".overlay .dialog-card, dialog[open], .port-popover")) return;
+  if (!patchUi.on && pendingPortId !== null) rackPendingCancel();
+  else if (rackSelectedCableId !== null && !patchUi.pending && !patchUi.moving) rackSelectCable(null);
+});
+
+// Das Überfallmenü eines Geräts (⋯, Rechtsklick), mit ausgeschriebenen Beschriftungen statt Kürzeln.
+function rackDeviceMenuItems(m, device, ws) {
+  const { rack, devices } = m;
+  const M = window.dokuRackModel;
+  const items = [];
+  // Anschlüsse eines Geräts der anderen Seite, die dieses Gerät auf derselben HE verdeckt (Rückansicht: Netzteile)
+  for (const g of m.shown.includes(device) ? m.ghosts : []) {
+    if (!M.overlapsU(g, device)) continue;
+    const ids = new Set(m.facing(g).map((pl) => pl.portId));
+    const hiddenPorts = g.ports.filter((p) => ids.has(p.id));
+    if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${M.SIDE_LABELS[M.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, ws.connections, ws.ctx) });
   }
-  if (!pendingInfo) {
-    return `<p class="muted no-print">Klick auf einen freien Port markiert ihn als Startpunkt, Klick auf einen zweiten freien Port verbindet beide. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>`;
+  if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
+  if (meState.canWrite && window.dokuRackShelf.isDesk(device)) {
+    items.push({ label: "Auf Fachboden umstellen …", onClick: () => openDeskMoveDialog(device, rack, devices) });
   }
-  return `<p class="muted no-print rack-hint-pending" role="status" aria-live="polite">
-    › Startpunkt: <strong>${escapeHtml(pendingInfo.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(pendingInfo.port, pendingInfo.device))}</strong> —
-    jetzt Zielport wählen. Esc oder Klick auf den Startport bricht ab.
-    <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cross">Gegenstelle in anderem Schrank…</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cancel">Abbrechen</button>
-  </p>`;
+  if (meState.canWrite && window.dokuRackShelf.isShelf(device)) {
+    items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: m.side, onDone: rackReload }) });
+  }
+  if (device.ports.length > 0) items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
+  if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
+    items.push({ label: "Dosen und Rückseite …", onClick: () => openPatchOutletDialog(device.id, ws.ctx) });
+  }
+  if (device.inventory) items.push({ label: "Inventar öffnen", href: `#/kunden/${rack.customer_id}/geraete/${device.inventory.id}` });
+  items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
+  if (meState.canWrite) items.push({ label: "Gerät löschen", danger: true, onClick: () => deleteRackDevice(device, devices) });
+  return items;
+}
+
+async function deleteRackDevice(device, devices) {
+  // Fachboden mit Geräten: die Rückfrage nennt sie, dann gehen sie mit (einzeln wiederherstellbar).
+  const onShelf = devices.filter((d) => d.shelf_id === device.id);
+  const question = onShelf.length
+    ? `Auf dem Fachboden „${device.name}“ stehen ${onShelf.length === 1 ? "ein Gerät" : `${onShelf.length} Geräte`}: ${onShelf.map((d) => `„${d.name}“`).join(", ")}. Boden samt ${onShelf.length === 1 ? "diesem Gerät" : "diesen Geräten"}, Ports und Verbindungen in den Papierkorb legen? Alles lässt sich 30 Tage lang wiederherstellen (erst den Boden, dann die Geräte).`
+    : `„${device.name}“ samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`;
+  if (!await stackDialog.confirm(question, onShelf.length ? { title: "Fachboden ausbauen", confirmLabel: "Samt Geräten in den Papierkorb" } : undefined)) return;
+  try {
+    await api(`/api/devices/${device.id}${onShelf.length ? "?samt_geraeten=1" : ""}`, { method: "DELETE" });
+    showTrashToast();
+    await rackReload();
+  } catch (err) {
+    stackDialog.error(err.message);
+  }
 }
 
 // Patchen am Handy (2026-12-22, racks-patch-mobile-ui.js): unter 640 px zeigt der Patch-Modus Listen statt der
-// Zeichnung — Geräte des Schranks, dann die Anschlüsse eines Geräts mit Nummer, Zustand und Weg. Gesteckt wird über
-// dieselben Funktionen wie am Rechner; über 640 px wird diese Funktion nie aufgerufen.
-function renderRackPatchMobile(rack, devices, connections, templates) {
-  setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
+// Zeichnung — Geräte des Schranks (oder der Schränke nebeneinander), dann die Anschlüsse eines Geräts mit Nummer, Zustand
+// und Weg. Gesteckt wird über dieselben Funktionen wie am Rechner; über 640 px wird diese Funktion nie aufgerufen.
+function renderRackPatchMobile(ws, { crumbs, title }) {
   pendingPortId = null;
-  const ctx = {
-    rackIds: [rack.id],
-    redraw: () => renderRackView(rack, devices, connections, templates),
-    reload: () => renderRackEditor(rack.id, { quiet: true }),
-    setMode: (on) => {
-      patchUi.on = on;
-      patchUi.pending = on ? patchUi.pending : null;
-      patchUi.moving = on ? patchUi.moving : null;
-      patchUi.status = "";
-      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, on));
-      renderRackView(rack, devices, connections, templates);
-      if (!on) window.scrollTo(0, 0);
-    },
-    focusPort: (id) => view.querySelector(`[data-pm-port="${id}"]`)?.focus({ preventScroll: true }),
-    openDetails: (id) => onPortClick(id, rack, devices, connections, templates),
-  };
+  const { ctx } = ws;
+  // Liste statt Fläche: ein belegter Anschluss öffnet den Dialog (kein Fenster am Anschluss), jeder Schritt zeichnet neu.
+  ctx.anchorFor = null;
+  ctx.redraw = ctx.render;
+  ctx.focusPort = (id) => view.querySelector(`[data-pm-port="${id}"]`)?.focus({ preventScroll: true });
+  rackPatchCtx = ctx;
   patchUi.ctx = ctx;
   const headHtml = pageHeadHtml({
-    crumbs: rackCrumbs(rack, rackRoomContext),
-    title: rack.name,
+    crumbs, title,
     intro: meState.canWrite ? "Patchen: Anschlüsse als Liste." : "Anschlüsse als Liste.",
     cls: "patch-m-head",
     actionsCls: "no-print",
     actions: `<button type="button" class="btn btn-primary" data-patch-off>${meState.canWrite ? "Fertig" : "Zur Schrankansicht"}</button>`,
   });
-  renderPatchMobile(view, rack, ctx, headHtml);
+  renderPatchMobile(view, ws.units.map((x) => x.rack), ctx, headHtml);
 }
 
 function renderRackView(rack, devices, connections, templates) {
   rack3dClose();
-  if (patchUi.on && !rackView3d && patchMobileNarrow()) return renderRackPatchMobile(rack, devices, connections, templates);
   const RM = window.dokuRackModel;
-  // Vorder-/Rückansicht (Stufe 1): voll gezeichnet werden die Geräte der gezeigten Seite, die der
-  // anderen Seite nur angedeutet — mit den Ports, die zu dieser Seite zeigen (Netzteile eines vorn
-  // eingebauten Servers erscheinen hinten). Angedeutete Geräte liegen im DOM vor den vollen, damit
-  // ein Gerät auf derselben HE sie überdeckt.
+  // Vorder-/Rückansicht (Stufe 1): voll gezeichnet werden die Geräte der gezeigten Seite, die der anderen Seite nur
+  // angedeutet — mit den Ports, die zu dieser Seite zeigen (racks-stage-ui.js).
   const side = rackViewSide;
-  // Tischgeräte auf Fachböden (2026-12-20) belegen keine HE: sie werden im Boden gezeichnet (racks-shelf-ui.js),
-  // in beiden Ansichten voll — von vorn ihre Vorderseite, von hinten ihre Rückseite.
-  const SH = window.dokuRackShelf;
-  const rackDevices = devices.filter((d) => !SH.isDesk(d));
-  const shownDevices = rackDevices.filter((d) => RM.sideOf(d) === side);
-  const ghostDevices = rackDevices.filter((d) => RM.sideOf(d) !== side);
-  // Port-Plätze (Stufe 2): jedes Gerät bekommt seine Lage je Port — nach Bibliotheksmodell, sonst als
-  // Ersatzraster (racks-library.js). Welche Ports auf die gezeigte Seite zeigen, entscheidet dasselbe
-  // Ergebnis; ohne Modell ist das genau die Regel aus Stufe 1 (portFace in racks-model.js).
-  const LIB = window.dokuRackLibrary;
-  const layouts = new Map(devices.map((d) => [d.id, LIB.portPositions(d)]));
-  const isLayout = (d) => layouts.get(d.id).source === "library";
-  const placedOnSide = (d) => layouts.get(d.id).ports.filter((pl) => pl.rackFace === side);
-  const facing = (d) => {
-    const ids = new Set(placedOnSide(d).map((pl) => pl.portId));
-    return d.ports.filter((p) => ids.has(p.id));
-  };
-  const typesUsed = [...new Set(devices.map((d) => d.type))];
+  const ws = { units: [{ rack, devices, side }], devices, connections, customerId: rack.customer_id };
+  const render = () => renderRackView(rack, devices, connections, templates);
+  ws.ctx = rackWorkCtx(ws, {
+    render,
+    reload: () => renderRackEditor(rack.id, { quiet: true }),
+    hash: (on) => patchViewHash("rack", rack.id, rackView3d ? "3d" : rackViewSide, on),
+  });
   setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
-  // Real 1U hardware with >24 ports (e.g. a 48-port switch) is physically two rows of ports, not
-  // one wide row — mirror that so the rack stays a realistic, compact width instead of needing
-  // to fit 48 ports side by side.
-  const rj45PerRow = (count) => (count > 24 ? Math.ceil(count / 2) : count);
-  const sfpRows = (device) => (device.sfp_port_count > 0 && device.port_count > 24 ? 2 : 1);
-  // Beschriftete Ports brauchen eine zweite Zeile und damit breitere Kästchen — aber nur das
-  // GERÄT, an dem wirklich etwas beschriftet ist (Spec §5.2). Innerhalb einer Blende sind alle
-  // Kästchen gleich groß, zwischen zwei Geräten dürfen sie sich unterscheiden; sonst würde eine
-  // einzige Dosenbeschriftung den ganzen Schrank auseinanderziehen. Im Kompakt-Modus steht die
-  // Beschriftung nur im `title` — dort ist keine zweite Zeile mehr übrig. Die Zahlen hier und die
-  // in styles.css (--port-w) gehören zusammen.
-  const compact = rackCompactEnabled();
-  // Herstellerplatten: volle Zeichnung (Gitter, LEDs, Beschriftung) nur in normaler Größe und bis 30 Geräte,
-  // sonst die einfache Stufe (Gehäuse, Schächte, Buchsen) — der große Schrank bleibt flüssig.
-  const panelSimple = compact || devices.length > 30;
-  // Geräte mit Modell zeigen die Beschriftung nur im Tooltip und in der Kabelliste: ihre zwei Portreihen
-  // haben in einer HE keine Zeile für den Text.
-  const deviceHasLabels = (d) => !compact && !isLayout(d) && d.ports.some((p) => p.label);
-  const portStepFor = (d) => (compact ? 20 : deviceHasLabels(d) ? 46 : 24);
-  const u = rackUnitPx();
-  // `f` (0,75 bis 1) streckt oder staucht nur Geräte mit Bibliotheksmodell: ihre Ports sitzen als Anteil der Blende
-  // und werden mit ihr schmaler. Reihen ohne Modell behalten ihre feste Breite.
-  const rowWidth = (d, f = 1) => {
-    if (isLayout(d)) return 12 + LIB.layoutMinWidth(placedOnSide(d), portStepFor(d) * f);
-    const ports = facing(d);
-    const n = (kind) => ports.filter((p) => p.kind === kind).length;
-    const rj45 = ports.length - n("sfp") - n("power");
-    return 40 +
-      rj45PerRow(rj45) * portStepFor(d) +
-      (n("sfp") > 0 ? 16 + Math.ceil(n("sfp") / sfpRows(d)) * portStepFor(d) : 0) +
-      (n("power") > 0 ? 16 + n("power") * portStepFor(d) : 0);
-  };
-  const widest = (f) => Math.max(280, rackDevices.reduce((max, d) => Math.max(max, rowWidth(d, f)), 0), rackShelfMinWidth(devices, layouts, side));
-  // Passt der Schrank samt Kabelwegen und Zielangaben nicht in die Breite der Seite, wird er (bis auf drei Viertel)
-  // schmaler gezeichnet, statt waagerecht zu scrollen. Die Zielangaben der Stummel brauchen 190 px, die Kabelwege ca. 60.
-  const portIds = new Set(devices.flatMap((d) => d.ports.map((p) => p.id)));
-  const hasStubs = connections.some((c) => portIds.has(c.port_a_id) !== portIds.has(c.port_b_id));
-  // Größe (2026-12-21): ein Zoom für die ganze Zeichnung — Vorgabe 32–40 px je HE, „Einpassen“ oder die gemerkte
-  // Wahl; im Patch-Modus am Handy mindestens 2× (racks-canvas-ui.js rackViewZoom). Gezeichnet wird in
-  // Grundgröße, verkleinert per CSS zoom — die verfügbare Breite gilt deshalb in Grundgröße geteilt durch den Zoom.
-  const zoom = rackViewZoom(rack.height_u);
-  const room = rackAvailableWidth() / zoom.zoom - (hasStubs ? 190 : 0) - 60;
-  let fitFactor = 1;
-  while (fitFactor > 0.75 && widest(fitFactor) > room) fitFactor = Math.round((fitFactor - 0.05) * 100) / 100;
-  const bodyWidth = widest(fitFactor);
+  const crumbs = rackCrumbs(rack, rackRoomContext);
+  if (patchUi.on && !rackView3d && patchMobileNarrow()) return renderRackPatchMobile(ws, { crumbs, title: rack.name });
   // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt (gemeinsame Zählung, racks-model.js).
   const usedU = RM.usedUnits(devices);
-  const pairs = devicePairSummary(devices, connections);
-  const vlansInUse = usedVlans(connections);
-  const today = new Date().toLocaleDateString("de-DE");
+  const patching = patchUi.on && !rackView3d;
 
   view.innerHTML = `
-    ${rackSkipHtml(rack, devices, side)}
+    ${rackView3d || patching ? "" : rackSkipHtml(rack, devices, side)}
     ${pageHeadHtml({
-      crumbs: rackCrumbs(rack, rackRoomContext),
+      crumbs,
       title: rack.name,
-      titleHtml: `${escapeHtml(rack.name)} <span class="muted text-base fw-normal">· ${rack.height_u} HE</span>`,
-      belowHtml: rackUsageHtml(usedU, rack.height_u) + rackNeighboursHtml(rackRoomContext),
+      cls: "rack-head",
+      statusHtml: `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
-          { label: `Kompakt: ${compact ? "An" : "Aus"}`, id: "rack-compact-btn" },
-          { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
-          { label: "QR-Code", id: "qr-btn" },
-          { label: "Fotos", id: "rack-photos-btn" },
-          { label: "Drucken", id: "print-btn" },
-          { label: "Schrankblatt drucken (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
           ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
           { label: "Patchliste dieses Schranks …", id: "rack-patchlist-btn" },
-          { label: "Kabel-Beschriftung drucken", id: "rack-cablelabels-btn" },
           { label: "Dosenliste des Kunden …", id: "rack-outlets-btn" },
+          { group: "Drucken" },
+          { label: "Ansicht drucken", id: "print-btn" },
+          { label: "Schrankblatt (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
+          { label: "Kabel-Beschriftung", id: "rack-cablelabels-btn" },
+          { label: "QR-Code", id: "qr-btn" },
+          { group: "Schrank" },
+          { label: "Fotos", id: "rack-photos-btn" },
+          { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
           ...(rackRoomContext ? [{ label: `Raum „${rackRoomContext.name}“ öffnen`, href: `#/raum/${rackRoomContext.id}` }] : []),
           ...(meState.canWrite ? [{ label: rackRoomContext ? "Im Raum verschieben …" : "In einen Raum stellen …", id: "rack-room-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
         ])}
-        ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
+        <button type="button" class="btn btn-secondary" id="rack-pair-btn">Schrank daneben …</button>
+        ${meState.canWrite && !rackView3d && !patching ? `<button type="button" class="btn btn-secondary" id="rack-patch-toggle">Patchen</button>` : ""}
+        ${meState.canWrite && !patching ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     ${rackView3d ? "" : `<p class="patch-m-entry no-print"><button type="button" class="btn btn-secondary" id="rack-patch-mobile">${meState.canWrite ? "Patchen: Anschlüsse als Liste" : "Anschlüsse als Liste"}</button></p>`}
-    <div class="rack-toolbar no-print">
-      ${rackSideSwitchHtml(devices, side, rackView3d)}
-      ${rackCableLegendHtml(connections)}
-      ${rackView3d ? "" : patchRearLegendHtml([rack.id])}
-      ${rackView3d ? "" : rackZoomToolsHtml(zoom)}
-      <div class="cluster">
-        <button type="button" class="btn btn-ghost" id="rack-pair-btn">Zweiten Schrank daneben …</button>
-        ${meState.canWrite && !rackView3d ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="rack-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
-        <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
-        <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
-    vlanColorMode ? "An" : "Aus"
-  }</button>
-      </div>
-    </div>
+    ${rackBarsHtml(ws, { left: rackSideSwitchHtml(devices, side, rackView3d), in3d: rackView3d })}
     ${rackView3d ? "" : rackEmptyHintHtml(devices)}
-    ${rackView3d || !patchUi.on ? "" : patchBarHtml("rack")}
-    ${rackView3d ? "" : rackHintHtml(pendingPortId !== null ? findPort(devices, pendingPortId) : null)}
-    ${patchPathBarHtml()}
     <div class="rack-print-header">
       <div>
         <strong>${escapeHtml(rack.customer_name)} · ${escapeHtml(rack.name)}</strong>
-        <div class="muted">${rack.height_u} HE · Stand ${today}</div>
+        <div class="muted">${rack.height_u} HE · Stand ${new Date().toLocaleDateString("de-DE")}</div>
       </div>
       <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code" width="88" height="88">
     </div>
-    ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<p class="muted rack-scroll-hint no-print">Der Schrank ist breiter als der Bildschirm: in der Karte seitlich wischen.</p>
-    <div class="rack-layout">
-      <div class="rack-elevation${patchUi.on ? " is-patching" : ""}" role="region" aria-label="Schrank, seitlich scrollbar" tabindex="0" style="--rack-zoom:${zoom.zoom}">
-        <div class="rack-ruler" style="height:${rack.height_u * u}px">
-          ${Array.from({ length: rack.height_u }, (_, i) => {
-            const he = i + 1;
-            return `<span class="tick" style="top:${i * u + u / 2}px">${he}</span>`;
-          }).join("")}
-        </div>
-        <div class="rack-body${compact ? " compact" : ""}" id="rack-body" style="height:${
-    rack.height_u * u
-  }px; width:${bodyWidth}px">
-          ${rackSlotsHtml(rack, devices, side)}
-          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d), layout: layouts.get(d.id), face: side, simple: panelSimple })).join("")}
-          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d), layout: layouts.get(d.id), face: side, simple: panelSimple })).join("")}
-          ${rackDeskDevicesHtml(rack, devices, connections, { layouts, side, facing, simple: panelSimple })}
-        </div>
-      </div>
-      <div class="device-summary">
-        ${rackPowerHtml(devices, connections)}
-        ${rackCableListHtml(devices, connections)}
-        <div class="rack-pairs">
-        <h2>Verbindungsübersicht</h2>
-        ${
-          pairs.length === 0
-            ? `<p class="muted">Noch keine Verbindungen.</p>`
-            : pairs
-                .map((p) =>
-                  p.external
-                    ? `<div class="summary-row is-external"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
-                        p.b.name
-                      )}</span><span class="summary-count">${p.count}</span></div>`
-                    : `<button type="button" class="summary-row" data-device-a="${p.a.id}" data-device-b="${
-                        p.b.id
-                      }"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
-                        p.b.name
-                      )}</span><span class="summary-count">${p.count}</span></button>`
-                )
-                .join("")
-        }
-        </div>
-      </div>
-    </div>`}
-    ${
-      typesUsed.length > 0
-        ? `<div class="rack-legend">${typesUsed
-            .map(
-              (t) =>
-                `<span class="item"><span class="swatch" style="background:var(--type-${t})"></span>${TYPE_LABELS[t]}</span>`
-            )
-            .join("")}</div>`
-        : ""
-    }
-    ${
-      vlanColorMode && vlansInUse.length > 0
-        ? `<div class="rack-legend">${vlansInUse
-            .map(
-              (v) =>
-                `<span class="item"><span class="swatch" style="background:${vlanColor(v)}"></span>VLAN ${v}</span>`
-            )
-            .join("")}</div>`
-        : ""
-    }
-  `;
+    ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : rackWorkHtml(ws)}`;
 
-  // Solange ein Startport vorgemerkt ist: Esc bricht ab (global, damit der Fokus nicht extra auf
-  // dem Port liegen muss), die beiden Knöpfe im Hinweisstreifen decken ab, was vorher im
-  // entfallenen Popover steckte (Gegenstelle in anderem Schrank / Abbrechen).
-  if (rackEscHandler) document.removeEventListener("keydown", rackEscHandler);
-  rackEscHandler = (ev) => {
-    if (ev.key !== "Escape" || pendingPortId === null || patchUi.on) return;
-    pendingPortId = null;
-    renderRackView(rack, devices, connections, templates);
-  };
-  document.addEventListener("keydown", rackEscHandler);
-  document.getElementById("rack-hint-cross")?.addEventListener("click", () => {
-    const startId = pendingPortId;
-    openRackTargetPicker(rack.customer_id, {
-      excludePortId: startId,
-      onPick: (targetPortId, targetText) => {
-        pendingPortId = null;
-        openCreateConnectionDialog(rack, devices, connections, templates, startId, targetPortId, targetText);
-      },
-    });
-  });
-  document.getElementById("rack-hint-cancel")?.addEventListener("click", () => {
-    pendingPortId = null;
-    renderRackView(rack, devices, connections, templates);
-  });
-
-  // Patchen (racks-patch-ui.js): Rückruf-Satz für Patch-Modus, Weg und Dosen dieser Ansicht.
-  const patchCtx = {
-    rackIds: [rack.id],
-    redraw: () => renderRackView(rack, devices, connections, templates),
-    reload: () => renderRackEditor(rack.id, { quiet: true }),
-    setMode: (on) => {
-      patchUi.on = on;
-      patchUi.pending = on ? patchUi.pending : null;
-      patchUi.moving = on ? patchUi.moving : null;
-      patchUi.status = "";
-      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, on));
-      renderRackView(rack, devices, connections, templates);
-      document.getElementById("rack-patch-toggle")?.focus();
-    },
-    focusPort: (id) => view.querySelector(`.port[data-port-id="${id}"]`)?.focus({ preventScroll: true }),
-    openDetails: (id) => onPortClick(id, rack, devices, connections, templates),
-  };
-  rackPatchCtx = patchCtx;
-  patchUi.ctx = patchUi.on ? patchCtx : null;
-  pendingPortId = patchUi.on ? null : pendingPortId;
-  document.getElementById("rack-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
-  // Nur unter 640 px sichtbar (styles.css .patch-m-entry): öffnet den Patch-Modus als Liste, auch für Lesende.
-  document.getElementById("rack-patch-mobile")?.addEventListener("click", () => patchCtx.setMode(true));
-  if (!rackView3d) wireRackZoomTools(view, zoom, patchCtx.redraw);
-  // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.
-  document.getElementById("rack-pair-btn")?.addEventListener("click", () =>
-    openRackPairPicker({ ...rack, ...(rackRoomContext ? { room_id: rackRoomContext.id, room_row: rackRoomContext.row, room_pos: rackRoomContext.pos } : {}) }, [rack.id], [rackViewSide]));
-  if (patchUi.on) patchWireBar(view, patchCtx);
-  patchWirePathBar(view, patchCtx.redraw);
-  document.getElementById("rack-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(patchCtx));
-  document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));
-  document.getElementById("rack-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: [rack.id], title: rack.name }));
-  document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name));
-
-  view.querySelectorAll(".port").forEach((el) => {
-    el.addEventListener("click", () => (patchUi.on ? patchClick(Number(el.dataset.portId), patchCtx) : onPortClick(Number(el.dataset.portId), rack, devices, connections, templates)));
-    el.addEventListener("mouseenter", () => {
-      const conn = connectionForPort(connections, Number(el.dataset.portId));
-      if (!conn) return;
-      const portId = Number(el.dataset.portId);
-      const otherId = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
-      const otherEl = view.querySelector(`.port[data-port-id="${otherId}"]`);
-      if (otherEl) otherEl.classList.add("highlight");
-    });
-    el.addEventListener("mouseleave", () => {
-      const conn = connectionForPort(connections, Number(el.dataset.portId));
-      if (!conn) return;
-      const portId = Number(el.dataset.portId);
-      const otherId = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
-      const otherEl = view.querySelector(`.port[data-port-id="${otherId}"]`);
-      if (otherEl) otherEl.classList.remove("highlight");
-    });
-  });
-  view.querySelectorAll("button.summary-row").forEach((el) => {
-    el.addEventListener("click", () => {
-      openPairConnectionsDialog(
-        rack,
-        devices,
-        connections,
-        templates,
-        Number(el.dataset.deviceA),
-        Number(el.dataset.deviceB)
-      );
-    });
-  });
-  // Das Überfallmenü eines Geräts (⋯). Bis Runde 3 standen QR-Etikett und Löschen als zwei eigene
-  // Knöpfe in der ohnehin engen Gerätezeile; seit die Patchliste und der Inventar-Sprung dazukommen
-  // (Spec §5.2/§5.5), wären es vier — deshalb dasselbe Überfallmenü wie überall sonst, mit
-  // ausgeschriebenen Beschriftungen statt zweier Kürzel.
-  view.querySelectorAll(".device-more-btn").forEach((el) => {
-    el.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const deviceId = Number(el.dataset.deviceId);
-      const device = devices.find((d) => d.id === deviceId);
-      if (!device) return;
-      const items = [];
-      // Anschlüsse eines Geräts der anderen Seite, die dieses Gerät auf derselben HE verdeckt (Rückansicht: Netzteile)
-      for (const g of ghostDevices) {
-        const overlaps = g.position_u < device.position_u + device.height_u && device.position_u < g.position_u + g.height_u;
-        const hiddenPorts = overlaps && !el.closest(".is-ghost") ? facing(g) : [];
-        if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, rack, devices, connections, templates) });
-      }
-      if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
-      if (meState.canWrite && window.dokuRackShelf.isDesk(device)) {
-        items.push({ label: "Auf Fachboden umstellen …", onClick: () => openDeskMoveDialog(device, rack, devices) });
-      }
-      if (meState.canWrite && window.dokuRackShelf.isShelf(device)) {
-        items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: rackViewSide, onDone: () => renderRackEditor(rack.id) }) });
-      }
-      if (device.ports.length > 0) {
-        items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
-      }
-      if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
-        items.push({ label: "Dosen und Rückseite …", onClick: () => openPatchOutletDialog(device.id, patchCtx) });
-      }
-      if (device.inventory) {
-        items.push({
-          label: "Inventar öffnen",
-          href: `#/kunden/${rack.customer_id}/geraete/${device.inventory.id}`,
-        });
-      }
-      items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
-      if (meState.canWrite) {
-        items.push({
-          label: "Gerät löschen",
-          danger: true,
-          onClick: async () => {
-            // Fachboden mit Geräten: die Rückfrage nennt sie, dann gehen sie mit (einzeln wiederherstellbar).
-            const onShelf = devices.filter((d) => d.shelf_id === device.id);
-            const question = onShelf.length
-              ? `Auf dem Fachboden „${device.name}“ stehen ${onShelf.length === 1 ? "ein Gerät" : `${onShelf.length} Geräte`}: ${onShelf.map((d) => `„${d.name}“`).join(", ")}. Boden samt ${onShelf.length === 1 ? "diesem Gerät" : "diesen Geräten"}, Ports und Verbindungen in den Papierkorb legen? Alles lässt sich 30 Tage lang wiederherstellen (erst den Boden, dann die Geräte).`
-              : `„${device.name}“ samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`;
-            if (!await stackDialog.confirm(question, onShelf.length ? { title: "Fachboden ausbauen", confirmLabel: "Samt Geräten in den Papierkorb" } : undefined)) return;
-            try {
-              await api(`/api/devices/${device.id}${onShelf.length ? "?samt_geraeten=1" : ""}`, { method: "DELETE" });
-              showTrashToast();
-              renderRackEditor(rack.id);
-            } catch (err) {
-              stackDialog.error(err.message);
-            }
-          },
-        });
-      }
-      openRackMenu(el, items);
-    });
-  });
-  view.querySelectorAll(".device-name:not(.is-static)").forEach((el) => {
-    el.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const deviceId = Number(el.closest(".device").dataset.deviceId);
-      const device = devices.find((d) => d.id === deviceId);
-      if (device) openEditDeviceDialog(device, rack);
-    });
-  });
-
-  if (!rackView3d) setupDragAndDrop(rack, devices);
-  patchDecorate(view);
-  patchMarkRear(view); // Dose/Strecke hinten auch ohne Patch-Modus (Zeichen am Anschluss, Wort im Tooltip)
-  patchHighlightPath(view);
-  wireRackSideSwitch(view, rack, (next) => {
-    if (next === "3d") rackView3d = true;
-    else {
-      rackViewSide = next;
-      rackView3d = false;
-    }
-    renderRackView(rack, devices, connections, templates);
-  });
-  // Kabel in 2D (Stufe 1): nach dem Zeichnen ausmessen. Klick auf ein Kabel oder eine Zeile der
-  // Kabelliste öffnet die Verbindung über ihr Ende in diesem Schrank.
-  if (!rackView3d) rackPanelDetailSync(view);
-  // Größe nachmessen (Einpassen passt wirklich, am Handy volle Breite) — vor dem Ausmessen der Kabel.
-  if (!rackView3d) rackZoomSettle(view, zoom);
-  if (!rackView3d) wireRackCables(view, rack, devices, connections, {
-    onOpen: (connId) => {
-      const c = connections.find((x) => x.id === connId);
-      if (!c) return;
-      const local = findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id;
-      onPortClick(local, rack, devices, connections, templates);
-    },
-    onToggle: () => renderRackView(rack, devices, connections, templates),
-  });
-  // Am Handy noch einmal: die Zielangaben der Kabel machen den Schrank breiter (Kabel sind in Grundgröße gezeichnet).
-  if (!rackView3d) rackZoomSettle(view, zoom);
-  if (!rackView3d) requestAnimationFrame(() => patchHighlightPath(view));
-  // 3D (Stufe 3): Szene laden, Auswahl und Sprung in die 2D-Ansicht. Kabelnetz und Legende verdrahtet die 3D-Oberfläche selbst.
   if (rackView3d) {
+    // 3D (Stufe 3): Szene laden, Auswahl und Sprung in die 2D-Ansicht. Kabelnetz und Legende verdrahtet die 3D-Oberfläche
+    // selbst. Eine Änderung (Weg zeigen) baut die Szene neu; Umstecken geht nur in 2D, der Patch-Modus wechselt dorthin.
+    const { setMode } = ws.ctx;
+    ws.ctx.redraw = ws.ctx.render;
+    ws.ctx.setMode = (on) => {
+      if (on) rackView3d = false;
+      setMode(on);
+    };
+    rackPatchCtx = ws.ctx;
+    patchUi.ctx = null;
+    patchWirePathBar(view.querySelector("[data-rack-path]"), render);
     wireRack3d(view, rack, devices, connections, {
       onTo2d: (sel) => rackShowIn2d(sel, rack, devices, connections, templates),
       onTo2dView: () => {
         rackView3d = false;
         history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, patchUi.on));
-        renderRackView(rack, devices, connections, templates);
+        render();
       },
       onOpenConnection: (connId) => {
         const c = connections.find((x) => x.id === connId);
-        if (!c) return;
-        const local = findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id;
-        onPortClick(local, rack, devices, connections, templates);
+        if (c) onPortClick(findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id, ws);
       },
     });
-  }
-  // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
-  wireRackSkip(view);
-  wireRackSlots(view, (u) =>
-    openRackQuickAdd(rack, devices, {
-      positionU: u,
-      side: rackViewSide,
-      // Nach dem Einbau neu zeichnen und den Fokus auf die nächste freie HE legen (der alte Knopf ist weg,
-      // sonst landet der Fokus auf dem body und die Tastaturbedienung beginnt wieder ganz oben).
-      onDone: async () => {
-        await renderRackEditor(rack.id);
-        document.querySelector('.rack-slot[tabindex="0"]')?.focus();
-      },
-    })
-  );
+  } else rackWorkMount(ws);
 
+  wireRackSideSwitch(view, rack, (next) => {
+    rackView3d = next === "3d";
+    if (!rackView3d) rackViewSide = next;
+    render();
+  });
+  wireRackSkip(view);
+  // Nur unter 640 px sichtbar (styles.css .patch-m-entry): öffnet den Patch-Modus als Liste, auch für Lesende.
+  document.getElementById("rack-patch-mobile")?.addEventListener("click", () => ws.ctx.setMode(true));
+  // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.
+  document.getElementById("rack-pair-btn")?.addEventListener("click", () => openRackPairPicker(rack, [rack.id], [rackViewSide]));
+  document.getElementById("rack-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ws.ctx));
+  document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));
+  document.getElementById("rack-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: [rack.id], title: rack.name }));
+  document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name));
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
@@ -967,21 +745,11 @@ function renderRackView(rack, devices, connections, templates) {
     }
   });
   document.getElementById("free-port-btn").addEventListener("click", () => openFreePortDialog(devices, connections));
-  document.getElementById("rack-compact-btn").addEventListener("click", () => {
-    setRackCompact(!rackCompactEnabled());
-    renderRackView(rack, devices, connections, templates);
-  });
   document.getElementById("qr-btn").addEventListener("click", () => openQrDialog(rack));
   document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
   document.getElementById("print-btn").addEventListener("click", () => window.print());
   document.getElementById("rack-sheet-btn")?.addEventListener("click", () => printRackSheet(rack, devices, connections));
-  document.getElementById("rack-room-btn")?.addEventListener("click", () =>
-    openPlaceRackDialog(rack, rackRoomContext, () => renderRackEditor(rack.id)));
-  document.getElementById("vlan-mode-btn").addEventListener("click", () => {
-    vlanColorMode = !vlanColorMode;
-    localStorage.setItem("doku_vlan_mode", vlanColorMode ? "1" : "0");
-    renderRackView(rack, devices, connections, templates);
-  });
+  document.getElementById("rack-room-btn")?.addEventListener("click", () => openPlaceRackDialog(rack, rackRoomContext, rackReload));
   wireToolsMenu();
 }
 
@@ -1122,7 +890,7 @@ async function openEditDeviceDialog(device, rack) {
       }
     }
     closeDialog();
-    renderRackEditor(rack.id);
+    rackReload();
   });
   // Liste/Hochladen/Löschen kommen seit Runde 3 aus attachments-ui.js — dieselbe Komponente wie im
   // Schrank-Dialog, in jedem Datensatz-Dialog, an Dokumenten und an Assets.
@@ -1133,74 +901,6 @@ async function openEditDeviceDialog(device, rack) {
     // Siehe openRackPhotosDialog: die zweite und letzte Stelle, an der nur ein Foto gemeint ist.
     accept: ATTACHMENT_ACCEPT_PHOTOS,
   });
-}
-
-function setupDragAndDrop(rack, devices) {
-  const rackBody = document.getElementById("rack-body");
-  // Only the name/handle area is draggable — not the whole (very wide) device row. Making the
-  // full row draggable meant any ordinary click-with-tiny-mouse-move on a port button could
-  // start a native HTML5 drag, whose default ghost image is a snapshot of the full-width row,
-  // rendered semi-transparent and mis-positioned across the page.
-  view.querySelectorAll(".device-handle").forEach((handle) => {
-    const el = handle.closest(".device");
-    handle.addEventListener("dragstart", (ev) => {
-      draggedDeviceId = Number(el.dataset.deviceId);
-      dragGrabOffsetPx = ev.clientY - el.getBoundingClientRect().top;
-      rackDeskGrabX = ev.clientX - el.getBoundingClientRect().left;
-      el.classList.add("dragging");
-      ev.dataTransfer.effectAllowed = "move";
-      ev.dataTransfer.setDragImage(handle, 10, 10);
-    });
-    handle.addEventListener("dragend", () => {
-      el.classList.remove("dragging");
-      draggedDeviceId = null;
-    });
-  });
-  rackBody.addEventListener("dragover", (ev) => {
-    if (draggedDeviceId === null) return;
-    ev.preventDefault();
-    ev.dataTransfer.dropEffect = "move";
-  });
-  rackBody.addEventListener("drop", async (ev) => {
-    ev.preventDefault();
-    if (draggedDeviceId === null) return;
-    const device = devices.find((d) => d.id === draggedDeviceId);
-    if (!device) return;
-    // Tischgerät: auf einen Fachboden fallen lassen (racks-shelf-ui.js) statt auf eine HE.
-    if (window.dokuRackShelf.isDesk(device)) {
-      draggedDeviceId = null;
-      await rackDeskDrop(ev, rack, devices, device, rackBody);
-      return;
-    }
-    const rackTop = rackBody.getBoundingClientRect().top;
-    const offsetPx = ev.clientY - rackTop - dragGrabOffsetPx;
-    let newPositionU = Math.round(offsetPx / rackUnitPx()) + 1;
-    newPositionU = Math.max(1, Math.min(newPositionU, rack.height_u - device.height_u + 1));
-    draggedDeviceId = null;
-    if (newPositionU === device.position_u) return;
-    try {
-      await api(`/api/devices/${device.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: device.name, position_u: newPositionU }),
-      });
-      renderRackEditor(rack.id);
-    } catch (err) {
-      stackDialog.error(err.message);
-    }
-  });
-}
-
-// Real 1U devices with more than 24 ports (e.g. a 48-port switch) physically stack two rows of
-// ports rather than one wide row — split the same way here.
-function splitIntoRows(ports, rowCount) {
-  if (ports.length === 0) return [];
-  const perRow = Math.ceil(ports.length / rowCount);
-  const rows = [];
-  for (let r = 0; r < rowCount; r++) {
-    const slice = ports.slice(r * perRow, (r + 1) * perRow);
-    if (slice.length > 0) rows.push(slice);
-  }
-  return rows;
 }
 
 // Prints a small physical asset label (QR + name/customer/rack) for one device — the QR links
@@ -1234,177 +934,10 @@ async function printDeviceLabel(deviceId) {
   window.addEventListener("afterprint", cleanup);
 }
 
-// `opts.ports`: die Ports, die zur gezeigten Seite zeigen (Stufe 1, racks-model.js portFace);
-// `opts.ghost`: Gerät der anderen Seite, nur angedeutet (nicht ziehbar, nur seine Ports klickbar);
-// `opts.layout` + `opts.face`: Port-Plätze (racks-library.js portPositions) und gezeigte Schrankseite —
-// hat das Gerät ein Bibliotheksmodell, sitzen die Ports an ihren Plätzen statt in Reihen (Stufe 2).
-// Tischgeräte sind schmal: der Herstellername vorn fällt weg („Securepoint Black Dwarf G5“ → „Black Dwarf G5“), der Rest
-// kürzt das CSS mit „…“. Der volle Name steht im Tooltip des Namens und im Dialog (Nachzug 2026-12-20).
-function rackDeskShortName(device) {
-  const m = window.dokuRackLibrary.findModel(device.library_model);
-  const vendor = m && m.vendor ? String(m.vendor) : "";
-  const name = String(device.name || "");
-  if (vendor && name.toLowerCase().startsWith(vendor.toLowerCase() + " ") && name.length > vendor.length + 3) return name.slice(vendor.length + 1);
-  return name;
-}
-
-function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
-  const u = rackUnitPx();
-  const top = (device.position_u - 1) * u;
-  const height = device.height_u * u - 1;
-  const ghost = !!opts.ghost;
-  const visiblePorts = opts.ports || device.ports;
-  const EXTRA_BASE = window.dokuRackLibrary.EXTRA_BASE;
-  // Sonderanschlüsse (DSL, TAE, USB …) eines Herstellermodells ohne Platte (Modell gelöst): eigene Reihe.
-  const extraPorts = visiblePorts.filter((p) => p.port_number >= EXTRA_BASE);
-  const rj45Ports = visiblePorts.filter((p) => p.kind !== "sfp" && p.kind !== "power" && p.port_number < EXTRA_BASE);
-  const sfpPorts = device.ports.filter((p) => p.kind === "sfp");
-  const powerPorts = device.ports.filter((p) => p.kind === "power");
-  const visibleSfp = sfpPorts.filter((p) => visiblePorts.includes(p));
-  const visiblePower = powerPorts.filter((p) => visiblePorts.includes(p));
-  const sideWord = window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(device)];
-
-  function portButton(p, displayLabel, placed) {
-    const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
-    const isPending = !conn && p.id === pendingPortId;
-    const isExtra = p.port_number >= EXTRA_BASE;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", placed && placed.multi ? "is-multirow" : "", placed && placed.orient ? `is-jack-${placed.orient}` : "", conn ? "connected" : isPending ? "pending" : ""]
-      .filter(Boolean)
-      .join(" ");
-    // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".
-    const kindWord = placed && placed.name
-      ? (/^\d+$/.test(placed.name) ? `Port ${placed.name}` : placed.name)
-      : window.dokuRackModel.portDisplay(p, device);
-    const kindLabel = placed && placed.group ? `${kindWord} (${placed.group})` : kindWord;
-    const vlanInfo = conn
-      ? conn.trunk
-        ? `Trunk, native ${conn.vlan || "—"}${conn.tagged_vlans ? ", getaggt " + conn.tagged_vlans : ""}`
-        : conn.vlan
-        ? "VLAN " + conn.vlan
-        : ""
-      : "";
-    // Die Gegenstelle steht seit Runde 3 mit im title — vorher stand da nur „verbunden", und wer
-    // wissen wollte, wohin das Kabel geht, musste klicken (Spec §5.3).
-    const peerText = conn ? rackPeerText(p.id) : "";
-    // Trägt der Port nur den Namen aus der Vorlage als Beschriftung, nicht doppelt nennen.
-    const ownLabel = p.label && !(placed && placed.name === p.label) && p.label !== kindWord && !(isExtra && kindWord.includes(p.label)) ? p.label : "";
-    const title = conn
-      ? `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
-          vlanInfo ? ", " + vlanInfo : ""
-        }${conn.speed ? ", " + conn.speed : ""}`
-      : isPending
-      ? `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — Startpunkt, jetzt Zielport wählen (Esc bricht ab)`
-      : `${kindLabel}${ownLabel ? " (" + ownLabel + ")" : ""} — frei`;
-    const vlanStyle = vlanColorMode && conn && conn.vlan ? `background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}` : "";
-    const styleAttr = [placed ? placed.place : "", vlanStyle].filter(Boolean).join(";");
-    const style = styleAttr ? ` style="${styleAttr}"` : "";
-    // Die Beschriftung steht unter der Nummer (Spec §5.2) und wird per text-overflow gekürzt; im
-    // Kompakt-Modus bleibt sie im title, weil in 44 px HE keine zweite Zeile mehr Platz hat.
-    const labelLine = showPortLabels
-      ? `<span class="port-label">${p.label ? escapeHtml(p.label) : ""}</span>`
-      : "";
-    return `<button type="button" class="${cls}" data-port-id="${p.id}"${style} title="${escapeHtml(
-      title
-    )}" aria-label="${escapeHtml(title)}"><span class="port-nr">${displayLabel}</span>${labelLine}</button>`;
-  }
-
-  const rj45RowCount = rj45Ports.length > 24 ? 2 : 1;
-  const rj45Rows = splitIntoRows(rj45Ports, rj45RowCount);
-  const rj45Html = rj45Rows
-    .map((row) => `<div class="port-row">${row.map((p) => portButton(p, String(p.port_number))).join("")}</div>`)
-    .join("");
-
-  const sfpRowCount = visibleSfp.length > 0 && rj45Rows.length > 1 ? 2 : 1;
-  const sfpRows = splitIntoRows(visibleSfp, sfpRowCount);
-  const sfpHtml = sfpRows
-    .map(
-      (row) =>
-        `<div class="port-row">${row
-          .map((p) => portButton(p, `S${sfpPorts.indexOf(p) + 1}`))
-          .join("")}</div>`
-    )
-    .join("");
-  // Stromanschlüsse als eigene Gruppe am rechten Rand: „P1", „P2" … (im title „Strom 1").
-  const powerHtml = visiblePower.length
-    ? `<div class="port-row">${visiblePower.map((p) => portButton(p, `P${powerPorts.indexOf(p) + 1}`)).join("")}</div>`
-    : "";
-  const extraHtml = extraPorts.length
-    ? `<div class="port-row">${extraPorts.map((p) => portButton(p, escapeHtml(p.label || window.dokuRackModel.portDisplay(p, device)))).join("")}</div>`
-    : "";
-  // Herstellerplatte (racks-panel.js): Zeichnung der Seite, die zur gezeigten Schrankseite zeigt.
-  const layout = opts.layout;
-  const panelFace = layout && layout.panel ? layout.panel[opts.face === window.dokuRackModel.sideOf(device) ? "front" : "rear"] : null;
-  const panelHtml = panelFace
-    ? window.dokuRackPanel.svg(panelFace, { tone: layout.tone, detail: opts.simple ? "simple" : "full" }) + (opts.simple ? "" : window.dokuRackPanel.textsHtml(panelFace))
-    : "";
-  // Tischgerät: Lage im Fachboden (Anteile, von racks-shelf-ui.js berechnet) statt über die ganze Breite.
-  const deskStyle = opts.desk
-    ? `top:${opts.desk.top}px; height:${opts.desk.height}px; --dl:${opts.desk.left}; --dw:${opts.desk.width}`
-    : `top:${top}px; height:${height}px`;
-  const shelfCls = window.dokuRackShelf.isShelf(device) ? " is-shelf" : "";
-  const facts = [
-    TYPE_LABELS[device.type] || device.type,
-    device.poe ? "PoE" : "",
-    Number.isInteger(device.power_w) ? `${device.power_w} W` : "",
-    device.power_source ? escapeHtml(device.power_source) : "",
-  ].filter(Boolean);
-  const titleBits = [`Einbau ${sideWord}`, device.depth_mm ? `${device.depth_mm} mm tief` : ""].filter(Boolean).join(", ");
-
-  return `
-    <div class="device${showPortLabels ? " has-port-labels" : ""}${panelFace && layout.full && !ghost && !opts.desk && !opts.simple ? ` is-fullpanel is-tone-${layout.tone === "light" ? "light" : "dark"}` : ""}${ghost ? " is-ghost" : ""}${opts.desk ? " is-desk" : ""}${shelfCls}" data-device-id="${
-    device.id
-  }" style="${deskStyle}; --type-color:var(--type-${device.type})">
-      <div class="device-header">
-        ${
-          ghost
-            ? `<span class="device-name${meState.canWrite ? "" : " is-static"}" title="${escapeHtml(`${device.name} — eingebaut ${sideWord}${meState.canWrite ? "; Klick zum Bearbeiten" : ""}`)}">${escapeHtml(device.name)}</span>
-               <span class="device-side-mark">${sideWord === "vorn" ? "von vorn eingebaut" : "von hinten eingebaut"}</span>`
-            : `<span class="device-name ${meState.canWrite ? "device-handle" : "is-static"}"${meState.canWrite ? ` draggable="true"` : ""} title="${escapeHtml(meState.canWrite ? `Ziehen zum Verschieben, Klick zum Bearbeiten · ${device.name} · ${titleBits}` : `${device.name} · ${titleBits}`)}">${escapeHtml(
-                opts.desk ? rackDeskShortName(device) : device.name
-              )}</span>
-        <span class="device-type">${facts.join(" · ")}</span>`
-        }
-        ${
-          device.inventory
-            ? `<span class="device-ip" title="${escapeHtml(inventoryTitle(device.inventory))}">${escapeHtml(
-                device.inventory.ip_adresse || "ohne IP"
-              )}</span>
-               <a class="device-know-link device-inv-link" href="#/kunden/${rack.customer_id}/geraete/${
-                device.inventory.id
-              }" title="Inventar öffnen">INV</a>`
-            : ""
-        }
-        ${
-          device.know_url
-            ? `<a class="device-know-link" href="${escapeHtml(
-                device.know_url
-              )}" target="_blank" rel="noopener noreferrer" title="In der Wissensdatenbank öffnen">KB</a>`
-            : ""
-        }
-        <button type="button" class="device-more-btn no-print" data-device-id="${
-          device.id
-        }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen">${stackIcon("more", 13)}</button>
-      </div>
-      ${
-        panelFace
-          ? `<div class="port-area is-layout is-panel tone-${layout.tone === "light" ? "light" : "dark"}${opts.simple ? " is-simple" : ""}" data-mm="${panelFace.w}">${panelHtml}${rackLibraryPortsHtml(device, layout, opts.face, portButton)}</div>`
-          : visiblePorts.length > 0 && opts.layout && opts.layout.source === "library"
-          ? `<div class="port-area is-layout">${rackLibraryPortsHtml(device, opts.layout, opts.face, portButton)}</div>`
-          : visiblePorts.length > 0
-          ? `<div class="port-area">
-               ${rj45Html ? `<div class="port-rows">${rj45Html}</div>` : ""}
-               ${sfpHtml ? `${rj45Html ? `<div class="port-divider"></div>` : ""}<div class="port-rows">${sfpHtml}</div>` : ""}
-               ${powerHtml ? `<div class="port-divider"></div><div class="port-rows port-rows-power">${powerHtml}</div>` : ""}
-               ${extraHtml ? `<div class="port-divider"></div><div class="port-rows">${extraHtml}</div>` : ""}
-             </div>`
-          : ""
-      }
-    </div>
-  `;
-}
-
-async function onPortClick(portId, rack, devices, connections, templates) {
-  const rackId = rack.id;
+// Klick auf einen Anschluss außerhalb des Patch-Modus: belegt → Verbindungsdialog, frei → Startpunkt bzw. „Verbindung
+// anlegen“. `ws` = Arbeitsfläche (ein Schrank oder mehrere nebeneinander, das zweite Ende darf im anderen liegen).
+async function onPortClick(portId, ws) {
+  const { devices, connections } = ws;
   const found = findPort(devices, portId);
   if (!found) return;
   const existingConn = connectionForPort(connections, portId);
@@ -1412,7 +945,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
   if (existingConn) {
     const otherId = existingConn.port_a_id === portId ? existingConn.port_b_id : existingConn.port_a_id;
     const other = findPort(devices, otherId);
-    // Steht das andere Ende in einem anderen Schrank, kennt `devices` es nicht — der Name kommt
+    // Steht das andere Ende in einem nicht gezeigten Schrank, kennt `devices` es nicht — der Name kommt
     // dann aus dem Gegenstellen-Index (Spec §5.3), nicht mehr als „anderer Schrank".
     const peer = rackPeerFor(portId) || {};
     const RM = window.dokuRackModel;
@@ -1479,9 +1012,10 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       }
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
-        ${meState.canWrite && patchMayDelete() && patchUi.graph && rackPatchCtx ? `<button type="button" class="btn btn-secondary" id="p-move">Umstecken</button>` : ""}
-        ${meState.canWrite ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
+        ${patchMayDelete() && patchUi.graph ? `<button type="button" class="btn btn-secondary" id="p-move">Umstecken</button>` : ""}
+        ${patchMayDelete() ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
       </div>
+      ${meState.canWrite && !patchMayDelete() ? `<p class="muted text-sm">${PATCH_NO_DELETE}</p>` : ""}
     `);
     // Eine gespeicherte Beschriftung muss danach am Port stehen, nicht erst nach einem
     // Seitenwechsel — deshalb beim Schließen neu laden, aber nur dann.
@@ -1489,10 +1023,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     const markChanged = () => {
       labelChanged = true;
     };
-    patchWirePortBlock(dialogContent, {
-      redraw: () => renderRackView(rack, devices, connections, templates),
-      reload: () => renderRackEditor(rackId),
-    });
+    patchWirePortBlock(dialogContent, ws.ctx);
     wireRackPortLabelField("pl-a", found.port.id, markChanged);
     if (otherPort) wireRackPortLabelField("pl-b", otherPort, markChanged);
     document.getElementById("p-extra-form")?.addEventListener("submit", async (ev) => {
@@ -1509,21 +1040,18 @@ async function onPortClick(portId, rack, devices, connections, templates) {
         return stackDialog.fieldError(errorScope(errEl), err.message);
       }
       closeDialog();
-      renderRackEditor(rackId);
+      rackReload();
     });
     wireRackConnNetFields("pe");
     // Umstecken: dieses Ende lösen und auf einen anderen Anschluss setzen — derselbe Weg wie im Patch-Modus (das Kabel
     // behält Zweck, VLAN, Farbe und Länge). Der Patch-Modus geht dafür an, der nächste Klick wählt den neuen Anschluss.
     document.getElementById("p-move")?.addEventListener("click", () => {
       closeDialog();
-      patchUi.pending = null;
-      patchUi.moving = { connId: existingConn.id, fromPortId: portId, keepPortId: otherId, text: patchPortText(portId) };
-      if (!patchUi.on) rackPatchCtx.setMode(true);
-      else rackPatchCtx.redraw();
+      patchStartMove(existingConn, portId, ws.ctx);
     });
     document.getElementById("p-close").addEventListener("click", () => {
       closeDialog();
-      if (labelChanged) renderRackEditor(rackId);
+      if (labelChanged) rackReload();
     });
     document.getElementById("p-disconnect")?.addEventListener("click", async () => {
       try {
@@ -1534,7 +1062,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       }
       closeDialog();
       showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
-      renderRackEditor(rackId);
+      rackReload();
     });
     return;
   }
@@ -1544,27 +1072,16 @@ async function onPortClick(portId, rack, devices, connections, templates) {
   // eine Beschriftungsabfrage — die kann weg, die kommt ja am Ende schon"). Die Beschriftung steht
   // jetzt im Abschlussdialog (openCreateConnectionDialog), zusammen mit „Gegenstelle in anderem
   // Schrank", die aus dem Hinweisstreifen erreichbar ist, solange ein Port vorgemerkt ist.
-  if (pendingPortId === null) {
-    if (!meState.canWrite) return; // nur zum Ansehen da — der Titel zeigt die Beschriftung schon
-    pendingPortId = portId;
-    renderRackView(rack, devices, connections, templates);
-    return;
-  }
-  if (pendingPortId === portId) {
-    pendingPortId = null;
-    renderRackView(rack, devices, connections, templates);
+  if (!meState.canWrite) return; // nur zum Ansehen da — der Hinweis am Anschluss sagt schon alles
+  if (pendingPortId === null || pendingPortId === portId) {
+    pendingPortId = pendingPortId === portId ? null : portId;
+    rackRedraw();
     return;
   }
 
-  const wasPending = pendingPortId;
-  pendingPortId = null;
-  openCreateConnectionDialog(rack, devices, connections, templates, wasPending, portId, "");
+  openCreateConnectionDialog(ws, pendingPortId, portId);
 }
 
-// Der Dialog „Verbindung anlegen" — seit Runde 3 eine eigene Funktion, weil ihn zwei Wege
-// erreichen: zwei Klicks im selben Schrank (wie bisher) und die Kaskade „Gegenstelle in anderem
-// Schrank". `bText` ist gesetzt, wenn die Gegenstelle NICHT in diesem Schrank steht und deshalb
-// nicht aus `devices` benannt werden kann.
 // Netz-Angaben einer Verbindung zum Bearbeiten (Trunk, VLAN, getaggte VLANs, Geschwindigkeit, Kabeltyp) — dieselben
 // Felder wie beim Anlegen, mit den gespeicherten Werten. Ein Wert, den die Auswahlliste nicht kennt, bleibt wählbar.
 function rackConnNetFieldsHtml(p, conn) {
@@ -1600,10 +1117,18 @@ function wireRackConnNetFields(p) {
   });
 }
 
-function openCreateConnectionDialog(rack, devices, connections, templates, aId, bId, bText) {
+// Der Dialog „Verbindung anlegen“ — seit Runde 3 eine eigene Funktion, weil ihn zwei Wege
+// erreichen: zwei Klicks in der gezeigten Ansicht und die Kaskade „Gegenstelle in anderem
+// Schrank“. `bText` ist gesetzt, wenn die Gegenstelle in keinem gezeigten Schrank steht und deshalb
+// nicht aus `devices` benannt werden kann.
+function openCreateConnectionDialog(ws, aId, bId, bText) {
+  const { devices } = ws;
   const aFound = findPort(devices, aId);
   const bFound = findPort(devices, bId);
   if (!aFound) return;
+  // Der Startpunkt ist verbraucht: Zeile und Markierung gehen gleich weg, auch wenn der Dialog mit Esc zugeht.
+  pendingPortId = null;
+  rackRedraw();
   const RM = window.dokuRackModel;
   const aPower = aFound.port.kind === "power";
 
@@ -1666,7 +1191,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
   `);
   // Wie beim Dialog eines schon belegten Ports: eine unabhängig gespeicherte Beschriftung muss bei
   // „Abbrechen" trotzdem sichtbar werden — dafür reicht ein Re-Render mit den alten `devices` aus
-  // dem Closure nicht, es braucht den vollen Neuladen (renderRackEditor).
+  // dem Closure nicht, es braucht das volle Neuladen.
   let labelChanged = false;
   const markLabelChanged = () => {
     labelChanged = true;
@@ -1688,10 +1213,8 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       : 'VLAN <span class="muted">(optional)</span>';
   });
   document.getElementById("conn-cancel").addEventListener("click", () => {
-    pendingPortId = null;
     closeDialog();
-    if (labelChanged) renderRackEditor(rack.id);
-    else renderRackView(rack, devices, connections, templates);
+    if (labelChanged) rackReload();
   });
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -1715,9 +1238,8 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
           tagged_vlans: aPower ? "" : fd.get("tagged_vlans"),
         }),
       });
-      pendingPortId = null;
       closeDialog();
-      renderRackEditor(rack.id);
+      rackReload();
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("conn-error")), err.message);
     }
@@ -1843,7 +1365,7 @@ function openAddDeviceDialog(rack, devices, templates) {
         }),
       });
       closeDialog();
-      renderRackEditor(rack.id);
+      rackReload();
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("d-error")), err.message);
     }

@@ -33,7 +33,7 @@ Es gibt genau zwei Breiten für den Hauptcontainer, gewählt über eine Klasse a
 | `<main class="page-narrow">` | `--w-narrow` 720 px | Einzelwerkzeug auf einer Karte | pass, share, convert, lookup, speak, labels, profile |
 | `<main class="page-wide">` | `--w-page` 1280 px | Arbeitsbereich mit Listen, Tabellen, Board | alle übrigen (customers, doku, status, runbooks, emergency, know, go, settings, sites) |
 | `<main class="page-full">` | `--w-full` 1760 px | Ausnahme: Hauptansicht ist eine sehr breite Tabelle/ein Board | nur tickets (Ticketliste mit allen Spalten ≈ 1450 px) |
-| `<main class="page-work">` | keine Grenze | Arbeitsfläche: volle Breite neben einer Seitenleiste, Spalten scrollen einzeln (siehe 1d) | doku (`#/rmm…`, `#/kunden/:id…`) und tickets (Liste, Akte, Board, Planung); `shared/work-shell.js` setzt sie je Adresse |
+| `<main class="page-work">` | keine Grenze | Arbeitsfläche: volle Breite neben einer Seitenleiste, Spalten scrollen einzeln (siehe 1d) | doku (`#/rmm…`, `#/kunden/:id…`, `#/schrank/:id`, `#/raum/:id`) und tickets (Liste, Akte, Board, Planung); `shared/work-shell.js` setzt sie je Adresse |
 
 **customers** bleibt im eigenen Seitengerüst (`page-wide`, großer `.view-header`) und wird nur angeglichen (Entscheidung 12-18, TK-11): Titelleiter
 der anderen Apps (h1 = `--fs-xl`, keine eigene Größe), Aktionen im Slot `.view-header-actions`, Kennungen als `.ident`. Keine Arbeitsfläche.

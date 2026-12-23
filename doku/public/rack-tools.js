@@ -2,47 +2,17 @@
 //
 // Alles, was die Schrankansicht in Runde 3 dazubekommen hat, ohne dass app.js noch weiter wächst:
 // die Kaskade „Gegenstelle in anderem Schrank" (Schrank → Gerät → freier Port), die Patchliste als
-// Druckblatt, der Kompakt-Umschalter und die CSV/Druck-Ausgabe der Kabelliste. app.js ruft von hier
-// genau die Funktionen auf, die an seinen Nahtstellen stehen.
+// Druckblatt und die CSV/Druck-Ausgabe der Kabelliste. app.js ruft von hier genau die Funktionen auf,
+// die an seinen Nahtstellen stehen. (Der Kompakt-Umschalter ist seit 2026-12-23 weg: „Einpassen“ und
+// − / + der Schrankansicht machen den Schrank so klein, wie man ihn will.)
 // Das frühere Port-Popover („was ist gemeint: beschriften, verbinden, Gegenstelle anderswo") ist
 // seit 2026-09-23 weg (Nutzerwunsch: keine Beschriftungsabfrage mehr beim ersten Klick) — Klick auf
 // einen freien Port merkt ihn in app.js direkt als Startpunkt vor, die Beschriftung steht jetzt im
-// Abschlussdialog. Der kleine Popover-Baukasten (openRackPopover/closeRackPopover) bleibt stehen —
-// openRackMenu (Geräte-Überfallmenü) benutzt ihn weiter.
+// Abschlussdialog. Der kleine Popover-Baukasten (openRackPopover/closeRackPopover) trägt das Geräte-Überfallmenü
+// (openRackMenu) und im Patch-Modus das Fenster an einem belegten Anschluss (racks-patch-ui.js).
 //
 // Benutzt aus app.js: `api`, `escapeHtml`, `meState`. Geladen wird die Datei nach app.js;
 // aufgerufen wird hier beim Laden nichts.
-
-// Höhe einer Höheneinheit in Pixeln. Dieselben zwei Zahlen stehen in styles.css an
-// `.rack-body`/`.rack-body.compact` — sie müssen übereinstimmen, weil die Gerätekästen und die
-// HE-Skala ihre Position in Pixeln gesetzt bekommen, der Lochreihen-Verlauf des Schranks aber aus
-// dem CSS kommt.
-const RACK_U_PX = 76;
-const RACK_U_PX_COMPACT = 44;
-const RACK_COMPACT_KEY = "doku.rack.compact";
-
-// Reine Betrachter-Bequemlichkeit (Spec §5.4), deshalb localStorage und nicht das Theme-Cookie:
-// „zeig mir den Schrank gedrängter" ist eine Vorliebe dieses einen Browsers an diesem einen
-// Arbeitsplatz, kein Zustand, den irgendeine andere App der Domain lesen müsste.
-function rackCompactEnabled() {
-  try {
-    return localStorage.getItem(RACK_COMPACT_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function setRackCompact(on) {
-  try {
-    localStorage.setItem(RACK_COMPACT_KEY, on ? "1" : "0");
-  } catch {
-    /* Privater Modus o.ä. — dann gilt die Einstellung eben nur für diesen Seitenaufruf. */
-  }
-}
-
-function rackUnitPx() {
-  return rackCompactEnabled() ? RACK_U_PX_COMPACT : RACK_U_PX;
-}
 
 // „belegt 6 / 12 HE" + schmaler Balken (Spec §5.4). Die Zahl steht IMMER daneben — der Balken
 // allein wäre Status nur über Länge und Farbe.
@@ -121,16 +91,21 @@ function rackPeerText(portId) {
 let openRackPopoverEl = null;
 let openRackPopoverAnchor = null;
 let rackPopoverDismiss = null;
+let rackPopoverOnClose = null;
 
 function closeRackPopover() {
   if (!openRackPopoverEl) return;
   openRackPopoverEl.remove();
   openRackPopoverEl = null;
   openRackPopoverAnchor = null;
+  const onClose = rackPopoverOnClose;
+  rackPopoverOnClose = null;
+  if (onClose) onClose();
   if (rackPopoverDismiss) {
     document.removeEventListener("mousedown", rackPopoverDismiss, true);
     document.removeEventListener("keydown", rackPopoverDismiss, true);
     window.removeEventListener("resize", closeRackPopover);
+    window.removeEventListener("scroll", closeRackPopover);
     rackPopoverDismiss = null;
   }
 }
@@ -139,7 +114,8 @@ function closeRackPopover() {
 // ein zweiter Klick auf dasselbe ⋯ (oder denselben Port) schließt es wieder, statt es zu- und
 // sofort wieder aufzuklappen. Dafür lässt der Zuhörer unten einen Klick AUF den Auslöser
 // ausdrücklich stehen; das Zumachen übernimmt dann dieser Zweig hier.
-function openRackPopover(anchorEl, html, extraClass) {
+// `onClose` läuft, sobald das Popover aus irgendeinem Grund zugeht.
+function openRackPopover(anchorEl, html, extraClass, onClose) {
   if (openRackPopoverEl && openRackPopoverAnchor === anchorEl) {
     closeRackPopover();
     return null;
@@ -151,6 +127,7 @@ function openRackPopover(anchorEl, html, extraClass) {
   document.body.appendChild(el);
   openRackPopoverEl = el;
   openRackPopoverAnchor = anchorEl;
+  rackPopoverOnClose = onClose || null;
 
   const rect = anchorEl.getBoundingClientRect();
   const width = el.offsetWidth;
@@ -165,6 +142,7 @@ function openRackPopover(anchorEl, html, extraClass) {
   rackPopoverDismiss = (ev) => {
     if (ev.type === "keydown") {
       if (ev.key === "Escape") {
+        ev.preventDefault(); // erledigt: Startpunkt und Auswahl der Ansicht dahinter bleiben
         closeRackPopover();
         anchorEl.focus();
       }
@@ -175,9 +153,11 @@ function openRackPopover(anchorEl, html, extraClass) {
   document.addEventListener("mousedown", rackPopoverDismiss, true);
   document.addEventListener("keydown", rackPopoverDismiss, true);
   window.addEventListener("resize", closeRackPopover);
+  // Es steht fest am Bildschirm: rollt die Seite, hinge es neben seinem Auslöser.
+  window.addEventListener("scroll", closeRackPopover, { passive: true });
 
   const first = el.querySelector("input, button, a");
-  if (first) first.focus();
+  if (first) first.focus({ preventScroll: true });
   return el;
 }
 

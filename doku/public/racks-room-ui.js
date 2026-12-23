@@ -9,7 +9,6 @@
 // Lage des gerade geöffneten Schranks im Raum (GET /api/racks/:id → room), gesetzt von renderRackEditor.
 let rackRoomContext = null;
 let roomViewSide = "front"; // "front" | "rear" | "3d"
-let roomSelectedCable = null;
 let room3dHandle = null;
 let room3dModule = null;
 
@@ -53,118 +52,148 @@ function rackCrumbs(rack, ctx) {
   return crumbs;
 }
 
-function rackNeighboursHtml(ctx) {
+// Platz im Raum und die Nachbarn in der Reihe, als Angaben der Statuszeile; „beide zeigen“ stellt sie nebeneinander.
+function rackNeighboursHtml(rack, ctx) {
   if (!ctx) return "";
+  const both = (r, dir) => window.dokuRackCanvas.sideBySideHash(dir === "left" ? [r.id, rack.id] : [rack.id, r.id]);
   const link = (r, dir) =>
     r
-      ? `<a class="rack-neighbour" href="#/schrank/${r.id}" rel="${dir === "left" ? "prev" : "next"}">${dir === "left" ? "← links: " : "rechts: "}${escapeHtml(r.name)}${dir === "left" ? "" : " →"}</a>`
-      : `<span class="muted">${dir === "left" ? "links: Ende der Reihe" : "rechts: Ende der Reihe"}</span>`;
-  return `<p class="rack-neighbours no-print"><span class="muted">${escapeHtml(ctx.rowName)}, Platz ${ctx.pos} (von vorn gesehen):</span>
-    ${link(ctx.left, "left")} <span aria-hidden="true">·</span> ${link(ctx.right, "right")}</p>`;
+      ? `<span>${dir === "left" ? "links" : "rechts"} daneben: <a href="#/schrank/${r.id}" rel="${dir === "left" ? "prev" : "next"}">${escapeHtml(r.name)}</a> <span class="no-print">(<a href="${both(r, dir)}">beide zeigen</a>)</span></span>`
+      : "";
+  return `<span>${escapeHtml(ctx.rowName)}, Platz ${ctx.pos}</span>${link(ctx.left, "left")}${link(ctx.right, "right")}`;
 }
 
 // --- Raumansicht -----------------------------------------------------------------------------------------------------
+//
+// Der Raum auf einen Blick: Reihen und Schränke auf einer Fläche mit Zoom, rechts die Kabelübersicht (racks-side-ui.js),
+// darunter die Schränke als Tabelle. Gearbeitet wird im Schrank: „Nebeneinander“ und „Patchen“ öffnen die Schränke des
+// Raums groß in der gewohnten Ansicht (racks-pair-ui.js) — bis 2026-12-23 gab es hier eine zweite, kleinere Patch-Fläche.
 
 async function renderRoomView(roomId, { side, quiet = false } = {}) {
+  const turn = routeTurn;
   if (side === "front" || side === "rear" || side === "3d") roomViewSide = side;
   room3dClose();
-  const scrollY = window.scrollY;
   if (!quiet) {
+    rackSelectedCableId = null;
     view.innerHTML = loadingHtml("Lädt Raum …");
     rackCanvasOpen(`raum:${roomId}`);
   }
   const data = await api(`/api/rack-rooms/${roomId}`);
-  try {
-    buildRackPeerIndex((await api(`/api/customers/${data.room.customer_id}/connections`)).connections);
-  } catch {
-    buildRackPeerIndex([]);
-  }
+  await loadRackSurroundings(data.room.customer_id);
+  if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   window.opsAssistantContext = { customerId: data.room.customer_id };
-  await patchLoadGraph(data.room.customer_id);
-  drawRoomView(data);
-  if (quiet) window.scrollTo(0, scrollY);
-  else if (patchUi.on) rcScrollToCanvas(view);
+  if (quiet) rackKeepPlace(() => drawRoomView(data));
+  else drawRoomView(data);
 }
 
-function roomHash(roomId, side) {
-  return patchViewHash("room", roomId, side, patchUi.on);
+// Die Schränke des Raums groß nebeneinander (höchstens MAX_SIDE_BY_SIDE), von links nach rechts wie auf der gezeigten Seite.
+function roomWorkHash(data, patch) {
+  const rear = roomViewSide === "rear";
+  const ids = window.dokuRackRoom.rowsOf(data.room, data.racks).flatMap((row) => (rear ? [...row.racks].reverse() : row.racks).map((r) => r.id));
+  return pairHashFor(ids, ids.map(() => (rear ? "rear" : "front")), patch);
+}
+
+// Alte Adresse #/raum/<id>?modus=patchen: weiter zu den Schränken im Patch-Modus, ohne Eintrag im Verlauf.
+async function openRoomPatch(roomId, side) {
+  const turn = routeTurn;
+  const data = await api(`/api/rack-rooms/${roomId}`);
+  if (turn !== routeTurn) return;
+  roomViewSide = side === "rear" ? "rear" : "front";
+  location.replace(data.racks.length ? roomWorkHash(data, true) : `#/raum/${roomId}`);
 }
 
 function drawRoomView(data) {
-  // Jede neue Zeichnung (Kabel-Chips, Maßstab, Seitenwechsel) gibt die alte 3D-Szene frei: sonst bleiben Renderer,
+  // Jede neue Zeichnung (Kabel-Schalter, Auswahl, Seitenwechsel) gibt die alte 3D-Szene frei: sonst bleiben Renderer,
   // WebGL-Kontext und der stack:theme-Listener liegen und der Browser verliert nach etwa 16 Umschaltungen Kontexte.
   room3dClose();
   const RR = window.dokuRackRoom;
-  const M = window.dokuRackModel;
   const { room, racks, connections } = data;
   const rows = RR.rowsOf(room, racks);
   const metrics = RR.metrics(racks, connections);
-  const between = RR.betweenRows(racks, connections);
-  const betweenConns = connections.filter((c) => between.some((b) => b.id === c.id));
+  const t = metrics.total;
+  const between = new Set(RR.betweenRows(racks, connections).map((b) => b.id));
+  const in3d = roomViewSide === "3d";
+  const ws = {
+    units: rows.flatMap((row) => row.racks).map((r) => ({ rack: { ...r, customer_id: room.customer_id }, devices: r.devices, side: roomViewSide === "rear" ? "rear" : "front" })),
+    devices: racks.flatMap((r) => r.devices), connections, customerId: room.customer_id,
+    overview: true, // Überblick: Anschlüsse werden hier nicht angeklickt (Kabelübersicht, Zeichenerklärung)
+  };
+  ws.ctx = {
+    rackIds: racks.map((r) => r.id),
+    reload: whileHere(() => renderRoomView(room.id, { quiet: true })),
+    redraw: whileHere(() => rackKeepPlace(() => drawRoomView(data))),
+    // Umstecken aus der Kabelübersicht: im Patch-Modus der Schränke weiter, dort wird der neue Anschluss angeklickt.
+    setMode: (on) => on && (window.location.hash = roomWorkHash(data, true)),
+    openDetails: (id) => onPortClick(id, ws),
+  };
+  // Gewähltes Kabel: in 3D hervorheben, sonst die Reihen mit genau diesem Kabel neu zeichnen.
+  ws.onSelect = (id) => {
+    if (room3dHandle) room3dHandle.select(id != null ? { type: "cable", id } : null);
+    else ws.ctx.redraw();
+  };
   setHeaderPath([room.customer_name, `#/kunden/${room.customer_id}`], room.name);
   const mayDelete = meState.canWrite && can("doku.delete");
-  const intro = [room.location_name ? `Standort ${room.location_name}` : "", `${racks.length} ${racks.length === 1 ? "Schrank" : "Schränke"} in ${rows.length} ${rows.length === 1 ? "Reihe" : "Reihen"}`].filter(Boolean).join(" · ");
+  const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const facts = [
+    room.location_name ? `Standort ${escapeHtml(room.location_name)}` : "",
+    `${n(racks.length, "Schrank", "Schränke")} in ${n(rows.length, "Reihe", "Reihen")}`,
+    `${t.usedU} von ${t.heightU} HE belegt`,
+    `${t.powerW.toLocaleString("de-DE")} W${t.withoutPower ? ` <span class="muted">(${n(t.withoutPower, "Gerät", "Geräte")} ohne Angabe)</span>` : ""}`,
+  ].filter(Boolean);
+  const max = window.dokuRackCanvas.MAX_SIDE_BY_SIDE;
+  const many = racks.length > max ? ` title="Zeigt die ersten ${max} der ${racks.length} Schränke; weitere über „Schrank daneben …“ im Schrank"` : "";
   const sideBtn = (s, label) => `<button type="button" class="seg-btn${roomViewSide === s ? " is-active" : ""}" aria-pressed="${roomViewSide === s}" data-room-side="${s}">${label}</button>`;
 
   view.innerHTML = `
     ${pageHeadHtml({
+      cls: "rack-head",
       crumbs: [["Kunden", "#/kunden"], [room.customer_name, `#/kunden/${room.customer_id}/it-doku`], ["Schränke", `#/kunden/${room.customer_id}/it-doku?tab=racks`], room.name],
       title: room.name,
-      intro,
+      statusHtml: facts.map((f) => `<span>${f}</span>`).join(""),
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
-          { label: "Raumblatt drucken (Reihen vorn, Kabel zwischen Schränken)", id: "room-sheet-btn" },
-          { label: "Änderungsverlauf", href: `#/verlauf/${room.customer_id}` },
           ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }] : []),
           { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
-          { label: "Kabel-Beschriftung drucken", id: "room-cablelabels-btn" },
           { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
+          { group: "Drucken" },
+          { label: "Raumblatt (Reihen vorn, Kabel zwischen Schränken)", id: "room-sheet-btn" },
+          { label: "Kabel-Beschriftung", id: "room-cablelabels-btn" },
+          { group: "Raum" },
+          { label: "Änderungsverlauf", href: `#/verlauf/${room.customer_id}` },
           ...(meState.canWrite ? [{ label: "Raum bearbeiten", id: "room-edit-btn" }, { label: "Vorhandenen Schrank hineinstellen …", id: "room-add-existing-btn" }] : []),
           ...(mayDelete ? [{ label: "Raum in den Papierkorb", id: "room-delete-btn", danger: true }] : []),
         ])}
+        ${racks.length > 1 ? `<a class="btn btn-secondary" href="${roomWorkHash(data, false)}"${many}>Nebeneinander</a>` : ""}
+        ${meState.canWrite && racks.length ? `<a class="btn btn-secondary" href="${roomWorkHash(data, true)}"${many}>Patchen</a>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="room-new-rack-btn">+ Schrank in diesem Raum</button>` : ""}`,
     })}
     ${room.notes ? `<p class="muted room-notes" data-rc-collapse>${escapeHtml(room.notes)}</p>` : ""}
-    <div class="rack-toolbar no-print">
-      <div class="segmented" role="group" aria-label="Ansicht des Raums">${sideBtn("front", "Vorderseite")}${sideBtn("rear", "Rückseite")}${sideBtn("3d", "3D")}</div>
-      ${rackCableLegendHtml(betweenConns)}
-      ${meState.canWrite && roomViewSide !== "3d" && racks.length ? `<button type="button" class="btn ${patchUi.on ? "btn-primary" : "btn-secondary"}" id="room-patch-toggle" aria-pressed="${patchUi.on}">Patchen${patchUi.on ? ": an" : ""}</button>` : ""}
+    <div class="rack-bars no-print">
+      <div class="rack-toolbar">
+        <div class="segmented" role="group" aria-label="Ansicht des Raums">${sideBtn("front", "Vorn")}${sideBtn("rear", "Hinten")}${sideBtn("3d", "3D")}</div>
+        ${in3d ? "" : rackCableLegendHtml(connections.filter((c) => between.has(c.id)))}
+        <div class="rack-toolbar-end">${rackSideToggleHtml()}</div>
+      </div>
+      <div data-rack-path>${patchPathBarHtml()}</div>
     </div>
-    ${patchUi.on && roomViewSide !== "3d" ? patchBarHtml("room") : ""}
-    ${patchPathBarHtml()}
-    ${roomMetricsHtml(metrics)}
-    ${
-      racks.length === 0
-        ? `<div class="empty-state"><h2>Noch kein Schrank in diesem Raum</h2><p>Lege einen neuen Schrank direkt hier an oder stelle einen vorhandenen hinein.</p></div>`
-        : roomViewSide === "3d"
-          ? room3dPanelHtml(data)
-          : rackCanvasHtml(`raum:${room.id}`, rows.map((row) => roomRowHtml(row, data)).join(""), { label: `Raum ${room.name}: alle Reihen` })
-    }
-    <div class="room-lower" data-rc-collapse>
-      <section class="card room-cables" aria-labelledby="room-cables-h">
-        <h2 id="room-cables-h">Kabel zwischen Schränken <span class="chip-count">${between.length}</span></h2>
-        ${roomCableListHtml(between)}
-        <div id="room-cable-detail" class="room-cable-detail" aria-live="polite"></div>
-      </section>
-      <section class="card room-racks" aria-labelledby="room-racks-h">
-        <h2 id="room-racks-h">Schränke im Raum</h2>
-        ${roomRackTableHtml(rows, metrics)}
-      </section>
+    <div class="rack-work${rackSideVisible() ? "" : " is-side-hidden"}">
+      <div class="room-main">
+        ${
+          racks.length === 0
+            ? `<div class="empty-state"><h2>Noch kein Schrank in diesem Raum</h2><p>Lege einen neuen Schrank direkt hier an oder stelle einen vorhandenen hinein.</p></div>`
+            : in3d
+              ? room3dPanelHtml(data)
+              : rackCanvasHtml(`raum:${room.id}`, rows.map((row) => roomRowHtml(row, data)).join(""), { label: `Raum ${room.name}: alle Reihen` })
+        }
+        <section class="card room-racks" aria-labelledby="room-racks-h" data-rc-collapse>
+          <h2 id="room-racks-h">Schränke im Raum</h2>
+          ${roomRackTableHtml(rows, metrics)}
+        </section>
+      </div>
+      ${rackSideHtml(ws)}
     </div>`;
-  wireRoomView(data, between);
-}
-
-function roomMetricsHtml(m) {
-  const t = m.total;
-  const fact = (value, label) => `<div class="room-metric"><span class="room-metric-value">${value}</span><span class="room-metric-label">${label}</span></div>`;
-  return `<div class="room-metrics" role="group" aria-label="Kennzahlen des Raums" data-rc-collapse>
-    ${fact(t.racks, t.racks === 1 ? "Schrank" : "Schränke")}
-    ${fact(`${t.usedU} / ${t.heightU}`, `HE belegt, ${t.freeU} frei`)}
-    ${fact(`${t.powerW.toLocaleString("de-DE")} W`, t.withoutPower ? `Leistung gesamt, ${t.withoutPower} ${t.withoutPower === 1 ? "Gerät" : "Geräte"} ohne Angabe` : "Leistung gesamt")}
-    ${fact(t.cablesBetween, t.cablesBetween === 1 ? "Kabel zwischen Schränken" : "Kabel zwischen Schränken")}
-    ${t.cablesOut ? fact(t.cablesOut, "Kabel nach draußen") : ""}
-  </div>`;
+  wireRoomView(data, ws);
 }
 
 function roomRackTableHtml(rows, metrics) {
@@ -190,33 +219,6 @@ function roomRackTableHtml(rows, metrics) {
   </table></div>`;
 }
 
-function roomCableListHtml(between) {
-  if (!between.length) return `<p class="muted">Noch keine Kabel zwischen den Schränken dieses Raums.</p>`;
-  const end = (e) => `${escapeHtml(e.rack)} › ${escapeHtml(e.device)}, ${escapeHtml(e.port)}`;
-  return `<div class="rack-cable-rows">${between
-    .map(
-      (b) => `<button type="button" class="rack-cable-row ${window.dokuRackCables.purposeClass(b.purpose)}" data-room-cable="${b.id}" aria-pressed="${roomSelectedCable === b.id}">
-        ${rackCableSwatchSvg(b.purpose)}<span class="rack-cable-mark-text">${b.mark}</span>
-        <span class="rack-cable-ends">${end(b.from)} ↔ ${end(b.to)}</span>
-        <span class="muted">${escapeHtml(b.purposeLabel)}${b.length ? ` · ${escapeHtml(b.length)}` : ""}</span>
-      </button>`
-    )
-    .join("")}</div>`;
-}
-
-function roomCableDetailHtml(b) {
-  if (!b) return "";
-  const end = (e) => `<a href="#/schrank/${e.rackId}?geraet=${e.deviceId}${e.side === "rear" ? "&seite=hinten" : ""}">${escapeHtml(e.rack)} › ${escapeHtml(e.device)}</a>, ${escapeHtml(e.port)} <span class="muted">(${window.dokuRackModel.SIDE_LABELS[e.side]})</span>`;
-  return `<dl class="room-cable-facts">
-    <dt>Zweck</dt><dd>${rackCableSwatchSvg(b.purpose)} <span class="rack-cable-mark-text">${b.mark}</span> ${escapeHtml(b.purposeLabel)}</dd>
-    <dt>Von</dt><dd>${end(b.from)}</dd>
-    <dt>Nach</dt><dd>${end(b.to)}</dd>
-    ${b.cableType ? `<dt>Kabel</dt><dd>${escapeHtml(b.cableType)}</dd>` : ""}
-    ${b.length ? `<dt>Länge</dt><dd>${escapeHtml(b.length)}</dd>` : ""}
-    ${b.note ? `<dt>Notiz</dt><dd>${escapeHtml(b.note)}</dd>` : ""}
-  </dl>`;
-}
-
 // Kurzform eines Namens für eine Breite in px (Zeichen ≈ 0,58 × Schriftgröße). Der volle Name steht im <title>.
 // Endet der Name auf eine Nummer oder ein kurzes Kennwort („Schrank 23“, „Rack B“), bleibt dieses Ende stehen und gekürzt
 // wird in der Mitte („Hersteller-Vor… 23“) — sonst sähen zwei Schränke derselben Reihe gleich aus.
@@ -240,14 +242,11 @@ function roomPanelSvg(d, face, box) {
   return svg.replace("<svg ", `<svg x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" `);
 }
 
-// Schränke einer Zeichnung (rowDrawing) als SVG-Inhalt: Name, Rahmen, Geräte mit Herstellerzeichnung und — im Patch-Modus —
-// die Anschlüsse selbst (racks-canvas-ui.js macht sie klickbar, sobald sie groß genug sind). Raum und „nebeneinander“.
-// `link`: Schrank als Verweis in die Schrankansicht (außerhalb des Patch-Modus); `drag`: Schrank lässt sich ziehen.
-function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = {}) {
+// Schränke einer Zeichnung (rowDrawing) als SVG-Inhalt: Name, Rahmen, Geräte mit Herstellerzeichnung; ein Klick öffnet den
+// Schrank. `drag`: mit Griff zum Umstellen. `linked`: Geräte an den Enden des gewählten Kabels.
+function rrRacksSvg(dr, side, { drag, linked }) {
   const M = window.dokuRackModel;
   const fontPx = ROOM_FONT_PX;
-  const path = patchPathFor(patchUi.pathPortId);
-  const pathPorts = new Set(path ? path.path.hops.filter((h) => h.type === "port").map((h) => h.portId) : []);
   return dr.racks
     .map((r) => {
       // Der Name eines Fachbodens liegt in einem eigenen Durchgang zuoberst, am oberen Rand des Bodens: Tischgeräte
@@ -263,30 +262,24 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
           const d = b.device;
           // Eingebautes Gerät der gezeigten Seite: seine Blende („front“ des Modells). Tischgerät: von hinten seine Rückseite.
           const panel = b.own && b.h >= 6 ? roomPanelSvg(d, b.desk && side === "rear" ? "rear" : "front", b) : "";
-          // Geräte mit Buchsen: der Name läge über den Anschlüssen — er steht im Tooltip und in der Anschlusswahl.
+          // Geräte mit Buchsen: der Name läge über den Anschlüssen — er steht im Tooltip.
           const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 && !withPorts.has(d.id) ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
           const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
-          // Patch-Modus: Geräte mit Anschlüssen sind Knöpfe. Klick zoomt hinein, solange die Anschlüsse zu klein sind,
-          // sonst (und immer mit Enter) öffnet er die Anschlusswahl — der Weg für Tastatur und Finger.
-          const pick = patching && b.own && (d.ports || []).length ? ` tabindex="0" role="button" aria-label="${escapeHtml(`${d.name}: Anschluss wählen`)}"` : "";
-          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${pick ? " is-pick" : ""}" data-device-id="${d.id}"${pick} style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
+          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${linked.has(d.id) ? " is-linked" : ""}" data-device-id="${d.id}" style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
         })
         .join("") + shelfNames;
-      // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht —
-      // mit und ohne Patch-Modus gleich (Live-Befund n7). Im Patch-Modus sind die Buchsen die Anschlüsse selbst.
+      // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht.
       const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.portPositions(b.device).panel?.[b.desk && side === "rear" ? "rear" : "front"])).map((b) => b.device.id));
       const plainPorts = (r.ports || []).filter((p) => plain.has(p.deviceId));
-      const sockets = patching ? "" : plainPorts.map(rrSocketSvg).join("");
+      const sockets = plainPorts.map(rrSocketSvg).join("");
       const numbers = plainPorts.map(rrPortNrSvg).join("");
-      const ports = patching ? `<g class="rr-ports">${(r.ports || []).map((p) => rrPortSvg(p, pathPorts)).join("")}</g>` : "";
       // Name: so viel, wie über Schrank und halben Abstand passt; gekürzt in der Mitte, damit eine Endnummer bleibt.
       const name = roomFitName(r.rack.name, r.w + 14, fontPx + 1);
       const inner = `<title>${escapeHtml(r.rack.name)} · ${r.rack.height_u} HE${r.rack.room_pos ? ` · Platz ${r.rack.room_pos}` : ""}</title>
         <text class="rr-rack-name" x="${r.x + r.w / 2}" y="${r.y - 6}" data-full="${escapeHtml(r.rack.name)}" data-w="${r.w + 14}">${escapeHtml(name)}</text>
         <rect class="rr-frame" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3"/>
         <rect class="rr-body" x="${r.faceX}" y="${r.bodyTop}" width="${dr.faceW}" height="${r.rack.height_u * dr.unitPx}"/>
-        ${devs}<g class="rr-sockets" aria-hidden="true">${sockets}</g>${ports}<g class="rr-port-nrs" aria-hidden="true">${numbers}</g>`;
-      if (patching || !link) return `<g class="rr-rack${patching ? " is-patching" : ""}" data-rack-id="${r.id}">${inner}</g>`;
+        ${devs}<g class="rr-sockets" aria-hidden="true">${sockets}</g><g class="rr-port-nrs" aria-hidden="true">${numbers}</g>`;
       // Umstellen per Ziehen nur am Griff oben im Schrank (Review W3): sonst verschiebt Ziehen immer die Fläche.
       const grip = drag
         ? `<g class="rr-grip" data-rc-grip data-rack-id="${r.id}" transform="translate(${r.x + r.w / 2} ${r.y - 9})"><g class="rr-grip-in"><title>Schrank umstellen: am Griff ziehen (am Touchscreen erst lange drücken)</title><rect class="rr-grip-hit" x="-22" y="-26" width="44" height="24" rx="6"/>${[-6, 0, 6].map((x) => [-18, -10].map((y) => `<circle class="rr-grip-dot" cx="${x}" cy="${y}" r="1.6"/>`).join("")).join("")}</g></g>`
@@ -298,7 +291,7 @@ function rrRacksSvg(dr, side, { patching = false, link = true, drag = false } = 
     .join("");
 }
 
-// Buchse eines Geräts ohne Herstellerzeichnung (außerhalb des Patch-Modus): nur Bild, belegt gefüllt.
+// Buchse eines Geräts ohne Herstellerzeichnung: nur Bild, belegt gefüllt.
 function rrSocketSvg(p) {
   const w = Math.max(2.5, p.w);
   const h = Math.max(2.5, p.h);
@@ -316,83 +309,23 @@ function rrPortNrSvg(p) {
   return `<text class="rr-port-nr${used ? " is-used" : ""}" x="${p.x}" y="${p.y}" font-size="${size}">${t}</text>`;
 }
 
-// Ein Anschluss im Patch-Modus: Form je Zustand (Rahmenart, gefüllt, abgeblendet) UND Wort im Tooltip — nie nur Farbe.
-function rrPortSvg(p, pathPorts) {
-  const M = window.dokuRackModel;
-  const st = patchPortState(p.portId);
-  const conn = patchUi.graph && patchUi.graph.connByPort.get(p.portId);
-  const filtered = (patchUi.filterFree && st.state === "belegt") || (patchUi.filterPurpose && conn && M.effectivePurpose(conn) !== patchUi.filterPurpose);
-  const w = Math.max(2.5, p.w);
-  const h = Math.max(2.5, p.h);
-  const cls = ["rr-port", `pt-${st.state}`, filtered ? "pt-filtered" : "", pathPorts.has(p.portId) ? "is-path" : ""].filter(Boolean).join(" ");
-  return `<rect class="${cls}" data-port-id="${p.portId}" x="${Math.round((p.x - w / 2) * 10) / 10}" y="${Math.round((p.y - h / 2) * 10) / 10}" width="${w}" height="${h}" rx="0.8"><title>${escapeHtml(`${patchPortText(p.portId)} — ${st.word}`)}</title></rect>`;
-}
-
-// Direktes Patchen auf einer Fläche (Raum, nebeneinander): Anschluss → Anschluss; zu klein → erster Klick zoomt aufs Gerät;
-// Gerät mit Enter → Anschlusswahl; gewählter Startpunkt mit Gummilinie zum Zeiger; Filter zeichnen neu.
-function rcWirePatch(container, canvas, ctx) {
-  const stage = container.querySelector(".rc-stage");
-  if (!stage) return;
-  // Im Patch-Modus fangen Kabel keine Klicks (der Anschluss hat Vorrang, Live-Befund f6); Kabel stehen in der Liste.
-  stage.closest(".rc")?.classList.add("is-patching");
-  const C = window.dokuRackCanvas;
-  // Trefferfläche unsichtbar vergrößert: ein Klick neben einen Anschluss trifft den nächstgelegenen.
-  const nearest = (ev) => {
-    const els = [...stage.querySelectorAll(".rr-port")];
-    const rects = els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, el };
-    });
-    const hit = C.nearestPort(rects, { x: ev.clientX, y: ev.clientY }, C.HIT_PX[rcPointer() === "coarse" ? "coarse" : "fine"]);
-    return hit ? hit.el : null;
-  };
-  stage.addEventListener("click", (ev) => {
-    const port = canvas.live ? ev.target.closest(".rr-port") || nearest(ev) : null;
-    if (port) {
-      ev.preventDefault();
-      patchClick(Number(port.dataset.portId), ctx);
-      return;
-    }
-    const dev = ev.target.closest(".rr-dev.is-pick");
-    if (!dev) return;
-    ev.preventDefault();
-    if (canvas.live) patchPickPort(Number(dev.dataset.deviceId), ctx);
-    else canvas.zoomToElement(dev);
-  });
-  stage.querySelectorAll(".rr-dev.is-pick").forEach((g) =>
-    g.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      ev.preventDefault();
-      patchPickPort(Number(g.dataset.deviceId), ctx);
-    })
-  );
-  const sel = patchUi.pending ? patchUi.pending.portId : patchUi.moving ? patchUi.moving.fromPortId : null;
-  if (sel) {
-    const el = stage.querySelector(`.rr-port[data-port-id="${sel}"]`);
-    el?.classList.add("is-start");
-    canvas.setRubberFrom(el || null);
-    const hit = patchUi.graph && patchUi.graph.ports.get(sel);
-    if (hit) stage.querySelector(`.rr-dev[data-device-id="${hit.device.id}"]`)?.classList.add("is-patch-start");
-  }
-  // Filter der Vorgabeleiste: die Anschlüsse sind SVG, also neu zeichnen (patchDecorate kennt nur die Schrankansicht).
-  container.querySelector("[data-patch-filter-free]")?.addEventListener("change", () => ctx.redraw());
-  container.querySelector("[data-patch-filter-purpose]")?.addEventListener("change", () => ctx.redraw());
-}
-
 function roomRowHtml(row, data) {
   const RR = window.dokuRackRoom;
   const M = window.dokuRackModel;
   const side = roomViewSide === "rear" ? "rear" : "front";
-  const hidden = rackHiddenPurposes;
-  const conns = data.connections.filter((c) => !hidden.has(M.effectivePurpose(c)));
+  // Eingezeichnet: das gewählte Kabel, ein gezeigter Weg und die Zwecke, deren Schalter an ist (Vorgabe: keine).
+  const way = new Set(patchPathFor(patchUi.pathPortId)?.path.connIds);
+  const conns = data.connections.filter((c) => c.id === rackSelectedCableId || way.has(c.id) || rackShownPurposes.has(M.effectivePurpose(c)));
+  const sel = data.connections.find((c) => c.id === rackSelectedCableId);
+  const linked = new Set(sel ? row.racks.flatMap((r) => r.devices).filter((d) => d.ports.some((p) => p.id === sel.port_a_id || p.id === sel.port_b_id)).map((d) => d.id) : []);
   // Mit Griff (Schreibrecht): über dem Schranknamen Platz für den Griff lassen, damit er weder Namen noch Geräte verdeckt.
   const dr = RR.rowDrawing(row.racks, conns, { unitPx: ROOM_UNIT_PX, side, nameH: ROOM_NAME_MAX + 8 + (meState.canWrite ? ROOM_GRIP_STAGE_PX : 0), peerText: (portId) => rackPeerText(portId) });
-  const racksSvg = rrRacksSvg(dr, side, { patching: patchUi.on, drag: meState.canWrite });
+  const racksSvg = rrRacksSvg(dr, side, { drag: meState.canWrite, linked });
   const cablesSvg = dr.cables
     .map((k) => {
       const dash = M.PURPOSE_DASH[k.purpose];
       const title = k.stub ? `${M.PURPOSE_LABELS[k.purpose]}: nach ${k.text || "außerhalb dieser Reihe"}` : `${M.PURPOSE_LABELS[k.purpose]}: Kabel zwischen Schränken`;
-      return `<g class="rack-cable ${window.dokuRackCables.purposeClass(k.purpose)}${roomSelectedCable === k.id ? " is-selected" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(title)}</title>
+      return `<g class="rack-cable ${window.dokuRackCables.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(title)}</title>
         <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>
         <path class="rack-cable-hit" d="${k.hit}"/>
         ${k.ends.map((e) => `<circle class="rack-cable-end" cx="${e.x}" cy="${e.y}" r="2.5"/>`).join("")}
@@ -421,66 +354,45 @@ function roomRowHtml(row, data) {
   </section>`;
 }
 
-// Typische Anschlussgröße aller Reihen (für „direkt klickbar ab …“).
-function roomPortPx(data) {
-  const RR = window.dokuRackRoom;
-  const side = roomViewSide === "rear" ? "rear" : "front";
-  const ports = RR.rowsOf(data.room, data.racks).flatMap((row) => RR.rowDrawing(row.racks, [], { unitPx: ROOM_UNIT_PX, side }).racks.flatMap((r) => r.ports));
-  return window.dokuRackCanvas.typicalPortPx(ports);
-}
-
-function wireRoomView(data, between) {
+function wireRoomView(data, ws) {
   const { room } = data;
-  const redraw = () => drawRoomView(data);
+  const { ctx } = ws;
   const reload = () => renderRoomView(room.id);
+  rackPatchCtx = ctx;
+  patchUi.ctx = null;
+  rackBarsWatch();
   view.querySelectorAll("[data-room-side]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const next = btn.dataset.roomSide;
-      const hash = roomHash(room.id, next);
+      const hash = patchViewHash("room", room.id, next, false);
       // Eigener Verlaufseintrag (2026-12-21): „Zurück" führt zur vorigen Seite, nicht aus dem Raum hinaus.
       if (window.location.hash !== hash) history.pushState(null, "", hash);
-      room3dClose();
       roomViewSide = next;
-      redraw();
+      ctx.redraw();
       view.querySelector(`.seg-btn[data-room-side="${next}"]`)?.focus();
     })
   );
-  view.querySelectorAll("[data-cable-purpose]").forEach((chip) =>
-    chip.addEventListener("click", () => {
-      const p = chip.dataset.cablePurpose;
-      if (rackHiddenPurposes.has(p)) rackHiddenPurposes.delete(p);
-      else rackHiddenPurposes.add(p);
-      redraw();
-      view.querySelector(`[data-cable-purpose="${p}"]`)?.focus();
-    })
-  );
-  const showCable = (id) => {
-    roomSelectedCable = roomSelectedCable === id ? null : id;
-    view.querySelectorAll(".room-row-svg .rack-cable").forEach((g) => g.classList.toggle("is-selected", Number(g.dataset.connId) === roomSelectedCable));
-    view.querySelectorAll("[data-room-cable]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.roomCable) === roomSelectedCable)));
-    const detail = view.querySelector("#room-cable-detail");
-    if (detail) detail.innerHTML = roomCableDetailHtml(between.find((b) => b.id === roomSelectedCable));
-    if (room3dHandle) room3dHandle.select(roomSelectedCable ? { type: "cable", id: roomSelectedCable } : null);
-  };
-  view.querySelectorAll("[data-room-cable]").forEach((btn) => btn.addEventListener("click", () => showCable(Number(btn.dataset.roomCable))));
+  wireRackCableLegend(view, (p) => {
+    ctx.redraw();
+    view.querySelector(`[data-cable-purpose="${p}"]`)?.focus();
+  });
+  wireRackSideToggle(view, () => {
+    ctx.redraw();
+    view.querySelector("[data-rack-side-toggle]")?.focus();
+  });
+  rackSideWire(view);
   view.querySelectorAll(".room-row-svg .rack-cable").forEach((g) =>
     g.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       const id = Number(g.dataset.connId);
-      if (between.some((b) => b.id === id)) showCable(id);
-      else stackDialog.notice(g.querySelector("title")?.textContent || "Kabel nach außerhalb dieser Reihe");
+      rackSelectCable(id === rackSelectedCableId ? null : id);
     })
   );
-  if (roomSelectedCable) {
-    const keep = roomSelectedCable;
-    roomSelectedCable = null;
-    if (between.some((b) => b.id === keep)) showCable(keep);
-  }
 
   document.getElementById("room-sheet-btn")?.addEventListener("click", () => printRoomSheet(data));
   document.getElementById("room-edit-btn")?.addEventListener("click", () =>
-    openRoomDialog(room.customer_id, { room, locations: data.locations, onDone: reload })
+    openRoomDialog(room.customer_id, { room, locations: data.locations, onDone: ctx.reload })
   );
   document.getElementById("room-add-existing-btn")?.addEventListener("click", () => openAddExistingToRoomDialog(data, reload));
   document.getElementById("room-new-rack-btn")?.addEventListener("click", () =>
@@ -508,50 +420,25 @@ function wireRoomView(data, between) {
       openPlaceRackDialog({ ...rack, customer_id: room.customer_id }, { id: room.id, row: rack.room_row, pos: rack.room_pos }, reload);
     })
   );
-  // Patchen (racks-patch-ui.js): Gerät anklicken → Anschluss wählen, auch über Schränke hinweg.
-  const patchCtx = {
-    rackIds: data.racks.map((r) => r.id),
-    redraw,
-    reload: () => renderRoomView(room.id, { quiet: true }),
-    setMode: (on) => {
-      patchUi.on = on;
-      if (!on) {
-        patchUi.pending = null;
-        patchUi.moving = null;
-      }
-      patchUi.status = "";
-      history.pushState(null, "", roomHash(room.id, roomViewSide));
-      redraw();
-      if (on) rcScrollToCanvas(view);
-      document.getElementById("room-patch-toggle")?.focus();
-    },
-    focusPort: () => {},
-  };
-  patchUi.ctx = patchUi.on ? patchCtx : null;
-  document.getElementById("room-patch-toggle")?.addEventListener("click", () => patchCtx.setMode(!patchUi.on));
-  if (patchUi.on) patchWireBar(view, patchCtx);
-  patchWirePathBar(view, redraw);
+  patchWirePathBar(view.querySelector("[data-rack-path]"), ctx.redraw);
   patchHighlightPath(view);
-  document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(patchCtx));
-  document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: patchCtx.rackIds, title: room.name }));
-  document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: patchCtx.rackIds, title: room.name }));
+  document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ctx));
+  document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ctx.rackIds, title: room.name }));
+  document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: ctx.rackIds, title: room.name }));
   document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name));
   if (roomViewSide === "3d") {
-    wireRoom3d(data, showCable);
+    wireRoom3d(data);
     return;
   }
-  // Fläche (racks-canvas-ui.js): alles zeigen, zoomen, verschieben; im Patch-Modus Anschluss → Anschluss (rcWirePatch).
   const rc = view.querySelector(".rc");
   if (!rc) return;
   const canvas = wireRackCanvas(rc, `raum:${room.id}`, {
     fontPx: ROOM_FONT_PX,
-    portPx: patchUi.on ? roomPortPx(data) : 0,
     fitMax: window.dokuRackCanvas.HE_MAX_PX / ROOM_UNIT_PX,
     arrange: true,
     onScale: (scale) => roomNamesSync(rc, scale),
   });
-  if (patchUi.on) rcWirePatch(view, canvas, patchCtx);
-  else if (meState.canWrite) wireRoomDrag(data, reload, canvas);
+  if (meState.canWrite) wireRoomDrag(data, reload, canvas);
 }
 
 // Verschieben: Schrank in der Reihe greifen und an den neuen Platz ziehen (auch in eine andere Reihe), oder per Tastatur
@@ -598,7 +485,6 @@ function wireRoomDrag(data, reload, canvas) {
       window.dokuRackCanvas.dragIntent({
         pointerType: start.type,
         onGrip: true,
-        patching: patchUi.on,
         heldMs: start.armed ? Infinity : performance.now() - start.at,
         movedPx: Math.hypot(ev.clientX - start.x, ev.clientY - start.y),
       });
@@ -730,12 +616,12 @@ function room3dPanelHtml(data) {
       </label>
     </div>
     <div class="rack-3d-stage room-3d-stage" id="room-3d-stage" tabindex="0" aria-describedby="room-3d-keys"></div>
-    <p class="muted text-sm" id="room-3d-keys">Ziehen dreht, Rad oder + und − zoomt, Pfeiltasten drehen, 1 = Raum, 2 = Vorn. Klick auf ein Namensschild öffnet den Schrank; Klick auf ein Kabel zeigt es unten in der Liste.</p>
+    <p class="muted text-sm" id="room-3d-keys">Ziehen dreht, Rad oder + und − zoomt, Pfeiltasten drehen, 1 = Raum, 2 = Vorn. Klick auf ein Namensschild öffnet den Schrank; Klick auf ein Kabel zeigt es rechts in der Kabelübersicht.</p>
     <p class="muted text-sm" id="room-3d-pick" aria-live="polite"></p>
   </section>`;
 }
 
-async function wireRoom3d(data, showCable) {
+async function wireRoom3d(data) {
   const stage = view.querySelector("#room-3d-stage");
   if (!stage) return;
   const status = view.querySelector("#room-3d-pick");
@@ -762,8 +648,8 @@ async function wireRoom3d(data, showCable) {
           return;
         }
         if (sel.type === "cable") {
-          showCable(sel.id);
-          status.textContent = "Kabel ausgewählt — Angaben unten bei „Kabel zwischen Schränken“.";
+          rackSelectCable(sel.id);
+          status.textContent = "Kabel ausgewählt — Angaben rechts in der Kabelübersicht.";
           return;
         }
         const rack = data.racks.find((r) => r.devices.some((d) => d.id === sel.id));

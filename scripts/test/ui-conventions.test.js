@@ -504,7 +504,6 @@ test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zäh
 const STYLE_ALLOWLIST = {
   "convert/public/index.html": 2,
   // Früher app.js (12, tatsächlich 10), seit Welle 3 (M7) auf die Teile verteilt:
-  "doku/public/app-racks.js": 6, // Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack), keine festen Werte
   "doku/public/app-records.js": 3, // Gerätetyp-Farbpunkt aus Daten (type-dot)
   "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
   "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten

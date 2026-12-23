@@ -18,7 +18,7 @@ test("isWorkRoute: volle Breite für RMM und alles unter einem Kunden, sonst wie
     "#/kunden/33", "#/kunden/33/geraete", "#/kunden/33/geraete/513", "#/kunden/33/it-doku?tab=netzwerk", "#/kunden/33/dokumente/4"]) {
     assert.equal(M.isWorkRoute(h), true, h);
   }
-  for (const h of ["", "#/", "#/kunden", "#/fristen", "#/einstellungen/vorlagen", "#/verlauf", "#/schrank/7", "#/suche", "#/kunden/abc", "#/unbekannt"]) {
+  for (const h of ["", "#/", "#/kunden", "#/fristen", "#/einstellungen/vorlagen", "#/verlauf", "#/suche", "#/kunden/abc", "#/unbekannt"]) {
     assert.equal(M.isWorkRoute(h), false, h);
   }
 });
@@ -114,9 +114,8 @@ test("countLabel: bis 99 wörtlich, darüber 99+", () => {
   assert.equal(M.countLabel(100), "99+");
 });
 
-test("isWorkRoute: Raum und „Schränke nebeneinander“ nutzen die ganze Breite (Live-Befund f6)", () => {
-  for (const h of ["#/raum/1", "#/raum/1?modus=patchen", "#/schrank/10?neben=11", "#/schrank/10?neben=11,12&modus=patchen"]) {
+test("isWorkRoute: Raum und Schrank nutzen die ganze Breite, allein wie nebeneinander", () => {
+  for (const h of ["#/raum/1", "#/schrank/10", "#/schrank/10?seite=hinten", "#/schrank/10?neben=11", "#/schrank/10?neben=11,12&modus=patchen"]) {
     assert.equal(M.isWorkRoute(h), true, h);
   }
-  for (const h of ["#/schrank/10", "#/schrank/10?seite=hinten"]) assert.equal(M.isWorkRoute(h), false, h);
 });

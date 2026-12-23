@@ -1,17 +1,14 @@
-// racks-cables-ui.js — Kabel in der 2D-Schrankansicht (Schrank Stufe 1, 2026-12-19).
+// racks-cables-ui.js — Kabel in der Schrankansicht: Schalter je Zweck, Kurzangaben eines Kabels, Felder im
+// Verbindungsdialog. Gezeichnet werden die Kabel in racks-stage-ui.js, aufgelistet in racks-side-ui.js.
 //
-// Zeichnet nach jedem Rendern die Verbindungen der gezeigten Seite als SVG über den Schrank:
-// Linien in den seitlichen Kabelwegen, Farbe UND Strichmuster UND Kurzzeichen nach Zweck (nie nur
-// Farbe), Kabel nach außerhalb als Stummel mit Zielangabe. Legende mit Ein-/Ausblenden je Zweck,
-// Klick auf ein Kabel hebt beide Enden hervor und öffnet die Verbindung. Ohne Maus: die
-// Kabelliste in der Seitenleiste (Knöpfe) tut dasselbe.
-//
-// Rechenteil: racks-cables.js (window.dokuRackCables), Regeln: racks-model.js.
+// Farbe UND Strichmuster UND Kurzzeichen nach Zweck (nie nur Farbe). Rechenteil: racks-cables.js (window.dokuRackCables),
+// Regeln: racks-model.js.
 
-// Ausgeblendete Zwecke: Anzeige-Vorliebe dieser Sitzung (kein gemeinsamer Datenbestand).
+// In 2D eingezeichnete Zwecke (Schrank, nebeneinander, Raum). Vorgabe seit 2026-12-23: keine — ein voll verkabelter
+// Schrank war vor lauter Linien nicht mehr zu lesen. Anzeige-Vorliebe dieser Sitzung, kein gemeinsamer Datenbestand.
+const rackShownPurposes = new Set();
+// 3D zeigt die Verkabelung, dafür ist es da: dort sind alle Zwecke an, bis man sie ausblendet.
 const rackHiddenPurposes = new Set();
-let rackSelectedCableId = null;
-let rackCableRedraw = null;
 
 function rackCableSwatchSvg(purpose) {
   const M = window.dokuRackModel;
@@ -19,178 +16,47 @@ function rackCableSwatchSvg(purpose) {
   return `<svg class="rack-cable-swatch ${window.dokuRackCables.purposeClass(purpose)}" viewBox="0 0 28 8" width="28" height="8" aria-hidden="true" focusable="false"><line x1="1" y1="4" x2="27" y2="4"${dash ? ` stroke-dasharray="${dash}"` : ""}/></svg>`;
 }
 
-// Legende über dem Schrank: je vorhandenem Zweck ein Filter-Chip (aria-pressed = sichtbar).
-function rackCableLegendHtml(connections) {
+// Schalter „Kabel zeigen“: je vorhandenem Zweck einer (aria-pressed = eingezeichnet).
+function rackCableLegendHtml(connections, { in3d = false } = {}) {
   const M = window.dokuRackModel;
   const counts = window.dokuRackCables.purposeCounts(connections);
   if (!counts.length) return "";
+  const shown = (purpose) => (in3d ? !rackHiddenPurposes.has(purpose) : rackShownPurposes.has(purpose));
   return `<div class="chips rack-cable-legend" role="group" aria-label="Kabel nach Zweck ein- und ausblenden">
-    <span class="chip-group-label">Kabel</span>
+    <span class="chip-group-label">Kabel zeigen</span>
     ${counts
       .map(
-        ({ purpose, count }) => `<button type="button" class="chip" data-cable-purpose="${purpose}" aria-pressed="${!rackHiddenPurposes.has(purpose)}"
-          title="${rackHiddenPurposes.has(purpose) ? "Einblenden" : "Ausblenden"}: ${M.PURPOSE_LABELS[purpose]}">${rackCableSwatchSvg(purpose)}<span class="rack-cable-mark-text">${M.PURPOSE_MARKS[purpose]}</span> ${M.PURPOSE_LABELS[purpose]} <span class="chip-count">${count}</span></button>`
+        ({ purpose, count }) => `<button type="button" class="chip" data-cable-purpose="${purpose}" aria-pressed="${shown(purpose)}"
+          title="${shown(purpose) ? "Ausblenden" : "Einblenden"}: ${M.PURPOSE_LABELS[purpose]}">${rackCableSwatchSvg(purpose)}<span class="rack-cable-mark-text">${M.PURPOSE_MARKS[purpose]}</span> ${M.PURPOSE_LABELS[purpose]} <span class="chip-count">${count}</span></button>`
       )
       .join("")}
   </div>`;
 }
 
-// Kabelliste in der Seitenleiste: jede Verbindung als Knopf (Tastatur), Zweck als Zeichen + Wort.
-function rackCableListHtml(devices, connections) {
-  const rows = window.dokuRackCables.cableRows(devices, connections, rackPeerFor);
-  if (!rows.length) return "";
+// Die Schalter in 2D verdrahten; `onChange` zeichnet die Fläche neu (die Knöpfe bleiben stehen, der Fokus auch).
+function wireRackCableLegend(container, onChange) {
   const M = window.dokuRackModel;
-  return `<details class="fold rack-cable-list">
-    <summary>Kabelliste <span class="chip-count">${rows.length}</span></summary>
-    <div class="fold-body rack-cable-rows">
-      ${rows
-        .map(
-          (r) => `<button type="button" class="rack-cable-row" data-conn-id="${r.id}" aria-label="${escapeHtml(`${r.purposeLabel}: ${r.from.text} nach ${r.to.text}`)}">
-            <span class="rack-cable-badge ${window.dokuRackCables.purposeClass(r.purpose)}" title="${escapeHtml(r.purposeLabel)}">${M.PURPOSE_MARKS[r.purpose]}</span>
-            <span class="rack-cable-ends">${escapeHtml(r.from.text)} → ${escapeHtml(r.to.text)}${r.length ? ` <span class="muted">· ${escapeHtml(r.length)}</span>` : ""}</span>
-          </button>`
-        )
-        .join("")}
-    </div>
-  </details>`;
-}
-
-// Ports der gezeigten Seite ausmessen und die Kabel zeichnen. `onOpen(connId)` öffnet die
-// Verbindung (app-racks.js). Wird nach jedem renderRackView und bei Größenänderung aufgerufen.
-function drawRackCables(rack, devices, connections, { onOpen }) {
-  const body = document.getElementById("rack-body");
-  if (!body) return;
-  body.querySelector(".rack-cables")?.remove();
-  const M = window.dokuRackModel;
-  const C = window.dokuRackCables;
-  // Gezeigter Weg (racks-patch-ui.js): seine Kabel bleiben auch nach einem Neuzeichnen hervorgehoben.
-  const pathConns = new Set(typeof patchPathFor === "function" ? (patchPathFor(patchUi.pathPortId) || { path: { connIds: [] } }).path.connIds : []);
-  const origin = body.getBoundingClientRect();
-  // Zoom im Patch-Modus (CSS zoom auf .rack-elevation): gemessen wird in Bildschirmpunkten, gezeichnet im
-  // eigenen Maßstab des Schranks — deshalb durch den Zoomfaktor teilen.
-  const z = body.offsetWidth ? origin.width / body.offsetWidth || 1 : 1;
-  const unzoom = (r) => ({ left: r.left / z, top: r.top / z, width: r.width / z, height: r.height / z, bottom: r.bottom / z });
-  const o0 = unzoom(origin);
-  const byPort = new Map();
-  body.querySelectorAll(".port[data-port-id]").forEach((el) => {
-    const devEl = el.closest(".device");
-    if (!devEl) return;
-    const r = unzoom(el.getBoundingClientRect());
-    const dr = unzoom(devEl.getBoundingClientRect());
-    byPort.set(Number(el.dataset.portId), {
-      x: r.left + r.width / 2 - o0.left,
-      // Kabelende am unteren Rand des Ports, damit der Punkt die Portnummer nicht verdeckt.
-      y: r.top + Math.max(r.height / 2, r.height - 4) - o0.top,
-      // Bündellinie knapp über der Unterkante der Blende — unter den Ports, nicht durch sie hindurch.
-      yRoute: Math.max(r.bottom - o0.top + 1, dr.bottom - o0.top - 3),
-      top: dr.top - o0.top,
-      bottom: dr.bottom - o0.top,
-      deviceId: Number(devEl.dataset.deviceId),
-    });
-  });
-  const deviceOfPort = new Map();
-  for (const d of devices) for (const p of d.ports) deviceOfPort.set(p.id, { d, p });
-
-  const cables = [];
-  for (const c of connections) {
-    const purpose = M.effectivePurpose(c);
-    if (rackHiddenPurposes.has(purpose)) continue;
-    const a = byPort.get(c.port_a_id);
-    const b = byPort.get(c.port_b_id);
-    if (a && b) {
-      cables.push({ id: c.id, purpose, a, b });
-      continue;
-    }
-    const local = a || b;
-    if (!local) continue;
-    const localId = a ? c.port_a_id : c.port_b_id;
-    const otherId = a ? c.port_b_id : c.port_a_id;
-    const inRack = deviceOfPort.get(otherId);
-    const text = inRack
-      ? `${M.SIDE_LABELS[window.dokuRackLibrary.portRackFace(inRack.d, inRack.p)]}: ${inRack.d.name}, ${M.portDisplay(inRack.p, inRack.d)}`
-      : rackPeerText(localId) || "anderer Schrank";
-    cables.push({ id: c.id, purpose, a: local, b: null, target: { text: `→ ${text}`, group: local.deviceId, top: local.top, bottom: local.bottom } });
-  }
-
-  // Zielangaben der Stummel: so breit wie Platz ist (höchstens 190 px), sonst kürzer gefasst statt über den Rand zu ragen.
-  const probe = C.layoutCables(cables, { bodyWidth: body.clientWidth });
-  const room = Math.floor(rackAvailableWidth() - body.clientWidth - probe.leftWidth - probe.rightWidth);
-  const labelWidth = Math.max(110, Math.min(190, room));
-  const layout = C.layoutCables(cables, { bodyWidth: body.clientWidth, labelWidth, labelChars: Math.max(14, Math.floor((labelWidth - 6) / 5.7)) });
-  body.style.setProperty("--cable-lane-l", `${layout.leftWidth}px`);
-  body.style.setProperty("--cable-lane-r", `${layout.rightWidth}px`);
-  body.style.setProperty("--cable-labels", `${layout.labelWidth}px`);
-  if (!layout.cables.length) return;
-  const total = layout.leftWidth + body.clientWidth + layout.rightWidth + layout.labelWidth;
-  const height = body.clientHeight;
-  const byId = new Map(connections.map((c) => [c.id, c]));
-  const svg = `<svg class="rack-cables" viewBox="${-layout.leftWidth} 0 ${total} ${height}" width="${total}" height="${height}" aria-hidden="true" focusable="false">
-    ${layout.cables
-      .map((k) => {
-        const conn = byId.get(k.id);
-        const word = M.PURPOSE_LABELS[k.purpose];
-        const dash = M.PURPOSE_DASH[k.purpose];
-        return `<g class="rack-cable ${C.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}${pathConns.has(k.id) ? " is-path" : ""}" data-conn-id="${k.id}">
-          <title>${escapeHtml(`${word}${k.label && k.label.full ? " " + k.label.full : ""}${conn && conn.note ? " · " + conn.note : ""} — Klick öffnet die Verbindung`)}</title>
-          <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>
-          <path class="rack-cable-hit" d="${k.hit}"/>
-          ${k.ends.map((e) => `<circle class="rack-cable-end" cx="${e.x}" cy="${e.y}" r="2.5"/>`).join("")}
-          <text class="rack-cable-mark" x="${k.mark.x}" y="${k.mark.y}">${M.PURPOSE_MARKS[k.purpose]}</text>
-          ${k.label ? `<text class="rack-cable-label" x="${k.label.x}" y="${k.label.y}">${escapeHtml(k.label.text)}</text>` : ""}
-        </g>`;
-      })
-      .join("")}
-  </svg>`;
-  body.insertAdjacentHTML("beforeend", svg);
-  body.querySelectorAll(".rack-cable").forEach((g) => {
-    g.addEventListener("click", () => onOpen(Number(g.dataset.connId)));
-  });
-}
-
-// Ein Kabel hervorheben: Linie und beide Port-Enden (sofern auf dieser Seite sichtbar).
-function highlightRackCable(connId, connections) {
-  rackSelectedCableId = connId;
-  document.querySelectorAll(".rack-cable.is-selected, .port.highlight").forEach((el) => el.classList.remove("is-selected", "highlight"));
-  if (connId == null) return;
-  document.querySelector(`.rack-cable[data-conn-id="${connId}"]`)?.classList.add("is-selected");
-  const c = connections.find((x) => x.id === connId);
-  if (!c) return;
-  for (const id of [c.port_a_id, c.port_b_id]) document.querySelector(`.port[data-port-id="${id}"]`)?.classList.add("highlight");
-}
-
-// Legende, Kabelliste und Neuzeichnen bei Größenänderung verdrahten.
-function wireRackCables(container, rack, devices, connections, { onOpen, onToggle }) {
-  const open = (id) => {
-    highlightRackCable(id, connections);
-    onOpen(id);
-  };
-  container.querySelectorAll("[data-cable-purpose]").forEach((btn) => {
+  container.querySelectorAll("[data-cable-purpose]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const p = btn.dataset.cablePurpose;
-      if (rackHiddenPurposes.has(p)) rackHiddenPurposes.delete(p);
-      else rackHiddenPurposes.add(p);
-      onToggle(p);
-    });
-  });
-  container.querySelectorAll(".rack-cable-row").forEach((btn) => {
-    btn.addEventListener("click", () => open(Number(btn.dataset.connId)));
-  });
-  rackCableRedraw = () => {
-    drawRackCables(rack, devices, connections, { onOpen: open });
-    rackArrangeSummary();
-  };
-  rackCableRedraw();
-  if (rackSelectedCableId != null) highlightRackCable(rackSelectedCableId, connections);
+      const on = !rackShownPurposes.has(p);
+      if (on) rackShownPurposes.add(p);
+      else rackShownPurposes.delete(p);
+      btn.setAttribute("aria-pressed", String(on));
+      btn.title = `${on ? "Ausblenden" : "Einblenden"}: ${M.PURPOSE_LABELS[p]}`;
+      onChange(p);
+    })
+  );
 }
 
-// Fenstergröße ändert die Lage der Ports (Umbruch, Kompakt): einmal global, gedrosselt.
-let rackCableResizeTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(rackCableResizeTimer);
-  rackCableResizeTimer = setTimeout(() => {
-    if (rackCableRedraw && document.getElementById("rack-body")) rackCableRedraw();
-  }, 150);
-});
+// Angaben zu einem Kabel als Liste von Wörtern. „Daten“ ist der Normalfall und steht nur da, wo sonst nichts stünde
+// (`purposeAlways`: Hinweis und Fenster am Anschluss nennen den Zweck immer).
+function rackCableFacts(k, { purposeAlways = false } = {}) {
+  return [
+    k.purpose !== "daten" || purposeAlways ? window.dokuRackModel.PURPOSE_LABELS[k.purpose] : "",
+    k.vlan, k.speed, k.cableType, k.length, k.color ? window.dokuRackPatch.colorLabel(k.color) : "", k.note,
+  ].filter(Boolean);
+}
 
 // Zweck und Länge im Verbindungsdialog (Anlegen und Ändern). `power` = beide Enden sind
 // Stromanschlüsse: dann stehen nur die Strom-Zwecke zur Wahl, vorbelegt Strom A.

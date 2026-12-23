@@ -98,9 +98,7 @@ test("Oberfläche: Skripte geladen, freie HE verdrahtet, Dialog ohne Inline-Hand
   const order = ["racks-model.js", "racks-quickadd.js", "racks-view-ui.js", "racks-quickadd-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
   assert.ok(order.every((i) => i > 0), "Skript fehlt in index.html");
   assert.deepEqual([...order].sort((a, b) => a - b), order, "Ladereihenfolge");
-  const racks = read("public/app-racks.js");
-  assert.match(racks, /wireRackSlots\(view,/);
-  assert.match(racks, /openRackQuickAdd\(rack, devices,/);
+  assert.match(read("public/racks-stage-ui.js"), /closest\("\.rack-slot"\)[\s\S]*openRackQuickAdd\(m\.rack, m\.devices,/);
   const ui = read("public/racks-quickadd-ui.js");
   assert.doesNotMatch(ui, /onclick=|<script/i);
   assert.match(ui, /role="status"/);

@@ -101,6 +101,88 @@ test("cableRows: von–nach je Schrank, Zweck mit Zeichen, Strom, Länge, Gegens
   assert.equal(C.cableRows(devices, [{ id: 9, port_a_id: 11, port_b_id: 998 }], null)[0].to.text, "anderer Schrank");
 });
 
+// ---------------------------------------------------------------- Kabelübersicht (2026-12-23)
+
+const rj = (id, n, label = "") => ({ id, port_number: n, kind: "rj45", label });
+const UNITS = [
+  {
+    rack: { id: 1, name: "links" },
+    devices: [
+      { id: 10, name: "Aruba 1960", type: "switch", position_u: 2, mount_side: "front", ports: [rj(101, 1), rj(102, 2), { id: 149, port_number: 49, kind: "sfp" }] },
+      { id: 11, name: "A", type: "patchpanel", position_u: 5, mount_side: "front", ports: [rj(111, 1, "Dose 1.01"), rj(115, 15)] },
+      { id: 12, name: "B", type: "patchpanel", position_u: 6, mount_side: "front", ports: [rj(121, 1)] },
+    ],
+  },
+  { rack: { id: 2, name: "rechts" }, devices: [{ id: 20, name: "NAS01", type: "server", position_u: 1, mount_side: "front", ports: [rj(201, 1)] }] },
+];
+const CONNS = [
+  { id: 1, port_a_id: 101, port_b_id: 115, purpose: "", cable_type: "Cat7", length_cm: 100, vlan: 10 },
+  { id: 2, port_a_id: 111, port_b_id: 102, purpose: "" },
+  { id: 3, port_a_id: 201, port_b_id: 121, purpose: "storage", note: "iSCSI" },
+  { id: 4, port_a_id: 900, port_b_id: 149, purpose: "uplink" },
+  { id: 4, port_a_id: 900, port_b_id: 149, purpose: "uplink" },
+  { id: 5, port_a_id: 901, port_b_id: 902, purpose: "" },
+];
+const PEER = (id) => (id === 149 ? { id: 900, rack: "Halle", device: "SW Halle", port: 8, portText: "Port 8", label: "" } : null);
+
+test("cableGroups: nach Gerätepaaren, Patchfeld zuerst, Abschnitte zwischen / im Schrank / nach außen", () => {
+  const s = C.cableGroups(UNITS, CONNS, PEER);
+  assert.deepEqual(s.map((x) => [x.key, x.title, x.count]), [["between", "Zwischen den Schränken", 1], ["rack:1", "In links", 2], ["out:Halle", "Nach Halle", 1]]);
+  const [g] = s[1].groups;
+  assert.equal(s[1].groups.length, 1, "beide Kabel A ↔ Aruba in einer Gruppe, gleich in welcher Richtung sie gespeichert sind");
+  assert.deepEqual([g.a.name, g.b.name], ["A", "Aruba 1960"], "das Patchfeld steht vorn, obwohl der Switch weiter oben hängt");
+  assert.deepEqual(g.cables.map((k) => [k.id, k.from.short, k.to.short]), [[2, "1", "2"], [1, "15", "1"]], "nach Anschluss am Patchfeld");
+  assert.equal(g.cables[0].from.label, "Dose 1.01");
+  assert.deepEqual([g.cables[1].cableType, g.cables[1].length, g.cables[1].vlan, g.cables[1].purposeLabel], ["Cat7", "1 m", "VLAN 10", "Daten"]);
+  assert.deepEqual([s[0].groups[0].a.name, s[0].groups[0].b.name, s[0].groups[0].b.rack], ["B", "NAS01", "rechts"]);
+  const out = s[2].groups[0];
+  assert.deepEqual([out.a.name, out.b.rack, out.b.name, out.b.deviceId], ["Aruba 1960", "Halle", "SW Halle", null]);
+  assert.deepEqual([out.cables[0].from.short, out.cables[0].to.short, out.cables[0].to.portId], ["SFP 1", "8", 900]);
+  assert.equal(out.cables.length, 1, "dasselbe Kabel aus zwei Schrankantworten zählt einmal");
+});
+
+test("cableGroups: ein Schrank heißt „In diesem Schrank“, unbekannte Gegenstelle bleibt sichtbar", () => {
+  const s = C.cableGroups([UNITS[0]], CONNS, () => null);
+  assert.deepEqual(s.map((x) => x.title), ["In diesem Schrank", "Zu einem anderen Schrank"]);
+  assert.deepEqual(s[1].groups.map((g) => g.b.name), ["anderer Schrank", "anderer Schrank"]);
+  assert.equal(s[1].groups[0].cables[0].to.short, "?");
+  assert.deepEqual(C.cableGroups([], CONNS, null), []);
+  assert.deepEqual(C.cableGroups(UNITS, [], null), []);
+});
+
+test("filterCableGroups: Gerät und Anschlussnummer, ganze Nummern, Angaben", () => {
+  const s = C.cableGroups(UNITS, CONNS, PEER);
+  const ids = (q) => C.filterCableGroups(s, q).flatMap((x) => x.groups.flatMap((g) => g.cables.map((k) => k.id)));
+  assert.deepEqual(ids("a 15"), [1]);
+  assert.deepEqual(ids("aruba"), [2, 1, 4], "Gerätename zeigt alle Kabel des Paars");
+  assert.deepEqual(ids("19"), [], "19 ist nicht 1960");
+  assert.deepEqual(ids("iscsi"), [3]);
+  assert.deepEqual(ids("vlan 10"), [1]);
+  assert.deepEqual(ids("dose 1.01"), [2]);
+  assert.deepEqual(ids("halle"), [4]);
+  assert.equal(C.filterCableGroups(s, "  "), s, "leere Suche ändert nichts");
+});
+
+test("layoutCables: viele Kabel rücken zusammen, wenn der Kabelweg begrenzt ist (laneMax)", () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, purpose: "daten", a: pt(20, 10 + i), b: pt(40, 400 - i) }));
+  assert.equal(C.layoutCables(many, { bodyWidth: 300 }).leftWidth, 16 + 29 * 5);
+  const tight = C.layoutCables(many, { bodyWidth: 300, laneMax: 64 });
+  assert.ok(tight.leftWidth <= 64 + 0.01, String(tight.leftWidth));
+  assert.equal(new Set(tight.cables.map((c) => c.laneX)).size > 20, true, "die Spuren bleiben unterscheidbar");
+});
+
+test("layoutCables: Kurzzeichen laufen nicht ineinander; gewähltes Kabel und seltener Zweck behalten ihres", () => {
+  const cable = (id, purpose) => ({ id, purpose, a: { x: 10, y: 10, yRoute: 20 }, b: { x: 12, y: 90, yRoute: 100 } });
+  const cables = [...Array.from({ length: 12 }, (_, i) => cable(i + 1, "daten")), cable(99, "uplink")];
+  const near = (a, b) => a !== b && Math.abs(a.mark.x - b.mark.x) < 8 && Math.abs(a.mark.y - b.mark.y) < 11;
+  const plain = C.layoutCables(cables, { bodyWidth: 400, laneMax: 30 }).cables;
+  const shown = plain.filter((k) => k.mark);
+  assert.ok(shown.length >= 2 && shown.length < 13, String(shown.length));
+  assert.ok(!shown.some((a) => shown.some((b) => near(a, b))));
+  assert.ok(plain.find((k) => k.id === 99).mark, "der einzige Uplink trägt sein U");
+  assert.ok(C.layoutCables(cables, { bodyWidth: 400, laneMax: 30, keep: (id) => id === 7 }).cables.find((k) => k.id === 7).mark);
+});
+
 test("purposeCounts, purposeClass, lengthText", () => {
   assert.deepEqual(C.purposeCounts([{ purpose: "" }, { purpose: "strom_b" }, {}, { purpose: "uplink" }]), [
     { purpose: "daten", count: 2 },
@@ -122,20 +204,18 @@ test("CSS: jeder Zweck hat Marke und Klasse, gebaut aus vorhandenen Marken", () 
   }
 });
 
-test("Oberfläche: Kabel werden gezeichnet, Legende und Kabelliste per Tastatur, Dialog mit Zweck", () => {
+test("Oberfläche: Schalter und Kabelzeilen per Tastatur, Zeichen am Kabel, Dialog mit Zweck", () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
   const html = read("public/index.html");
   const i = (f) => html.indexOf(`/${f}?v=__BUILD__`);
   assert.ok(i("racks-model.js") > 0 && i("racks-model.js") < i("racks-cables.js") && i("racks-cables.js") < i("racks-cables-ui.js") && i("racks-cables-ui.js") < i("app-racks.js"));
   const racks = read("public/app-racks.js");
-  assert.match(racks, /wireRackCables\(view, rack, devices, connections,/);
-  assert.match(racks, /rackCableLegendHtml\(connections\)/);
-  assert.match(racks, /rackCableListHtml\(devices, connections\)/);
+  assert.match(racks, /rackCableLegendHtml\(ws\.connections, \{ in3d \}\)/);
   assert.match(racks, /rackConnPurposeFieldsHtml\("conn", null, \{ power: aPower \}\)/);
   assert.match(racks, /method: "PATCH", body: JSON\.stringify\(values\)/);
   const ui = read("public/racks-cables-ui.js");
-  assert.match(ui, /aria-pressed="\$\{!rackHiddenPurposes\.has\(purpose\)\}"/);
-  assert.match(ui, /<button type="button" class="rack-cable-row"/);
-  assert.match(ui, /PURPOSE_MARKS\[k\.purpose\]/, "Kurzzeichen am Kabel, nicht nur Farbe");
+  assert.match(ui, /data-cable-purpose="\$\{purpose\}" aria-pressed="\$\{shown\(purpose\)\}"/);
+  assert.match(read("public/racks-side-ui.js"), /<button type="button" class="rack-link/);
+  assert.match(read("public/racks-stage-ui.js"), /class="rack-cable-mark"[^`]*PURPOSE_MARKS\[purpose\]/, "Kurzzeichen am Kabel, nicht nur Farbe");
   assert.doesNotMatch(ui, /onclick=|<script/i);
 });

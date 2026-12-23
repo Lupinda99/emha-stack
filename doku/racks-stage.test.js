@@ -1,0 +1,353 @@
+"use strict";
+// Schrankzeichnung und Kabelübersicht (2026-12-23): Maße aus public/racks-stage.js, dazu die Oberfläche
+// (racks-stage-ui.js, racks-side-ui.js, app-racks.js) in einer Browser-Attrappe. Ein Schrank und mehrere nebeneinander
+// benutzen dieselbe Zeichnung.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const S = require("./public/racks-stage.js");
+const L = require("./public/racks-library.js");
+const { loadRacksUi } = require("./test/racks-ui.js");
+const pub = (f) => fs.readFileSync(path.join(__dirname, "public", f), "utf8");
+
+// --- Maße -------------------------------------------------------------------------------------------------------------
+
+test("Zeilen: normal eine je HE; im Patch-Modus fallen freie Abschnitte ab 3 HE zu einem Streifen zusammen", () => {
+  const used = S.usedSet([{ position_u: 3, height_u: 1 }, { position_u: 6, height_u: 2 }]);
+  assert.deepEqual([...used], [3, 6, 7]);
+  const plain = S.rowMap(12, used);
+  assert.deepEqual([plain.rows, plain.at(1), plain.at(12), plain.strips.length], [12, 0, 11, 0]);
+  const p = S.rowMap(12, used, { compress: true });
+  // HE 1–2 und 4–5 sind zu kurz und bleiben stehen, HE 8–12 wird ein Streifen
+  assert.deepEqual(p.strips, [{ from: 8, to: 12, at: 7, rows: S.STRIP_ROWS }]);
+  assert.equal(p.rows, 7 + S.STRIP_ROWS);
+  assert.equal(p.at(7), 6);
+  assert.ok(p.folded(8) && p.folded(12) && !p.folded(7));
+  // ein Streifen davor verschiebt alles Folgende
+  const late = S.rowMap(10, S.usedSet([{ position_u: 9, height_u: 1 }]), { compress: true });
+  assert.equal(late.at(9), S.STRIP_ROWS);
+  assert.equal(late.rows, S.STRIP_ROWS + 2);
+  // leerer Schrank: nichts zusammenlegen, es gäbe nichts zu sehen
+  assert.equal(S.rowMap(42, new Set(), { compress: true }).rows, 42);
+});
+
+test("Größe: Normal folgt dem Fenster in lesbaren Grenzen, Einpassen zeigt alles, eine gemerkte Zahl gilt", () => {
+  const big = { rows: 42, availW: 900 };
+  assert.equal(S.unitPx("auto", { ...big, availH: 700 }), S.SIZE.normal.min, "Notebook: 42 HE rollen, statt zu schrumpfen");
+  assert.equal(S.unitPx("auto", { ...big, availH: 2160 }), S.SIZE.normal.max);
+  assert.equal(S.unitPx("auto", { rows: 6, availW: 900, availH: 900 }), S.SIZE.normal.max, "kleiner Schrank wird nicht aufgeblasen");
+  // zu zweit am Notebook: die Breite entscheidet, unter MIN_U geht es nicht
+  assert.equal(S.unitPx("auto", { rows: 42, availW: 28 * S.ASPECT + 1, availH: 700 }), 28);
+  assert.equal(S.unitPx("auto", { rows: 42, availW: 100, availH: 700 }), S.MIN_U);
+  // Patchen: größer, weil Anschlüsse getroffen werden müssen
+  assert.equal(S.unitPx("auto", { rows: 11, availW: 2000, availH: 5000, patching: true }), S.SIZE.patch.max);
+  assert.equal(S.unitPx("auto", { rows: 42, availW: 2000, availH: 700, patching: true }), S.SIZE.patch.min);
+  // Einpassen: ganz zu sehen
+  const fit = S.unitPx("fit", { ...big, availH: 700 });
+  assert.ok(fit * 42 <= 700 && (fit + 1) * 42 > 700, String(fit));
+  assert.equal(S.unitPx(0.5, { ...big, availH: 700 }), 38);
+  assert.equal(S.faceWidth(36), Math.round((36 * 482.6) / 44.45), "Blende im echten Seitenverhältnis");
+});
+
+test("Gemerkte Größe: Unbekanntes fällt auf Normal zurück, Schritte bleiben in den Grenzen", () => {
+  assert.deepEqual(["fit", "auto", null, "", "0.75", "99", "abc"].map(S.parseChoice), ["fit", "auto", "auto", "auto", 0.75, "auto", "auto"]);
+  assert.equal(S.zoomStep(36, 1), 0.5);
+  assert.equal(S.zoomStep(36, -1), 0.4);
+  // Jeder Schritt ändert die Zeichnung, in beide Richtungen bis zur Grenze (Review 12-23: hing nach „−“ fest).
+  const px = (z) => S.unitPx(z, { rows: 1, availW: 1, availH: 1 });
+  for (const dir of [1, -1]) {
+    let u = 36;
+    for (let i = 0; i < 20; i++) {
+      const next = px(S.zoomStep(u, dir));
+      if (next === u) break;
+      assert.ok(dir > 0 ? next > u : next < u);
+      u = next;
+    }
+    assert.equal(u, px(dir > 0 ? S.ZOOM.max : S.ZOOM.min));
+  }
+});
+
+test("Druck: ein Schrank mit 42 HE und zwei nebeneinander passen auf ein Blatt A4", () => {
+  const one = S.printZoom({ units: 1, unitW: 700, height: 42 * 36 + 40 });
+  assert.ok((42 * 36 + 40) * one <= 830, String(one));
+  const two = S.printZoom({ units: 2, unitW: 660, gap: 16, height: 1590 });
+  assert.ok((2 * 660 + 16) * two <= 720 && 1590 * two <= 830, String(two));
+  assert.equal(S.printZoom({ units: 1, unitW: 500, height: 200 }), 0.7, "kleine Schränke nicht größer als nötig");
+});
+
+test("Anschlüsse: Herstellerzeichnung maßgenau, sonst höher; Strom rund; einstellige Nummern so groß wie zweistellige", () => {
+  assert.deepEqual(S.portBox({ w: 0.03, h: 0.3 }, 400, 36, { drawn: true }), { w: 12, h: 10.8 });
+  const plain = S.portBox({ w: 0.03, h: 0.3 }, 400, 36);
+  assert.ok(plain.h > 10.8 && plain.h <= 36 * 0.66);
+  const two = S.portBox({ w: 0.03, h: 0.3, multi: true }, 400, 36);
+  assert.ok(2 * two.h < 36, "zwei Reihen übereinander berühren sich nicht");
+  const power = S.portBox({ kind: "power", w: 0.05, h: 0.3 }, 400, 36);
+  assert.equal(power.w, power.h);
+  assert.equal(S.nrFont(12, 18, 1), S.nrFont(12, 18, 2));
+  assert.equal(S.nrFont(5, 6, 2), 0, "unlesbar klein: keine Nummer");
+  assert.equal(S.nrFont(6.7, 9, 2), 0);
+  assert.equal(S.nrFont(6.7, 9, 2, 1.25), 4.8, "auf feinem Bildschirm noch scharf");
+  assert.equal(S.nrFont(5, 9, 2, 3), 0, "aber nicht beliebig klein");
+});
+
+test("Kurzname: Artikelnummer und Baureihen-Beiwort fallen weg, der Rest bleibt", () => {
+  assert.equal(S.shortName("Aruba Instant On 1960 12XGT 4SFP+ (JL805A)"), "Aruba 1960 12XGT 4SFP+");
+  assert.equal(S.shortName("HPE OfficeConnect 1820-24G-PoE+ 185W (J9983A)"), "HPE 1820-24G-PoE+ 185W");
+  assert.equal(S.shortName("Glasfaser Patchfeld (Halle)"), "Glasfaser Patchfeld (Halle)");
+  assert.equal(S.shortName(""), "");
+});
+
+// --- Oberfläche -------------------------------------------------------------------------------------------------------
+
+let nextId = 100;
+function device(id, name, modelId, over = {}) {
+  const model = L.findModel(modelId);
+  const c = L.modelCounts(model);
+  const ports = [];
+  let nr = 1;
+  for (const [kind, n] of [["rj45", c.port_count], ["sfp", c.sfp_port_count], ["power", c.power_port_count]]) for (let i = 0; i < n; i++) ports.push({ id: nextId++, port_number: nr++, kind, label: "" });
+  return { id, name, type: model.type, rack_id: 1, position_u: 1, height_u: model.height_u, mount_side: "front", shelf_id: null, library_model: model.id, power_w: null, ...c, ports, ...over };
+}
+// Zwei Schränke: Patchfeld + Switch + Server links, Switch rechts. Ein Kabel im linken Schrank, eines hinüber.
+function sample() {
+  const pf = device(11, "Patchfeld A", "generic-patch-24", { position_u: 2 });
+  const sw = device(12, "Switch links", "generic-switch-24", { position_u: 3 });
+  const srv = device(13, "Server", "generic-server-2u", { position_u: 8 });
+  const other = device(21, "Switch rechts", "generic-switch-24", { rack_id: 2, position_u: 1 });
+  const connections = [
+    { id: 1, port_a_id: pf.ports[0].id, port_b_id: sw.ports[4].id, purpose: "", cable_type: "Cat7", length_cm: 50 },
+    { id: 2, port_a_id: sw.ports[23].id, port_b_id: other.ports[23].id, purpose: "uplink" },
+  ];
+  const racks = [{ id: 1, name: "links", height_u: 42, customer_id: 5 }, { id: 2, name: "rechts", height_u: 42, customer_id: 5 }];
+  const left = { rack: racks[0], devices: [pf, sw, srv], side: "front" };
+  const right = { rack: racks[1], devices: [other], side: "front" };
+  const ws = (units) => ({ units, devices: units.flatMap((u) => u.devices), connections, customerId: 5, ctx: {} });
+  return { pf, sw, srv, other, racks, connections, one: ws([left]), pair: ws([left, right]), graph: { racks, devices: [pf, sw, srv, other], connections, outlets: [] } };
+}
+function open(s, opts) {
+  const ui = loadRacksUi(opts);
+  ui.run("patchUi.graph = window.dokuRackPatch.buildGraph(__g)", { __g: s.graph });
+  return ui;
+}
+// Ein Schrank als Markup, wie ihn die Fläche zeichnet.
+function unitHtml(ui, unit, connections, { patching = false, u = 36 } = {}) {
+  return ui.run("patchUi.on = __p; rackUnitHtml(rackUnitModel(__unit, __p), { u: __u, faceW: window.dokuRackStage.faceWidth(__u), tagW: 160, lane: 10, simple: false, connections: __c })", {
+    __unit: unit, __p: patching, __u: u, __c: new Map(connections.flatMap((c) => [[c.port_a_id, c], [c.port_b_id, c]])),
+  });
+}
+
+test("Nebeneinander sieht jeder Schrank genauso aus wie allein", () => {
+  const s = sample();
+  const ui = open(s);
+  const alone = unitHtml(ui, s.one.units[0], s.connections);
+  assert.equal(unitHtml(ui, s.pair.units[0], s.connections), alone);
+  // Dieselben Funktionen bauen beide Ansichten: Leiste, Fläche, Kabelübersicht
+  const pair = pub("racks-pair-ui.js");
+  for (const f of ["rackBarsHtml(ws", "rackWorkHtml(ws)", "rackWorkMount(ws)"]) {
+    assert.ok(pair.includes(f), `racks-pair-ui.js: ${f}`);
+    assert.ok(pub("app-racks.js").includes(f), `app-racks.js: ${f}`);
+  }
+});
+
+test("Kabel sind beim Öffnen nicht eingezeichnet, auch keine Uplinks; 3D zeigt sie weiter", () => {
+  const s = sample();
+  const ui = open(s);
+  assert.equal(ui.run("rackShownPurposes.size"), 0);
+  const legend = ui.run("rackCableLegendHtml(__c)", { __c: s.connections });
+  assert.equal((legend.match(/aria-pressed="false"/g) || []).length, 2, "Daten und Uplink aus");
+  assert.doesNotMatch(legend, /aria-pressed="true"/);
+  assert.doesNotMatch(ui.run("rackCableLegendHtml(__c, { in3d: true })"), /aria-pressed="false"/);
+});
+
+test("Kabelübersicht steht nach der Fläche im Markup und in der rechten Spalte; unter 640 px darunter, nie darüber", () => {
+  const s = sample();
+  const ui = open(s);
+  const html = ui.run("rackWorkHtml(__ws)", { __ws: s.pair });
+  assert.ok(html.indexOf("data-rack-stage") > 0 && html.indexOf("data-rack-stage") < html.indexOf('id="rack-side"'));
+  const css = pub("styles.css");
+  const block = css.slice(css.indexOf(".rack-work {"), css.indexOf("}", css.indexOf(".rack-work {")));
+  assert.match(block, /grid-template-columns: minmax\(0, 1fr\) var\(--rack-side-w\)/);
+  // Genau eine Umschaltung auf eine Spalte, und zwar am Handy.
+  const single = [...css.matchAll(/\n( *)\.rack-work \{ grid-template-columns: minmax\(0, 1fr\); \}/g)];
+  assert.equal(single.length, 1);
+  assert.match(css.slice(css.lastIndexOf("@media", single[0].index), single[0].index), /max-width: 640px/);
+  assert.doesNotMatch(css, /\.rack-side \{[^}]*[;{\s]order:/);
+});
+
+test("Kabelübersicht: nach Gerätepaaren, zwischen den Schränken zuerst; Auswahl klappt mit Aktionen auf", () => {
+  const s = sample();
+  const ui = open(s);
+  const html = ui.run("rackSideHtml(__ws)", { __ws: s.pair });
+  assert.ok(html.indexOf("Zwischen den Schränken") > 0 && html.indexOf("Zwischen den Schränken") < html.indexOf("In links"));
+  assert.match(html, /Patchfeld A<\/span>.*Switch links/s);
+  assert.match(html, /rack-cable-badge[^>]*>U</, "Uplink trägt sein Zeichen, nicht nur Farbe");
+  assert.doesNotMatch(html, /data-link-cut/);
+  const open1 = ui.run("rackSelectedCableId = 1; rackSideListHtml()");
+  assert.match(open1, /data-link-edit>Bearbeiten …</);
+  assert.equal((open1.match(/data-link-move=/g) || []).length, 2, "Umstecken an beiden Enden");
+  assert.match(open1, /data-link-cut/);
+  // Lesende sehen das Kabel, ändern aber nichts
+  const reader = open(s, { canWrite: false });
+  reader.run("rackSideHtml(__ws)", { __ws: s.pair });
+  const ro = reader.run("rackSelectedCableId = 1; rackSideListHtml()");
+  assert.match(ro, /data-link-edit>Ansehen …</);
+  assert.doesNotMatch(ro, /data-link-move|data-link-cut/);
+  // Suche beginnt in einem anderen Schrank wieder leer
+  ui.run('rackSide.query = "A 15"; rackSideHtml(__ws)', { __ws: s.pair });
+  assert.equal(ui.run("rackSide.query"), "A 15");
+  ui.run("rackSideHtml(__ws)", { __ws: s.one });
+  assert.equal(ui.run("rackSide.query"), "");
+});
+
+test("Patch-Modus: Streifen statt freier HE, Angaben fürs nächste Kabel oben in der Übersicht, Strom ausgeblendet", () => {
+  const s = sample();
+  const ui = open(s);
+  const normal = unitHtml(ui, s.one.units[0], s.connections);
+  assert.match(normal, /class="rack-slot no-print" data-u="1"/);
+  assert.doesNotMatch(normal, /class="rack-strip"/);
+  const side = ui.run("patchUi.on = false; rackSideHtml(__ws)", { __ws: s.one });
+  assert.doesNotMatch(side, /rack-next/);
+  const patch = unitHtml(ui, s.one.units[0], s.connections, { patching: true });
+  assert.match(patch, /HE 10–42 frei/);
+  assert.doesNotMatch(patch, /class="rack-slot/);
+  assert.doesNotMatch(patch, /draggable/, "beim Patchen wird kein Gerät verschoben");
+  const pside = ui.run("rackSideHtml(__ws)", { __ws: s.one });
+  assert.ok(pside.indexOf("Nächstes Kabel") > 0 && pside.indexOf("Nächstes Kabel") < pside.indexOf("Kabelübersicht <"));
+  assert.doesNotMatch(pside, /data-side-fold="strom"/);
+});
+
+test("Anschluss: Platz aus der Bibliothek, Zustand als Wort, belegt auch ohne Farbe erkennbar; ohne Modell dieselbe Darstellung", () => {
+  const s = sample();
+  const ui = open(s);
+  const html = unitHtml(ui, s.one.units[0], s.connections);
+  const sw = html.slice(html.indexOf('class="device" data-device-id="12"'));
+  assert.match(html, new RegExp(`class="port is-placed connected" data-port-id="${s.pf.ports[0].id}" style="--px:[\\d.]+;--py:[\\d.]+;--pw:[\\d.]+px;--ph:[\\d.]+px;--nr:[\\d.]+px" data-name="Port 1" aria-label="Port 1 — verbunden`));
+  assert.match(sw, /aria-label="Port 1 — frei"/);
+  // Ohne Modell: dieselben Kästchen an den Plätzen des Ersatzrasters
+  const plain = { ...s.sw, library_model: null };
+  const old = unitHtml(ui, { ...s.one.units[0], devices: [plain] }, []);
+  assert.equal((old.match(/class="port is-placed/g) || []).length, 24);
+  assert.match(pub("styles.css"), /\.port\.connected[^{]*\{[^}]*font-weight/, "belegt: Schriftschnitt zusätzlich zur Farbe");
+});
+
+test("Rückansicht: vorn eingebaute Geräte angedeutet unter den vollen, nur ihre Netzteile, Schild nennt die Seite", () => {
+  const s = sample();
+  const ui = open(s);
+  const pdu = device(14, "Leiste", "generic-pdu-8-c13", { position_u: 5, mount_side: "rear" });
+  const html = unitHtml(ui, { ...s.one.units[0], devices: [...s.one.units[0].devices, pdu], side: "rear" }, []);
+  assert.ok(html.indexOf("device is-ghost") > 0 && html.lastIndexOf("device is-ghost") < html.indexOf('class="device" data-device-id="14"'));
+  assert.match(html, /vorn eingebaut/);
+  const at = html.indexOf('data-device-id="12" style=');
+  const ghost = html.slice(at, html.indexOf('data-device-id="13" style=', at));
+  assert.match(ghost, /class="port is-placed power/);
+  assert.doesNotMatch(ghost, /aria-label="Port 1 /, "die Datenanschlüsse des Switches stehen vorn");
+  const css = pub("styles.css");
+  assert.match(css, /\.device\.is-ghost \{[^}]*pointer-events: none/);
+});
+
+test("Lesende: Name ohne Ziehen und ohne Klickzeichen, keine freien HE als Knöpfe", () => {
+  const s = sample();
+  const writer = unitHtml(open(s), s.one.units[0], []);
+  assert.match(writer, /class="device-name device-handle" draggable="true" title="Patchfeld A — Klick bearbeitet, Ziehen verschiebt"/);
+  const reader = unitHtml(open(s, { canWrite: false }), s.one.units[0], []);
+  assert.match(reader, /class="device-name is-static" title="Patchfeld A"/);
+  assert.doesNotMatch(reader, /draggable|rack-slot/);
+  assert.match(pub("styles.css"), /\.device-name\.is-static[^{]*\{[^}]*cursor: default/);
+});
+
+test("Laufender Schritt: fester Platz im Patch-Modus, sonst nur mit Startpunkt und schwebend", () => {
+  const s = sample();
+  const ui = open(s);
+  assert.equal(ui.run("patchUi.on = false; pendingPortId = null; rackStripHtml(__ws)", { __ws: s.one }), "");
+  const start = ui.run("pendingPortId = __id; rackStripHtml(__ws)", { __id: s.pf.ports[2].id });
+  assert.match(start, /patch-strip is-floating/);
+  assert.match(start, /role="status"[^>]*>.*Patchfeld A, Port 3/s);
+  assert.match(start, /data-strip-cancel/);
+  assert.match(ui.run("pendingPortId = null; patchUi.on = true; patchUi.ctx = { rackIds: [1] }; rackStripHtml(__ws)"), /aria-label="Patch-Modus"/);
+});
+
+test("Hinweis am Anschluss: Gegenstelle mit Schrank, Zweck als Wort, was ein Klick tut", () => {
+  const s = sample();
+  const ui = open(s);
+  const tip = ui.run("patchUi.on = false; rackPortTipHtml(__id)", { __id: s.sw.ports[23].id });
+  assert.match(tip, /belegt/);
+  assert.match(tip, /Switch rechts<\/strong> Port 24 <span class="muted">in rechts/);
+  assert.match(tip, /Uplink/);
+  assert.match(ui.run("rackPortTipHtml(__id)", { __id: s.sw.ports[1].id }), /frei.*Klick beginnt ein Kabel/s);
+  assert.doesNotMatch(open(s, { canWrite: false }).run("rackPortTipHtml(__id)", { __id: s.sw.ports[1].id }), /Klick/);
+});
+
+test("Jede eigene Klasse im Markup der Schrank-Skripte hat eine Regel in styles.css (beim Umbau 12-23 gingen welche verloren)", () => {
+  // Nur Namen ohne Aussehen: Ansatzpunkte für Skripte, Umbrüche oder Regeln eines Elternteils.
+  const plain = new Set(["rack-conn-extra", "patch-m-tools", "patch-list-table", "rs-head", "rs-devices", "rs-cables", "rr-sockets", "rr-port-nrs", "rs-room-legend", "device-inv-link", "rack-empty-hint"]);
+  const css = pub("styles.css");
+  const files = fs.readdirSync(path.join(__dirname, "public")).filter((f) => /^(racks?-|app-racks).*\.js$/.test(f));
+  const missing = [];
+  for (const f of files) {
+    for (const m of pub(f).matchAll(/class="([^"]*)"/g)) {
+      for (const word of m[1].split(/\s+/)) {
+        const c = word.split("${")[0];
+        if (!/^(rack|room|patch|bulk|rr|rs|rc|pl|port|device)-[a-z-]*[a-z]$/.test(c) || plain.has(c)) continue;
+        if (!new RegExp(`\\.${c}(?![\\w-])`).test(css)) missing.push(`${f}: .${c}`);
+      }
+    }
+  }
+  assert.deepEqual([...new Set(missing)], []);
+});
+
+test("Zeile im Patch-Modus kommt ohne den Kontext der vorigen Ansicht aus (Review 12-23: 3D → Vorn stürzte ab)", () => {
+  const s = sample();
+  const ui = open(s);
+  const ws = { ...s.one, ctx: { rackIds: [1] } };
+  const html = ui.run('patchUi.on = true; patchUi.ctx = null; patchUi.pending = null; patchUi.status = "Gesteckt: links › Patchfeld A, Port 1 → links › Switch links, Port 5 (1 m). Strg+Z nimmt es zurück."; rackStripHtml(__ws)', { __ws: ws });
+  assert.match(html, /<span>Gesteckt: Patchfeld A, Port 1 → Switch links, Port 5 \(1 m\)\.<\/span>/, "ohne Schranknamen, ohne Tastenhinweis");
+  ui.run('patchUi.pending = { portId: __id }', { __id: s.pf.ports[2].id });
+  assert.match(ui.run("rackStripHtml(__ws)"), /<strong>Patchfeld A, Port 3<\/strong>/);
+});
+
+test("Beschriftung mit Gedankenstrich bleibt im Patch-Modus ganz (Name steht für sich, nicht aus dem Text geschnitten)", () => {
+  const s = sample();
+  s.pf.ports[2].label = "Halle — Tor";
+  const ui = open(s);
+  const html = unitHtml(ui, s.one.units[0], s.connections, { patching: true });
+  assert.match(html, /data-name="Port 3 \(Halle — Tor\)" aria-label="Port 3 \(Halle — Tor\) — frei"/);
+  const attrs = {};
+  const el = {
+    dataset: { portId: String(s.pf.ports[2].id), name: "Port 3 (Halle — Tor)" }, classList: Object.assign(new Set(), { add() {}, remove() {}, toggle() {} }),
+    getAttribute: (k) => attrs[k], setAttribute: (k, v) => (attrs[k] = v), querySelector: () => null, insertAdjacentHTML() {},
+  };
+  ui.run("patchUi.on = true; patchUi.pending = null; patchUi.moving = null; patchDecorate(__c)", { __c: { querySelectorAll: () => [el] } });
+  assert.equal(attrs["aria-label"], "Port 3 (Halle — Tor) — frei");
+});
+
+test("Filter beim Patchen gelten nur für die gezeigten Schränke", () => {
+  const s = sample();
+  const ui = open(s);
+  ui.run("rackSideHtml(__ws); patchUi.filterFree = true; patchUi.filterPurpose = 'uplink'", { __ws: s.one });
+  ui.run("rackSideHtml(__ws)", { __ws: s.one });
+  assert.equal(ui.run("patchUi.filterFree"), true, "bleibt beim Neuzeichnen derselben Ansicht");
+  ui.run("rackSideHtml(__ws)", { __ws: s.pair });
+  assert.equal(ui.run("patchUi.filterFree || patchUi.filterPurpose"), "");
+});
+
+test("Raum: Kabelübersicht erklärt nur, was es dort gibt", () => {
+  const s = sample();
+  const ui = open(s);
+  const room = ui.run("patchUi.on = false; rackSideHtml(__ws)", { __ws: { ...s.pair, overview: true } });
+  assert.match(room, /Griff über dem Namen: Schrank umstellen/);
+  assert.doesNotMatch(room, /neues Kabel beginnen/);
+  assert.match(ui.run("rackSideHtml(__ws)", { __ws: s.pair }), /neues Kabel beginnen/);
+});
+
+test("Suchfeld bleibt, solange gesucht wird; VLAN-Farben stehen in der Erklärung, sobald sie an sind", () => {
+  const s = sample();
+  const ui = open(s);
+  assert.doesNotMatch(ui.run("patchUi.on = false; rackSideHtml(__ws)", { __ws: s.one }), /data-side-search/, "zwei Kabel brauchen keine Suche");
+  assert.match(ui.run('rackSide.query = "uplink"; rackSideHtml(__ws)'), /data-side-search/);
+  s.connections[0].vlan = 20;
+  assert.doesNotMatch(ui.run('rackSide.query = ""; vlanColorMode = false; rackSideHtml(__ws)'), /VLAN 20<\/li>/);
+  assert.match(ui.run("vlanColorMode = true; rackSideHtml(__ws)"), /--vlan:hsl\([^"]+"[^>]*><\/span> VLAN 20/);
+  // Der Anschluss trägt dieselbe Farbe
+  assert.match(unitHtml(ui, s.one.units[0], s.connections), /;--port-fill:hsl\(/);
+});

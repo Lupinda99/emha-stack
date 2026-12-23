@@ -166,7 +166,7 @@ test("Oberfläche: Skripte in Reihenfolge, Umstellen per Dialog und Ziehen, Rüc
   const app = read("public/app-racks.js");
   assert.match(app, /meState\.canWrite && window\.dokuRackShelf\.isDesk\(device\)[\s\S]{0,80}Auf Fachboden umstellen/);
   assert.match(app, /stackDialog\.confirm\(question, onShelf\.length \? \{ title: "Fachboden ausbauen"/);
-  assert.match(app, /rackDeskDrop\(ev, rack, devices, device, rackBody\)/);
+  assert.match(read("public/racks-stage-ui.js"), /if \(window\.dokuRackShelf\.isDesk\(d\)\) return rackDeskDrop\(ev, m, d, body, stage\.u\)/);
   const ui = read("public/racks-shelf-ui.js");
   assert.doesNotMatch(ui, /\balert\(|\bconfirm\(|\bprompt\(|onclick=/);
   assert.match(ui, /✓ Passt|✕ \$\{problem\}/, "Zustand mit Zeichen und Wort");

@@ -19,13 +19,12 @@
     return { parts: path.split("/").filter(Boolean), query };
   }
 
-  // Volle Breite (main.page-work): der RMM-Bereich und alles unter einem Kunden. Kundenliste,
-  // Datenpflege, Schrank-Editor und Start bleiben, wie sie waren.
+  // Volle Breite (main.page-work): der RMM-Bereich, alles unter einem Kunden und die Schrank- und Raumansichten (die
+  // Zeichnung und die Kabelübersicht am rechten Rand brauchen den Platz). Kundenliste, Datenpflege und Start bleiben schmal.
   function isWorkRoute(hash) {
     const { parts } = parseHash(hash);
     if (parts[0] === "rmm") return true;
-    // Raum und „Schränke nebeneinander“ (Live-Befund f6): die Zeichnung nutzt die ganze Breite.
-    if (parts[0] === "raum" || (parts[0] === "schrank" && /[?&]neben=/.test(String(hash || "")))) return true;
+    if (parts[0] === "raum" || parts[0] === "schrank") return true;
     return parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1]);
   }
 

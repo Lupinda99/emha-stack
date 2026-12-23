@@ -2,92 +2,50 @@
 //
 // Klassisches Skript im globalen Bereich der App (wie app-racks.js). Regeln in racks-shelf.js
 // (window.dokuRackShelf), dieselben prüft der Server vor dem Speichern.
-//   - rackDeskDevicesHtml: Tischgeräte über ihrem Boden zeichnen (Lage und Breite als Anteil der Bodenbreite,
-//     Höhe nach mm), in der Rückansicht gespiegelt; Ports wie bei jedem Gerät (renderDevice).
+//   - rackDeskHtml: ein Tischgerät über seinem Boden zeichnen (Lage und Breite als Anteil der Bodenbreite,
+//     Höhe nach mm), in der Rückansicht gespiegelt; Ports wie bei jedem Gerät (racks-stage-ui.js).
 //   - rackDeskDrop: Tischgerät per Ziehen auf einen Boden stellen (anderer Platz oder anderer Boden).
 //   - openDeskMoveDialog: dasselbe per Tastatur/Dialog („Auf Fachboden umstellen …" im ⋯-Menü).
 
-let rackDeskGrabX = 0;
-
-// Höhe der Bodenplatte in der Zeichnung (die Kopfzeile des Bodens ist seine Platte).
-function rackShelfPlatePx() {
-  return rackCompactEnabled() ? 12 : 18;
-}
-
-// Lage eines Tischgeräts in px (oben, Höhe) und Anteilen (links, Breite) für die gezeigte Seite.
-function rackDeskBox(desk, shelf, side) {
+// Lage eines Tischgeräts: oben und Höhe in px, links und Breite als Anteil der Blende (für die gezeigte Seite).
+function rackDeskBox(desk, shelf, m, u) {
   const SH = window.dokuRackShelf;
-  const u = rackUnitPx();
-  const shelfTop = (shelf.position_u - 1) * u;
+  const shelfTop = m.map.at(shelf.position_u) * u;
   const shelfH = shelf.height_u * u - 1;
-  const plate = rackShelfPlatePx();
-  const room = Math.max(10, shelfH - plate);
+  const plate = Math.max(3, Math.round(u * 0.1)); // Dicke der Bodenplatte
+  const room = Math.max(6, shelfH - plate);
   const g = SH.shelfGeometry(shelf);
   const dims = SH.deskDims(desk);
   const share = g.clearMm > 0 ? Math.min(1, (dims.h || g.clearMm * 0.6) / g.clearMm) : 1;
-  const height = Math.max(14, Math.round(room * share));
-  const box = SH.deskBox(desk, shelf, side);
-  return { top: shelfTop + shelfH - plate - height, height, left: box.left.toFixed(4), width: box.width.toFixed(4) };
+  const height = Math.max(6, Math.round(room * share));
+  const box = SH.deskBox(desk, shelf, m.side);
+  return { top: shelfTop + shelfH - plate - height, height, left: Number(box.left.toFixed(4)), width: Number(box.width.toFixed(4)) };
 }
 
-// Mindestbreite des Schranks, damit die Ports der Tischgeräte bedienbar bleiben.
-function rackShelfMinWidth(devices, layouts, side) {
-  const SH = window.dokuRackShelf;
-  const LIB = window.dokuRackLibrary;
-  let need = 0;
-  for (const d of devices) {
-    if (!SH.isDesk(d)) continue;
-    const layout = layouts.get(d.id);
-    const shelf = devices.find((s) => s.id === d.shelf_id);
-    if (!layout || !shelf) continue;
-    const share = SH.deskBox(d, shelf, side).width || 1;
-    const placed = layout.ports.filter((pl) => pl.rackFace === side);
-    const px = 12 + LIB.layoutMinWidth(placed, rackCompactEnabled() ? 14 : 18);
-    need = Math.max(need, Math.min(1400, px / share));
-  }
-  return Math.ceil(need);
+// Ein Tischgerät, auf beiden Seiten voll gezeichnet (von hinten seine Rückseite).
+function rackDeskHtml(m, desk, geo) {
+  const shelf = m.devices.find((d) => d.id === desk.shelf_id);
+  return shelf ? rackDeviceHtml(m, desk, geo, { desk: rackDeskBox(desk, shelf, m, geo.u) }) : "";
 }
 
-// Alle Tischgeräte des Schranks, auf beiden Ansichten voll gezeichnet (von hinten ihre Rückseite).
-function rackDeskDevicesHtml(rack, devices, connections, { layouts, side, facing, simple }) {
-  const SH = window.dokuRackShelf;
-  const byShelf = SH.devicesByShelf(devices);
-  let html = "";
-  for (const [shelfId, desks] of byShelf) {
-    const shelf = devices.find((d) => d.id === shelfId);
-    if (!shelf) continue;
-    for (const d of desks) {
-      html += renderDevice(d, connections, rack, false, {
-        ports: facing(d), layout: layouts.get(d.id), face: side, simple, desk: rackDeskBox(d, shelf, side),
-      });
-    }
-  }
-  return html;
-}
-
-async function rackDeskDrop(ev, rack, devices, device, rackBody) {
+// Tischgerät auf einen Boden fallen lassen: der Zeiger ist die Mitte des Geräts (gegriffen wird sein Schild neben dem Schrank).
+async function rackDeskDrop(ev, m, device, rackBody, u) {
   const SH = window.dokuRackShelf;
   const rect = rackBody.getBoundingClientRect();
-  // Der Boden gilt auf seiner ganzen Höhe (Platte + Freiraum) samt halber HE Toleranz; trifft der Zeiger keinen, zählt
-  // die Mitte des gezogenen Geräts (Zeiger minus Griffabstand plus halbe Höhe).
-  const unit = rackUnitPx();
-  const el = document.querySelector(`.device[data-device-id="${device.id}"]`);
-  const boxMid = ev.clientY - rect.top - dragGrabOffsetPx + (el ? el.offsetHeight / 2 : 0);
-  const shelf = SH.shelfForDrop(devices, ev.clientY - rect.top, unit, rackViewSide) || SH.shelfForDrop(devices, boxMid, unit, rackViewSide);
+  const shelf = SH.shelfForDrop(m.devices, ev.clientY - rect.top, u, m.side);
   if (!shelf) {
     stackDialog.warn("Tischgeräte stehen auf einem Fachboden – bitte auf einen Boden ziehen oder „Auf Fachboden umstellen …“ im ⋯-Menü nutzen.");
     return;
   }
-  const g = SH.shelfGeometry(shelf, rack.depth_mm);
+  const g = SH.shelfGeometry(shelf, m.rack.depth_mm);
   const w = SH.deskDims(device).w || 0;
-  const leftShare = (ev.clientX - rackDeskGrabX - rect.left) / rect.width;
-  let x = Math.round((leftShare * g.widthMm) / 5) * 5;
-  if (rackViewSide === "rear") x = g.widthMm - x - w;
+  let x = Math.round((((ev.clientX - rect.left) / rect.width) * g.widthMm - w / 2) / 5) * 5;
+  if (m.side === "rear") x = g.widthMm - x - w;
   x = Math.max(0, Math.min(x, g.widthMm - w));
   if (shelf.id === device.shelf_id && x === device.shelf_x_mm) return;
   try {
     await api(`/api/devices/${device.id}`, { method: "PATCH", body: JSON.stringify({ name: device.name, shelf_id: shelf.id, shelf_x_mm: x }) });
-    renderRackEditor(rack.id);
+    await rackReload();
   } catch (err) {
     stackDialog.error(err.message);
   }
@@ -148,7 +106,7 @@ function openDeskMoveDialog(device, rack, devices) {
       return;
     }
     closeDialog();
-    renderRackEditor(rack.id);
+    rackReload();
   });
   check();
   shelfSel.focus();

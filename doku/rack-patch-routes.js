@@ -101,7 +101,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         [customerId]
       ),
       db.query(
-        `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.speed, c.note
+        `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
           WHERE r.customer_id = $1 ORDER BY c.id`,
         [customerId]

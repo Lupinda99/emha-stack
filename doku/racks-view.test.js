@@ -1,6 +1,6 @@
 "use strict";
-// Schrank Stufe 1, Vorder-/Rückansicht: Quelltext-Prüfungen der Oberfläche (Adresse, Umschalter,
-// angedeutete Geräte der anderen Seite, Stromanschlüsse an der Blende).
+// Schrank Stufe 1, Vorder-/Rückansicht: Bausteine der Oberfläche (Adresse, Umschalter, freie HE, Stromsumme).
+// Die Zeichnung selbst (andere Seite angedeutet, Rechte, Größe) prüft racks-stage.test.js.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -9,7 +9,8 @@ const path = require("node:path");
 const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
 
 test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten geschrieben", () => {
-  assert.match(read("public/app.js"), /side: seite === "hinten" \? "rear" : seite === "3d" \? "3d" : "front"/);
+  // Ohne Seite in der Adresse: vorn; mit ?weg=<Port> entscheidet der Port (renderRackEditor).
+  assert.match(read("public/app.js"), /side: seite === "hinten" \? "rear" : seite === "3d" \? "3d" : patchUi\.pathPortId \? undefined : "front"/);
   assert.match(read("public/app.js"), /view3d: query\.get\("blick"\)/, "?seite=3d&blick=… (Stufe 3)");
   const ui = read("public/racks-view-ui.js");
   assert.match(read("public/racks-patch-ui.js"), /seite", "hinten"/);
@@ -18,20 +19,6 @@ test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten 
   assert.match(ui, /class="segmented" role="group"/);
   assert.match(ui, /aria-pressed="\$\{on\}"/);
   assert.match(ui, /\?seite=3d/, "dritter Reiter 3D");
-});
-
-test("Schrankansicht: andere Seite angedeutet, nur zugewandte Ports, Geräte der Seite voll", () => {
-  const src = read("public/app-racks.js");
-  assert.match(src, /ghostDevices\.map\(\(d\) => renderDevice\(d, connections, rack, false, \{ ghost: true, ports: facing\(d\), layout: layouts\.get\(d\.id\), face: side, simple: panelSimple \}\)\)/);
-  assert.match(src, /shownDevices\.map\(\(d\) => renderDevice\(/);
-  assert.ok(src.indexOf("ghostDevices.map(") < src.indexOf("shownDevices.map("), "angedeutete Geräte liegen unter den vollen");
-  // Seit Stufe 2 entscheidet portPositions (ohne Modell dieselbe Regel wie RM.portFace, getestet in racks-library.test.js).
-  assert.match(src, /pl\.rackFace === side/);
-  assert.match(src, /von vorn eingebaut/);
-  assert.match(src, /: window\.dokuRackModel\.portDisplay\(p, device\);/, "Anschluss im title mit dem Namen am Gerät (Strom n, LAN 1 …)");
-  const css = read("public/styles.css");
-  assert.match(css, /\.device\.is-ghost \{[^}]*pointer-events: none/);
-  assert.match(css, /\.device\.is-ghost :where\(\.device-name, \.device-more-btn, \.device-know-link, \.port\) \{ pointer-events: auto; \}/);
 });
 
 test("Stromsumme: Summe, ohne Angabe mit Zeichen und Wort, Kreise erst mit Stromkabeln", () => {
@@ -55,7 +42,7 @@ test("Stromsumme: Summe, ohne Angabe mit Zeichen und Wort, Kreise erst mit Strom
   assert.match(withA, /Kreis A<\/span><span class="rack-power-w">1\.200 W<\/span><span class="muted">1 Gerät/);
   assert.match(withA, /Kreis B<\/span><span class="muted">nichts zugeordnet/);
   assert.equal(ctx.rackPowerHtml([], []), "");
-  assert.match(read("public/app-racks.js"), /\$\{rackPowerHtml\(devices, connections\)\}/);
+  assert.match(read("public/racks-side-ui.js"), /rackPowerHtml\(x\.devices, ws\.connections\)/, "Klappzeile „Strom“ der Kabelübersicht");
 });
 
 test("Live-Prüfung 12-19: Portnamen je Art in Auswahl und Texten, Stromkabel ohne Netzwerkfelder, Fokus nach dem Einbau", () => {
@@ -66,14 +53,14 @@ test("Live-Prüfung 12-19: Portnamen je Art in Auswahl und Texten, Stromkabel oh
   assert.match(app, /id="conn-net-fields"\$\{aPower \? " hidden" : ""\}/, "Stromkabel: VLAN, Geschwindigkeit, Kabeltyp ausgeblendet");
   assert.match(app, /cable_type: aPower \? "" : fd\.get\("cable_type"\)/, "kein Cat7 an einem Stromkabel");
   assert.ok(!/Port \$\{[a-zA-Z.]*port\.port_number\}/.test(app.replace(/portDisplay/g, "")), "Texte nennen Ports über portDisplay");
-  assert.match(app, /rack-slot\[tabindex="0"\]'\)\?\.focus\(\)/, "nach dem Einbau: Fokus auf die nächste freie HE");
+  assert.match(read("public/racks-stage-ui.js"), /onDone: async \(\) => \{\s*await rackReload\(\);[\s\S]*?next\.focus\(\{ preventScroll: true \}\)/, "nach dem Einbau: Fokus auf die nächste freie HE, ohne dass die Seite springt");
 });
 
 // ---------------------------------------------------------------- Schliff 12-19
 
 function viewCtx(canWrite, extra = {}) {
   const vm = require("node:vm");
-  const ctx = { window: { dokuRackModel: require("./public/racks-model.js"), getComputedStyle: () => ({ paddingLeft: "24px", paddingRight: "24px" }) }, document: { getElementById: () => ({ clientWidth: 1060 }) }, history: {}, meState: { canWrite }, ...extra };
+  const ctx = { window: { dokuRackModel: require("./public/racks-model.js") }, document: {}, history: {}, meState: { canWrite }, ...extra };
   vm.createContext(ctx);
   vm.runInContext(read("public/racks-view-ui.js"), ctx);
   return ctx;
@@ -90,7 +77,7 @@ test("Sprungmarke zu den freien HE: nur mit Schreibrecht und freien HE, Spalte b
   assert.equal((slots.match(/tabindex="-1"/g) || []).length, 2);
   const src = read("public/racks-view-ui.js");
   for (const k of ["ArrowDown", "ArrowUp", "Home", "End"]) assert.ok(src.includes(k), k);
-  assert.match(read("public/app-racks.js"), /\$\{rackSkipHtml\(rack, devices, side\)\}\s*\n\s*\$\{pageHeadHtml/, "Sprungmarke steht vor dem Kopf");
+  assert.match(read("public/app-racks.js"), /rackSkipHtml\(rack, devices, side\)\}\s*\n\s*\$\{pageHeadHtml/, "Sprungmarke steht vor dem Kopf");
   assert.match(read("public/styles.css"), /\.rack-skip:not\(:focus\) \{[^}]*clip-path: inset\(50%\)/);
 });
 
@@ -106,30 +93,10 @@ test("Leerer Schrank: Hinweis „Freie HE anklicken …“ statt des alten Gerä
   assert.ok(!app.includes("autoOpenAddDeviceForRack"));
 });
 
-test("Lesende: Gerätename nicht draggable, nicht klickbar, ohne „Ziehen“-Tooltip", () => {
-  const app = read("public/app-racks.js");
-  assert.match(app, /device-name \$\{meState\.canWrite \? "device-handle" : "is-static"\}"\$\{meState\.canWrite \? ` draggable="true"` : ""\}/);
-  assert.match(app, /device-name:not\(\.is-static\)/);
-  assert.match(app, /meState\.canWrite \? `Ziehen zum Verschieben/);
-  assert.match(read("public/styles.css"), /\.device-name\.is-static[^{]*\{[^}]*cursor: default/);
-});
-
 test("Rückansicht: Anschlüsse eines vorn eingebauten Geräts über das ⋯-Menü des verdeckenden Geräts erreichbar", () => {
   const app = read("public/app-racks.js");
-  assert.match(app, /function openCoveredPortsDialog\(ghost, ports, rack, devices, connections, templates\)/);
-  assert.match(app, /for \(const g of ghostDevices\) \{[\s\S]*openCoveredPortsDialog\(g, hiddenPorts/);
+  assert.match(app, /function openCoveredPortsDialog\(ghost, ports, connections, ctx\)/);
+  assert.match(app, /for \(const g of m\.shown\.includes\(device\) \? m\.ghosts : \[\]\) \{[\s\S]*openCoveredPortsDialog\(g, hiddenPorts/);
   assert.match(app, /Anschlüsse von „/);
-  assert.match(app, /onPortClick\(Number\(btn\.dataset\.coveredPort\)/, "wie ein Klick auf den Anschluss");
-});
-
-test("2D bei schmaler Seite: Schrank passt sich der Breite an, Zielangaben bekommen Platz, Übersicht stapelt statt zu rutschen", () => {
-  const ctx = viewCtx(true);
-  assert.equal(ctx.rackAvailableWidth(), 1060 - 48 - 72);
-  const app = read("public/app-racks.js");
-  assert.match(app, /while \(fitFactor > 0\.75 && widest\(fitFactor\) > room\)/);
-  assert.match(app, /layoutMinWidth\(placedOnSide\(d\), portStepFor\(d\) \* f\)/);
-  const cab = read("public/racks-cables-ui.js");
-  assert.match(cab, /labelWidth = Math\.max\(110, Math\.min\(190, room\)\)/);
-  assert.match(cab, /rackArrangeSummary\(\)/);
-  assert.match(read("public/styles.css"), /\.rack-layout\.is-stacked \.device-summary \{[^}]*grid-template-columns/);
+  assert.match(app, /ctx\.clickPort\(Number\(btn\.dataset\.coveredPort\)/, "wie ein Klick auf den Anschluss");
 });

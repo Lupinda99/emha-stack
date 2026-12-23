@@ -1,14 +1,20 @@
-// racks-patch-ui.js — Patchen (2026-12-21): Patch-Modus in Schrank- und Raumansicht (?modus=patchen), Weg verfolgen,
-// „Reihe patchen", Dosen am Patchfeld (Gebäudeverkabelung), Patchliste, Dosenliste, Kabel-Beschriftung.
+// racks-patch-ui.js — Patchen (2026-12-21): Patch-Modus der Schrankansicht, auch mit mehreren Schränken nebeneinander
+// (?modus=patchen), Weg verfolgen, „Reihe patchen", Dosen am Patchfeld (Gebäudeverkabelung), Patchliste, Dosenliste,
+// Kabel-Beschriftung.
 //
 // Regeln ohne DOM in racks-patch.js (window.dokuRackPatch) – dieselben prüft der Server (rack-patch-routes.js) unter
 // Sperre, bevor er schreibt. Gesteckt wird über POST /api/customers/:id/patch (mehrere Schritte, alles oder nichts);
 // die Antwort trägt die Gegen-Schritte für „Rückgängig".
 //
 // Bedienung im Patch-Modus: Klick auf einen freien Anschluss, Klick auf einen zweiten → Kabel gesteckt, mit Zweck, Farbe,
-// Kabelart und Länge aus der Vorgabeleiste (Länge auf Wunsch aus der Lage geschätzt). Klick auf einen belegten Anschluss
-// zeigt Gegenstelle und Weg mit „Trennen" und „Umstecken". Strg+Z nimmt den letzten Schritt zurück, Esc bricht ab.
-// Anschlüsse sind Knöpfe (Tab, Enter). Zustände stehen als Form UND Wort am Anschluss (title/aria-label) und in der Legende.
+// Kabelart und Länge aus „Nächstes Kabel" (Länge auf Wunsch aus der Lage geschätzt). Klick auf einen belegten Anschluss
+// öffnet dort ein kleines Fenster mit Gegenstelle, „Umstecken" und „Trennen" (am Handy ein Dialog). Strg+Z nimmt den
+// letzten Schritt zurück, Esc bricht ab. Anschlüsse sind Knöpfe (Tab, Enter). Zustände stehen als Form am Anschluss, als
+// Wort im aria-label und im Hinweis, und in der Zeichenerklärung.
+//
+// Ständig sichtbar (2026-12-23) ist nur, was man beim Stecken braucht: der laufende Schritt mit Rückgängig und Fertig in
+// einer schmalen Zeile über dem Schrank (patchStripHtml) und rechts die Angaben fürs nächste Kabel (patchNextCableHtml)
+// über der Kabelübersicht (racks-side-ui.js). Filter und Zeichenerklärung klappt man dort auf.
 
 const patchUi = {
   on: false,
@@ -17,7 +23,6 @@ const patchUi = {
   undo: [], // [{ label, ops, customerId }]
   filterFree: false,
   filterPurpose: "",
-  barOpen: null, // Vorgabeleiste aufgeklappt? null = noch nicht gewählt: patchBarDefaultOpen()
   graph: null,
   data: null,
   customerId: null,
@@ -52,13 +57,6 @@ function patchDefaults() {
   return { purpose: d.purpose || "daten", cable_color: d.cable_color || "", cable_type: d.cable_type ?? "Cat6a", length: d.length || "auto" };
 }
 
-// Finger-/Schmalgerät: dort startet der Patch-Modus der Schrankansicht mit mindestens 2× (Anschlüsse ≥ 44 px). Seit
-// 2026-12-21 gibt es dafür keinen eigenen Zoom mehr: derselbe Regler wie für die Höchstgröße (racks-canvas-ui.js
-// rackViewZoom), die gemerkte Wahl gewinnt.
-const patchIsTouch = () => !!(window.matchMedia && window.matchMedia("(max-width: 640px), (pointer: coarse)").matches);
-// Die Vorgabeleiste ist am Handy zu Beginn eingeklappt (die Zeichnung soll auf den Bildschirm), am Rechner offen.
-const patchBarDefaultOpen = () => !patchIsTouch();
-
 function patchSaveDefaults(next) {
   try {
     localStorage.setItem(PATCH_DEFAULTS_KEY, JSON.stringify(next));
@@ -78,11 +76,15 @@ function patchViewHash(kind, id, side, on, extra = "") {
 }
 
 async function patchLoadGraph(customerId) {
+  const turn = routeTurn;
+  let data;
   try {
-    patchUi.data = await api(`/api/customers/${customerId}/patch`);
+    data = await api(`/api/customers/${customerId}/patch`);
   } catch {
-    patchUi.data = { racks: [], devices: [], connections: [], outlets: [], locations: [] };
+    data = { racks: [], devices: [], connections: [], outlets: [], locations: [] };
   }
+  const graph = window.dokuRackPatch.buildGraph(data);
+  if (turn !== routeTurn) return graph; // inzwischen ist eine andere Seite offen — deren Daten bleiben
   if (patchUi.customerId !== customerId) {
     patchUi.pending = null;
     patchUi.moving = null;
@@ -90,11 +92,12 @@ async function patchLoadGraph(customerId) {
     patchNewSession();
   }
   patchUi.customerId = customerId;
-  patchUi.graph = window.dokuRackPatch.buildGraph(patchUi.data);
+  patchUi.data = data;
+  patchUi.graph = graph;
   // Ein vorgemerkter Port, den es nicht mehr gibt oder der inzwischen belegt ist, fällt weg.
   if (patchUi.pending && (!patchUi.graph.ports.has(patchUi.pending.portId) || patchUi.graph.connByPort.has(patchUi.pending.portId))) patchUi.pending = null;
   if (patchUi.moving && !patchUi.graph.conns.has(patchUi.moving.connId)) patchUi.moving = null;
-  return patchUi.graph;
+  return graph;
 }
 
 function patchPortText(portId) {
@@ -149,26 +152,27 @@ function patchPortState(portId) {
   return { state: "passend", word: "frei, passt" };
 }
 
-// Patch-Modus: Anschlüsse mit Zustand (Klasse = Form, Wort im title/aria-label), Filter, Weg.
+// Im Patch-Modus: Zustand je Anschluss als Klasse (Form) und als Wort im aria-label, dazu der Filter. In jedem Modus: das
+// Zeichen für die Rückseite. Mehrfach aufrufbar: nach jedem Klick bekommen dieselben Knöpfe den neuen Zustand, neu
+// gezeichnet wird nichts.
 function patchDecorate(container) {
-  if (!patchUi.on || !patchUi.graph) return;
+  if (!patchUi.on || !patchUi.graph) return patchMarkRear(container);
   const M = window.dokuRackModel;
   container.querySelectorAll(".port[data-port-id]").forEach((el) => {
     const id = Number(el.dataset.portId);
     const st = patchPortState(id);
+    el.classList.remove(...[...el.classList].filter((c) => /^pt-/.test(c)));
     el.classList.add("pt", `pt-${st.state}`);
     const conn = patchUi.graph.connByPort.get(id);
     const filtered = (patchUi.filterFree && st.state === "belegt") || (patchUi.filterPurpose && conn && M.effectivePurpose(conn) !== patchUi.filterPurpose);
     el.classList.toggle("pt-filtered", !!filtered);
-    const base = (el.getAttribute("aria-label") || "").split(" — ")[0];
-    el.setAttribute("aria-label", `${base} — ${st.word}`);
-    el.title = `${base} — ${st.word}`;
+    el.setAttribute("aria-label", `${el.dataset.name} — ${st.word}`);
   });
   patchMarkRear(container);
 }
 
 // Rückseite eines Patchfeld-Anschlusses: Dose oder Strecke (Gebäudeverkabelung). Ein Port „ohne Kabel“ ist vorn frei,
-// kann hinten aber belegt sein — das steht am Anschluss als Zeichen (Form, nicht nur Farbe) und im Tooltip/aria-label.
+// kann hinten aber belegt sein — das steht am Anschluss als Zeichen (Form, nicht nur Farbe) und als Wort im aria-label.
 function patchRearOf(portId) {
   return window.dokuRackPatch.rearOf(patchUi.graph, portId);
 }
@@ -185,25 +189,19 @@ function patchMarkRear(container) {
     el.insertAdjacentHTML("beforeend", `<i class="port-rear is-${r.kind}" aria-hidden="true"></i>`);
     const label = (el.getAttribute("aria-label") || "").split(PATCH_REAR_SEP)[0];
     el.setAttribute("aria-label", `${label}${PATCH_REAR_SEP}${r.text}`);
-    el.title = `${(el.title || label).split(PATCH_REAR_SEP)[0]}${PATCH_REAR_SEP}${r.text}`;
   });
 }
 
-// Schlüssel zu den Zeichen am Anschluss (unter der Kabellegende), nur wenn in diesem Schrank etwas auf einer Rückseite liegt.
-function patchRearLegendHtml(rackIds) {
+// Wie viele Rückseiten der gezeigten Schränke belegt sind, je Art (Zeichenerklärung der Kabelübersicht).
+function patchRearCounts(rackIds) {
   const g = patchUi.graph;
-  if (!g || !g.outletByPort.size) return "";
-  const wanted = new Set(rackIds || []);
-  let dose = 0;
-  let strecke = 0;
-  for (const [portId, o] of g.outletByPort) {
+  const n = { dose: 0, strecke: 0 };
+  const wanted = new Set(rackIds);
+  for (const [portId, o] of (g && g.outletByPort) || []) {
     const hit = g.ports.get(portId);
-    if (!hit || !wanted.has(hit.device.rack_id)) continue;
-    if (o.peer_port_id) strecke++;
-    else dose++;
+    if (hit && wanted.has(hit.device.rack_id)) n[o.peer_port_id ? "strecke" : "dose"]++;
   }
-  if (!dose && !strecke) return "";
-  return `<span class="rear-legend no-print" aria-label="Rückseite der Patchfelder">Hinten:${dose ? ` <i class="port-rear is-dose is-key" aria-hidden="true"></i> Dose (${dose})` : ""}${strecke ? ` <i class="port-rear is-strecke is-key" aria-hidden="true"></i> Strecke (${strecke})` : ""}</span>`;
+  return n;
 }
 
 // Infozeile eines Geräts (3D-Auswahlleiste): was hinten an seinen Anschlüssen aufliegt. Leer, wenn nichts.
@@ -220,7 +218,7 @@ function patchRearInfoHtml(device) {
 // Weg: Ports und Kabel des gezeigten Wegs hervorheben (Schrank und Raum).
 function patchHighlightPath(container) {
   const p = patchPathFor(patchUi.pathPortId);
-  if (!p) return;
+  if (!p) return container.querySelectorAll(".is-path").forEach((el) => el.classList.remove("is-path"));
   const ids = new Set(p.path.hops.filter((h) => h.type === "port").map((h) => h.portId));
   const conns = new Set(p.path.connIds);
   container.querySelectorAll(".port[data-port-id]").forEach((el) => el.classList.toggle("is-path", ids.has(Number(el.dataset.portId))));
@@ -313,69 +311,74 @@ function patchWirePortBlock(scope, ctx) {
   });
 }
 
-// --- Vorgabeleiste ---------------------------------------------------------------------------------------------------
+// --- Laufender Schritt und nächstes Kabel ------------------------------------------------------------------------------
 
-function patchBarHtml(kind) {
+// Name eines Anschlusses für die Zeile über dem Schrank: der Schrank steht nur dabei, wenn mehrere gezeigt werden oder der
+// Anschluss in einem anderen liegt.
+function patchShownText(portId, rackIds) {
+  const hit = patchUi.graph && patchUi.graph.ports.get(portId);
+  const only = rackIds.length === 1 ? rackIds[0] : null;
+  return hit && hit.device.rack_id === only ? `${hit.device.name}, ${window.dokuRackModel.portDisplay(hit.port, hit.device)}` : patchPortText(portId);
+}
+
+// Meldung des letzten Schritts, kurz: bei nur einem Schrank ohne dessen Namen, und ohne den Satz zu Strg+Z — der Knopf
+// „Rückgängig“ steht daneben.
+function patchStatusText(rackIds) {
+  const PM = window.dokuRackPatchMobile;
+  const only = rackIds.length === 1 && patchUi.graph && patchUi.graph.racks.get(rackIds[0]);
+  return PM.withoutRack(PM.statusForTouch(patchUi.status), only ? only.name : "");
+}
+
+const patchDefaultsText = () => {
+  const d = patchDefaults();
+  return [
+    window.dokuRackModel.PURPOSE_LABELS[d.purpose], window.dokuRackPatch.colorLabel(d.cable_color), d.cable_type,
+    d.length === "auto" ? "Länge geschätzt" : d.length === "none" ? "ohne Länge" : window.dokuRackCables.lengthText(Number(d.length)),
+  ].filter(Boolean).join(" · ");
+};
+
+// Die schmale Zeile über dem Schrank: was gerade dran ist, was zuletzt geschah, zurück und fertig. Ist die Kabelübersicht
+// ausgeblendet, stehen hier auch die Angaben fürs nächste Kabel (Klick blendet sie ein). `rackIds` = gezeigte Schränke.
+function patchStripHtml(rackIds) {
+  const step = (word, portId, next) => `<span class="patch-step">${word}</span> <strong>${escapeHtml(patchShownText(portId, rackIds))}</strong> <span>${next}</span> <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel title="Esc">Abbrechen</button>`;
+  let status = `<span class="patch-step">Patchen</span> <span>Ersten Anschluss anklicken, dann den zweiten – das Kabel ist gesteckt.</span>`;
+  if (patchUi.moving) status = step("Umstecken", patchUi.moving.fromPortId, "→ jetzt den neuen Anschluss anklicken");
+  else if (patchUi.pending) status = step("Von", patchUi.pending.portId, "→ jetzt den zweiten Anschluss anklicken");
+  else if (patchUi.status) status = `<span>${escapeHtml(patchStatusText(rackIds))}</span>`;
+  const last = patchUi.undo[patchUi.undo.length - 1];
+  return `<div class="patch-strip" role="group" aria-label="Patch-Modus">
+    <p class="patch-status" role="status" aria-live="polite">${status}</p>
+    <div class="cluster">
+      ${rackSideVisible() ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-patch-show-next>Nächstes Kabel: ${escapeHtml(patchDefaultsText())}</button>`}
+      <button type="button" class="btn btn-ghost btn-sm" data-patch-row>Reihe patchen …</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-patch-bulk>Viele Kabel …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="${last ? `${escapeHtml(last.label)} — ` : ""}Strg+Z">Rückgängig</button>
+      <button type="button" class="btn btn-primary btn-sm" data-patch-off>Fertig</button>
+    </div>
+  </div>`;
+}
+
+// „Nächstes Kabel“ oben in der Kabelübersicht: mit diesen Angaben wird gesteckt.
+function patchNextCableHtml() {
   const M = window.dokuRackModel;
-  const P = window.dokuRackPatch;
   const d = patchDefaults();
   const opt = (v, label, sel) => `<option value="${escapeHtml(v)}"${v === sel ? " selected" : ""}>${escapeHtml(label)}</option>`;
-  const status = patchUi.moving
-    ? `Umstecken: <strong>${escapeHtml(patchUi.moving.text)}</strong> — jetzt den neuen Anschluss wählen. Esc bricht ab.`
-    : patchUi.pending
-      ? `Startpunkt: <strong>${escapeHtml(patchUi.pending.text)}</strong> — jetzt den zweiten Anschluss wählen${kind === "rack" ? " (auch auf der anderen Seite oder in einem Nachbarschrank)" : ""}. Esc bricht ab.`
-      : patchUi.status
-        ? escapeHtml(patchUi.status)
-        : kind === "room"
-          ? "Anschluss anklicken, dann den zweiten — auch im anderen Schrank."
-          : "Ersten Anschluss anklicken, dann den zweiten — das Kabel ist gesteckt.";
-  const last = patchUi.undo[patchUi.undo.length - 1];
-  // Raum und Nebeneinander: Vorgaben zu Beginn eingeklappt, damit die Zeichnung im ersten Bildschirm steht.
-  const barOpen = patchUi.barOpen ?? (kind === "room" ? false : patchBarDefaultOpen());
-  const colorLabel = (id) => (P.COLORS.find((c) => c.id === id) || {}).label || "";
-  const summary = [M.PURPOSE_LABELS[d.purpose], colorLabel(d.cable_color), d.cable_type, d.length === "auto" ? "Länge geschätzt" : d.length === "none" ? "ohne Länge" : window.dokuRackCables.lengthText(Number(d.length))].filter(Boolean).join(" · ");
-  const buttons = `      <div class="cluster">
-        <button type="button" class="btn btn-secondary btn-sm" data-patch-undo${last ? "" : " disabled"} title="${last ? `${escapeHtml(last.label)} — ` : ""}Strg+Z">Rückgängig${last && kind !== "room" ? `: ${escapeHtml(last.label)}` : ""}</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-patch-row>Reihe patchen …</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-patch-bulk>Viele Kabel …</button>
-        <button type="button" class="btn btn-primary btn-sm" data-patch-off>Fertig</button>
-      </div>
-`;
-  const defaults = `    <details class="fold is-plain patch-defaults" data-patch-defaults${barOpen ? " open" : ""}>
-    <summary>Vorgaben und Filter <span class="muted patch-defaults-sum">${escapeHtml(summary)}</span></summary>
-    <div class="patch-bar-fields form-grid">
+  return `<section class="rack-next" aria-labelledby="rack-next-h">
+    <h2 id="rack-next-h">Nächstes Kabel</h2>
+    <div class="rack-next-fields">
       <label class="field"><span>Zweck</span><select data-patch-default="purpose">${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], d.purpose)).join("")}</select></label>
-      <label class="field"><span>Farbe</span><select data-patch-default="cable_color">${opt("", "—", d.cable_color)}${P.COLORS.map((c) => opt(c.id, c.label, d.cable_color)).join("")}</select></label>
+      <label class="field"><span>Farbe</span><select data-patch-default="cable_color">${opt("", "—", d.cable_color)}${window.dokuRackPatch.COLORS.map((c) => opt(c.id, c.label, d.cable_color)).join("")}</select></label>
       <label class="field"><span>Kabelart</span><select data-patch-default="cable_type">${opt("", "—", d.cable_type)}${CABLE_TYPES.map((t) => opt(t, t, d.cable_type)).join("")}</select></label>
-      <label class="field"><span>Länge</span><select data-patch-default="length">${opt("auto", "aus der Lage schätzen", d.length)}${opt("none", "ohne Angabe", d.length)}${PATCH_LENGTHS.map((cm) => opt(String(cm), window.dokuRackCables.lengthText(cm), d.length)).join("")}</select></label>
+      <label class="field"><span>Länge</span><select data-patch-default="length">${opt("auto", "schätzen", d.length)}${opt("none", "ohne", d.length)}${PATCH_LENGTHS.map((cm) => opt(String(cm), window.dokuRackCables.lengthText(cm), d.length)).join("")}</select></label>
     </div>
-    <div class="patch-bar-tools">
-      <label class="check"><input type="checkbox" data-patch-filter-free${patchUi.filterFree ? " checked" : ""}> nur freie</label>
-      <label class="field patch-filter-purpose"><span>nur Zweck</span><select data-patch-filter-purpose>${opt("", "alle", patchUi.filterPurpose)}${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], patchUi.filterPurpose)).join("")}</select></label>
-      <span class="patch-legend" aria-label="Legende">
-        <span class="patch-key pt pt-frei" aria-hidden="true"></span> frei
-        <span class="patch-key pt pt-belegt" aria-hidden="true"></span> belegt
-        <span class="patch-key pt pt-gewaehlt" aria-hidden="true"></span> ausgewählt
-        <span class="patch-key pt pt-passend" aria-hidden="true"></span> passt
-        <span class="patch-key pt pt-hinweis" aria-hidden="true"></span> passt mit Hinweis
-        <span class="patch-key pt pt-unpassend" aria-hidden="true"></span> passt nicht
-      </span>
-    </div>
-    </details>
-`;
-  const statusLine = `<p class="patch-status" role="status" aria-live="polite">${status}${patchUi.pending || patchUi.moving ? ` <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel>Abbrechen</button>` : ""}</p>`;
-  // Raum und Nebeneinander (f6): eine kompakte Zeile, die beim Scrollen oben klebt — Status, Knöpfe, Vorgaben zum Aufklappen.
-  if (kind === "room") {
-    return `<section class="card patch-bar is-compact no-print" aria-label="Patch-Modus">
-    <div class="patch-compact-row">${statusLine}${buttons}</div>
-${defaults}  </section>`;
-  }
-  return `<section class="card patch-bar no-print" aria-label="Patch-Modus">
-    <div class="patch-bar-head">
-      <h2 class="patch-bar-title">Patch-Modus</h2>
-${buttons}    </div>
-${defaults}  </section>
-  <div class="patch-statusbar no-print">${statusLine}</div>`;
+  </section>`;
+}
+
+// Filter: nicht passende Anschlüsse treten zurück (Zeichenerklärung der Kabelübersicht).
+function patchFilterHtml() {
+  const M = window.dokuRackModel;
+  return `<label class="check"><input type="checkbox" data-patch-filter-free${patchUi.filterFree ? " checked" : ""}> nur freie</label>
+    <label class="patch-filter-purpose"><span>nur Zweck</span><select data-patch-filter-purpose><option value="">alle</option>${M.CABLE_PURPOSES.map((p) => `<option value="${p}"${p === patchUi.filterPurpose ? " selected" : ""}>${M.PURPOSE_LABELS[p]}</option>`).join("")}</select></label>`;
 }
 
 function patchWireBar(container, ctx) {
@@ -388,14 +391,11 @@ function patchWireBar(container, ctx) {
   );
   container.querySelector("[data-patch-filter-free]")?.addEventListener("change", (ev) => {
     patchUi.filterFree = ev.target.checked;
-    patchDecorate(container);
+    ctx.redraw();
   });
   container.querySelector("[data-patch-filter-purpose]")?.addEventListener("change", (ev) => {
     patchUi.filterPurpose = ev.target.value;
-    patchDecorate(container);
-  });
-  container.querySelector("[data-patch-defaults]")?.addEventListener("toggle", (ev) => {
-    patchUi.barOpen = ev.currentTarget.open;
+    ctx.redraw();
   });
   container.querySelector("[data-patch-undo]")?.addEventListener("click", () => patchUndo(ctx));
   container.querySelector("[data-patch-row]")?.addEventListener("click", () => openPatchRowDialog(ctx));
@@ -407,13 +407,13 @@ function patchWireBar(container, ctx) {
 function patchCancel(ctx) {
   patchUi.pending = null;
   patchUi.moving = null;
-  patchUi.status = "Abgebrochen.";
+  patchUi.status = "";
   ctx.redraw();
 }
 
 // Strg+Z und Esc im Patch-Modus (einmal angemeldet; wirkt nur, solange eine Ansicht im Patch-Modus offen ist).
 document.addEventListener("keydown", (ev) => {
-  if (!patchUi.on || !patchUi.ctx || !document.querySelector(".patch-bar") || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
+  if (ev.defaultPrevented || !patchUi.on || !patchUi.ctx || !document.querySelector(".patch-strip, .patch-m") || document.querySelector(".overlay .dialog-card, dialog[open]")) return;
   const t = ev.target;
   const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   if (ev.key === "Escape" && (patchUi.pending || patchUi.moving)) {
@@ -501,7 +501,6 @@ async function patchClick(portId, ctx) {
     if (!res) return;
     patchUi.moving = null;
     patchUi.status = `Umgesteckt: ${m.text} → ${patchPortText(portId)}.`;
-    patchUi.pathPortId = portId;
     await ctx.reload();
     return;
   }
@@ -526,11 +525,33 @@ async function patchClick(portId, ctx) {
   ctx.focusPort?.(portId);
 }
 
-// Belegter Anschluss: Gegenstelle, Weg, Trennen, Umstecken.
+// Ein Ende eines Kabels lösen und auf einen anderen Anschluss setzen: der nächste Klick wählt ihn (das Kabel behält Zweck,
+// VLAN, Farbe und Länge). Außerhalb des Patch-Modus geht er dafür an.
+function patchStartMove(conn, portId, ctx) {
+  patchUi.pending = null;
+  patchUi.moving = { connId: conn.id, fromPortId: portId, keepPortId: conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id, text: patchPortText(portId) };
+  if (!patchUi.on) ctx.setMode(true);
+  else ctx.redraw();
+}
+
+async function patchCut(conn, portId, ctx) {
+  const other = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
+  const res = await patchRun(patchUi.customerId, [{ op: "disconnect", id: conn.id }], { label: `Trennen ${patchPortText(portId)}` });
+  if (!res) return;
+  if (rackSelectedCableId === conn.id) rackSelectedCableId = null;
+  patchUi.status = `Getrennt: ${patchPortText(portId)} ↔ ${patchPortText(other)} (liegt im Papierkorb). Strg+Z steckt es wieder.`;
+  if (!patchUi.on) showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
+  await ctx.reload();
+}
+
+// Belegter Anschluss: Gegenstelle, Weg, Umstecken, Trennen — am Rechner als kleines Fenster am Anschluss (der Schrank bleibt
+// sichtbar, das Kabel ist solange eingezeichnet), am Handy als Dialog.
 function patchShowConnection(portId, ctx) {
   const g = patchUi.graph;
   const c = g.connByPort.get(portId);
   if (!c) return;
+  const anchor = ctx.anchorFor?.(portId);
+  if (anchor) return patchConnectionPopover(anchor, c, portId, ctx);
   const other = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
   const M = window.dokuRackModel;
   const purpose = M.effectivePurpose(c);
@@ -554,21 +575,45 @@ function patchShowConnection(portId, ctx) {
   });
   document.getElementById("pc-move")?.addEventListener("click", () => {
     closeDialog();
-    patchUi.pending = null;
-    patchUi.moving = { connId: c.id, fromPortId: portId, keepPortId: other, text: patchPortText(portId) };
-    if (!patchUi.on) ctx.setMode(true);
-    else ctx.redraw();
+    patchStartMove(c, portId, ctx);
   });
-  document.getElementById("pc-cut")?.addEventListener("click", async () => {
+  document.getElementById("pc-cut")?.addEventListener("click", () => {
     closeDialog();
-    const res = await patchRun(patchUi.customerId, [{ op: "disconnect", id: c.id }], { label: `Trennen ${patchPortText(portId)}` });
-    if (!res) return;
-    patchUi.status = `Getrennt: ${patchPortText(portId)} ↔ ${patchPortText(other)} (liegt im Papierkorb). Strg+Z steckt es wieder.`;
-    await ctx.reload();
+    patchCut(c, portId, ctx);
   });
 }
 
-// Raum: Gerät angeklickt → Anschluss wählen (große Knöpfe, auch auf dem Handy).
+function patchConnectionPopover(anchor, conn, portId, ctx) {
+  const { device } = patchUi.graph.ports.get(portId);
+  rackSelectCable(conn.id);
+  const btn = (act, label, cls) => `<button type="button" class="btn ${cls} btn-sm" data-pop="${act}">${label}</button>`;
+  const el = openRackPopover(
+    anchor,
+    `${rackPortTipHtml(portId)}
+    <div class="rack-pop-actions">
+      ${patchMayDelete() ? `${btn("move", "Umstecken", "btn-secondary")}${btn("cut", "Trennen", "btn-secondary")}` : ""}
+      ${btn("edit", meState.canWrite ? "Bearbeiten …" : "Ansehen …", "btn-ghost")}
+      ${device.type === "patchpanel" && meState.canWrite ? btn("rear", "Rückseite …", "btn-ghost") : ""}
+    </div>
+    ${meState.canWrite && !patchMayDelete() ? `<p class="muted text-xs">${PATCH_NO_DELETE}</p>` : ""}`,
+    "rack-tip rack-pop",
+    () => rackSelectedCableId === conn.id && rackSelectCable(null)
+  );
+  if (!el) return;
+  rackPlaceBeside(el, anchor, ctx.anchorFor(conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id));
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", `Verbindung ${patchPortText(portId)}`);
+  el.addEventListener("click", (ev) => {
+    const act = ev.target.closest("[data-pop]")?.dataset.pop;
+    if (!act) return;
+    closeRackPopover();
+    if (act === "move") patchStartMove(conn, portId, ctx);
+    else if (act === "cut") patchCut(conn, portId, ctx);
+    else if (act === "edit") ctx.openDetails(portId);
+    else openPatchOutletDialog(device.id, ctx);
+  });
+}
+
 // Knöpfe einer Anschlussgruppe; Strom steht in einer eigenen Gruppe mit Überschrift (nie in der Reihe der Datenanschlüsse).
 function pickButtonsHtml(ports, dev) {
   const M = window.dokuRackModel;
@@ -590,6 +635,7 @@ function pickGroupsHtml(ports, dev) {
     <h3 class="patch-pick-head">Strom</h3><div class="patch-pick-grid is-power">${pickButtonsHtml(power, dev)}</div>`;
 }
 
+// Finger auf einem Gerät mit kleinen Anschlüssen → Anschluss wählen (große Knöpfe).
 function patchPickPort(deviceId, ctx) {
   const g = patchUi.graph;
   const dev = g && g.devices.get(deviceId);
@@ -658,7 +704,7 @@ function openPatchRowDialog(ctx) {
       <label class="field"><span>Schritt (nach)</span><select name="to_step"><option value="1">jeder Anschluss</option><option value="2">jeder zweite (z. B. nur ungerade)</option></select></label>
       <label class="field"><span>Anzahl Kabel</span><input name="count" type="number" min="1" max="${window.dokuRackPatch.LIMITS.rowCount}" value="${Math.min(24, panel.ports.length)}"></label>
     </form>
-    <p class="muted text-sm">Zweck, Farbe, Kabelart und Länge kommen aus der Vorgabeleiste des Patch-Modus.</p>
+    <p class="muted text-sm">Zweck, Farbe, Kabelart und Länge kommen aus „Nächstes Kabel“ im Patch-Modus.</p>
     <div id="pr-preview" aria-live="polite"></div>
     <label class="check" id="pr-ack-row" hidden><input type="checkbox" id="pr-ack"> Hinweise gelesen, trotzdem stecken</label>
     <div id="pr-error" class="form-error field-error"></div>

@@ -105,7 +105,7 @@ function rack3dPanelHtml(rack, devices, connections) {
       <div class="rack-3d-stage" id="rack-3d-stage" tabindex="0" role="group" aria-label="3D-Schrank, Steuerung mit der Tastatur" aria-describedby="rack-3d-keys">
         <p class="rack-3d-loading muted" id="rack-3d-loading" role="status">Lädt 3D-Ansicht …</p>
       </div>
-      <div class="device-summary rack-3d-side">
+      <div class="rack-3d-side">
         <h2>Geräte</h2>
         ${rack3dDeviceListHtml(items)}
         <h2>Kabel</h2>
