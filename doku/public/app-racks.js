@@ -1265,7 +1265,7 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
     const isPending = !conn && p.id === pendingPortId;
     const isExtra = p.port_number >= EXTRA_BASE;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", placed && placed.multi ? "is-multirow" : "", conn ? "connected" : isPending ? "pending" : ""]
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", isExtra ? "is-extra" : "", placed ? "is-placed" : "", placed && placed.multi ? "is-multirow" : "", placed && placed.orient ? `is-jack-${placed.orient}` : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
     // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".

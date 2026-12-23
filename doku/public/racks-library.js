@@ -360,7 +360,7 @@
       slots[kind].push({
         x: round3((it.x + it.w / 2) / F.w), y: round3((it.y + it.h / 2) / F.h), w: round3(it.w / F.w), h: round3(it.h / F.h),
         row: 0, col: 0, face, shape: it.s, group: 0, groupLabel: it.g === "surge" ? "nur Überspannung" : it.g ? "Batterie + Überspannung" : "",
-        name: it.n, short: it.sh, poe: !!it.poe, extraKind: kind === "extra" ? it.k : null,
+        name: it.n, short: it.sh, poe: !!it.poe, orient: it.o || "", extraKind: kind === "extra" ? it.k : null,
       });
     }
     return slots;
@@ -485,7 +485,7 @@
           face: s.face, rackFace: s.face === "front" ? side : oppositeSide(side),
           x: s.x, y: s.y, w: s.w, h: s.h, row: s.row, col: s.col, multi: (s.rows || 1) > 1,
           group: s.group, groupLabel: s.groupLabel, shape: s.shape,
-          name: s.name || "", short: s.short || "", poe: !!s.poe,
+          name: s.name || "", short: s.short || "", poe: !!s.poe, orient: s.orient || "",
         });
       });
     }
@@ -537,7 +537,8 @@
   // Alles andere („RS23“, „F1“, „RJ11“, „NETZ“, „CRIT“ …) bleibt leer: das Kästchen zeigt dann nur die Buchse, der volle Name
   // steht im Tooltip und in der Kabelliste (Befund 2026-12-20; Datenprüfung in racks-chip-labels.test.js).
   const CHIP_WORDS = new Set(["USB", "DC", "AC", "WAN", "DSL", "LAN", "HDMI", "SFP", "LTE", "TAE", "ISDN", "SAT"]);
-  const CHIP_PATTERN = /^[ALUSP]\d{1,2}$/;
+  // Reine Portnummern („1“ … „52“, Switches und Patchfelder) gehören dazu: ohne sie zeigt ein Switch nur Buchsen ohne Nummer.
+  const CHIP_PATTERN = /^(?:[ALUSP]\d{1,2}|\d{1,3})$/;
   function chipLabel(short) {
     const s = String(short || "").trim();
     const up = s.toUpperCase();

@@ -232,6 +232,8 @@ export function createCanvasTextures(doc, palette, maxAnisotropy) {
           P.drawCanvas(ctx, spec.panel, { x: 0, y: 0, w, h }, {
             body: light ? pn.bodyLight : pn.bodyDark, ear: pn.ear, socket: pn.sock, hole: pn.hole, grille: pn.sock,
             bay: pn.bay, lcd: pn.lcd, led: pn.led, ink: light ? pn.inkLight : pn.inkDark,
+            // Umriss-Buchsen (Instant On): Blockfläche zwischen Gehäuse und Buchsenton, Buchse dunkel.
+            blk: Lay.mixHex(light ? pn.bodyLight : pn.bodyDark, pn.sock, 0.45), cage: pn.sock, jack: pn.hole,
           });
         }
         if (spec.mounted) {

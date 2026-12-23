@@ -298,3 +298,32 @@ test("Tischgeräte: übereinander liegende flache Buchsen haben Luft für die Mi
   const old1 = { ...u1, y: 5.1 }, old2 = { ...u2, y: 14.1 };
   assert.ok(G.boxesOverlap(G.portBoxMin(old1, { desk: true }), G.portBoxMin(old2, { desk: true }), 0));
 });
+
+test("Instant On 1930/1960 (19 Zoll): gezeichnet wie die Gerätegrafik der Weboberfläche — helles Gehäuse, Portblöcke, Buchsen als Umriss", () => {
+  const ion = VENDOR_MODELS.filter((m) => /^aruba-19[36]0-/.test(m.id) && m.mount === "rack");
+  assert.equal(ion.length, 10);
+  for (const m of ion) {
+    const items = m.panel.front.items;
+    const ports = items.filter((i) => i.t === "p");
+    assert.equal(m.tone, "light", m.id);
+    assert.ok(items.some((i) => i.t === "body" && i.r > 1), `${m.id}: gerundetes Gehäuse`);
+    assert.ok(ports.every((p) => ["u", "d", "c"].includes(p.o)), `${m.id}: jede Buchse als Umriss`);
+    assert.ok(ports.filter((p) => p.s === "sfp").every((p) => p.o === "c"), `${m.id}: SFP als Käfig`);
+    // Jede Buchse liegt ganz in einem Portblock, die Blöcke im Gehäuse.
+    const body = items.find((i) => i.t === "body");
+    const blocks = items.filter((i) => i.t === "blk");
+    for (const b of blocks) assert.ok(b.x >= body.x && b.x + b.w <= body.x + body.w && b.y >= 0 && b.y + b.h <= m.panel.front.h, `${m.id}: Block im Gehäuse`);
+    for (const p of ports) assert.ok(blocks.some((b) => p.x >= b.x && p.x + p.w <= b.x + b.w && p.y >= b.y && p.y + p.h <= b.y + b.h), `${m.id}: Port ${p.n} im Block`);
+    // Zwei Reihen: oben ungerade mit Raste oben, unten gerade mit Raste unten.
+    const two = ports.filter((p) => p.s === "rj45" && ports.some((q) => q !== p && q.x === p.x));
+    for (const p of two) assert.equal(p.o, Number(p.n) % 2 ? "u" : "d", `${m.id}: Port ${p.n}`);
+    const svg = P.svg(m.panel.front, { tone: m.tone });
+    assert.match(svg, /class="pn-blk"/);
+    assert.match(svg, /class="pn-jack"/);
+    assert.doesNotMatch(P.svg(m.panel.front, { detail: "simple" }), /pn-pled|pn-vent|pn-tab/);
+  }
+  // 24 Ports: das Portfeld sitzt rechts, die linke Gehäusehälfte bleibt frei.
+  const m24 = ion.find((m) => /1960-24g-2xgt/.test(m.id));
+  assert.ok(Math.min(...m24.panel.front.items.filter((i) => i.t === "p").map((p) => p.x)) > 482.6 / 2 - 40);
+  assert.deepEqual(P.jackPoints({ x: 0, y: 0, w: 10, h: 10, o: "d" })[0], [0, 0]);
+});

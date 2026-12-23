@@ -18,7 +18,7 @@ function portEntries(node, out = []) {
 }
 
 test("chipLabel: Buchstabe mit Nummer und gängige Wörter bleiben, Abkürzungen fallen weg", () => {
-  for (const ok of ["L1", "U2", "S10", "P1", "WAN", "DSL", "USB", "DC", "AC", "HDMI", "LAN", "TAE", "A0", "A3"]) assert.equal(Lib.chipLabel(ok), ok, ok);
+  for (const ok of ["L1", "U2", "S10", "P1", "WAN", "DSL", "USB", "DC", "AC", "HDMI", "LAN", "TAE", "A0", "A3", "1", "24", "52"]) assert.equal(Lib.chipLabel(ok), ok, ok);
   for (const bad of ["RS23", "F0", "F1", "RJ11", "NETZ", "CRIT", "NONC", "EPO", "BATT", "CONS", "ESAT", "EXPA", "RG6S", "NUR", ""]) {
     assert.equal(Lib.chipLabel(bad), "", bad);
   }
@@ -40,6 +40,6 @@ test("Datenprüfung: alle Modelle zeigen nur verständliche Kurzzeichen, sonst s
   }
   assert.ok(entries > 500, `Port-Einträge gefunden (${entries})`);
   assert.deepEqual(bad, []);
-  for (const label of shown) assert.ok(/^[ALUSP]\d{1,2}$/.test(label) || Lib.CHIP_WORDS.has(label), `unverständliches Kurzzeichen ${label}`);
+  for (const label of shown) assert.ok(/^(?:[ALUSP]\d{1,2}|\d{1,3})$/.test(label) || Lib.CHIP_WORDS.has(label), `unverständliches Kurzzeichen ${label}`);
   for (const gone of ["RS23", "F0", "F1", "RJ11", "NETZ", "CRIT", "NONC"]) assert.ok(!shown.has(gone), `${gone} darf nicht mehr erscheinen`);
 });

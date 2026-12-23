@@ -20,7 +20,22 @@
   // Bauformen, die als „rund" gezeichnet werden (Kontaktbild statt Raste).
   const ROUND = new Set(["dc", "coax", "sma", "schuko", "schuko-in"]);
 
+  // Buchse als Umriss (Geräte, die wie ihre Weboberfläche gezeichnet sind): RJ45 mit gestufter Raste oben (o: u)
+  // oder unten (o: d), als Ecken in Anteilen der Buchsenfläche; SFP als Käfig (o: c).
+  const JACK_UP = [[0, 1], [0, 0.26], [0.2, 0.26], [0.2, 0.12], [0.32, 0.12], [0.32, 0], [0.68, 0], [0.68, 0.12], [0.8, 0.12], [0.8, 0.26], [1, 0.26], [1, 1]];
+  function jackPoints(p) {
+    return JACK_UP.map(([fx, fy]) => [p.x + p.w * fx, p.y + p.h * (p.o === "d" ? 1 - fy : fy)]);
+  }
+  function outlineSocketSvg(p) {
+    if (p.o === "c") {
+      return `<rect class="pn-cage" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="0.5"/>`
+        + `<rect class="pn-jack" x="${r2(p.x + p.w * 0.1)}" y="${r2(p.y + p.h * 0.12)}" width="${r2(p.w * 0.8)}" height="${r2(p.h * 0.76)}"/>`;
+    }
+    return `<path class="pn-jack" d="M${jackPoints(p).map(([x, y]) => `${r2(x)} ${r2(y)}`).join("L")}Z"/>`;
+  }
+
   function socketSvg(p) {
+    if (p.o) return outlineSocketSvg(p);
     const x = p.x, y = p.y, w = p.w, h = p.h;
     const out = [];
     const cls = `pn-sock s-${p.s}`;
@@ -80,11 +95,18 @@
     return out;
   }
 
+  // Löcher einer Lochreihe: gleichmäßig über die Höhe verteilt, Durchmesser = Breite der Reihe.
+  function ventHoles(it) {
+    const n = Math.max(1, it.n || 1);
+    const step = n > 1 ? (it.h - it.w) / (n - 1) : 0;
+    return Array.from({ length: n }, (_, i) => ({ x: it.x, y: r2(it.y + i * step), d: it.w }));
+  }
+
   // Ein Bauteil (ohne Text) als SVG.
   function itemSvg(it, detail) {
     switch (it.t) {
       case "body":
-        return `<rect class="pn-body" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="1"/>`;
+        return `<rect class="pn-body" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r || 1}"/>`;
       case "ear": {
         if (it.b) {
           // Montagewinkel eines Tischgeräts im 19"-Schrank: Blechfläche mit Schraublöchern an beiden Enden und einer Sicke.
@@ -113,13 +135,25 @@
       case "lcd":
         return `<rect class="pn-lcd" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>`;
       case "led":
-        return detail === "full" ? `<rect class="pn-led" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>` : "";
+        return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>` : "";
+      case "blk":
+        // Portblock: abgesetzte Fläche hinter einer Buchsengruppe.
+        return `<rect class="pn-blk" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.6"/>`;
+      case "pl":
+        // Link-LED über einer Buchse (aus).
+        return detail === "full" ? `<rect class="pn-pled" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"/>` : "";
+      case "vt":
+        // Lochreihe (Lüftung): n Löcher untereinander.
+        return detail === "full" ? ventHoles(it).map((v) => `<rect class="pn-vent" x="${v.x}" y="${v.y}" width="${v.d}" height="${v.d}" rx="${r2(v.d / 2)}"/>`).join("") : "";
+      case "tab":
+        // Lasche des Auszugsschilds.
+        return detail === "full" ? `<rect class="pn-tab" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.4"/>` : "";
       case "btn":
         return `<rect class="pn-btn" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${r2(it.w / 2)}"/>`;
       case "slot":
         return `<rect class="pn-slot" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.5"/>`;
       case "p":
-        return socketSvg(it) + (it.poe && detail === "full" ? `<rect class="pn-poe" x="${r2(it.x)}" y="${r2(it.y + it.h + 0.3)}" width="${r2(it.w)}" height="0.8"/>` : "");
+        return socketSvg(it) + (it.poe && !it.o && detail === "full" ? `<rect class="pn-poe" x="${r2(it.x)}" y="${r2(it.y + it.h + 0.3)}" width="${r2(it.w)}" height="0.8"/>` : "");
       default:
         return "";
     }
@@ -159,8 +193,25 @@
       ctx.fillRect(X(it.x) + inset, Y(it.y) + inset, it.w * sx - 2 * inset, it.h * sy - 2 * inset);
     };
     for (const it of face.items) {
-      if (it.t === "body") rect(it, tones.body);
-      else if (it.t === "blank") rect(it, tones.ear);
+      if (it.t === "body") {
+        if (it.r && ctx.roundRect) {
+          // Gerundetes Gehäuse: die Ecken zeigen die Fläche darunter.
+          ctx.fillStyle = tones.body;
+          ctx.beginPath();
+          ctx.roundRect(X(it.x), Y(it.y), it.w * sx, it.h * sy, it.r * Math.min(sx, sy));
+          ctx.fill();
+        } else rect(it, tones.body);
+      } else if (it.t === "blk") rect(it, tones.blk || tones.socket);
+      else if (it.t === "pl") rect(it, tones.jack || tones.hole);
+      else if (it.t === "tab") rect(it, tones.blk || tones.socket);
+      else if (it.t === "vt") {
+        ctx.fillStyle = tones.blk || tones.socket;
+        for (const v of ventHoles(it)) {
+          ctx.beginPath();
+          ctx.arc(X(v.x + v.d / 2), Y(v.y + v.d / 2), (v.d / 2) * Math.min(sx, sy), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (it.t === "blank") rect(it, tones.ear);
       else if (it.t === "plate") {
         // Typenschild: Gehäuseton, ein wenig zur Schriftfarbe hin.
         rect(it, tones.body);
@@ -196,9 +247,21 @@
         const n = Math.max(2, Math.min(24, Math.floor(it.h / 2.2)));
         for (let i = 1; i < n; i++) ctx.fillRect(X(it.x + 1), Y(it.y + (it.h * i) / n) - 0.5, (it.w - 2) * sx, Math.max(1, 0.7 * sy));
       } else if (it.t === "lcd") rect(it, tones.lcd);
-      else if (it.t === "led") rect(it, tones.led);
+      else if (it.t === "led") rect(it, it.off ? tones.jack || tones.hole : tones.led);
       else if (it.t === "btn" || it.t === "slot") rect(it, tones.socket);
-      else if (it.t === "p") {
+      else if (it.t === "p" && it.o) {
+        if (it.o === "c") {
+          rect(it, tones.cage || tones.socket);
+          ctx.fillStyle = tones.jack || tones.hole;
+          ctx.fillRect(X(it.x + it.w * 0.1), Y(it.y + it.h * 0.12), it.w * 0.8 * sx, it.h * 0.76 * sy);
+        } else {
+          ctx.fillStyle = tones.jack || tones.hole;
+          ctx.beginPath();
+          jackPoints(it).forEach(([px, py], i) => (i ? ctx.lineTo(X(px), Y(py)) : ctx.moveTo(X(px), Y(py))));
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (it.t === "p") {
         rect(it, tones.socket);
         rect(it, tones.hole, Math.max(1, Math.min(it.w * sx, it.h * sy) * 0.14));
       } else if (it.t === "tx") {
@@ -214,7 +277,7 @@
     }
   }
 
-  const api = { svg, texts, textsHtml, drawCanvas, itemSvg };
+  const api = { svg, texts, textsHtml, drawCanvas, itemSvg, jackPoints, ventHoles };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackPanel = api;
 })(typeof window !== "undefined" ? window : globalThis);

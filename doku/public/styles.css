@@ -2225,6 +2225,8 @@
   --pn-led: var(--ok);
   --pn-ink-dark: var(--card);
   --pn-ink-light: var(--text);
+  --pn-blk: color-mix(in srgb, var(--text) 22%, var(--card));
+  --pn-jack: color-mix(in srgb, var(--text) 80%, var(--card));
 }
 :root[data-theme="dark"] {
   --pn-body-dark: color-mix(in srgb, var(--muted) 22%, var(--bg));
@@ -2236,6 +2238,8 @@
   --pn-lcd: color-mix(in srgb, var(--info) 45%, var(--bg));
   --pn-ink-dark: var(--text);
   --pn-ink-light: var(--bg);
+  --pn-blk: color-mix(in srgb, var(--text) 46%, var(--bg));
+  --pn-jack: color-mix(in srgb, var(--text) 8%, var(--bg));
 }
 .rk-panel { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
 .rk-panel :where(rect, path) { vector-effect: non-scaling-stroke; }
@@ -2259,6 +2263,14 @@
 .pn-btn { fill: var(--pn-sock); stroke: var(--pn-hole); stroke-width: 1; }
 .pn-slot { fill: var(--pn-hole); stroke: var(--pn-sock); stroke-width: 1; }
 .pn-poe { fill: var(--warn); }
+/* Geräte, die wie ihre Weboberfläche gezeichnet sind (Instant On): Portblock, Buchse als Umriss, SFP-Käfig, Link-LEDs,
+   Lochreihen, Lasche. */
+.pn-blk { fill: var(--pn-blk); stroke: color-mix(in srgb, var(--pn-jack) 45%, var(--pn-blk)); stroke-width: 1; }
+.pn-jack { fill: var(--pn-jack); }
+.pn-cage { fill: var(--pn-sock); stroke: var(--pn-jack); stroke-width: 1; }
+.pn-pled { fill: var(--pn-jack); }
+.pn-led.is-off { fill: var(--pn-jack); }
+.pn-vent, .pn-tab { fill: none; stroke: var(--pn-sock); stroke-width: 1; }
 .port-area.is-panel { container-type: size; }
 .pn-text {
   position: absolute;
@@ -2294,6 +2306,27 @@
 .port-area.is-panel .port.is-placed:hover, .port-area.is-panel .port.is-placed:focus-visible { border-color: var(--accent-solid); }
 .port-area.is-panel .port.is-placed.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .port-area.is-panel .port.is-placed.pending { background: var(--accent); color: var(--on-accent); }
+/* Umriss-Buchsen: belegt und Startpunkt füllen die Buchsenform statt eines Rechtecks (drei Flächen: Körper, Stufe, Raste;
+   Raste oben = is-jack-u, unten = is-jack-d). Das Zeichen in der Ecke bleibt, der Zustand steht nie nur in der Farbe. */
+.port-area.is-panel .port.is-placed.is-jack-u.connected,
+.port-area.is-panel .port.is-placed.is-jack-u.pending,
+.port-area.is-panel .port.is-placed.is-jack-d.connected,
+.port-area.is-panel .port.is-placed.is-jack-d.pending {
+  --jack-fill: var(--accent-solid);
+  --jack-at: 100%;
+  border-color: transparent;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 100% 74% no-repeat,
+    linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 60% 88% no-repeat,
+    linear-gradient(var(--jack-fill), var(--jack-fill)) 50% var(--jack-at) / 36% 100% no-repeat;
+}
+.port-area.is-panel .port.is-placed.is-jack-d.connected, .port-area.is-panel .port.is-placed.is-jack-d.pending { --jack-at: 0%; }
+.port-area.is-panel .port.is-placed.is-jack-u.pending, .port-area.is-panel .port.is-placed.is-jack-d.pending { --jack-fill: var(--accent); }
+/* Das Zustandszeichen steht im gefüllten Teil der Buchse, nicht in der freien Ecke neben der Raste (dort wäre es hell auf
+   hellem Portblock): „•“ bei Raste unten nach oben, „›“ bei Raste oben nach unten. */
+.port-area.is-panel .port.is-placed.is-jack-d.connected::after { bottom: auto; top: -2px; }
+.port-area.is-panel .port.is-placed.is-jack-u.pending::before { top: auto; bottom: 0; }
 .port.is-extra { border-style: dotted; }
 .rack-lib-lage { font-size: var(--fs-xs); }
 
