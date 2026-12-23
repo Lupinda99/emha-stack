@@ -413,19 +413,27 @@ function instantOnSwitch(rec, face, body) {
     const upWord = up.map((g) => `${g.p.count}p ${g.p.type === "sfp+" ? "10G SFP+" : "1G SFP"}`).join(" / ");
     pr(body.x + 31, 41.5, `${main.length}p 1G Base-T${poe ? " Class 4 PoE" : ""}${upWord ? " / " + upWord : ""}`, 1.9, "s");
   } else all.push({ t: "tab", x: r1(body.x + 40), y: 42.9, w: 32, h: 1.5 });
-  if (main.some((m) => m.poe)) pr(body.x + 3.6, 7, "PoE", 1.7, "m", { b: 1 });
+  // PoE-Kennzeichen oben links: beim 1930 ein dunkles Kästchen wie in der Gerätegrafik, beim 1960 nur der Aufdruck.
+  if (main.some((m) => m.poe)) {
+    if (is1930) all.push({ t: "led", x: r1(body.x + 1.9), y: 3.4, w: 4.4, h: 4.4, n: "PoE-Kennzeichen", off: 1, sq: 1, ic: "PoE" });
+    else pr(body.x + 3.6, 7, "PoE", 1.7, "m", { b: 1 });
+  }
   // Rechts: Schriftzug als Text, links die Cloud-Anzeige, LED-Mode-Taste und Reset, rechts vier Status-LEDs (die erste an).
   const lx = zoneX + zone / 2 - 1.4;
   const rx = zoneX + zone / 2 + 6.3;
   pr(zoneX + zone / 2 + 1.3, 8.9, "aruba", 5.2, "m", { b: 1, c: "brand" });
   pr(zoneX + zone / 2 + 1.3, 13.3, "Instant On", 2.9, "m");
-  all.push({ t: "led", x: r1(lx - 1.8), y: 16.8, w: 3.6, h: 3.6, n: "Cloud", off: 1, sq: 1 });
+  all.push({ t: "led", x: r1(lx - 1.8), y: is1930 ? 17 : 16.8, w: 3.6, h: 3.6, n: "Cloud", off: 1, sq: 1, ic: "cloud" });
   pr(lx, 26.6, "LED", 1.5, "m");
   pr(lx, 28.4, "Mode", 1.5, "m");
   all.push({ t: "btn", x: r1(lx - 2.25), y: 30.1, w: 4.5, h: 4.5, n: "LED Mode", ring: 1 });
-  all.push({ t: "btn", x: r1(lx - 0.8), y: 38.4, w: 1.6, h: 1.6, n: "Reset" });
-  pr(lx, 43.3, "Reset", 1.5, "m");
-  [["Power", 16.4], ["Global", 21.8], ["Speed", 27.3], ["Stacking", 37.3]].forEach(([n, y], k) => all.push({ t: "led", x: r1(rx - 1.8), y, w: 3.6, h: 3.6, n, sq: 1, ...(k ? { off: 1 } : {}) }));
+  all.push({ t: "btn", x: r1(lx - 0.8), y: 37.9, w: 1.6, h: 1.6, n: "Reset" });
+  pr(lx, 42.4, "Reset", 1.5, "m");
+  // Status-LEDs mit dem Zeichen aus der Gerätegrafik: Blitz (Power, leuchtet), UID, Spd, beim 1960 abgesetzt Stk, beim 1930 mit PoE die PoE-Anzeige.
+  const leds = is1930
+    ? [["Power", 17, "bolt"], ["UID", 22, "UID"], ["Speed", 27, "Spd"], ...(main.some((m) => m.poe) ? [["PoE", 32.5, "PoE"]] : [])]
+    : [["Power", 16.4, "bolt"], ["UID", 21.8, "UID"], ["Speed", 27.3, "Spd"], ["Stacking", 37.3, "Stk"]];
+  leds.forEach(([n, y, ic], k) => all.push({ t: "led", x: r1(rx - 1.8), y, w: 3.6, h: 3.6, n, sq: 1, ic, ...(k ? { off: 1 } : {}) }));
   return all;
 }
 

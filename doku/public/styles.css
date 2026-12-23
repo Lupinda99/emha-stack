@@ -2271,6 +2271,10 @@
 .pn-cage { fill: var(--pn-sock); stroke: var(--pn-jack); stroke-width: 1; }
 .pn-pled { fill: var(--pn-hole); }
 .pn-led.is-off { fill: var(--pn-jack); }
+/* Zeichen im LED-Kästchen (Wolke, Blitz, UID/Spd/Stk/PoE): hell auf dem Kästchen, in beiden Themen. */
+.pn-ledic { fill: var(--pn-body-light); font-family: var(--font-sans, system-ui, sans-serif); font-weight: 700; }
+.pn-ledic.is-line { fill: none; stroke: var(--pn-body-light); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.rack-body.compact .pn-ledic { display: none; }
 .pn-vent, .pn-tab, .pn-rim { fill: none; stroke: var(--pn-sock); stroke-width: 1; }
 .rk-panel.tone-light .pn-body.is-soft { stroke: var(--pn-sock); stroke-width: 1; }
 .pn-btn.is-ring { fill: var(--pn-body); stroke: var(--pn-sock); stroke-width: 2; }

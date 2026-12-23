@@ -24,6 +24,20 @@
   // oder unten (o: d), als Ecken in Anteilen der Buchsenfläche; SFP als Käfig (o: c).
   const JACK_UP = [[0, 1], [0, 0.34], [0.17, 0.34], [0.17, 0.18], [0.3, 0.18], [0.3, 0], [0.7, 0], [0.7, 0.18], [0.83, 0.18], [0.83, 0.34], [1, 0.34], [1, 1]];
   const CAGE_IN = 1; // Rahmen des SFP-Käfigs in mm
+  // Zeichen in einem LED-Kästchen (wie in der Gerätegrafik): Wolke, Blitz oder ein Kürzel (UID, Spd, Stk, PoE).
+  // Anteile der Kästchenfläche (0..1).
+  const LED_BOLT = [[0.58, 0.12], [0.28, 0.55], [0.47, 0.55], [0.4, 0.88], [0.72, 0.42], [0.53, 0.42]];
+  const LED_CLOUD = [[0.2, 0.68], [0.8, 0.68], [0.88, 0.52], [0.74, 0.4], [0.64, 0.4], [0.5, 0.28], [0.34, 0.36], [0.3, 0.46], [0.16, 0.5]];
+  function ledIconPoints(it) {
+    const shape = it.ic === "bolt" ? LED_BOLT : it.ic === "cloud" ? LED_CLOUD : null;
+    return shape ? shape.map(([fx, fy]) => [r2(it.x + fx * it.w), r2(it.y + fy * it.h)]) : null;
+  }
+  function ledIconSvg(it) {
+    if (!it.ic) return "";
+    const pts = ledIconPoints(it);
+    if (pts) return `<polygon class="pn-ledic${it.ic === "cloud" ? " is-line" : ""}" points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
+    return `<text class="pn-ledic" x="${r2(it.x + it.w / 2)}" y="${r2(it.y + it.h * 0.68)}" font-size="${r2(it.h * 0.5)}" text-anchor="middle">${esc(it.ic)}</text>`;
+  }
   function jackPoints(p) {
     return JACK_UP.map(([fx, fy]) => [p.x + p.w * fx, p.y + p.h * (p.o === "d" ? 1 - fy : fy)]);
   }
@@ -138,7 +152,7 @@
       case "lcd":
         return `<rect class="pn-lcd" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>`;
       case "led":
-        return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.sq ? 0.4 : r2(it.w / 2)}"/>` : "";
+        return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.sq ? 0.4 : r2(it.w / 2)}"/>${ledIconSvg(it)}` : "";
       case "blk":
         // Portblock: abgesetzte Fläche hinter einer Buchsengruppe, bei zwei Reihen mit heller Trennlinie.
         return `<rect class="pn-blk" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.4"/>`
@@ -264,7 +278,23 @@
         const n = Math.max(2, Math.min(24, Math.floor(it.h / 2.2)));
         for (let i = 1; i < n; i++) ctx.fillRect(X(it.x + 1), Y(it.y + (it.h * i) / n) - 0.5, (it.w - 2) * sx, Math.max(1, 0.7 * sy));
       } else if (it.t === "lcd") rect(it, tones.lcd);
-      else if (it.t === "led") rect(it, it.off ? tones.jack || tones.hole : tones.led);
+      else if (it.t === "led") {
+        rect(it, it.off ? tones.jack || tones.hole : tones.led);
+        const pts = it.ic && it.h * sy >= 6 ? ledIconPoints(it) : null;
+        if (pts) {
+          ctx.beginPath();
+          pts.forEach(([px, py], i) => (i ? ctx.lineTo(X(px), Y(py)) : ctx.moveTo(X(px), Y(py))));
+          ctx.closePath();
+          if (it.ic === "cloud") { ctx.strokeStyle = tones.ledInk || "#f4f5f6"; ctx.lineWidth = 1; ctx.stroke(); } else { ctx.fillStyle = tones.ledInk || "#f4f5f6"; ctx.fill(); }
+        } else if (it.ic && it.h * sy >= 10 && ctx.fillText) {
+          ctx.font = `700 ${it.h * sy * 0.5}px system-ui, sans-serif`;
+          ctx.fillStyle = tones.ledInk || "#f4f5f6";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(it.ic, X(it.x + it.w / 2), Y(it.y + it.h * 0.68));
+          ctx.textAlign = "left";
+        }
+      }
       else if (it.t === "btn" || it.t === "slot") rect(it, tones.socket);
       else if (it.t === "p" && it.o) {
         if (it.o === "c") {
