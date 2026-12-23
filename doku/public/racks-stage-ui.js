@@ -301,6 +301,7 @@ function rackStageMount(host, ws) {
     patchDecorate(inner);
     rackStageWires(stage);
     patchHighlightPath(inner);
+    rackImpactMark(inner);
     rackStageZoomSync(stage);
     // „Ansicht drucken“: 42 HE bzw. zwei Schränke passen auf ein A4-Blatt hochkant.
     host.style.setProperty("--rack-print", S.printZoom({ units: units.length, unitW: geo.tagW + sp.ruler + geo.faceW + 2 * sp.pad, gap: sp.gap, height: inner.offsetHeight }));
@@ -329,6 +330,7 @@ function rackStageState(stage) {
   patchDecorate(inner);
   rackStageWires(stage);
   patchHighlightPath(inner);
+  rackImpactMark(inner);
 }
 
 // Größe des Fensters (und Ein-/Ausblenden der Kabelübersicht): nur die Fläche neu zeichnen, nicht die Seite.

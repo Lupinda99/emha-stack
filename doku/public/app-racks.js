@@ -326,6 +326,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
   // quiet (nach einer Änderung): kein Ladebild dazwischen, die Seite bleibt, wo sie war.
   if (!quiet) {
     rackSelectedCableId = null;
+    rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
   const [{ rack, devices, connections, room }, { templates }] = await Promise.all([
@@ -491,7 +492,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
       <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackSideToggleHtml()}</div>`}
     </div>
     ${in3d ? "" : `<div data-rack-strip>${rackStripHtml(ws)}</div>`}
-    <div data-rack-path>${patchPathBarHtml()}</div>
+    <div data-rack-path>${patchPathBarHtml()}${rackImpactBarHtml()}</div>
   </div>`;
 }
 
@@ -535,6 +536,7 @@ function rackWorkMount(ws) {
 
 function rackStripWire(ws) {
   patchWirePathBar(view.querySelector("[data-rack-path]"), ws.ctx.redraw);
+  wireRackImpactBar(view.querySelector("[data-rack-path]"), ws.ctx);
   const strip = view.querySelector("[data-rack-strip]");
   if (!strip) return;
   if (patchUi.on) patchWireBar(strip, ws.ctx);
@@ -560,7 +562,7 @@ function rackWorkSync(ws) {
   const strip = view.querySelector("[data-rack-strip]");
   if (strip) strip.innerHTML = rackStripHtml(ws);
   const path = view.querySelector("[data-rack-path]");
-  if (path) path.innerHTML = patchPathBarHtml();
+  if (path) path.innerHTML = patchPathBarHtml() + rackImpactBarHtml();
   rackStripWire(ws);
   rackBarsSync();
   if (rackStage && rackStage.host.isConnected) rackStageState(rackStage);
@@ -598,6 +600,7 @@ function rackDeviceMenuItems(m, device, ws) {
   if (meState.canWrite && window.dokuRackShelf.isShelf(device)) {
     items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: m.side, onDone: rackReload }) });
   }
+  if (device.ports.length > 0) items.push({ label: "Was hängt daran? …", onClick: () => openRackImpactDialog(device.id, ws.ctx) });
   if (device.ports.length > 0) items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
   if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
     items.push({ label: "Dosen und Rückseite …", onClick: () => openPatchOutletDialog(device.id, ws.ctx) });

@@ -2477,6 +2477,23 @@
   .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
 }
 
+/* ---- Was hängt daran? (racks-impact-ui.js) ----------------------------------------------------------------------- */
+.impact-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: var(--space-3) var(--space-5); margin: var(--space-3) 0; }
+.impact-groups > div:empty { display: none; }
+.impact-groups h3 { margin: 0 0 var(--space-1); font-size: var(--fs-base); }
+.impact-list { margin: 0; padding: 0; list-style: none; }
+.impact-list > li { padding: var(--space-1) 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+/* Im Schrank: Umrandung an der Blende, das Wort steht am Namensschild. */
+.device[data-impact] { outline: 2px dashed var(--danger-fill); outline-offset: -1px; z-index: 2; }
+.device[data-impact="self"] { outline-style: solid; }
+.device[data-impact="net"] { outline-color: var(--warn-fill); }
+.device[data-impact="stays"] { outline: 2px solid var(--ok-fill); }
+.impact-word { color: var(--danger); font-size: var(--fs-xs); font-weight: var(--fw-semibold); line-height: 1.2; }
+.rack-tag > .impact-word { padding-right: 24px; text-align: right; }
+.impact-word.is-net { color: var(--warn); }
+.impact-word.is-stays { color: var(--ok); }
+.impact-word ~ .rack-tag-facts { display: none; }
+
 /* ---- Patchen (2026-12-21, racks-patch-ui.js) ----------------------------------------------------------------------
    Zustände der Anschlüsse stehen oben bei der Schrankansicht (.port.pt-*), hier Wege, Dialoge und Listen. */
 .rr-dev.is-path .rr-dev-box { stroke: var(--text); stroke-width: 2.5; stroke-dasharray: none; }
