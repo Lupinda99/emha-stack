@@ -125,6 +125,52 @@ export const flows = [
     },
   },
   {
+    nr: 17,
+    name: "VLAN anlegen, ändern, Papierkorb",
+    async run(t) {
+      const customer = await testCustomer(t);
+      const name = `${PREFIX}vlan-${stamp()}`;
+      const page = await t.page();
+      // Alte Adresse der VLAN-Seite: führt in den Abschnitt des Reiters Netzwerk, dort werden sie gepflegt.
+      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/vlans`, { waitUntil: "domcontentloaded" });
+      await page.locator("#vlan-add-btn").click();
+      // Die Nummer gibt es je Kunde nur einmal: aus der Uhrzeit, damit der Rest eines abgebrochenen Laufs nicht stört.
+      await page.locator("#rt-vlan_id").fill(String(3000 + (Math.floor(Date.now() / 1000) % 1000)));
+      await page.locator("#rt-name").fill(name);
+      const [created] = await Promise.all([
+        page.waitForResponse(isPost(`/customers/${customer.id}/vlans`)),
+        page.getByRole("button", { name: "Anlegen", exact: true }).click(),
+      ]);
+      assert(created.status() === 201, `Anlegen: HTTP ${created.status()}`);
+      const id = idOf(await created.json());
+      let removed = false;
+      t.onCleanup("VLAN in den Papierkorb legen", async () => {
+        if (removed || !id) return;
+        const r = await pageFetch(page, "DELETE", `/api/vlans/${id}`);
+        if (![204, 404].includes(r.status)) throw new Error(`HTTP ${r.status}`);
+      });
+
+      const row = page.locator("#netz-fold-vlan-body .list-row", { hasText: name });
+      await row.getByRole("button", { name: /bearbeiten$/ }).click();
+      await page.locator("#rt-bemerkung").fill("e2e-netz-bearbeitet");
+      const [patched] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "PATCH" && new URL(r.url()).pathname.endsWith(`/vlans/${id}`)),
+        page.getByRole("button", { name: "Speichern", exact: true }).click(),
+      ]);
+      assert(patched.status() === 200, `Ändern: HTTP ${patched.status()}`);
+      await row.getByText("e2e-netz-bearbeitet").waitFor();
+
+      await row.getByRole("button", { name: /in den Papierkorb$/ }).click();
+      const [deleted] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "DELETE" && new URL(r.url()).pathname.endsWith(`/vlans/${id}`)),
+        page.getByRole("button", { name: "In den Papierkorb", exact: true }).click(),
+      ]);
+      assert(deleted.status() === 204, `Papierkorb: HTTP ${deleted.status()}`);
+      removed = true;
+      await row.waitFor({ state: "detached" });
+    },
+  },
+  {
     nr: 8,
     name: "RMM-Lagebild und Alarmliste",
     async run(t) {

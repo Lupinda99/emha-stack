@@ -1,7 +1,7 @@
 # Browser-Netz: die Kernwege nach jedem promote
 
-Stand 2026-12-08. Eine kleine Playwright-Suite (`scripts/e2e/`) meldet sich wie ein Mensch bei der
-laufenden Installation an und geht 16 Abläufe durch. Sie **meldet, sie blockiert nie**: `promote.sh`
+Stand 2026-12-23. Eine kleine Playwright-Suite (`scripts/e2e/`) meldet sich wie ein Mensch bei der
+laufenden Installation an und geht 17 Abläufe durch. Sie **meldet, sie blockiert nie**: `promote.sh`
 ruft sie als letzten Schritt auf und behält seinen eigenen Exitcode. Sie ersetzt weder `scripts/ci.sh`
 noch den Browser-Smoke (`scripts/smoke`, läuft vor dem Push gegen den Klon), sondern fängt, was erst
 nach dem Umschalten auf Produktion auffällt: kaputte Anmeldung, eine App, die nicht mehr antwortet,
@@ -37,7 +37,7 @@ Fehlen `E2E_BASE_DOMAIN`, `E2E_USER` oder `E2E_PASSWORD`, schreibt die Suite „
 und endet mit Exit 0. `promote.sh` startet sie nur, wenn Node, `scripts/e2e/node_modules/playwright` und
 die Zugangsdatei da sind; sonst steht dort ein Hinweis auf diese Seite.
 
-**Testkunde und Testkonten.** Die schreibenden Abläufe (5, 6, 7, 15) arbeiten ausschließlich beim
+**Testkunde und Testkonten.** Die schreibenden Abläufe (5, 6, 7, 15, 17) arbeiten ausschließlich beim
 Kunden aus `E2E_CUSTOMER`; fehlt die Variable oder gibt es den Kunden nicht, sind sie
 ÜBERSPRUNGEN (nicht rot). Die Konten dürfen keine echten Personen sein und brauchen keine Rechte über
 ihre Aufgabe hinaus (das lesende Konto: nur Lesen in der IT-Dokumentation).
@@ -60,7 +60,7 @@ ein Screenshot in `scripts/e2e/out/` (gitignored). Exit 1 bei mindestens einem R
 | 2 | Abmelden (eigene Anmeldung, läuft zuletzt), danach führt jeder Aufruf wieder zur Anmeldung | nein |
 | 3 | Jede App-Startseite (Liste aus `shared/links.js`) antwortet ohne Konsolenfehler, ohne 5xx, mit Überschrift | nein |
 | 4 | Testkunde in der IT-Dokumentation öffnen | nein |
-| 5 | Gerät anlegen, bearbeiten, in den Papierkorb legen, im Papierkorb des Kunden sehen | ja |
+| 5 | Gerät anlegen, bearbeiten, in den Papierkorb legen, im Papierkorb des Kunden sehen (Mehr › Papierkorb) | ja |
 | 6 | Zugang anlegen, Passwort maskiert, aufdecken, Kopieren-Knopf vorhanden, löschen | ja |
 | 7 | Ticket anlegen, interne Notiz, lösen, schließen | ja |
 | 8 | RMM-Lagebild und Alarmliste laden | nein |
@@ -72,6 +72,7 @@ ein Screenshot in `scripts/e2e/out/` (gitignored). Exit 1 bei mindestens einem R
 | 14 | Theme hell/dunkel bleibt über Dashboard, doku, tickets und status erhalten | nein |
 | 15 | Lesendes Konto: Schreibknöpfe fehlen, ein Schreibversuch am Server wird mit 403 abgelehnt | nein (nur ein abgelehnter Versuch) |
 | 16 | Portal-Anmeldeseite lädt (ohne Anmeldelink anzufordern) | nein |
+| 17 | VLAN im Reiter Netzwerk anlegen, ändern, in den Papierkorb legen (über die alte Adresse der VLAN-Seite) | ja |
 
 Testdaten tragen den Präfix `e2e-netz-` und eine Zufallskennung. Jeder Ablauf räumt hinter sich auf,
 auch nach einem Fehler; scheitert das Aufräumen, ist der Ablauf ROT und nennt, was liegen blieb.
