@@ -238,7 +238,8 @@ function depthChangeProblem(device, depthMm, rack, rackDevices) {
 
 // --- Zuordnung ohne Modell ------------------------------------------------------------------------
 
-const GENERIC = () => rackLibrary.MODELS.filter((m) => m.vendor === rackLibrary.VENDOR);
+// Vorschläge und automatische Treffer nur aus Modellen, die noch zur Auswahl stehen.
+const GENERIC = () => rackLibrary.OFFERED.filter((m) => m.vendor === rackLibrary.VENDOR);
 
 // Automatisch zugeordnet werden nur Bauteile ohne eigene Technik (Review 4, W2): Patchfelder und Fachböden. Ein
 // Switch/Firewall/Router/Server/USV ohne Modell ist fast immer ein Herstellergerät – dort nur Vorschlag, Zuordnung

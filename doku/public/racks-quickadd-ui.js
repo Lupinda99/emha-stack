@@ -23,10 +23,10 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     ...shelves.map((d) => `<option value="shelf:${d.id}"${presetShelf && presetShelf.id === d.id ? " selected" : ""}>Auf Fachboden „${escapeHtml(d.name)}“ (HE ${d.position_u}, ${M.SIDE_LABELS[M.sideOf(d)]})</option>`),
     `<option value="new">Auf einen neuen Fachboden ab dieser HE</option>`,
   ].join("");
-  let sources = { templates: [], inventory: [], library: window.dokuRackLibrary.MODELS };
+  let sources = { templates: [], inventory: [], library: window.dokuRackLibrary.OFFERED };
   let loadError = "";
   try {
-    sources = { ...(await api(`/api/racks/${rack.id}/quick-add`)), library: window.dokuRackLibrary.MODELS };
+    sources = { ...(await api(`/api/racks/${rack.id}/quick-add`)), library: window.dokuRackLibrary.OFFERED };
   } catch (err) {
     loadError = err.message;
   }

@@ -1677,7 +1677,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <select id="d-template">
         <option value="">— manuell eingeben —</option>
         ${templates.length ? `<optgroup label="Eigene Vorlagen">${templates.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</optgroup>` : ""}
-        <optgroup label="Bibliothek (generische Modelle)">${window.dokuRackLibrary.MODELS.filter((m) => !templates.some((t) => t.library_model === m.id))
+        <optgroup label="Bibliothek (generische Modelle)">${window.dokuRackLibrary.OFFERED.filter((m) => !templates.some((t) => t.library_model === m.id))
           .map((m) => `<option value="lib:${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>
       </select>
       <label for="d-name">Name</label>

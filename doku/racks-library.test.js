@@ -224,16 +224,22 @@ test("Port-Layout: Größe folgt der Bauform, Mindestbreite und Raster-Kennzahle
 
 test("Suche und Filter: Wörter, Art, Hersteller; Anbindung an Vorlage und Gerät", () => {
   const names = (q, f) => L.searchModels(q, f).map((m) => m.id);
-  assert.equal(names("").length, L.MODELS.length);
-  const G = { vendor: L.VENDOR };
+  assert.equal(names("").length, L.OFFERED.length);
+  // Die allgemeinen Switches stehen nicht mehr zur Auswahl, bleiben aber bekannt (Geräte und Vorlagen tragen sie noch).
+  const retired = L.MODELS.filter((m) => m.retired);
+  assert.equal(retired.length, 10);
+  assert.ok(retired.every((m) => m.id.startsWith("generic-switch") && L.findModel(m.id) === m && !L.OFFERED.includes(m)));
+  assert.deepEqual(names("switch", { vendor: L.VENDOR }).filter((id) => id.startsWith("generic-switch")), []);
+  assert.ok(L.OFFERED.some((m) => m.category === "switch"), "Hersteller-Switches bleiben wählbar");
+  const G = { vendor: L.VENDOR, models: L.MODELS };
   assert.ok(names("switch", G).every((id) => id.startsWith("generic-switch")));
-  assert.ok(names("poe").includes("generic-switch-24-poe"));
+  assert.ok(names("poe", { models: L.MODELS }).includes("generic-switch-24-poe"));
   assert.ok(names("poe").every((id) => L.findModel(id).poe || /poe/i.test(L.findModel(id).name)));
   assert.deepEqual(names("48 sfp", G).sort(), ["generic-switch-48", "generic-switch-48-poe"].sort());
   assert.ok(names("", { category: "usv" }).length >= 3);
   assert.ok(names("", { category: "usv" }).every((id) => L.findModel(id).category === "usv"));
   assert.deepEqual(names("", { vendor: "Gibt es nicht" }), []);
-  assert.equal(names("", { vendor: L.VENDOR }).length, L.MODELS.filter((m) => m.vendor === L.VENDOR).length);
+  assert.equal(names("", { vendor: L.VENDOR }).length, L.OFFERED.filter((m) => m.vendor === L.VENDOR).length);
   assert.deepEqual(names("xyz-nichts"), []);
   assert.ok(L.vendors().includes(L.VENDOR));
   for (const v of ["AVM", "Aruba", "HPE", "CyberPower", "Synology", "Securepoint", "STARFACE"]) assert.ok(L.vendors().includes(v), v);
@@ -331,7 +337,7 @@ test("Oberfläche: Bibliothek geladen, im Schnell-Hinzufügen und auf der Vorlag
   assert.deepEqual([...order].sort((a, b) => a - b), order, "Ladereihenfolge");
   const qa = read("public/racks-quickadd-ui.js");
   assert.match(qa, /rackLibraryFilterHtml\("qa-f"/);
-  assert.match(qa, /library: window\.dokuRackLibrary\.MODELS/);
+  assert.match(qa, /library: window\.dokuRackLibrary\.OFFERED/);
   assert.match(read("public/app-itdoku.js"), /openRackLibraryPicker\(templates/);
   const ui = read("public/racks-library-ui.js");
   assert.doesNotMatch(ui, /onclick=|<script|alert\(|confirm\(|prompt\(/);
@@ -387,10 +393,11 @@ test("Ladeprobe: racks-library-ui.js läuft in einer Browser-Attrappe und liefer
   assert.match(filter, /id="qa-f-vendor"/);
   assert.match(filter, /value="Generisch"/);
   assert.match(filter, /value="eigene"/);
-  assert.equal((filter.match(/<option value="[a-z]+"/g) || []).length >= L.categoriesUsed().length, true);
+  assert.equal((filter.match(/<option value="[a-z]+"/g) || []).length >= vm.runInContext("window.dokuRackLibrary.categoriesUsed().length", ctx), true);
   const field = vm.runInContext('rackLibraryModelFieldHtml("rn", { type: "switch", library_model: "generic-switch-24" })', ctx);
   assert.match(field, /name="library_model"/);
-  assert.match(field, /<option value="generic-switch-24" selected>/);
+  assert.match(field, /<option value="generic-switch-24" selected>/, "das eigene, zurückgezogene Modell bleibt wählbar");
+  assert.doesNotMatch(field, /value="generic-switch-48"/, "andere zurückgezogene Modelle stehen nicht zur Wahl");
   assert.match(field, /optgroup label="Passend zum Typ"/);
   const unknown = vm.runInContext('rackLibraryModelFieldHtml("rn", { type: "switch", library_model: "weg-damit" })', ctx);
   assert.match(unknown, /weg-damit \(nicht mehr in der Bibliothek\)/);

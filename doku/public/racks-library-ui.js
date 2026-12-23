@@ -61,7 +61,7 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
 
   function render() {
     shown = L.searchModels(search.value, rackLibraryFilterValue("lib"));
-    count.textContent = `${shown.length} von ${L.MODELS.length} Modellen`;
+    count.textContent = `${shown.length} von ${L.OFFERED.length} Modellen`;
     results.innerHTML = shown.length
       ? shown
           .map((m) => {
@@ -179,8 +179,10 @@ function rackLibraryModelFieldHtml(p, device) {
   const L = window.dokuRackLibrary;
   const current = device && device.library_model ? device.library_model : "";
   const known = L.findModel(current);
-  const same = L.MODELS.filter((m) => !device || m.type === device.type);
-  const other = L.MODELS.filter((m) => !same.includes(m));
+  // Zurückgezogene Modelle stehen nicht zur Wahl – außer dem, das dieses Gerät schon trägt.
+  const offered = L.MODELS.filter((m) => !m.retired || m.id === current);
+  const same = offered.filter((m) => !device || m.type === device.type);
+  const other = offered.filter((m) => !same.includes(m));
   const opt = (m) => `<option value="${m.id}"${m.id === current ? " selected" : ""}>${escapeHtml(m.name)}</option>`;
   return `<label for="${p}-model">Modell aus der Bibliothek <span class="muted">(optional)</span></label>
     <select id="${p}-model" name="library_model" aria-describedby="${p}-model-hint">

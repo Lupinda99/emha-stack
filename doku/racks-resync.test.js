@@ -194,10 +194,16 @@ test("Zuordnung (assign): Portzahlen folgen, Modell wird gesetzt, eigene Tiefe b
 test("automatisch nur Patchfelder/Fachböden; Switch, Firewall … nur als Vorschlag (Review 4, W2)", () => {
   const pp = R.matchGeneric({ type: "patchpanel", height_u: 1, port_count: 24, sfp_port_count: 0, power_port_count: 0, poe: false });
   assert.equal(pp.model && pp.model.id, "generic-patch-24");
-  const sw = R.matchGeneric({ type: "switch", height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 0, poe: false });
+  // Allgemeine Switches stehen seit 2026-12-23 nicht mehr zur Auswahl: von selbst kein Vorschlag mehr …
+  const swNow = R.matchGeneric({ type: "switch", height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 0, poe: false });
+  assert.equal(swNow.model, undefined);
+  assert.deepEqual(swNow.candidates, []);
+  // … die Regel selbst (nie automatisch, PoE entscheidet) gilt weiter, hier gegen die ganze Bibliothek geprüft.
+  const all = { models: require("./public/racks-library.js").MODELS.filter((m) => m.vendor === "Generisch") };
+  const sw = R.matchGeneric({ type: "switch", height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 0, poe: false }, all);
   assert.equal(sw.model, undefined, "Switch nie automatisch");
   assert.deepEqual(sw.candidates.map((m) => m.id), ["generic-switch-24-2sfp"], "aber als Vorschlag");
-  const sw48 = R.matchGeneric({ type: "switch", height_u: 1, port_count: 48, sfp_port_count: 4, power_port_count: 0, poe: true });
+  const sw48 = R.matchGeneric({ type: "switch", height_u: 1, port_count: 48, sfp_port_count: 4, power_port_count: 0, poe: true }, all);
   assert.deepEqual(sw48.candidates.map((m) => m.id), ["generic-switch-48-poe"], "PoE entscheidet zwischen zwei Vorschlägen");
   // Die Prod-Firewall ohne Modell (Securepoint, 6 Ports) wird nicht generisch festgeschrieben.
   const fw = R.matchGeneric({ type: "firewall", height_u: 1, port_count: 6, sfp_port_count: 0, power_port_count: 0 });

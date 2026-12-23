@@ -101,6 +101,9 @@
       height_u: o.h, width: o.width || "full", depth_mm: o.depth,
       power_w: o.w ?? null, poe: !!o.poe, ports: o.ports || [], note: o.note || "",
       mount: "rack", lage: "", quelle: [], hinweis: "", article: [], panel: null, desk: null,
+      // Nicht mehr zur Auswahl (2026-12-23: allgemeine Switches, es gibt Herstellermodelle). Das Modell bleibt bekannt,
+      // damit Geräte und Vorlagen, die es schon tragen, weiter gezeichnet und abgeglichen werden.
+      ...(o.retired ? { retired: true } : {}),
     };
   }
 
@@ -114,16 +117,16 @@
 
   const MODELS = [
     // Switches
-    model("generic-switch-8", "switch", "Switch 8 Port, 1 HE", { h: 1, depth: 200, w: 15, ports: [rj(8, { x0: 0.08, px: 0.035 }), pw(1, { x0: 0.85 })] }),
-    model("generic-switch-8-half", "switch", "Switch 8 Port, halbe Breite, 1 HE", { h: 1, width: "half", depth: 150, w: 10, ports: [rj(8, { x0: 0.06, px: 0.075, rows: 1 })] }),
-    model("generic-switch-16", "switch", "Switch 16 Port, 1 HE", { h: 1, depth: 250, w: 25, ports: [rj(16, { x0: 0.06 }), pw(1, { x0: 0.85 })] }),
-    model("generic-switch-24", "switch", "Switch 24 Port, 1 HE", { h: 1, depth: 250, w: 30, ports: [rj(24, { x0: 0.06 }), pw(1, { x0: 0.85 })] }),
-    model("generic-switch-24-2sfp", "switch", "Switch 24 Port + 2 SFP, 1 HE", { h: 1, depth: 280, w: 35, ports: [rj(24, { x0: 0.06 }), sfp(2, { x0: 0.5, rows: 1 }), pw(1, { x0: 0.85 })] }),
-    model("generic-switch-24-poe", "switch", "Switch 24 Port PoE+ + 4 SFP, 1 HE", { h: 1, depth: 330, w: 320, poe: true, note: "Leistung inklusive PoE-Last, Richtwert", ports: [rj(24, { x0: 0.06 }), sfp(4, { x0: 0.5 }), pw(1, { x0: 0.85 })] }),
-    model("generic-switch-48", "switch", "Switch 48 Port + 4 SFP+, 1 HE", { h: 1, depth: 300, w: 80, ports: [rj(48, { x0: 0.04 }), sfp(4, { x0: 0.8 }), pw(1, { face: "rear", x0: 0.8 })] }),
-    model("generic-switch-48-poe", "switch", "Switch 48 Port PoE+ + 4 SFP+, 1 HE", { h: 1, depth: 400, w: 500, poe: true, note: "Leistung inklusive PoE-Last, Richtwert", ports: [rj(48, { x0: 0.04 }), sfp(4, { x0: 0.8 }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
-    model("generic-switch-sfp-12", "switch", "Switch 12 Port SFP+ (Aggregation), 1 HE", { h: 1, depth: 350, w: 90, ports: [sfp(12, { x0: 0.05, px: 0.05, rows: 2 }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
-    model("generic-switch-sfp-24", "switch", "Switch 24 Port SFP + 4 SFP+, 1 HE", { h: 1, depth: 350, w: 100, ports: [sfp(24, { x0: 0.05, px: 0.04, rows: 2 }), sfp(4, { x0: 0.6, px: 0.05, rows: 2, label: "SFP+" }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
+    model("generic-switch-8", "switch", "Switch 8 Port, 1 HE", { retired: true, h: 1, depth: 200, w: 15, ports: [rj(8, { x0: 0.08, px: 0.035 }), pw(1, { x0: 0.85 })] }),
+    model("generic-switch-8-half", "switch", "Switch 8 Port, halbe Breite, 1 HE", { retired: true, h: 1, width: "half", depth: 150, w: 10, ports: [rj(8, { x0: 0.06, px: 0.075, rows: 1 })] }),
+    model("generic-switch-16", "switch", "Switch 16 Port, 1 HE", { retired: true, h: 1, depth: 250, w: 25, ports: [rj(16, { x0: 0.06 }), pw(1, { x0: 0.85 })] }),
+    model("generic-switch-24", "switch", "Switch 24 Port, 1 HE", { retired: true, h: 1, depth: 250, w: 30, ports: [rj(24, { x0: 0.06 }), pw(1, { x0: 0.85 })] }),
+    model("generic-switch-24-2sfp", "switch", "Switch 24 Port + 2 SFP, 1 HE", { retired: true, h: 1, depth: 280, w: 35, ports: [rj(24, { x0: 0.06 }), sfp(2, { x0: 0.5, rows: 1 }), pw(1, { x0: 0.85 })] }),
+    model("generic-switch-24-poe", "switch", "Switch 24 Port PoE+ + 4 SFP, 1 HE", { retired: true, h: 1, depth: 330, w: 320, poe: true, note: "Leistung inklusive PoE-Last, Richtwert", ports: [rj(24, { x0: 0.06 }), sfp(4, { x0: 0.5 }), pw(1, { x0: 0.85 })] }),
+    model("generic-switch-48", "switch", "Switch 48 Port + 4 SFP+, 1 HE", { retired: true, h: 1, depth: 300, w: 80, ports: [rj(48, { x0: 0.04 }), sfp(4, { x0: 0.8 }), pw(1, { face: "rear", x0: 0.8 })] }),
+    model("generic-switch-48-poe", "switch", "Switch 48 Port PoE+ + 4 SFP+, 1 HE", { retired: true, h: 1, depth: 400, w: 500, poe: true, note: "Leistung inklusive PoE-Last, Richtwert", ports: [rj(48, { x0: 0.04 }), sfp(4, { x0: 0.8 }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
+    model("generic-switch-sfp-12", "switch", "Switch 12 Port SFP+ (Aggregation), 1 HE", { retired: true, h: 1, depth: 350, w: 90, ports: [sfp(12, { x0: 0.05, px: 0.05, rows: 2 }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
+    model("generic-switch-sfp-24", "switch", "Switch 24 Port SFP + 4 SFP+, 1 HE", { retired: true, h: 1, depth: 350, w: 100, ports: [sfp(24, { x0: 0.05, px: 0.04, rows: 2 }), sfp(4, { x0: 0.6, px: 0.05, rows: 2, label: "SFP+" }), pw(2, { face: "rear", x0: 0.7, px: 0.13 })] }),
 
     // Firewalls
     model("generic-firewall-6", "firewall", "Firewall 6 Port, 1 HE", { h: 1, depth: 250, w: 30, ports: [rj(6, { x0: 0.08, px: 0.04 }), pw(1, { face: "rear", x0: 0.8, px: 0.15 })] }),
@@ -186,6 +189,8 @@
     });
   }
   const BY_ID = new Map(MODELS.map((m) => [m.id, m]));
+  // Was Auswahl, Suche und Filter anbieten: alles außer den zurückgezogenen Modellen.
+  const OFFERED = MODELS.filter((m) => !m.retired);
 
   // Woher stammt die Lage der Anschlüsse? Immer ein Wort (nie nur Farbe). Belegt: Handbuch, Datenblatt-Zeichnung,
   // Herstellerfoto oder Schwestermodell, jeweils mit Quelle am Modell. Sonst „schematisch“: schlicht nach HE und
@@ -284,7 +289,7 @@
 
   // Treffer: jedes Wort der Suche muss vorkommen; Filter nach Art (category) und Hersteller (vendor).
   // Reihenfolge: Name beginnt mit dem ersten Wort, dann alphabetisch nach Art-Reihenfolge und Größe.
-  function searchModels(query, { category = "", vendor = "", models = MODELS } = {}) {
+  function searchModels(query, { category = "", vendor = "", models = OFFERED } = {}) {
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     const catOrder = new Map(CATEGORIES.map((c, i) => [c.id, i]));
     return models
@@ -298,12 +303,12 @@
       .map((x) => x.m);
   }
 
-  function vendors(models = MODELS) {
+  function vendors(models = OFFERED) {
     return [...new Set(models.map((m) => m.vendor))].sort((a, b) => a.localeCompare(b, "de"));
   }
 
   // Nur die Arten, zu denen es Modelle gibt, in der festen Reihenfolge von CATEGORIES.
-  function categoriesUsed(models = MODELS) {
+  function categoriesUsed(models = OFFERED) {
     const used = new Set(models.map((m) => m.category));
     return CATEGORIES.filter((c) => used.has(c.id));
   }
@@ -555,7 +560,7 @@
 
   const api = {
     chipLabel, CHIP_WORDS, groupNote,
-    MODELS, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
+    MODELS, OFFERED, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace, minPitch, layoutMinWidth,
     lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
