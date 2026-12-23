@@ -7,6 +7,8 @@
 #         CI_BASE=<ref> scripts/ci.sh   (anderer Vergleichspunkt)
 #         CI_BUILD_ALL=1 scripts/ci.sh  (alle Apps bauen)
 #         CI_SKIP_APPS=1 scripts/ci.sh  (nur doku/go, ohne die übrigen App-Tests)
+#         CI_FAST=1 scripts/ci.sh       (Schnellspur für reine Oberflächen-Änderungen, siehe unten; beim Push:
+#                                        CI_FAST=1 git push …, der pre-push-Hook reicht die Variable durch)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,6 +37,93 @@ image_bereit() {
   fi
 }
 
+# Unit-Tests der Apps außer doku. Eintragsformat: <App>:<Testverzeichnis im Container>:<Pfad für node --test>
+APP_TESTS="know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
+  pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
+  sites:test:test/unit/ sites-admin:test:test/unit/ profile:test:test/ \
+  customers:test:test/ tickets:test:test/ runbooks:test:test/ emergency:test:test/ \
+  settings:test:test/ portal:test:test/"
+app_tests() {
+  local eintrag="$1" app rest dir ziel
+  app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
+  [ -d "$app/$dir" ] || return 0
+  echo "== $app: node --test $ziel =="
+  image_bereit "$app"
+  # Seit Node 22 nimmt `node --test` kein Verzeichnis mehr an (sucht dann ein Modul „test") —
+  # deshalb ein Glob-Muster, das Node selbst auflöst (in Anführungszeichen, nicht die Shell).
+  docker run --rm -v "$PWD/$app/$dir:/app/$dir:ro" -w /app "stack-$app" node --test "${ziel}**/*.test.js"
+}
+
+# doku: alle Tests mit node_modules und Wegwerf-Datenbank (Begründung beim Aufruf unten).
+doku_tests() {
+  set -a; source .env; set +a
+  docker build -q -t stack-doku "${CORE_CONTEXT[@]}" doku >/dev/null
+  # Die vier Zeilen stehen bewusst am Zeilenanfang: scripts/test/ci-db-netz.test.js prüft sie so.
+source scripts/ci-db-netz.sh
+DB_NETZ=stack_db
+docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
+DB_NETZ="$(db_netz_des_postgres "$DB_NETZ")"
+  PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
+    -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -v "$PWD/doku:/src:ro" -w /src stack-doku node --test
+}
+
+lint_pruefung() {
+  if [ -n "${CI_BUILD_ALL:-}" ] || grep -qx "scripts" <<<"$CHANGED" || ! docker image inspect stack-lint >/dev/null 2>&1; then
+    docker build -q -t stack-lint scripts/lint >/dev/null
+  fi
+  docker run --rm -v "$PWD:/repo:ro" -w /repo stack-lint node scripts/lint/run.cjs
+}
+
+browser_smoke() {
+  if ! scripts/smoke/run.sh; then
+    [ -n "${SMOKE_STRICT:-}" ] && exit 1
+    echo "Browser-Smoke ROT — nicht blockierend (SMOKE_STRICT=1 macht ihn blockierend)"
+  fi
+}
+
+# --- Schnellspur (CI_FAST=1, seit 2026-12-23) -----------------------------------------------------
+# Für reine Oberflächen-Änderungen: NUR Dateien unter <app>/public/ und Testdateien der App. Dann laufen
+# die statischen Prüfungen, die Tests der geänderten Apps (doku mit Datenbank), die Oberflächen-Regeln,
+# der Bau der geänderten Images und der Browser-Smoke — nicht die Tests und Builds aller anderen Apps,
+# nicht Installer, Compose, Caddy, Migrationen und Backup-Umfang (die kann eine solche Änderung nicht
+# treffen). Berührt der Push irgendetwas anderes (Servercode, shared/, scripts/, Migrationen …),
+# gilt die Schnellspur nicht und es läuft unverändert die volle CI.
+if [ -n "${CI_FAST:-}" ]; then
+  FAST_FILES="$(git diff --name-only "${CI_BASE:-HEAD~1}" HEAD 2>/dev/null || true)"
+  FAST_FREMD="$(grep -Ev '^[a-z-]+/public/|^[a-z-]+/[^/]+\.test\.js$|^[a-z-]+/tests?/' <<<"$FAST_FILES" | grep -v '^$' || true)"
+  FAST_APPS=""
+  for app in $CHANGED; do
+    if [ -f "$app/Dockerfile" ]; then FAST_APPS="$FAST_APPS $app"; else FAST_FREMD="$FAST_FREMD $app/"; fi
+  done
+  if [ -z "$FAST_FILES" ] || [ -n "${FAST_FREMD// /}" ]; then
+    echo "== Schnellspur nicht möglich (nicht nur <app>/public/ und App-Tests geändert) — volle CI =="
+    [ -z "$FAST_FREMD" ] || head -5 <<<"$FAST_FREMD"
+  else
+    echo "== Schnellspur:$FAST_APPS =="
+    echo "== Statische Prüfungen: ESLint =="
+    lint_pruefung
+    for app in $FAST_APPS; do
+      if [ "$app" = "doku" ]; then
+        echo "== doku: node --test (alle Tests, mit Wegwerf-Datenbank) =="
+        doku_tests
+      else
+        for eintrag in $APP_TESTS; do
+          [ "${eintrag%%:*}" = "$app" ] && app_tests "$eintrag"
+        done
+        echo "-- build $app"
+        docker build -q -t "stack-$app" "${CORE_CONTEXT[@]}" "$app" >/dev/null
+      fi
+    done
+    echo "== Oberflächen-Regeln und gemeinsame Bausteine =="
+    docker run --rm -e CI=1 -e NODE_PATH=/opt/core "${CORE_MOUNT[@]}" -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
+      shared/*.test.js scripts/test/ui-conventions.test.js scripts/test/ui-ratchet.test.js scripts/test/dockerfiles.test.js
+    echo "== Browser-Smoke =="
+    browser_smoke
+    echo "CI grün (Schnellspur)"
+    exit 0
+  fi
+fi
+
 echo "== Installer: Syntax und Funktionstests =="
 # Zuerst, weil es Sekunden dauert und kein Docker braucht: ein Tippfehler in install.sh soll nicht
 # erst nach zehn Minuten Image-Bau auffallen. bash -n nimmt nur eine Datei je Aufruf.
@@ -60,10 +149,7 @@ echo "== Statische Prüfungen: ESLint (Fehler blockieren) und tsc --noEmit (nur 
 # Leere, Syntaxfehler. Nur gezählt: no-unused-vars, no-undef im Browser (geteilte Globale über
 # Skriptgrenzen) und die tsc-Befunde für shared/ und */lib/. Werkzeuge im Image stack-lint, gebaut
 # nur, wenn scripts/lint sich ändert oder es fehlt (wie image_bereit für die Apps).
-if [ -n "${CI_BUILD_ALL:-}" ] || grep -qx "scripts" <<<"$CHANGED" || ! docker image inspect stack-lint >/dev/null 2>&1; then
-  docker build -q -t stack-lint scripts/lint >/dev/null
-fi
-docker run --rm -v "$PWD:/repo:ro" -w /repo stack-lint node scripts/lint/run.cjs
+lint_pruefung
 
 echo "== doku: node --test (alle Tests, mit node_modules und Wegwerf-Datenbank TEST_DB=1) =="
 # Seit 2026-11-18 (Architektur-Review S2) ein Lauf über ALLE doku-Testdateien statt einer Liste:
@@ -82,22 +168,7 @@ echo "== doku: node --test (alle Tests, mit node_modules und Wegwerf-Datenbank T
 # verbindet (eigener Container, PGHOST=postgresql) und deshalb ein Passwort braucht.
 # `-e PGPASSWORD` OHNE Wert: docker übernimmt den Wert aus der Umgebung des Aufrufers, argv bleibt
 # frei davon (Audit 2026-09-21, N9).
-set -a; source .env; set +a
-docker build -q -t stack-doku "${CORE_CONTEXT[@]}" doku >/dev/null
-# Netz der Datenbank: stack_db seit der Netz-Segmentierung (docs/betrieb/netze.md), davor
-# stack_internal. Die CI läuft vor dem Ausrollen gegen den laufenden Stack — bis der umgestellt
-# ist, gibt es nur das alte Netz. Beide sind internal: der Testcontainer erreicht nur Postgres.
-# Nach einem Rückweg ohne Netz-Entfernen (netze.md) existiert stack_db leer weiter, Postgres hängt aber
-# wieder an stack_internal: deshalb gewinnt das Netz, an dem der Postgres-Container wirklich hängt
-# (docker inspect, scripts/ci-db-netz.sh); ohne Auskunft bleibt die Wahl nach Existenz.
-source scripts/ci-db-netz.sh
-DB_NETZ=stack_db
-docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
-DB_NETZ="$(db_netz_des_postgres "$DB_NETZ")"
-PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
-  -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -v "$PWD/doku:/src:ro" -w /src stack-doku node --test
-# Postgres-Teil des gemeinsamen Migrationsrunners (packages/stack-core/migrate.js, Architektur-Review
-# M3): braucht pg und eine echte Datenbank — beides hat nur dieser Container. Eigene Wegwerf-DB.
+doku_tests
 echo "== stack-core: Migrationsrunner gegen Postgres =="
 PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -w /opt/core/@emha/stack-core stack-doku node --test test/migrate-pg.test.js
@@ -112,19 +183,7 @@ PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOS
 # in pass unbemerkt an status vorbeigelaufen. Reine Node-Tests, zusammen wenige Sekunden.
 # Eintragsformat: <App>:<Testverzeichnis im Container>:<Pfad für node --test>
 if [ -z "${CI_SKIP_APPS:-}" ]; then
-  for eintrag in know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
-                 pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
-                 sites:test:test/unit/ sites-admin:test:test/unit/ profile:test:test/ \
-                 customers:test:test/ tickets:test:test/ runbooks:test:test/ emergency:test:test/ \
-                 settings:test:test/ portal:test:test/; do
-    app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
-    [ -d "$app/$dir" ] || continue
-    echo "== $app: node --test $ziel =="
-    image_bereit "$app"
-    # Seit Node 22 nimmt `node --test` kein Verzeichnis mehr an (sucht dann ein Modul „test") —
-    # deshalb ein Glob-Muster, das Node selbst auflöst (in Anführungszeichen, nicht die Shell).
-    docker run --rm -v "$PWD/$app/$dir:/app/$dir:ro" -w /app "stack-$app" node --test "${ziel}**/*.test.js"
-  done
+  for eintrag in $APP_TESTS; do app_tests "$eintrag"; done
 fi
 
 echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
@@ -221,9 +280,6 @@ echo "== Browser-Smoke: jede App-Startseite hell und dunkel (scripts/smoke, Arch
 # Ohne SMOKE_DOMAIN/SMOKE_USER/SMOKE_PASSWORD überspringt er sich.
 # Prüft den laufenden Stand, nicht den gerade gepushten — deshalb vorerst nicht blockierend;
 # SMOKE_STRICT=1 macht ihn blockierend (z. B. direkt nach update.sh auf dem Dev-Server).
-if ! scripts/smoke/run.sh; then
-  [ -n "${SMOKE_STRICT:-}" ] && exit 1
-  echo "Browser-Smoke ROT — nicht blockierend (SMOKE_STRICT=1 macht ihn blockierend)"
-fi
+browser_smoke
 
 echo "CI grün"
