@@ -71,10 +71,9 @@ export const flows = [
       assert(deleted.status() === 204, `Papierkorb: HTTP ${deleted.status()}`);
       trashed = true;
 
-      // Der Papierkorb des Kunden führt das Gerät auf (Reiter Netzwerk, Mehr ▸ Papierkorb).
-      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku`, { waitUntil: "domcontentloaded" });
+      // Der Papierkorb des Kunden führt das Gerät auf (Mehr ▸ Papierkorb, auf jedem Reiter – auch hier bei den Geräten).
       await page.locator("#ctabs-btn").click();
-      await page.locator("#itdoku-trash-btn").click();
+      await page.locator("#ctabs-trash-btn").click();
       await page.locator("#trash-body .trash-item", { hasText: name }).waitFor();
     },
   },
