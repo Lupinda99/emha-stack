@@ -42,13 +42,23 @@ const REGEX_BEFORE = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof
  *  Ein Kleinst-Tokenizer: „/*“ in einem //-Kommentar oder in einem String („/api/*“) öffnet keinen Block.
  *  Nebenbei sammelt er den Inhalt aller Zeichenketten (ohne Anführungszeichen, ohne Code in ${…}) samt
  *  Zeilennummer in `segs` — für Zähler, die nur Text für Menschen prüfen (humanText). */
-function scanJs(src) {
+function tokenize(src) {
   let out = "";
+  // Endstück und letztes sichtbares Zeichen laufen mit: out zwischendurch zu lesen, kopiert es jedes Mal ganz (eine Datendatei
+  // mit 340 KB in einer Zeile kostete so 9 Sekunden je Durchlauf).
+  let tail = "";
+  let last = "";
+  const emit = (t) => {
+    out += t;
+    tail = (tail + t.slice(-40)).slice(-40);
+    const seen = t.trimEnd();
+    if (seen) last = seen[seen.length - 1];
+  };
   const segs = []; // { line, text, key } je Zeichenkette bzw. Vorlagen-Abschnitt (key: Schlüssel eines Objektliterals)
   let line = 1;
   // key: die Zeichenkette steht nach „{“ oder „,“ und vor „:“ ({ "in status": x }). Ein Ternär („? "a" : "b"“) und Beschriftungen
   // als Wert ({ label: "…" }) sind keine Schlüssel. Nur ' und " – Vorlagen sind nie Schlüssel.
-  const seg = () => segs.push({ line, text: "", key: false, before: out.trimEnd().slice(-1) });
+  const seg = () => segs.push({ line, text: "", key: false, before: last });
   const put = (t) => { if (segs.length) segs[segs.length - 1].text += t; };
   let i = 0;
   const n = src.length;
@@ -62,19 +72,19 @@ function scanJs(src) {
       if (c === "/" && d === "/") {
         const j = src.indexOf("\n", i);
         const end = j < 0 ? n : j;
-        out += blank(src.slice(i, end));
+        emit(blank(src.slice(i, end)));
         i = end;
         continue;
       }
       if (c === "/" && d === "*") {
         const j = src.indexOf("*/", i + 2);
         const end = j < 0 ? n : j + 2;
-        out += blank(src.slice(i, end));
+        emit(blank(src.slice(i, end)));
         line += count(src.slice(i, end), /\n/g);
         i = end;
         continue;
       }
-      if (c === "/" && REGEX_BEFORE.test(out.slice(-40))) {
+      if (c === "/" && REGEX_BEFORE.test(tail)) {
         // Regex-Literal bis zum schließenden „/“ (außerhalb [...]); Zeilenende → doch keine Regex.
         let j = i + 1;
         let inClass = false;
@@ -87,7 +97,7 @@ function scanJs(src) {
           else if (ch === "/" && !inClass) break;
         }
         if (j < n && src[j] === "/") {
-          out += src.slice(i, j + 1);
+          emit(src.slice(i, j + 1));
           i = j + 1;
           continue;
         }
@@ -103,19 +113,19 @@ function scanJs(src) {
           depth--;
           mode = "tpl";
           seg();
-          out += c;
+          emit(c);
           i++;
           continue;
         }
         depth--;
       }
       if (c === "\n") line++;
-      out += c;
+      emit(c);
       i++;
       continue;
     }
     if (c === "\\") {
-      out += src.slice(i, i + 2);
+      emit(src.slice(i, i + 2));
       // \n, \t in Zeichenketten sind Trenner, kein Text („…\nin tickets“ bleibt ein Wort davor).
       put(/[nrt]/.test(d || "") ? " " : d || "");
       if (d === "\n") line++;
@@ -128,7 +138,7 @@ function scanJs(src) {
         depth++;
         tplStack.push(depth);
         mode = "code";
-        out += "${";
+        emit("${");
         i += 2;
         continue;
       } else put(c);
@@ -138,10 +148,16 @@ function scanJs(src) {
       mode = "code";
     } else put(c);
     if (c === "\n") line++;
-    out += c;
+    emit(c);
     i++;
   }
   return { code: out, segs };
+}
+// Die Selbsttests zählen den ganzen Baum immer wieder, geändert ist je Lauf nur eine Datei: jede Fassung einmal zerlegen.
+const scanned = new Map();
+function scanJs(src) {
+  if (!scanned.has(src)) scanned.set(src, tokenize(src));
+  return scanned.get(src);
 }
 const stripJsComments = (src) => scanJs(src).code;
 // Protokollzeilen (console.*, warnOnce, log.*) richten sich an den Betrieb, nicht an Nutzer der Oberfläche.
@@ -150,9 +166,9 @@ const LOG_LINE = /\bconsole\.\w+\(|\bwarnOnce\(|\b(?:log|logger)\.(?:info|warn|e
  *  der Text samt Attributwerten (title, aria-label, placeholder …), ohne Kommentare, Skripte und Styles. */
 function humanText(src, r) {
   if (/\.m?js$/.test(r)) {
-    const lines = src.split("\n");
+    const log = src.split("\n").map((l) => LOG_LINE.test(l));
     return scanJs(src)
-      .segs.filter((x) => !LOG_LINE.test(lines[x.line - 1] || "") && !(x.key && KUERZEL_SCHLUESSEL.test(x.text)))
+      .segs.filter((x) => !log[x.line - 1] && !(x.key && KUERZEL_SCHLUESSEL.test(x.text)))
       .map((x) => x.text.replace(/<!--[\s\S]*?-->/g, " "))
       .join("\n");
   }
