@@ -135,6 +135,7 @@ function rackSideKeyHtml() {
   const help = ws.overview
     ? ["Schrank: öffnet ihn", ...may("Griff über dem Namen: Schrank umstellen")]
     : [
+        "Netzwerkanschlüsse stehen immer vorn, auch wenn sie am Gerät hinten sitzen",
         ...may("Freier Anschluss: neues Kabel beginnen"), "Belegter Anschluss: seine Verbindung",
         ...may(`Name: Klick bearbeitet<span class="rack-hint-mouse">, Ziehen verschiebt</span>`), `⋯<span class="rack-hint-mouse"> oder Rechtsklick</span>: alles Weitere`,
       ];

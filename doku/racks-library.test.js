@@ -103,7 +103,7 @@ test("Bibliothek: jedes Modell legt seine Ports ohne Überlappung und innerhalb 
   }
 });
 
-test("Bibliothek: Platz im Raster — Switch 24 Port, Nummernfolge nach Spalten, Servernetzteile hinten", () => {
+test("Bibliothek: Platz im Raster — Switch 24 Port, Nummernfolge nach Spalten, Netzwerk vorn, Netzteile hinten", () => {
   const sw = L.portPositions(deviceOf(L.findModel("generic-switch-24")));
   const p = (n) => sw.ports.find((x) => x.portNumber === n);
   // Port 1 oben, Port 2 darunter in derselben Spalte, Port 3 oben in der nächsten.
@@ -123,11 +123,10 @@ test("Bibliothek: Platz im Raster — Switch 24 Port, Nummernfolge nach Spalten,
   assert.equal(q(1).y, q(24).y);
   assert.ok(q(25).y > q(1).y);
   assert.equal(q(25).x, q(1).x);
-  // Server 1 HE: LAN hinten, vorn nichts.
+  // Server 1 HE: die Netzwerkanschlüsse stehen vorn (2026-12-23), hinten bleiben die Netzteile.
   const srv = L.portPositions(deviceOf(L.findModel("generic-server-1u")));
-  assert.ok(srv.ports.every((x) => x.face === "rear"));
-  assert.deepEqual(L.portsOnRackFace(srv, "front"), []);
-  assert.equal(L.portsOnRackFace(srv, "rear").length, srv.ports.length);
+  assert.deepEqual(L.portsOnRackFace(srv, "front").map((x) => x.kind), Array(5).fill("rj45"));
+  assert.deepEqual(L.portsOnRackFace(srv, "rear").map((x) => x.kind), ["power", "power"]);
   assert.ok(srv.ports.some((x) => x.groupLabel === "Management"));
 });
 
@@ -136,11 +135,9 @@ test("Bibliothek: ein hinten eingebautes Gerät zeigt seine Ports auf der Rücks
   assert.equal(sw.ports.find((x) => x.portNumber === 1).face, "front", "Gerätefront bleibt Gerätefront");
   assert.equal(sw.ports.find((x) => x.portNumber === 1).rackFace, "rear");
   assert.equal(sw.ports.find((x) => x.portNumber === 25).rackFace, "front", "Netzteil sieht nach vorn");
-  // Server vorn eingebaut: LAN-Ports hinten im Schrank; hinten eingebaut: vorn.
-  const front = L.portPositions(deviceOf(L.findModel("generic-server-1u")));
+  // Server hinten eingebaut: seine Front mit den Netzwerkanschlüssen sieht nach hinten, die Netzteile nach vorn.
   const rear = L.portPositions(deviceOf(L.findModel("generic-server-1u"), { mount_side: "rear" }));
-  assert.ok(front.ports.every((x) => x.rackFace === "rear"));
-  assert.ok(rear.ports.every((x) => x.rackFace === "front"));
+  assert.ok(rear.ports.every((x) => x.rackFace === (x.kind === "power" ? "front" : "rear")));
 });
 
 test("Ersatzraster: jedes Gerät ohne Modell bekommt für jeden Port einen Platz ohne Überlappung", () => {
@@ -325,7 +322,7 @@ test("Schnell-Hinzufügen: Anfragerumpf eines Modells trägt Maße, Ports, Leist
 test("Oberfläche: Bibliothek geladen, im Schnell-Hinzufügen und auf der Vorlagenseite verdrahtet", () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
   const html = read("public/index.html");
-  const order = ["racks-model.js", "racks-library.js", "racks-quickadd.js", "racks-quickadd-ui.js", "racks-library-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
+  const order = ["racks-model.js", "racks-fronts.js", "racks-library.js", "racks-quickadd.js", "racks-quickadd-ui.js", "racks-library-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
   assert.ok(order.every((i) => i > 0), "Skript fehlt in index.html");
   assert.deepEqual([...order].sort((a, b) => a - b), order, "Ladereihenfolge");
   const qa = read("public/racks-quickadd-ui.js");
@@ -374,7 +371,7 @@ test("Ladeprobe: racks-library-ui.js läuft in einer Browser-Attrappe und liefer
   });
   win.window = win;
   Object.assign(ctx, { window: win });
-  for (const f of ["public/racks-model.js", "public/racks-library.js", "public/racks-quickadd.js", "public/racks-library-ui.js"]) {
+  for (const f of ["public/racks-model.js", "public/racks-fronts.js", "public/racks-library.js", "public/racks-quickadd.js", "public/racks-library-ui.js"]) {
     // Die Module hängen sich an window; bei dieser Attrappe ist root = window.
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace("typeof window !== \"undefined\" ? window : globalThis", "window"), ctx, { filename: f });
   }

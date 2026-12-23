@@ -113,7 +113,7 @@ function trunkSample() {
 
 test("Rückseite eines Anschlusses: Dose und Strecke als Wort mit Ort bzw. Gegenstelle, sonst nichts", () => {
   const g = P.buildGraph(trunkSample());
-  assert.deepEqual(P.rearOf(g, 102), { kind: "dose", text: "Dose 2.05, Büro 2" });
+  assert.deepEqual(P.rearOf(g, 102), { kind: "dose", label: "2.05", text: "Dose 2.05, Büro 2" });
   assert.deepEqual(P.rearOf(g, 101), { kind: "strecke", text: "Strecke → PF Haupt/1" });
   assert.deepEqual(P.rearOf(g, 301), { kind: "strecke", text: "Strecke → PF Etage/1" });
   assert.equal(P.rearOf(g, 103), null, "ein Port ohne Rückseite bleibt ohne Zeichen");
@@ -218,6 +218,7 @@ test("Rückseitenzeichen: Dose und Strecke bekommen Form und Wort (aria-label), 
     const btn = {
       dataset: { portId: String(id) }, classList: { add() {}, remove() {} }, title: label, inserted: "", attrs,
       querySelector: () => ({ remove() { btn.inserted = ""; } }),
+      closest: () => null,
       getAttribute: (k) => (k === "aria-label" ? btn.aria : null), setAttribute: (k, v) => { if (k === "aria-label") btn.aria = v; },
       insertAdjacentHTML: (_, h) => { btn.inserted = h; },
     };

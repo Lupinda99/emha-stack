@@ -9,7 +9,7 @@
 // Zeichnung der Herstellerplatte für das Blatt (Detailstufe „simple", schwarz-weiß über das Druck-CSS).
 function rackSheetPanelHtml(d, side) {
   const LIB = window.dokuRackLibrary;
-  const lay = LIB.portPositions(d);
+  const lay = LIB.builtPositions(d);
   if (!lay.panel) return "";
   const face = lay.panel[side === window.dokuRackModel.sideOf(d) ? "front" : "rear"];
   return face ? window.dokuRackPanel.svg(face, { tone: "light", detail: "simple", cls: "rs-panel" }) : "";

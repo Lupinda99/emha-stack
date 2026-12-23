@@ -114,7 +114,8 @@ function patchPortInfo(portId) {
   return { portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel" };
 }
 
-// Lage eines Ports für die Längenschätzung (racks-patch.js estimateLengthCm).
+// Lage eines Ports für die Längenschätzung (racks-patch.js estimateLengthCm): am echten Gerät, nicht in der Zeichnung – das Kabel zu
+// einem Server muss durch den Schrank nach hinten, auch wenn seine Anschlüsse vorn stehen.
 function patchPortLocation(portId) {
   const g = patchUi.graph;
   const hit = g && g.ports.get(portId);
@@ -122,7 +123,7 @@ function patchPortLocation(portId) {
   const d = hit.device;
   const rack = g.racks.get(d.rack_id);
   if (!rack) return null;
-  const lay = window.dokuRackLibrary.portPositions(d);
+  const lay = window.dokuRackLibrary.builtPositions(d);
   const pl = lay.ports.find((p) => p.portId === portId);
   const shelf = d.shelf_id ? g.devices.get(d.shelf_id) : null;
   const posU = shelf ? shelf.position_u : d.position_u;
@@ -186,7 +187,9 @@ function patchMarkRear(container) {
     const r = patchRearOf(Number(el.dataset.portId));
     if (!r) return;
     el.classList.add("has-rear");
-    el.insertAdjacentHTML("beforeend", `<i class="port-rear is-${r.kind}" aria-hidden="true"></i>`);
+    // Nummer der Dose nur, wenn sie lesbar in den Streifen passt (Buchsenbreite je Zeichen, Schmalschrift 0,58 em, ab 7 px) – sonst das Zeichen.
+    const nrPx = r.label && el.closest(".has-strip") ? Math.min(parseFloat(el.style.getPropertyValue("--pw")) / (r.label.length * 0.58), parseFloat(el.style.getPropertyValue("--ph")) * 0.34) : 0;
+    el.insertAdjacentHTML("beforeend", `<i class="port-rear is-${r.kind}${nrPx >= 7 ? " is-nr" : ""}" aria-hidden="true">${nrPx >= 7 ? `<b style="--nr:${Math.floor(nrPx * 10) / 10}px">${escapeHtml(r.label)}</b>` : ""}</i>`);
     const label = (el.getAttribute("aria-label") || "").split(PATCH_REAR_SEP)[0];
     el.setAttribute("aria-label", `${label}${PATCH_REAR_SEP}${r.text}`);
   });

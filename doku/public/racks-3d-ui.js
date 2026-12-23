@@ -6,7 +6,7 @@
 //
 // 3D ist eine Ansicht derselben Daten: bearbeitet wird in 2D. Alles, was die Szene zeigt, steht auch in
 // der Geräteliste und der Kabelliste daneben (Tastatur, Screenreader); die Legende ist dieselbe wie in
-// 2D (rackCableLegendHtml, gemeinsamer Zustand rackHiddenPurposes). Fehlt WebGL, erscheint ein Hinweis,
+// 2D (rackCableLegendHtml, gemeinsamer Zustand rackShownPurposes). Fehlt WebGL, erscheint ein Hinweis,
 // die Listen und die 2D-Ansicht bleiben.
 //
 // Rechenteil: racks-3d-layout.js (window.dokuRack3dLayout), Szene: racks-3d.js.
@@ -146,16 +146,6 @@ function rack3dNoticeHtml(reason) {
     <button type="button" class="btn btn-secondary btn-sm" data-rack3d-act="to2d-view">Zur 2D-Ansicht</button></div>`;
 }
 
-// Legende wie in 2D: gemeinsamer Zustand rackHiddenPurposes; nach dem Umschalten Zustand der Knöpfe nachziehen.
-function rack3dSyncLegend(container) {
-  const M = window.dokuRackModel;
-  container.querySelectorAll("[data-cable-purpose]").forEach((btn) => {
-    const hidden = rackHiddenPurposes.has(btn.dataset.cablePurpose);
-    btn.setAttribute("aria-pressed", String(!hidden));
-    btn.title = `${hidden ? "Einblenden" : "Ausblenden"}: ${M.PURPOSE_LABELS[btn.dataset.cablePurpose]}`;
-  });
-}
-
 // Verdrahten: Ansichtsknöpfe, Legende, Listen, Auswahlleiste; lädt die Szene. `actions`:
 //   onTo2d(sel)         — „In 2D öffnen"
 //   onOpenConnection(id) — Verbindung ansehen (2D-Dialog)
@@ -216,16 +206,7 @@ async function wireRack3d(container, rack, devices, connections, actions) {
       if (rack3dHandle) rack3dHandle.setFit(rack3dFit);
     })
   );
-  container.querySelectorAll("[data-cable-purpose]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const p = btn.dataset.cablePurpose;
-      if (rackHiddenPurposes.has(p)) rackHiddenPurposes.delete(p);
-      else rackHiddenPurposes.add(p);
-      rack3dSyncLegend(container);
-      if (rack3dHandle) rack3dHandle.setHidden(rackHiddenPurposes);
-    })
-  );
-  rack3dSyncLegend(container);
+  wireRackCableLegend(container, () => rack3dHandle && rack3dHandle.setHidden(rackHiddenSet()));
   // Auswahl, die es nicht mehr gibt (Gerät oder Verbindung gelöscht), verfällt.
   if (rack3dSelection) {
     const ok = rack3dSelection.type === "device" ? devices.some((d) => d.id === rack3dSelection.id) : connections.some((c) => c.id === rack3dSelection.id);
@@ -252,7 +233,7 @@ async function wireRack3d(container, rack, devices, connections, actions) {
     container.querySelector("#rack-3d-loading")?.remove();
     const handle = mod.open3d(
       stage,
-      { rack, devices, connections, hidden: rackHiddenPurposes, selection: rack3dSelection, view: rack3dViewKey, fit: rack3dFit },
+      { rack, devices, connections, hidden: rackHiddenSet(), selection: rack3dSelection, view: rack3dViewKey, fit: rack3dFit },
       {
         onSelect: (sel) => select(sel, { fromScene: true }),
         onView: setViewButtons,

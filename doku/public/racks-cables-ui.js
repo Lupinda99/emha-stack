@@ -4,11 +4,11 @@
 // Farbe UND Strichmuster UND Kurzzeichen nach Zweck (nie nur Farbe). Rechenteil: racks-cables.js (window.dokuRackCables),
 // Regeln: racks-model.js.
 
-// In 2D eingezeichnete Zwecke (Schrank, nebeneinander, Raum). Vorgabe seit 2026-12-23: keine — ein voll verkabelter
-// Schrank war vor lauter Linien nicht mehr zu lesen. Anzeige-Vorliebe dieser Sitzung, kein gemeinsamer Datenbestand.
+// Eingezeichnete Zwecke: Schrank in 2D und 3D, nebeneinander, Raum in 2D (der Raum in 3D zeigt immer alle). Vorgabe seit 2026-12-23: keine —
+// ein voll verkabelter Schrank war vor lauter Linien nicht mehr zu lesen. Anzeige-Vorliebe dieser Sitzung, kein gemeinsamer Datenbestand.
 const rackShownPurposes = new Set();
-// 3D zeigt die Verkabelung, dafür ist es da: dort sind alle Zwecke an, bis man sie ausblendet.
-const rackHiddenPurposes = new Set();
+// Gegenstück für die 3D-Szene, die ausblendet statt einzublenden.
+const rackHiddenSet = () => new Set(window.dokuRackModel.CABLE_PURPOSES.filter((p) => !rackShownPurposes.has(p)));
 
 function rackCableSwatchSvg(purpose) {
   const M = window.dokuRackModel;
@@ -17,11 +17,11 @@ function rackCableSwatchSvg(purpose) {
 }
 
 // Schalter „Kabel zeigen“: je vorhandenem Zweck einer (aria-pressed = eingezeichnet).
-function rackCableLegendHtml(connections, { in3d = false } = {}) {
+function rackCableLegendHtml(connections) {
   const M = window.dokuRackModel;
   const counts = window.dokuRackCables.purposeCounts(connections);
   if (!counts.length) return "";
-  const shown = (purpose) => (in3d ? !rackHiddenPurposes.has(purpose) : rackShownPurposes.has(purpose));
+  const shown = (purpose) => rackShownPurposes.has(purpose);
   return `<div class="chips rack-cable-legend" role="group" aria-label="Kabel nach Zweck ein- und ausblenden">
     <span class="chip-group-label">Kabel zeigen</span>
     ${counts

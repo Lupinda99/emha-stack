@@ -31,6 +31,7 @@
   const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
   // Herstellermodelle (erzeugt aus der Recherche, scripts/build-racks-vendors.js). Fehlt die Datei im
   // Browser (nicht geladen), bleibt es bei den generischen Modellen.
+  const F = NODE ? require("./racks-fronts.js") : root.dokuRackFronts;
   const VENDOR_DATA = NODE ? require("./racks-vendors.js") : root.dokuRackVendors || { VENDOR_MODELS: [] };
 
   const VENDOR = "Generisch";
@@ -217,11 +218,12 @@
   function isShelfModel(m) {
     return !!m && m.category === "fachboden";
   }
-  // Die Platte, die ein eingebautes Gerät zeigt: auf dem Fachboden die Tischplatte, sonst die 19"-Platte.
-  function panelFor(m, device) {
+  // Die Platte, die ein eingebautes Gerät zeigt: auf dem Fachboden die Tischplatte, sonst die 19"-Platte. Netzwerkanschlüsse
+  // stehen dabei immer vorn, auch wenn sie am Gerät hinten sitzen (racks-fronts.js); asBuilt: die Platte, wie das Gerät gebaut ist.
+  function panelFor(m, device, asBuilt = false) {
     if (!m || (!m.panel && !m.desk)) return null;
-    if (device && device.shelf_id && m.desk) return m.desk;
-    return m.panel || m.desk;
+    const panel = device && device.shelf_id && m.desk ? m.desk : m.panel || m.desk;
+    return asBuilt ? panel : F.portsInFront(m, panel);
   }
   // Ports der Platte je Art in Nummernreihenfolge (vorn vor hinten, innerhalb der Platte in Listenfolge).
   function panelPorts(panel) {
@@ -229,7 +231,9 @@
     for (const face of ["front", "rear"]) {
       for (const it of panel[face].items) if (it.t === "p") out.push({ face, it });
     }
-    return out;
+    // Eine umgezeichnete Platte (racks-fronts.js) trägt an jedem Anschluss seine Stelle in der Vorlage: nach ihr sind die Ports in der
+    // Datenbank nummeriert und benannt, nicht nach der Seite, auf der sie jetzt stehen.
+    return out.sort((a, b) => (a.it.ix || 0) - (b.it.ix || 0));
   }
   // Sonderanschlüsse eines Modells (werden beim Einbau als Ports mit eigener Art und Namen angelegt).
   function extraPorts(m) {
@@ -370,10 +374,10 @@
     }
     return slots;
   }
-  function modelSlots(m, device) {
-    const panel = panelFor(m, device);
+  function modelSlots(m, device, asBuilt) {
+    const panel = panelFor(m, device, asBuilt);
     if (panel) {
-      const key = `${m.id}:${panel === m.desk ? "desk" : "rack"}`;
+      const key = `${m.id}:${device && device.shelf_id && m.desk ? "desk" : "rack"}${asBuilt ? ":gebaut" : ""}`;
       if (!slotCache.has(key)) slotCache.set(key, panelSlots(panel));
       return slotCache.get(key);
     }
@@ -451,7 +455,8 @@
   //             man die Fläche ansieht), w, h (Größe als Anteil), row, col, group, groupLabel, shape }
   // Ports, für die das Modell keinen Platz hat (mehr Ports als im Modell), führen zum Ersatzraster
   // für das ganze Gerät — nie zu überlappenden Ports.
-  function portPositions(device, modelArg) {
+  // asBuilt: so, wie das Gerät gebaut ist – Netzwerkanschlüsse dort, wo sie wirklich sitzen, keine eigenen Fronten (builtPositions).
+  function portPositions(device, modelArg, { asBuilt = false } = {}) {
     const m = modelArg === undefined ? findModel(device && device.library_model) : modelArg;
     const ports = [...((device && device.ports) || [])].sort((a, b) => a.port_number - b.port_number);
     const byKind = { rj45: [], sfp: [], power: [], extra: [] };
@@ -461,12 +466,14 @@
     let slots = null;
     let dims;
     let panel = null;
+    let tone = null;
+    let look = "";
     let source = "library";
     if (m) {
-      const ms = modelSlots(m, device);
+      const ms = modelSlots(m, device, asBuilt);
       if (KINDS.every((k) => byKind[k].length <= ms[k].length)) {
         slots = ms;
-        panel = panelFor(m, device);
+        panel = panelFor(m, device, asBuilt);
         dims = panel ? { widthMm: panel.front.w, heightMm: panel.front.h } : faceDims(m.height_u, m.width);
       }
     }
@@ -479,6 +486,16 @@
       );
       slots = fb.slots;
       dims = fb.dims;
+    }
+
+    // Ohne Herstellerzeichnung: eigene Front nach der Art des Geräts, die Ports auf ihren Plätzen darauf.
+    const generic = !asBuilt && !panel && !(device && device.shelf_id);
+    if (panel) tone = m.tone || "dark";
+    else if (generic) {
+      // Nur so viele Buchsen, wie das Gerät hat: ein 12er-Feld mit sechs belegten Plätzen zeigt sechs.
+      const used = Object.fromEntries(KINDS.map((k) => [k, slots[k].slice(0, byKind[k].length)]));
+      const own = ownFront(device, source === "library" ? m : null, used, dims);
+      if (own) ({ panel, slots, tone, look } = own);
     }
 
     const out = [];
@@ -497,8 +514,23 @@
     out.sort((a, b) => a.portNumber - b.portNumber);
     return {
       source, modelId: m ? m.id : null, widthMm: dims.widthMm, heightMm: dims.heightMm, ports: out,
-      panel, tone: panel && m ? m.tone || "dark" : null, lage: m ? m.lage || "" : "", full: !!(panel && m && m.full && panel === m.panel),
+      panel, tone, look, generic: generic && !!panel, lage: m ? m.lage || "" : "", full: !!(panel && m && m.full && panel === m.panel),
     };
+  }
+  // Lage der Anschlüsse am echten Gerät: für die geschätzte Kabellänge (racks-patch-ui.js), den Raum (racks-room.js) und das Schrankblatt
+  // (racks-print-ui.js). Die Schrankansicht selbst zeigt portPositions.
+  const builtPositions = (device) => portPositions(device, undefined, { asBuilt: true });
+
+  // Eigene Fronten je Aussehen, Größe und Belegung: die Ansicht fragt bei jedem Zeichnen, gebaut wird einmal.
+  const ownFronts = new Map();
+  function ownFront(device, m, slots, dims) {
+    const pdu = !m && device.type === "other" && !slots.rj45.length && !slots.sfp.length && slots.power.length > 0;
+    const look = pdu ? "pdu" : F.lookFor(m, device.type);
+    if (!look) return null;
+    const heightU = Math.max(1, Math.round(dims.heightMm / U_MM));
+    const key = [m ? m.id : "", look, heightU, dims.widthMm, ...KINDS.map((k) => slots[k].length)].join("|");
+    if (!ownFronts.has(key)) ownFronts.set(key, { ...F.build({ look, heightU, widthMm: dims.widthMm, slots }), look, tone: ["pdu", "blank"].includes(look) ? "light" : "dark" });
+    return ownFronts.get(key);
   }
 
   // Die Ports, die auf einer Schrankseite zu sehen sind (Vorder-/Rückansicht).
@@ -541,7 +573,7 @@
     chipLabel, CHIP_WORDS, groupNote,
     MODELS, OFFERED, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
     findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
-    modelIdFrom, faceDims, portPositions, portsOnRackFace, portRackFace,
+    modelIdFrom, faceDims, portPositions, builtPositions, portsOnRackFace, portRackFace,
     lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

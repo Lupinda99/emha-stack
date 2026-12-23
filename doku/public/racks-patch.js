@@ -375,7 +375,7 @@
     if (!o) return null;
     if (o.peer_port_id) return { kind: "strecke", text: `Strecke → ${hopPortText(g, o.peer_port_id)}` };
     const where = [o.room, o.location_name].filter(Boolean).join(", ");
-    return { kind: "dose", text: `Dose ${o.label}${where ? `, ${where}` : ""}` };
+    return { kind: "dose", label: o.label, text: `Dose ${o.label}${where ? `, ${where}` : ""}` };
   }
 
   // Beschriftung je Kabel (beide Enden): am Ende A steht „→ B", am Ende B „→ A". Kurz für Etiketten.

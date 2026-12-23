@@ -475,7 +475,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
   return `<div class="rack-bars no-print">
     <div class="rack-toolbar">
       ${left}
-      ${rackCableLegendHtml(ws.connections, { in3d })}
+      ${rackCableLegendHtml(ws.connections)}
       ${in3d ? "" : `${vlan}
       <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackSideToggleHtml()}</div>`}
     </div>

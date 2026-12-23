@@ -2659,3 +2659,35 @@ lagen in einer zweiten Reihe, der Überblick begann mit Patchfeldern, und der Ve
 - Tests: `nav-map.test.js`, `customer-overview-ui.test.js`, `customer-facts-ui.test.js`, `lib/cable-log.test.js`,
   `rmm-overview-ui.test.js`, `user-nav-routes.test.js`, `user-nav-db.test.js`, `rack-patch-db.test.js`, `lib/audit-search.test.js`,
   `trash-db.test.js`, `shared/mobile.test.js`.
+
+## Schrankansicht: eigene Gerätefronten, Netzwerk immer vorn, 3D-Schrank (2026-12-23)
+
+Anlass: allgemeine Geräte waren leere Blenden mit Zahlenkästchen, und wer den Netzwerkstecker einer Firewall suchte, musste auf die
+Rückseite. Vorgaben des Nutzers: gute Herstellerzeichnungen (Aruba, HP, STARFACE …) unverändert, Portplätze bleiben, große
+Portnummern gehen vor Echtheit. Im Raum (2D) und auf dem Schrankblatt ändert sich nichts.
+
+- **`public/racks-fronts.js`** (rein, `window.dokuRackFronts`, lädt vor `racks-library.js`): `lookFor(modell, typ)` wählt das Gesicht (`patch`,
+  `server`, `nas`, `usv`, `pdu`, `guide`, `appliance`, `other`), `build({ look, heightU, widthMm, slots })` zeichnet die Platte aus
+  denselben Bauteilen wie die Herstellermodelle und gibt die Portplätze zurück. Buchse 15 × 17,5 mm mit der Nummer darin. Gezeichnet
+  wird nie ein Zustand: keine Lämpchen.
+- **Netzwerk vorn**: `portsInFront(modell, platte)` für Herstellermodelle mit RJ45/SFP auf der Rückseite. Firewall und Router tauschen die Seiten
+  samt Strom (`turned`, Haltewinkel bleiben vorn); NAS und USV rücken ihre Front zusammen und bekommen einen Anschlussblock
+  (`withPortStrip`, schmale Tischgeräte unten), Strom bleibt hinten. Modelle mit Anschlüssen vorn bleiben dasselbe Objekt (Test vergleicht
+  auf Gleichheit). Jeder umgesetzte Anschluss trägt seine Stelle in der Vorlage (`ix`): danach zählt und benennt `panelPorts` die Ports.
+- **Am echten Gerät** (`builtPositions`): die unveränderte Lage für die geschätzte Kabellänge (`patchPortLocation`), den Raum
+  (`racks-room.js`) und das Schrankblatt. Wer die Schrankansicht zeichnet oder die Seite eines Anschlusses sucht, nimmt `portPositions`.
+- **`racks-library.js`** `portPositions(gerät)` liefert `panel`, `generic` (eigene Front), `look` und `tone` und zeichnet nur so viele Buchsen, wie
+  das Gerät Anschlüsse hat. Platten sind zwischengespeichert (Map je Maße und Plätze, WeakMap je Modell).
+- **Gleiche Zeichnung in 2D und 3D**: `racks-panel.js` malt die neuen Bauteile (`ln`, `scr`, `lab`, `sl`, `brush`, `ring`, `rk`, `blk`) als SVG und
+  auf die Canvas-Textur. Farben sind Marken `--rack-*` und `--pn-*` in `styles.css`, hell und dunkel getrennt.
+- **3D** (`racks-3d.js`): Schrankkörper mit Holmen, Deckel, Boden und Seitenwänden, die nur von innen zu sehen sind; Höheneinheiten auf dem Holm;
+  Namensschilder links (`nameTags` in `racks-3d-layout.js`, dort auch die Kamera samt Platz für die Schilder). Im Raum fehlen
+  Schilder und Schatten (`tags`, `floor`).
+- **Kabel zeigen**: ein Zustand für 2D und 3D (`rackShownPurposes`, `rackHiddenSet()` in `racks-cables-ui.js`), ab Werk leer. Ein gewähltes Kabel
+  ist immer zu sehen.
+- **Dosennummer** im Beschriftungsstreifen (`.has-strip`), wenn sie mit mindestens 7 px hineinpasst (`patchMarkRear`), sonst das Zeichen.
+- **Kabel in 3D** laufen zwischen Schiene und Holm (`POST_MM`, drei Spuren je Reihe). Im Raum-3D sind alle Kabel zu sehen, dort gibt es keine
+  Schalter.
+- **Druck** („Ansicht drucken“): die Marken `--rack-*` werden im Druck hell gesetzt, Papier bleibt weiß.
+- Tests: `racks-fronts.test.js` (jedes Modell: Netzwerk vorn, auf der Platte, ohne Überlappung), `racks-library.test.js`,
+  `racks-stage.test.js`, `racks-3d*.test.js`, `racks-cables.test.js`.

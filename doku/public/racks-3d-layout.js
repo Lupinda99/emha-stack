@@ -10,7 +10,8 @@
 //   deviceBox(device, frame)                Quader eines Geräts (Höhe nach HE, Tiefe, Einbauseite)
 //   devicePortPoints(device, box)           Port-Punkte an der Gerätefläche (aus portPositions der Bibliothek)
 //   buildScene(rack, devices, connections)  alles zusammen + Kabelwege über die seitlichen Kabelkanäle
-//   cameraPose(view, scene, opts)           Kameraposen Iso/Vorn/Hinten/Seite/Oben
+//   cameraPose(view, scene, opts)           Kameraposen Schräg/Vorn/Hinten/Seite/Oben
+//   nameTags(devices, boxes)                Namensschilder links neben dem Schrank, wie in 2D
 //   faceTexture(box, device, ports, face)   Beschriftung/Ports einer Fläche in Bildpunkten (Canvas-Textur)
 //   deviceList / deviceSummary / ...        Texte für Geräteliste und Auswahlleiste
 "use strict";
@@ -20,6 +21,7 @@
   const M = isNode ? require("./racks-model.js") : root.dokuRackModel;
   const L = isNode ? require("./racks-library.js") : root.dokuRackLibrary;
   const SH = isNode ? require("./racks-shelf.js") : root.dokuRackShelf;
+  const ST = isNode ? require("./racks-stage.js") : root.dokuRackStage;
 
   const UNIT_MM = 44.45; // 1 HE
   const FACE_W_MM = 482.6; // 19"-Blende
@@ -29,9 +31,11 @@
   const DEFAULT_RACK_DEPTH_MM = 1000; // Schranktiefe unbekannt
   const DEFAULT_DEVICE_DEPTH_MM = 350; // Gerätetiefe unbekannt
   const LEAD_MM = 18; // Kabel verlässt den Port so weit senkrecht zur Fläche
-  const LANE_START_MM = 10; // erste Spur im Kabelkanal, vom Rand der 19"-Ebene aus
+  const LANE_START_MM = 5.5; // erste Spur im Kabelkanal, vom Rand der 19"-Ebene aus
   const LANE_PITCH_MM = 6; // Abstand der Spuren im Kabelkanal, größer als der Röhrendurchmesser (2 · TUBE_R_MM)
-  const LANES_PER_ROW = 8;
+  const LANES_PER_ROW = 3; // zwischen Schiene und Holm (POST_MM) passen drei nebeneinander, die übrigen liegen dahinter
+  const POST_MM = 36; // Breite der Holme an den Schrankecken
+  const TAG_GAP_MM = 10; // Luft zwischen Schrank und Namensschild
   const STUB_OUT_MM = 90; // Stummel eines Kabels nach außerhalb ragt so weit über die Außenwand
   const MM_TO_SCENE = 0.001;
   const GAP_MM = 1; // Fuge zwischen zwei Geräten
@@ -46,7 +50,7 @@ const PICK_R_MM = 7; // unsichtbare, dickere Röhre zum Anklicken und für die A
 const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
 
   const VIEWS = [
-    { key: "iso", label: "Iso" },
+    { key: "iso", label: "Schräg" },
     { key: "front", label: "Vorn" },
     { key: "rear", label: "Hinten" },
     { key: "side", label: "Seite" },
@@ -181,6 +185,8 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
         portNumber: pl.portNumber,
         kind: pl.kind,
         label: port.label || "",
+        // Was in der Buchse steht, wie in 2D: der Kurzname der Vorlage oder die Nummer.
+        nr: pl.short ? L.chipLabel(pl.short) : pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "rj45" ? String(pl.portNumber) : "",
         deviceId: device.id,
         rackFace: pl.rackFace,
         normalZ: pl.rackFace === "front" ? 1 : -1,
@@ -859,7 +865,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     rear: { dir: [0, 0, -1], up: [0, 1, 0] },
     side: { dir: [1, 0, 0], up: [0, 1, 0] }, // von rechts (von vorn gesehen): vorn liegt links im Bild
     top: { dir: [0, 1, 0], up: [0, 0, -1] }, // Draufsicht: vorn unten
-    iso: { dir: [0.78, 0.5, 1], up: [0, 1, 0] },
+    iso: { dir: [0.46, 0.2, 1], up: [0, 1, 0] }, // schräg von vorn, wie man vor dem offenen Schrank steht: die Fronten sind lesbar
   };
 
   // Kamera so weit weg, dass alle acht Ecken des Rahmens im Bild liegen (Perspektive genau gerechnet, nicht
@@ -890,10 +896,27 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
   }
 
   // opts.focus: auf den bestückten Bereich (scene.focus) statt auf den ganzen Schrank einpassen.
+  // opts.tags: Breite der Namensschilder in mm — sie stehen aus Sicht der Kamera links und gehören mit ins Bild.
   function cameraPose(view, scene, opts) {
-    const o = { fov: 38, aspect: 1.5, focus: false, ...(opts || {}) };
+    const o = { fov: 38, aspect: 1.5, focus: false, tags: 0, ...(opts || {}) };
     const key = VIEW_DIRS[view] ? view : "iso";
-    const box = o.focus && scene.focus ? scene.focus : scene.bounds;
+    let box = o.focus && scene.focus ? scene.focus : scene.bounds;
+    if (o.tags && key !== "side" && key !== "top") {
+      const min = { ...box.min };
+      const max = { ...box.max };
+      // Die Schilder stehen neben dem Rahmen, auf seiner vorderen bzw. hinteren Ebene – nicht neben den Geräten: sitzen nur flache Geräte vorn,
+      // lägen sie von hinten sonst dicht vor der Kamera und damit außerhalb des Bilds.
+      const edge = scene.frame.widthMm / 2 + TAG_GAP_MM + o.tags;
+      const plane = scene.frame.depthMm / 2;
+      if (key === "rear") {
+        max.x = Math.max(max.x, edge);
+        min.z = Math.min(min.z, -plane);
+      } else {
+        min.x = Math.min(min.x, -edge);
+        max.z = Math.max(max.z, plane);
+      }
+      box = { min, max, center: pt((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2) };
+    }
     const f = fitPose(box, VIEW_DIRS[key].dir, VIEW_DIRS[key].up, o.fov, o.aspect);
     return { view: key, position: f.position, target: f.target, up: f.up };
   }
@@ -925,7 +948,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
         const w = Math.max(8, p.w * width);
         const h = Math.max(8, p.h * height);
         const purpose = connected && connected.has(p.portId) ? connected.get(p.portId) : null;
-        return { portId: p.portId, kind: p.kind, x: r2(p.u * width - w / 2), y: r2(p.v * height - h / 2), w: r2(w), h: r2(h), purpose };
+        return { portId: p.portId, kind: p.kind, nr: p.nr || "", x: r2(p.u * width - w / 2), y: r2(p.v * height - h / 2), w: r2(w), h: r2(h), purpose };
       });
     const fontPx = Math.max(14, Math.min(60, Math.round(height * 0.36)));
     const gap = list.length ? largestGap(list.map((p) => ({ x0: p.x, x1: p.x + p.w })), width, 6) : { x0: 0, x1: width };
@@ -942,7 +965,30 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     label.fontPx = Math.max(label.minFontPx, Math.min(fontPx, Math.floor(label.maxWidth / Math.max(1, label.text.length * 0.6))));
     // Herstellerplatte der Fläche (Gerätevorderseite zeigt zur Einbauseite).
     const panel = box.layout && box.layout.panel ? box.layout.panel[face === box.side ? "front" : "rear"] : null;
-    return { width, height, ports: list, label, mounted: box.side === face, panel, tone: box.layout ? box.layout.tone : null };
+    return { width, height, ports: list, label, mounted: box.side === face, panel, tone: box.layout ? box.layout.tone : null, generic: !!(box.layout && box.layout.generic) };
+  }
+
+  // Namensschilder neben dem Schrank: je Gerät eines auf seiner Höhe. Ein Fachboden nennt, was darauf steht (wie in 2D). front/rear: auf
+  // welcher Seite es steht – teilen sich ein vorderes und ein hinteres Gerät eine Höheneinheit, trägt jede Seite nur ihres.
+  function nameTags(devices, boxes) {
+    const boxOf = new Map(boxes.map((b) => [b.id, b]));
+    const onShelf = new Map();
+    for (const d of devices) if (d.shelf_id != null) onShelf.set(d.shelf_id, [...(onShelf.get(d.shelf_id) || []), d]);
+    const mounted = boxes.filter((b) => !b.desk);
+    const shownOn = (b, side) => b.side === side || !mounted.some((o) => o.side === side && o.yMin < b.yMax - 1 && b.yMin < o.yMax - 1);
+    const out = [];
+    for (const d of devices) {
+      const b = boxOf.get(d.id);
+      if (!b || b.desk) continue;
+      const lines = (onShelf.get(d.id) || [d]).map((x) => ST.shortName(x.name));
+      const height = b.heightU * UNIT_MM;
+      const max = Math.max(1, Math.floor(height / 21));
+      out.push({
+        id: d.id, type: b.type, lines: lines.length > max ? [...lines.slice(0, max - 1), `+ ${lines.length - max + 1} weitere`] : lines,
+        y: r2(b.yMin + (height - GAP_MM) / 2), heightMm: r2(height - 6), front: shownOn(b, "front"), rear: shownOn(b, "rear"),
+      });
+    }
+    return out;
   }
 
   // Namensschild auf der Oberseite (Ansicht „Oben“): Streifen über die Gerätebreite, höchstens 90 mm tief,
@@ -998,8 +1044,8 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     CABLE_R_MM, HIT_R_MM, DASH_UNIT_MM, parseDash, cableBoxes, boxesToMesh,
     TUBE_R_MM, TUBE_BEND_MM, TUBE_RADIAL, BEVEL_MM, PICK_R_MM, OUTLINE_MM,
     INK_LIGHT, INK_DARK, BLACK, hexToRgb, rgbToHex, mixHex, luminance, contrast, deviceTones, roundPath, dashRuns, tubeMesh, mergeMeshes, cableTubes, outlineBoxes, bevelBoxMesh,
-    occupiedBounds, fitPose, topTexture,
-    UNIT_MM, FACE_W_MM, RACK_W_MM, FRAME_MM, SETBACK_MM, LEAD_MM, MM_TO_SCENE, DEFAULT_RACK_DEPTH_MM, DEFAULT_DEVICE_DEPTH_MM, VIEWS,
+    occupiedBounds, fitPose, topTexture, nameTags,
+    UNIT_MM, FACE_W_MM, RACK_W_MM, FRAME_MM, SETBACK_MM, LEAD_MM, POST_MM, TAG_GAP_MM, MM_TO_SCENE, DEFAULT_RACK_DEPTH_MM, DEFAULT_DEVICE_DEPTH_MM, VIEWS,
     rackFrame, unitBottomMm, deviceBox, devicePortPoints, assignLanes, simplify, polylineLength, routeCables, buildScene,
     fitDistance, cameraPose, largestGap, faceTexture, hePart, deviceSummary, deviceList, cableSummary,
   };

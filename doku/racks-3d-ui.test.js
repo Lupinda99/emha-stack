@@ -62,8 +62,8 @@ function load() {
     TYPE_LABELS: { switch: "Switch", server: "Server" },
     rackPeerFor: () => null,
   });
-  vm.runInContext("const rackHiddenPurposes = new Set();", ctx);
-  vm.runInContext(read("racks-3d-ui.js") + "\n;globalThis.__api = { rack3dClose, rack3dViewFrom, rack3dHash, rack3dPanelHtml, rack3dInfoHtml, rack3dNoticeHtml, wireRack3d, rack3dSyncLegend, get sel() { return rack3dSelection; }, set sel(v) { rack3dSelection = v; }, get viewKey() { return rack3dViewKey; }, set viewKey(v) { rack3dViewKey = v; }, hidden: rackHiddenPurposes };", ctx, { filename: "racks-3d-ui.js" });
+  vm.runInContext(read("racks-cables-ui.js"), ctx);
+  vm.runInContext(read("racks-3d-ui.js") + "\n;globalThis.__api = { rack3dClose, rack3dViewFrom, rack3dHash, rack3dPanelHtml, rack3dInfoHtml, rack3dNoticeHtml, wireRack3d, get sel() { return rack3dSelection; }, set sel(v) { rack3dSelection = v; }, get viewKey() { return rack3dViewKey; }, set viewKey(v) { rack3dViewKey = v; }, get hidden() { return rackHiddenSet(); } };", ctx, { filename: "racks-3d-ui.js" });
   return { api: ctx.__api, state, window };
 }
 
@@ -81,7 +81,7 @@ test("rack3dPanelHtml: fünf Ansichtsknöpfe, Bühne mit Tastaturzugang, Geräte
   const { api } = load();
   const html = api.rack3dPanelHtml(rack, devices, connections);
   assert.equal((html.match(/data-rack3d-view="/g) || []).length, 5);
-  for (const [key, label] of [["iso", "Iso"], ["front", "Vorn"], ["rear", "Hinten"], ["side", "Seite"], ["top", "Oben"]]) {
+  for (const [key, label] of [["iso", "Schräg"], ["front", "Vorn"], ["rear", "Hinten"], ["side", "Seite"], ["top", "Oben"]]) {
     assert.match(html, new RegExp(`data-rack3d-view="${key}"[^>]*>${label}</button>`));
   }
   assert.match(html, /class="seg-btn is-active" aria-pressed="true" data-rack3d-view="iso"/);
@@ -182,14 +182,15 @@ test("wireRack3d: ohne ladbare Szene (hier: dynamischer Import in der Attrappe n
 test("wireRack3d: Legende schaltet den gemeinsamen Zustand um, Ansichtsknöpfe ohne Szene nur die Anzeige", async () => {
   const w = wired();
   await w.api.wireRack3d(w.container, rack, devices, connections, w.actions);
+  assert.ok(w.api.hidden.has("daten"), "ab Werk ist kein Kabel eingezeichnet");
+  w.legend[0].click();
+  assert.equal(w.api.hidden.has("daten"), false);
   assert.equal(w.legend[0].attrs["aria-pressed"], "true");
+  assert.match(w.legend[0].title, /^Ausblenden: Daten/);
   w.legend[0].click();
   assert.ok(w.api.hidden.has("daten"));
   assert.equal(w.legend[0].attrs["aria-pressed"], "false");
   assert.match(w.legend[0].title, /^Einblenden: Daten/);
-  w.legend[0].click();
-  assert.equal(w.api.hidden.has("daten"), false);
-  assert.match(w.legend[0].title, /^Ausblenden: Daten/);
   w.viewBtns[3].click();
   assert.equal(w.api.viewKey, "side");
   assert.equal(w.viewBtns[3].attrs["aria-pressed"], "true");

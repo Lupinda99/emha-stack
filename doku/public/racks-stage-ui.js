@@ -117,7 +117,9 @@ function rackDeviceHtml(m, d, geo, { ghost = false, desk = null } = {}) {
     const perMm = w / face.w;
     const tone = layout.tone === "light" ? "light" : "dark";
     const drawing = window.dokuRackPanel.svg(face, { tone: layout.tone, detail: simple ? "simple" : "full" }) + (perMm < 1.3 ? "" : window.dokuRackPanel.textsHtml(face));
-    area = `<div class="port-area is-panel tone-${tone}${simple ? " is-simple" : ""}${perMm < 2.6 ? " is-tiny" : ""}">${drawing}${portsHtml}</div>`;
+    // Beschriftungsstreifen unter den Buchsen (racks-fronts.js): dort steht, welche Dose hinten aufliegt; ohne Streifen auf der Blende.
+    const strip = !simple && face.items.some((it) => it.t === "lab");
+    area = `<div class="port-area is-panel tone-${tone}${strip ? " has-strip" : ""}${simple ? " is-simple" : ""}${perMm < 2.6 ? " is-tiny" : ""}">${drawing}${portsHtml}</div>`;
   } else if (portsHtml) area = `<div class="port-area">${portsHtml}</div>`;
   const cls = ["device", ghost ? "is-ghost" : "", desk ? "is-desk" : "", shelf ? "is-shelf" : "", face ? "has-panel" : ""].filter(Boolean).join(" ");
   const place = `--top:${top}px;--h:${h}px${desk ? `;--dl:${desk.left};--dw:${desk.width}` : ""}`;
@@ -211,6 +213,17 @@ function rackFreeRowsHtml(m) {
   return [...free, ...strips].join("");
 }
 
+// Schienen hinter den Geräten, je zusammenhängendem Abschnitt der Höheneinheiten ein Stück.
+function rackRailsHtml(m) {
+  const cuts = [...m.map.strips.map((s) => ({ from: s.at, to: s.at + s.rows })), { from: m.map.rows, to: m.map.rows }];
+  let at = 0;
+  return cuts.map((c) => {
+    const html = c.from > at ? `<div class="rack-rails" style="--at:${at};--span:${c.from - at}"></div>` : "";
+    at = c.to;
+    return html;
+  }).join("");
+}
+
 function rackUnitHtml(m, geo) {
   const { u, faceW, tagW, lane } = geo;
   return `<section class="rack-unit" data-rack-id="${m.rack.id}" aria-label="${escapeHtml(`Schrank ${m.rack.name}`)}">
@@ -219,6 +232,7 @@ function rackUnitHtml(m, geo) {
       <div class="rack-tags">${rackTagsHtml(m, geo)}</div>
       <div class="rack-ruler" aria-hidden="true">${rackRulerHtml(m, u)}</div>
       <div class="rack-body" data-rack-body="${m.rack.id}">
+        ${rackRailsHtml(m)}
         ${rackFreeRowsHtml(m)}
         ${m.ghosts.map((d) => rackDeviceHtml(m, d, geo, { ghost: true })).join("")}
         ${m.shown.map((d) => rackDeviceHtml(m, d, geo)).join("")}

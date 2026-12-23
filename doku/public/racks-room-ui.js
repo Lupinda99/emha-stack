@@ -236,7 +236,7 @@ function roomFitNameMax(name, max) {
 }
 
 function roomPanelSvg(d, face, box) {
-  const lay = window.dokuRackLibrary.portPositions(d);
+  const lay = window.dokuRackLibrary.builtPositions(d);
   const panel = lay.panel && lay.panel[face];
   if (!panel) return "";
   const svg = window.dokuRackPanel.svg(panel, { tone: lay.tone, detail: "simple", cls: "rr-panel" });
@@ -270,7 +270,7 @@ function rrRacksSvg(dr, side, { drag, linked }) {
         })
         .join("") + shelfNames;
       // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht.
-      const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.portPositions(b.device).panel?.[b.desk && side === "rear" ? "rear" : "front"])).map((b) => b.device.id));
+      const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.builtPositions(b.device).panel?.[b.desk && side === "rear" ? "rear" : "front"])).map((b) => b.device.id));
       const plainPorts = (r.ports || []).filter((p) => plain.has(p.deviceId));
       const sockets = plainPorts.map(rrSocketSvg).join("");
       const numbers = plainPorts.map(rrPortNrSvg).join("");

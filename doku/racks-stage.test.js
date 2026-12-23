@@ -150,14 +150,14 @@ test("Nebeneinander sieht jeder Schrank genauso aus wie allein", () => {
   }
 });
 
-test("Kabel sind beim Öffnen nicht eingezeichnet, auch keine Uplinks; 3D zeigt sie weiter", () => {
+test("Kabel sind beim Öffnen nicht eingezeichnet, auch keine Uplinks – in 2D wie in 3D", () => {
   const s = sample();
   const ui = open(s);
   assert.equal(ui.run("rackShownPurposes.size"), 0);
   const legend = ui.run("rackCableLegendHtml(__c)", { __c: s.connections });
   assert.equal((legend.match(/aria-pressed="false"/g) || []).length, 2, "Daten und Uplink aus");
   assert.doesNotMatch(legend, /aria-pressed="true"/);
-  assert.doesNotMatch(ui.run("rackCableLegendHtml(__c, { in3d: true })"), /aria-pressed="false"/);
+  assert.ok(ui.run("rackHiddenSet().has('daten') && rackHiddenSet().has('uplink')"), "die 3D-Szene blendet alles aus, was nicht eingeschaltet ist");
 });
 
 test("Kabelübersicht steht nach der Fläche im Markup und in der rechten Spalte; unter 640 px darunter, nie darüber", () => {
@@ -221,10 +221,10 @@ test("Anschluss: Platz aus der Bibliothek, Zustand als Wort, belegt auch ohne Fa
   const s = sample();
   const ui = open(s);
   const html = unitHtml(ui, s.one.units[0], s.connections);
-  const sw = html.slice(html.indexOf('class="device" data-device-id="12"'));
-  assert.match(html, new RegExp(`class="port is-placed connected" data-port-id="${s.pf.ports[0].id}" style="--px:[\\d.]+;--py:[\\d.]+;--pw:[\\d.]+px;--ph:[\\d.]+px;--nr:[\\d.]+px" data-name="Port 1" aria-label="Port 1 — verbunden`));
+  const sw = html.slice(html.indexOf('class="device has-panel" data-device-id="12"'));
+  assert.match(html, new RegExp(`class="port is-placed is-jack-u connected" data-port-id="${s.pf.ports[0].id}" style="--px:[\\d.]+;--py:[\\d.]+;--pw:[\\d.]+px;--ph:[\\d.]+px;--nr:[\\d.]+px" data-name="Port 1" aria-label="Port 1 — verbunden`));
   assert.match(sw, /aria-label="Port 1 — frei"/);
-  // Ohne Modell: dieselben Kästchen an den Plätzen des Ersatzrasters
+  // Ohne Modell: dieselben Buchsen an den Plätzen des Ersatzrasters
   const plain = { ...s.sw, library_model: null };
   const old = unitHtml(ui, { ...s.one.units[0], devices: [plain] }, []);
   assert.equal((old.match(/class="port is-placed/g) || []).length, 24);
@@ -236,7 +236,7 @@ test("Rückansicht: vorn eingebaute Geräte angedeutet unter den vollen, nur ihr
   const ui = open(s);
   const pdu = device(14, "Leiste", "generic-pdu-8-c13", { position_u: 5, mount_side: "rear" });
   const html = unitHtml(ui, { ...s.one.units[0], devices: [...s.one.units[0].devices, pdu], side: "rear" }, []);
-  assert.ok(html.indexOf("device is-ghost") > 0 && html.lastIndexOf("device is-ghost") < html.indexOf('class="device" data-device-id="14"'));
+  assert.ok(html.indexOf("device is-ghost") > 0 && html.lastIndexOf("device is-ghost") < html.indexOf('class="device has-panel" data-device-id="14"'));
   assert.match(html, /vorn eingebaut/);
   const at = html.indexOf('data-device-id="12" style=');
   const ghost = html.slice(at, html.indexOf('data-device-id="13" style=', at));
@@ -244,6 +244,34 @@ test("Rückansicht: vorn eingebaute Geräte angedeutet unter den vollen, nur ihr
   assert.doesNotMatch(ghost, /aria-label="Port 1 /, "die Datenanschlüsse des Switches stehen vorn");
   const css = pub("styles.css");
   assert.match(css, /\.device\.is-ghost \{[^}]*pointer-events: none/);
+});
+
+test("Kabellänge schätzen: gerechnet wird mit dem echten Gerät – zum Server geht das Kabel durch den Schrank nach hinten", () => {
+  const s = sample();
+  const ui = open(s);
+  const side = (id) => ui.run("patchUi.graph = window.dokuRackPatch.buildGraph(__g); patchPortLocation(__p).side", { __g: s.graph, __p: id });
+  assert.equal(side(s.sw.ports[0].id), "front");
+  const srv = device(77, "SRV", "generic-server-1u", { position_u: 20, rack_id: s.sw.rack_id });
+  s.graph.devices.push(srv);
+  assert.equal(side(srv.ports[0].id), "rear");
+  assert.equal(L.portPositions(srv).ports[0].rackFace, "front", "gezeigt wird er vorn");
+});
+
+test("Dose hinten am Patchfeld: Nummer nur im Streifen und nur, wenn sie lesbar passt", () => {
+  const s = sample();
+  const ui = open(s);
+  const mark = (label, pw, ph, strip = true) => ui.run(`(() => {
+    patchUi.graph = { outletByPort: new Map([[1, { label: __l, room: "Büro" }]]), ports: new Map(), conns: new Map() };
+    let html = "";
+    const el = { dataset: { portId: "1" }, classList: { add() {}, remove() {} }, querySelector: () => null, closest: () => (__s ? {} : null),
+      style: { getPropertyValue: (k) => ({ "--pw": __w, "--ph": __h })[k] }, insertAdjacentHTML: (_at, h) => { html = h; }, getAttribute: () => "Port 1 — frei", setAttribute() {} };
+    patchMarkRear({ querySelectorAll: () => [el] });
+    return html;
+  })()`, { __l: label, __w: `${pw}px`, __h: `${ph}px`, __s: strip });
+  assert.match(mark("2.05", 20, 24), /is-dose is-nr" aria-hidden="true"><b style="--nr:8.1px">2\.05<\/b>/);
+  assert.match(mark("12.015", 20, 24), /<i class="port-rear is-dose" aria-hidden="true"><\/i>/, "sechs Zeichen passen bei dieser Größe nicht: Zeichen statt halber Nummer");
+  assert.match(mark("12.015", 31, 36), /is-nr/);
+  assert.match(mark("2.05", 20, 24, false), /<i class="port-rear is-dose" aria-hidden="true"><\/i>/, "ohne Streifen das Zeichen");
 });
 
 test("Lesende: Name ohne Ziehen und ohne Klickzeichen, keine freien HE als Knöpfe", () => {

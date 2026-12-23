@@ -335,7 +335,7 @@ der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
   beginnt ein Kabel: ein Streifen unten nennt den Startpunkt, der zweite Klick öffnet „Verbindung anlegen“. Der zweite
   Anschluss darf auch in einem anderen Schrank liegen (**In anderem Schrank …**). **Esc** bricht ab.
 - **Kabel sind zuerst nicht eingezeichnet**, auch keine Uplinks. **Kabel zeigen** in der Leiste schaltet sie je Zweck
-  ein; die Wahl gilt, bis du die Seite neu lädst.
+  ein, für 2D und 3D des Schranks zusammen; die Wahl gilt, bis du die Seite neu lädst.
 - **Kabelübersicht**: alle Kabel, nach Gerätepaaren zusammengefasst: Kabel zwischen den gezeigten Schränken, dann je
   Schrank, dann die nach außerhalb. Ein Klick auf eine Zeile wählt das Kabel: beide Enden sind im Schrank umrandet, nur
   dieses Kabel wird gezeichnet, und darunter stehen **Umstecken** (an jedem Ende), **Bearbeiten …** und **Trennen**. Die
@@ -349,8 +349,15 @@ der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
 Über dem Schrank schaltest du zwischen **Vorn** und **Hinten** um; die Zahl daneben sagt,
 wie viele Geräte auf der Seite eingebaut sind. Die Adresse merkt sich die Ansicht
 (`?seite=hinten`), ein Lesezeichen öffnet also wieder dieselbe Seite. Geräte der anderen Seite stehen
-gestrichelt mit „vorn eingebaut“ bzw. „hinten eingebaut“ da und zeigen nur die Anschlüsse,
-die zu dieser Seite zeigen: die Netzteile eines vorn eingebauten Servers siehst du hinten.
+abgedunkelt da, mit gestricheltem Balken und „vorn eingebaut“ bzw. „hinten eingebaut“ am Namen, und zeigen nur die
+Anschlüsse, die zu dieser Seite zeigen: die Netzteile eines vorn eingebauten Servers siehst du hinten.
+
+**Netzwerkanschlüsse stehen immer vorn**, auch wenn sie am echten Gerät hinten sitzen. Für einen Netzwerkstecker musst du
+also nie auf die Rückseite wechseln: Eine **Firewall** oder ein **Router** zeigt vorn seine ganze Anschlussseite, samt Strom; ein
+**NAS** oder eine **USV** behält die Front und bekommt daneben (bei schmalen Geräten darunter) einen kleinen Block mit den
+Netzwerkanschlüssen. Bei allen anderen Geräten bleiben Netzteile und Steckdosen hinten. Sitzt ein Gerät hinten im Schrank, zeigt
+seine Front mit den Netzwerkanschlüssen nach hinten. Die geschätzte Kabellänge rechnet mit dem echten Gerät: zu einem Server zählt der
+Weg durch den Schrank mit. **Raum** und **Schrankblatt** zeigen die Geräte so, wie sie gebaut sind.
 
 Im Gerätedialog stehen dafür **Einbauseite**, **Einbautiefe** (mm), **Leistung** (Watt) und
 **Stromanschlüsse**; im Schrankdialog die **Schranktiefe**. Zwei Geräte dürfen sich eine
@@ -389,12 +396,15 @@ ihn am Gerät ein.
   Anschlüsse (Patchfeld 24 → Patchfeld 12), fallen die überzähligen weg, wenn sie frei sind; hängt an
   einem davon ein Kabel oder eine Dose, lehnt doku den Wechsel ab und nennt die belegten Anschlüsse.
 - **Ports an ihrem Platz**: Hat ein Gerät ein Modell, sitzen seine Ports in der Schrankansicht an der
-  Stelle, an der sie am Gerät sitzen, und die Kabel enden genau dort. Ein Server zeigt seine
-  Netzwerkanschlüsse und Netzteile auf der Rückseite, ein Switch seine Ports vorn. Hat ein Gerät kein
-  Modell oder mehr Ports, als das Modell kennt, ordnet die Ansicht die Ports gleichmäßig an. Die
-  Beschriftung eines Ports steht im Hinweis beim Zeigen und in der Kabelübersicht.
-- **Belegt**: Ein belegter Port ist blau gefüllt, seine Nummer weiß und kräftiger; ein freier zeigt die leere Buchse
-  bzw. ein helles Kästchen. Im Hinweis steht „belegt“ mit der Gegenstelle.
+  Stelle, an der sie am Gerät sitzen, und die Kabel enden genau dort; nur Netzwerkanschlüsse von der Rückseite holt die
+  Ansicht nach vorn (siehe „Vorn und hinten“). Hat ein Gerät kein Modell oder mehr Ports, als das Modell kennt, ordnet die
+  Ansicht die Ports gleichmäßig an. Die Beschriftung eines Ports steht im Hinweis beim Zeigen und in der Kabelübersicht.
+- **Allgemeine Geräte** (Modelle ohne Hersteller und Geräte ohne Modell) bekommen eine Front nach ihrer Art: das Patchfeld mit
+  einem Beschriftungsstreifen je Port, der Server und das NAS mit Einschüben, die USV mit Display, die Steckdosenleiste mit Dosen
+  und Schalter, die Kabelführung mit Ringen oder Bürste. Die Portnummern stehen groß in den Buchsen. Ob ein Gerät läuft, zeigt
+  die Zeichnung nie: Lämpchen gibt es hier nicht.
+- **Belegt**: Ein belegter Port ist blau gefüllt, seine Nummer weiß und kräftiger; ein freier zeigt die leere Buchse.
+  Im Hinweis steht „belegt“ mit der Gegenstelle.
 
 ## Herstellermodelle
 
@@ -414,7 +424,7 @@ Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower**
 - **Ports mit Namen**: Beim Einbau bekommen die Ports die Namen aus der Vorlage („WAN“, „LAN 1“,
   „Batterie + Überspannung 3“). Anschlüsse, die keine Netzwerk- oder Stromports sind (DSL, Telefon,
   ISDN, USB, Konsole, Kabel-TV …), legt das Modell als eigene Anschlüsse an; auch sie lassen sich
-  verkabeln. Buchsen an der Geräteseite stehen auf der Rückseite mit dem Zusatz „(seitlich)“.
+  verkabeln. Buchsen an der Geräteseite stehen bei den Anschlüssen mit dem Zusatz „(seitlich)“.
   Wechselst du das Modell, wechseln diese Anschlüsse mit — ist einer davon verkabelt, lehnt doku die
   Änderung ab und nennt ihn mit Namen und Beschriftung („Port 2 „NAS““). Gehört das neue Modell zu
   einem anderen Gerätetyp (z. B. ein Patchfeld-Modell für einen Switch), fragt doku vorher nach; der Typ
@@ -461,7 +471,8 @@ nebeneinander, ihre Lage zählt in Millimetern von links (Blick von vorn), die N
 Jede Verbindung hat einen **Zweck**: Daten (D), Management (M), Uplink (U), HA/Cluster (HA), Storage (S), Strom A (A),
 Strom B (B) und Sonstiges (X). Eingezeichnet wird das gewählte Kabel und jeder Zweck, den du unter **Kabel zeigen**
 einschaltest. Der Zweck steht dreifach am Kabel: Farbe, Strichmuster und Kurzzeichen (liegen viele Kabel dicht
-beieinander, trägt nur ein Teil das Kurzzeichen). In der 3D-Ansicht sind alle Zwecke an, bis du sie ausblendest.
+beieinander, trägt nur ein Teil das Kurzzeichen). 2D und 3D des Schranks teilen sich die Schalter; der Raum in 3D zeigt immer alle
+Kabel.
 
 - Kabel im Schrank laufen in den seitlichen Kabelwegen, Kabel zwischen zwei gezeigten Schränken als Bogen. Kabel zu einem
   nicht gezeigten Schrank oder zur anderen Seite enden als kurzer Stummel mit Ziel daneben.
@@ -480,13 +491,14 @@ bei Ausfall eines Kreises der andere alles trägt.
 ## 3D-Ansicht
 
 Neben **Vorn** und **Hinten** gibt es den dritten Reiter **3D**. Er zeigt denselben Schrank
-räumlich: Rahmen mit Schienen, Lochraster und Höheneinheiten, jedes Gerät als Quader mit abgeflachten Kanten in seiner Höhe und Tiefe (Gehäuse in einem gedeckten Ton je Geräteart, die Frontblende dunkler mit dem Namen; ist die Blende zu schmal, wird die Schrift kleiner und zuletzt mit „…“ gekürzt), Vorderseite und
-Rückseite mit Buchsen (frei = hohle Mulde, belegt = gefüllt in der Farbe des Kabelzwecks mit Punkt), die Kabel als runde Röhren entlang der seitlichen
-Kabelwege. 3D ist nur eine Ansicht: bearbeitet wird weiter in 2D, alles, was die Szene zeigt, steht
+räumlich: das Gehäuse mit Rahmen, Schienen und Lochraster (die Seite, von der du hineinschaust, ist offen), die
+Höheneinheiten am Rahmen, jedes Gerät in seiner Höhe und Tiefe mit derselben Front wie in 2D und links daneben ein Schild mit
+dem Namen. Belegte Buchsen sind in der Farbe des Kabelzwecks gefüllt. Die Kabel laufen als runde Röhren in den seitlichen
+Kabelwegen; auch hier sind sie zuerst aus. 3D ist nur eine Ansicht: bearbeitet wird weiter in 2D, alles, was die Szene zeigt, steht
 auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
 
 - **Ausschnitt**: Die Szene passt sich zuerst genau auf den **bestückten Bereich** ein, wenn der deutlich kleiner ist als der Schrank; **Ganzer Schrank** zeigt den ganzen Rahmen (die Knöpfe erscheinen nur, wenn der Unterschied etwas bringt).
-- **Blickrichtung**: Iso, Vorn, Hinten, Seite und Oben über die Knöpfe über der Szene. In „Oben“ stehen die Namen aufrecht auf den Oberseiten der Geräte. Ziehen mit der
+- **Blickrichtung**: Schräg, Vorn, Hinten, Seite und Oben über die Knöpfe über der Szene. In „Oben“ stehen die Namen aufrecht auf den Oberseiten der Geräte. Ziehen mit der
   Maus dreht, das Mausrad zoomt, Ziehen mit der rechten Taste verschiebt (am Handy: ein Finger dreht,
   zwei Finger zoomen und verschieben). Die Adresse merkt sich die Ansicht (`?seite=3d`, dazu
   `&blick=front` usw.).
@@ -496,8 +508,8 @@ auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
 - **Auswählen**: Ein Klick auf ein Gerät oder Kabel (oder der Eintrag in der Liste) zeigt unter der
   Szene Name und Kurzinfo. **In 2D öffnen** wechselt zur passenden Seite der 2D-Ansicht und setzt den
   Fokus auf das Gerät bzw. den Port; **Verbindung ansehen** öffnet bei einem Kabel die Verbindung.
-- **Kabel nach Zweck**: Die Legende über der Szene ist dieselbe wie in 2D und blendet Zwecke ein
-  und aus. Der Zweck steht wie in 2D mehrfach da: Farbe, Strichmuster (durchgezogen, gestrichelt,
+- **Kabel nach Zweck**: **Kabel zeigen** über der Szene ist dieselbe Leiste wie in 2D und blendet Zwecke ein
+  und aus. Ein gewähltes Kabel ist immer zu sehen, auch wenn sein Zweck ausgeblendet ist. Der Zweck steht wie in 2D mehrfach da: Farbe, Strichmuster (durchgezogen, gestrichelt,
   gepunktet …) und Kurzzeichen: eine kleine Marke mit dem Kurzzeichen sitzt am Kabel, dazu steht es in der Liste und der Auswahlleiste. Kabel nach außerhalb enden als
   Stummel mit einem dickeren Ende. Das gewählte Gerät bekommt eine kräftige Umrisslinie.
 - **Maße**: Die Geräte stehen mit ihrer Einbautiefe im Schrank, vorn eingebaute an der vorderen
@@ -693,7 +705,8 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
   (z. B. Glasfaser zwischen zwei Verteilern); der Weg läuft dann durch beide Patchfelder.
 - **Am Anschluss sichtbar**: Ein Patchfeld-Anschluss, an dem hinten eine Dose oder Strecke aufliegt, trägt
   ein kleines Zeichen links unten (hohles Quadrat = Dose, Dreieck = Strecke); im Tooltip und für
-  Vorleser steht das Wort dazu („hinten: Dose 2.05, Büro 2“ bzw. „hinten: Strecke → PF extern/3“). Das
+  Vorleser steht das Wort dazu („hinten: Dose 2.05, Büro 2“ bzw. „hinten: Strecke → PF extern/3“). Ist der
+  Schrank groß genug gezeichnet (**+** in der Leiste), steht im hellen Streifen unter der Buchse die Nummer der Dose. Das
   gilt auch im Patch-Modus; in der 3D-Ansicht steht es in der Infozeile des gewählten Patchfelds.
 - **Etagenverteiler abbilden**: Ein Port hat hinten entweder eine Dose oder eine Strecke, nie beides.
   Lege die **Dosen am Etagen-Patchfeld** an (Ports 1–24 → „2.01“ …) und führe die **Strecke** von

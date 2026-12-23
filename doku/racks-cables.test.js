@@ -210,7 +210,7 @@ test("Oberfläche: Schalter und Kabelzeilen per Tastatur, Zeichen am Kabel, Dial
   const i = (f) => html.indexOf(`/${f}?v=__BUILD__`);
   assert.ok(i("racks-model.js") > 0 && i("racks-model.js") < i("racks-cables.js") && i("racks-cables.js") < i("racks-cables-ui.js") && i("racks-cables-ui.js") < i("app-racks.js"));
   const racks = read("public/app-racks.js");
-  assert.match(racks, /rackCableLegendHtml\(ws\.connections, \{ in3d \}\)/);
+  assert.match(racks, /rackCableLegendHtml\(ws\.connections\)/, "in 2D und 3D dieselben Schalter mit demselben Zustand");
   assert.match(racks, /rackConnPurposeFieldsHtml\("conn", null, \{ power: aPower \}\)/);
   assert.match(racks, /method: "PATCH", body: JSON\.stringify\(values\)/);
   const ui = read("public/racks-cables-ui.js");

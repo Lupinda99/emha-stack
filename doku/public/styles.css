@@ -197,10 +197,33 @@
    Linien behalten dadurch in jeder Größe ihr Maß.
    Aufbau: Leiste (klebt) · links die Fläche, rechts am Rand die Kabelübersicht.
    ========================================================================= */
+/* Der Schrank ist ein Gegenstand, keine Karte: dunkles Inneres, helles Blech — in beiden Themen derselbe Schrank, deshalb
+   eigene Töne je Thema statt der Kartenfarben. */
 :root {
-  --rack-rail: color-mix(in srgb, var(--text) 26%, var(--card));
-  --rack-inside: color-mix(in srgb, var(--text) 5%, var(--card));
-  --rack-plate: color-mix(in srgb, var(--text) 9%, var(--card));
+  --rack-inside: color-mix(in srgb, var(--text) 84%, var(--muted));
+  --rack-line: color-mix(in srgb, var(--muted) 30%, var(--rack-inside));
+  --rack-plate: color-mix(in srgb, var(--text) 58%, var(--muted));
+  --rack-plate-light: color-mix(in srgb, var(--muted) 22%, var(--card));
+  --rack-bay: color-mix(in srgb, var(--text) 34%, var(--muted));
+  --rack-hole: var(--text);
+  --rack-rail: color-mix(in srgb, var(--muted) 46%, var(--card));
+  --rack-frame: color-mix(in srgb, var(--muted) 30%, var(--card));
+  --rack-edge: color-mix(in srgb, var(--muted) 70%, var(--card));
+  --rack-metal: color-mix(in srgb, var(--muted) 58%, var(--card));
+  --rack-ink: var(--card);
+}
+:root[data-theme="dark"] {
+  --rack-inside: color-mix(in srgb, var(--bg) 66%, black);
+  --rack-line: color-mix(in srgb, var(--muted) 16%, var(--rack-inside));
+  --rack-plate: color-mix(in srgb, var(--muted) 21%, var(--bg));
+  --rack-plate-light: color-mix(in srgb, var(--text) 72%, var(--bg));
+  --rack-bay: color-mix(in srgb, var(--muted) 36%, var(--bg));
+  --rack-hole: color-mix(in srgb, var(--bg) 70%, black);
+  --rack-rail: color-mix(in srgb, var(--muted) 52%, var(--bg));
+  --rack-frame: color-mix(in srgb, var(--muted) 42%, var(--bg));
+  --rack-edge: color-mix(in srgb, var(--muted) 66%, var(--bg));
+  --rack-metal: color-mix(in srgb, var(--muted) 62%, var(--bg));
+  --rack-ink: var(--text);
 }
 .rack-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .rack-toolbar-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
@@ -356,62 +379,72 @@
 }
 .rack-tag:focus-within { z-index: 6; height: auto; min-height: calc(var(--span) * var(--u) - 1px); overflow: visible; background: var(--card); }
 
-/* Der Schrank: zwei Holme, dazwischen die Höheneinheiten. */
+/* Der Schrank: ein Rahmen aus Blech, innen die Schienen mit ihren Lochreihen und dazwischen die Höheneinheiten. */
 .rack-body {
   position: relative;
   flex: none;
   width: var(--face-w);
   margin-inline: var(--lane, 10px);
   background: var(--rack-inside);
-  box-shadow: 0 0 0 1px var(--rack-rail), -4px 0 0 1px var(--rack-rail), 4px 0 0 1px var(--rack-rail);
+  box-shadow: 0 0 0 1px var(--rack-edge), 0 0 0 7px var(--rack-frame), 0 0 0 8px var(--rack-edge);
 }
+/* Schienen: je Höheneinheit drei Löcher (EIA 310). Ein Stück je zusammenhängendem Abschnitt, damit die Löcher auch hinter
+   einem Streifen „frei“ wieder zur Höheneinheit passen. */
+.rack-rails {
+  --rail-w: calc(var(--face-w) * 0.0332);
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--at) * var(--u));
+  height: calc(var(--span) * var(--u));
+  pointer-events: none;
+}
+.rack-rails::before,
+.rack-rails::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: var(--rail-w);
+  background:
+    linear-gradient(transparent 9%, var(--rack-inside) 0 23%, transparent 0 43%, var(--rack-inside) 0 57%, transparent 0 77%, var(--rack-inside) 0 91%, transparent 0) 50% 0 / 38% var(--u) repeat-y,
+    var(--rack-rail);
+}
+.rack-rails::after { left: auto; right: 0; }
 .rack-slot,
 .rack-free,
 .rack-strip,
 .rack-drop { position: absolute; inset-inline: 0; top: calc(var(--at) * var(--u)); height: calc(var(--span, 1) * var(--u)); box-sizing: border-box; }
 .rack-slot,
-.rack-free { border: 0; border-bottom: 1px solid var(--border); }
+.rack-free { border: 0; border-bottom: 1px solid var(--rack-line); }
 /* Freie HE als Knopf (Schnell-Hinzufügen). Das „+“ steht immer da, das Wort erst bei Zeiger oder Fokus — sonst wäre ein
    leerer Schrank eine Textwand. */
-.rack-slot { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.rack-slot { display: flex; align-items: center; gap: var(--space-2); padding: 0 calc(var(--face-w) * 0.034 + var(--space-2)); background: transparent; color: var(--rack-ink); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
 .rack-slot-plus { font-weight: var(--fw-semibold); opacity: 0.45; }
 .rack-slot-text { opacity: 0; }
 .rack-slot:hover,
-.rack-slot:focus-visible { background: var(--accent-wash-strong); color: var(--text); outline: 1px dashed var(--accent-solid); outline-offset: -1px; }
+.rack-slot:focus-visible { background: color-mix(in srgb, var(--accent-solid) 55%, transparent); outline: 1px dashed var(--rack-ink); outline-offset: -1px; }
 .rack-slot:hover > *,
 .rack-slot:focus-visible > * { opacity: 1; }
 @media (hover: none) { .rack-slot-text { opacity: 0.7; } }
 .rack-elevation.is-mini .rack-slot { font-size: 9px; }
 /* Patch-Modus: ein langer freier Abschnitt als Streifen. */
-.rack-strip { display: grid; place-items: center; border-block: 1px solid var(--border); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--border) 5px 6px); color: var(--muted); font-size: var(--fs-3xs); line-height: 1.1; }
+.rack-strip { display: grid; place-items: center; border-block: 1px solid var(--rack-line); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rack-line) 5px 6px); color: var(--rack-ink); font-size: var(--fs-3xs); line-height: 1.1; }
 .rack-strip > span { padding: 0 var(--space-2); background: var(--rack-inside); }
 /* Ziel beim Ziehen eines Geräts. */
 .rack-drop { z-index: 5; display: grid; place-items: center; border: 2px dashed var(--accent-solid); background: var(--accent-wash-strong); color: var(--accent); font-size: var(--fs-xs); font-weight: var(--fw-semibold); pointer-events: none; }
 .rack-drop > span { padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--card); }
 
-.device { position: absolute; inset-inline: 0; top: var(--top); height: var(--h); box-sizing: border-box; border: 1px solid var(--border-strong); background: var(--rack-plate); }
+.device { position: absolute; inset-inline: 0; top: var(--top); height: var(--h); box-sizing: border-box; border: 1px solid var(--rack-edge); background: var(--rack-plate); }
 .device.has-panel { border: 0; background: none; }
 .device.dragging { opacity: 0.4; }
-.device-plain { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 5%; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
-/* Blende ohne Herstellerzeichnung: Montagewinkel links und rechts, damit sie zu den gezeichneten Geräten passt. */
-.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::before,
-.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 3.2%;
-  border-right: 1px solid var(--border-strong);
-  background: radial-gradient(circle at 50% 50%, var(--card) 0 1.5px, transparent 2px), var(--rack-rail);
-}
-.device:not(.has-panel, .is-shelf, .is-desk, .is-ghost)::after { left: auto; right: 0; border-right: 0; border-left: 1px solid var(--border-strong); }
-/* Gerät der anderen Seite: nur angedeutet. Klicks fallen bis auf die Anschlüsse durch, damit die freie HE darunter
-   (.rack-slot) erreichbar bleibt; „hinten eingebaut“ steht auf dem Schild. */
-.device.is-ghost { border-style: dashed; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--border) 6px 7px); pointer-events: none; }
+.device-plain { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 5%; color: var(--rack-ink); font-size: var(--fs-2xs); white-space: nowrap; }
+/* Gerät der anderen Seite: abgedunkelt. Klicks fallen bis auf die Anschlüsse durch, damit die freie HE darunter (.rack-slot)
+   erreichbar bleibt; „hinten eingebaut“ steht auf dem Schild, dazu der gestrichelte Balken. */
+.device.is-ghost { border-style: dashed; background: none; pointer-events: none; }
 .device.is-ghost .port { pointer-events: auto; }
-.device.is-ghost .rk-panel { opacity: 0.35; }
+.device.is-ghost .rk-panel { opacity: 0.45; }
 /* Fachboden: oben frei, unten die Platte; Tischgeräte stehen als eigene Geräte darauf (--dl, --dw = Lage und Breite als Anteil). */
-.device.is-shelf { border: 0; border-bottom: max(3px, calc(var(--u) * 0.1)) solid var(--rack-rail); background: none; pointer-events: none; }
+.device.is-shelf { border: 0; border-bottom: max(3px, calc(var(--u) * 0.12)) solid var(--rack-metal); background: none; pointer-events: none; }
 .device.is-desk { left: calc(var(--dl) * 100%); right: auto; width: calc(var(--dw) * 100%); z-index: 2; border-radius: 2px; }
 
 .port-area { position: absolute; inset: 0; }
@@ -458,11 +491,20 @@
 .port.pt-gewaehlt { z-index: 4; outline: 3px solid var(--warn-fill); outline-offset: 1px; }
 /* Gezeigter Weg: doppelt umrandet — auch ohne Farbe erkennbar. */
 .port.is-path { z-index: 3; outline: 3px double var(--text); outline-offset: 2px; }
-/* Rückseite eines Patchfeld-Anschlusses, unter dem Kästchen: hohles Rechteck = Dose, Dreieck = Strecke. */
-.port-rear { position: absolute; left: 50%; top: calc(100% + 2px); width: 5px; height: 4px; box-sizing: border-box; transform: translateX(-50%); pointer-events: none; color: var(--text); }
-.port-rear.is-dose { border: 1px solid currentColor; }
-.port-rear.is-strecke { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.port-rear.is-key { position: static; display: inline-block; width: 9px; height: 8px; transform: none; }
+/* Rückseite eines Patchfeld-Anschlusses, unter der Buchse: hohles Rechteck = Dose, Dreieck = Strecke. Auf dunkler Blende hell. */
+.port-rear { position: absolute; left: 50%; top: calc(100% + 2px); display: grid; place-items: center; transform: translateX(-50%); pointer-events: none; color: var(--text); }
+.port-rear::before { content: ""; box-sizing: border-box; width: 5px; height: 4px; }
+.port-rear.is-dose::before { border: 1px solid currentColor; }
+.port-rear.is-strecke::before { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.port-rear.is-key { position: static; display: inline-grid; transform: none; }
+.port-rear.is-key::before { width: 9px; height: 8px; }
+.port-area.is-panel .port-rear { color: var(--rack-ink); }
+/* Mit Beschriftungsstreifen (3,75 mm unter der 17,5 mm hohen Buchse, 6,6 mm hoch) steht das Zeichen dunkel darauf, groß gezeichnet die
+   Nummer der Dose (.is-nr, racks-patch-ui.js). */
+.port-area.has-strip .port-rear { top: calc(100% + var(--ph) * 0.21); width: var(--pw); height: calc(var(--ph) * 0.38); color: var(--rack-hole); }
+.port-area.has-strip .port-rear::before { width: max(5px, calc(var(--ph) * 0.2)); height: max(4px, calc(var(--ph) * 0.17)); }
+.port-rear.is-nr::before { content: none; }
+.port-rear > b { font: var(--fw-semibold) var(--nr) / 1 var(--font-mono); letter-spacing: -0.02em; white-space: nowrap; }
 
 /* Patch-Modus. Solange kein Startpunkt gewählt ist, sieht der Schrank aus wie sonst. Danach treten Anschlüsse zurück, die
    als Ziel nicht in Frage kommen, und was passt, steht hell mit kräftigem Rand da; „passt mit Hinweis“ ist gestrichelt.
@@ -474,11 +516,12 @@
 .rack-stage-inner:has(.pt-gewaehlt) .port.pt-belegt { opacity: 0.4; }
 .port.pt-filtered { opacity: 0.15; }
 
-.patch-key { display: inline-block; box-sizing: border-box; width: 15px; height: 14px; border: 1px solid var(--border-strong); border-radius: 2px; background: var(--card); vertical-align: -2px; }
-.patch-key.pt-belegt { border-color: var(--accent-solid); background: var(--accent-solid); }
+/* Zeichenerklärung: dieselbe dunkle Buchse wie in der Zeichnung. */
+.patch-key { display: inline-block; box-sizing: border-box; width: 15px; height: 14px; border: 1px solid var(--rack-metal); border-radius: 2px; background: var(--rack-hole); vertical-align: -2px; }
+.patch-key.pt-belegt { border-color: var(--pn-used); background: var(--pn-used); }
+.patch-key.pt-passend { border: 2px solid color-mix(in srgb, var(--accent-solid) 42%, white); }
+.patch-key.pt-hinweis { border: 1.5px dashed white; }
 .patch-key.pt-gewaehlt { outline: 2px solid var(--warn-fill); outline-offset: 1px; }
-.patch-key.pt-passend { border: 2px solid var(--accent-solid); }
-.patch-key.pt-hinweis { border: 2px dashed var(--text); }
 .patch-key.pt-unpassend { opacity: 0.4; }
 
 /* Hinweis beim Zeigen auf einen Anschluss; dieselbe Aufmachung trägt das Fenster an einem belegten Anschluss (Patch-Modus). */
@@ -494,7 +537,8 @@
 .rack-pop-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 
 /* --- Kabel ----------------------------------------------------------------- */
-.rack-wires { position: absolute; inset: 0; z-index: 3; overflow: visible; pointer-events: none; }
+/* Der helle Saum hebt die Linien vom dunklen Schrank ab; auf der Karte daneben ist er nicht zu sehen. */
+.rack-wires { position: absolute; inset: 0; z-index: 3; overflow: visible; pointer-events: none; filter: drop-shadow(0 0 1px var(--card)) drop-shadow(0 0 0.5px var(--card)); }
 .rack-cable { --cable: var(--cable-daten); color: var(--cable); cursor: pointer; }
 .cable-daten { --cable: var(--cable-daten); }
 .cable-management { --cable: var(--cable-management); }
@@ -650,10 +694,19 @@
   .rack-cable-legend { row-gap: var(--space-4); }
 }
 @media (hover: none) { .rack-hint-mouse { display: none; } }
-/* Druck („Ansicht drucken“): nur der Schrank, verkleinert auf ein Blatt (--rack-print aus racks-stage.js). */
+/* Druck („Ansicht drucken“): nur der Schrank, verkleinert auf ein Blatt (--rack-print aus racks-stage.js). Papier bleibt weiß: der Schrankraum
+   und die eigenen Fronten sind hell, Buchsen und Nummern wie am Bildschirm. */
 @media print {
   .rack-work { display: block; }
-  .rack-stage { overflow: visible; }
+  .rack-stage {
+    overflow: visible;
+    --rack-inside: white;
+    --rack-line: color-mix(in srgb, var(--muted) 30%, white);
+    --rack-plate: color-mix(in srgb, var(--muted) 16%, white);
+    --rack-bay: color-mix(in srgb, var(--muted) 34%, white);
+    --rack-ink: var(--text);
+  }
+  .rack-stage .pn-lab { fill: white; stroke: color-mix(in srgb, var(--muted) 45%, white); stroke-width: 0.3; }
   .rack-stage-inner { zoom: var(--rack-print, 0.55); }
   .rack-tag-facts { padding-right: 0; }
   .rack-unit { border: 0; padding: 0; }
@@ -2146,7 +2199,7 @@
   position: relative;
   flex: 1 1 28rem;
   min-width: 0;
-  height: clamp(24rem, 76vh, 54rem);
+  height: clamp(24rem, calc(100dvh - 20rem), 60rem); /* passt unter Kopf und Leisten, ohne dass man zum Sockel rollen muss */
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -2329,16 +2382,32 @@
   border: 1px solid color-mix(in srgb, var(--pn-ink) 30%, var(--pn-body));
   border-radius: 2px;
 }
+/* Eigene Fronten (racks-fronts.js): Patchfeld, Server, NAS, USV … ohne Herstellerzeichnung. */
+.pn-body.is-own { fill: var(--rack-plate); stroke: var(--rack-edge); }
+.rk-panel.tone-light .pn-body.is-own:not(.is-block) { fill: var(--rack-plate-light); stroke: var(--rack-edge); stroke-width: 1; }
+.rk-panel.is-own { --pn-bay: var(--rack-bay); --pn-hole: var(--rack-hole); --pn-jack: var(--rack-hole); }
+.pn-line { fill: var(--rack-hole); opacity: 0.45; }
+.pn-screw { fill: var(--rack-metal); }
+.pn-frame { fill: var(--rack-metal); }
+.pn-lab { fill: color-mix(in srgb, var(--rack-ink) 82%, var(--rack-plate)); }
+.pn-ringout { fill: var(--rack-metal); }
+.pn-brush { fill: var(--rack-bay); }
+.pn-rocker { fill: var(--pn-brand); }
 /* Knöpfe über der Zeichnung: durchsichtig, die gezeichnete Buchse bleibt sichtbar. Frei: gedämpfte Nummer auf der dunklen
    Mulde; belegt: gefüllt, Nummer weiß und kräftiger — so stechen die belegten auch ohne Farbe heraus. */
 .port-area.is-panel .port { --port-fill: var(--pn-used); border-color: transparent; background: transparent; color: color-mix(in srgb, var(--pn-ink-dark) 76%, var(--pn-jack)); }
 .port-area.is-panel .port.connected { border-color: var(--port-fill); background: var(--port-fill); color: var(--accent-contrast); }
 .port-area.is-panel .port:is(.pending, .pt-gewaehlt) { border-color: var(--text); background: var(--text); color: var(--card); }
-.port-area.is-panel .port.pt-passend { border: 1.5px solid var(--accent); background: transparent; color: var(--pn-ink-dark); }
+/* „Passt“ leuchtet auf der dunklen Buchse: heller Rand und volle Nummer. */
+.port-area.is-panel .port.pt-passend { border: 2px solid color-mix(in srgb, var(--accent-solid) 42%, white); background: transparent; color: white; font-weight: var(--fw-semibold); }
 .port-area.is-panel .port.pt-hinweis { border: 1.5px dashed var(--pn-ink-dark); background: transparent; color: var(--pn-ink-dark); }
 /* Umriss-Buchsen (Instant On): belegt und Startpunkt füllen die Buchsenform statt eines Rechtecks (drei Flächen: Körper,
    Stufe, Raste; Raste oben = is-jack-u, unten = is-jack-d). */
 .port-area.is-panel .port:where(.is-jack-u, .is-jack-d, .is-jack-c) { border-radius: 0; }
+/* Ringe liegen in der Zeichnung mal auf dunkler, mal auf weißer Blende: heller Ring auf dunklem Saum. */
+.port-area.is-panel .port:is(.is-path, :focus-visible) { outline-color: white; box-shadow: 0 0 0 6px var(--rack-hole); }
+/* Nummer einer Steckdose („P3“): auf dunklem Feld, sonst liegen die Kontakte der Zeichnung im Text. */
+.rk-panel.is-own ~ .port.power .port-nr { padding: 1px 2px; border-radius: 2px; background: var(--rack-hole); color: white; }
 .port-area.is-panel .port:is(.is-jack-u, .is-jack-d):is(.connected, .pending, .pt-gewaehlt) {
   --jack-fill: var(--port-fill);
   --jack-at: 100%;

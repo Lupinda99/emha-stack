@@ -24,6 +24,7 @@
   // oder unten (o: d), als Ecken in Anteilen der Buchsenfläche; SFP als Käfig (o: c).
   const JACK_UP = [[0, 1], [0, 0.34], [0.17, 0.34], [0.17, 0.18], [0.3, 0.18], [0.3, 0], [0.7, 0], [0.7, 0.18], [0.83, 0.18], [0.83, 0.34], [1, 0.34], [1, 1]];
   const CAGE_IN = 1; // Rahmen des SFP-Käfigs in mm
+  const FRAME = 0.8; // Metallrahmen einer Buchse in mm
   // Zeichen in einem LED-Kästchen (wie in der Gerätegrafik): Wolke, Blitz oder ein Kürzel (UID, Spd, Stk, PoE).
   // Anteile der Kästchenfläche (0..1).
   const LED_BOLT = [[0.58, 0.12], [0.28, 0.55], [0.47, 0.55], [0.4, 0.88], [0.72, 0.42], [0.53, 0.42]];
@@ -42,6 +43,8 @@
     return JACK_UP.map(([fx, fy]) => [p.x + p.w * fx, p.y + p.h * (p.o === "d" ? 1 - fy : fy)]);
   }
   function outlineSocketSvg(p) {
+    // Metallrahmen um die Buchse (eigene Fronten): hebt sie auf der dunklen Blende ab.
+    if (p.fr) return `<rect class="pn-frame" x="${r2(p.x - FRAME)}" y="${r2(p.y - FRAME)}" width="${r2(p.w + 2 * FRAME)}" height="${r2(p.h + 2 * FRAME)}" rx="0.9"/>${outlineSocketSvg({ ...p, fr: 0 })}`;
     if (p.o === "c") {
       return `<rect class="pn-cage" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="0.4"/>`
         + `<rect class="pn-jack" x="${r2(p.x + CAGE_IN)}" y="${r2(p.y + CAGE_IN * 0.7)}" width="${r2(p.w - 2 * CAGE_IN)}" height="${r2(p.h - 1.4 * CAGE_IN)}"/>`;
@@ -117,11 +120,42 @@
     return Array.from({ length: n }, (_, i) => ({ x: it.x, y: r2(it.y + i * step), d: it.w }));
   }
 
+  // Teile der eigenen Fronten, die sich aus mehreren gleichen Formen zusammensetzen — als Rechtecke, für SVG und Canvas gleich.
+  const SLIT_STEP = 7;
+  function slitRects(it) {
+    const n = Math.max(1, Math.floor(it.w / SLIT_STEP));
+    return Array.from({ length: n }, (_, i) => ({ x: r2(it.x + i * SLIT_STEP), y: it.y, w: 2.6, h: it.h }));
+  }
+  function brushRects(it) {
+    const n = Math.floor(it.w / 3);
+    return Array.from({ length: n }, (_, i) => ({ x: r2(it.x + i * 3), y: r2(it.y + (i % 2 ? 1 : 0)), w: 1.2, h: r2(it.h - 1) }));
+  }
+  const screwSlots = (it) => [{ x: r2(it.x - it.r * 0.55), y: r2(it.y - 0.45), w: r2(it.r * 1.1), h: 0.9 }, { x: r2(it.x - 0.45), y: r2(it.y - it.r * 0.55), w: 0.9, h: r2(it.r * 1.1) }];
+  // Luftschlitze eines Einschubs: drei Linien oben bzw. links.
+  function bayLines(it) {
+    return [0, 1, 2].map((i) => ({ x: r2(it.x + it.w * 0.12), y: r2(it.y + 4 + i * Math.min(3.6, it.h * 0.16)), w: r2(it.w * 0.76), h: 1.1 }));
+  }
+  const rectSvg = (cls, r, rx) => `<rect class="${cls}" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"${rx ? ` rx="${rx}"` : ""}/>`;
+
   // Ein Bauteil (ohne Text) als SVG.
   function itemSvg(it, detail) {
     switch (it.t) {
+      case "ln":
+        return rectSvg("pn-line", it);
+      case "scr":
+        return `<circle class="pn-screw" cx="${it.x}" cy="${it.y}" r="${it.r}"/>` + (detail === "full" ? screwSlots(it).map((r) => rectSvg("pn-hole", r)).join("") : "");
+      case "lab":
+        return detail === "full" ? rectSvg("pn-lab", it, 0.4) : "";
+      case "sl":
+        return detail === "full" ? slitRects(it).map((r) => rectSvg("pn-hole", r, 1.2)).join("") : "";
+      case "brush":
+        return rectSvg("pn-hole", it, 1) + (detail === "full" ? brushRects(it).map((r) => rectSvg("pn-brush", r)).join("") : "");
+      case "ring":
+        return rectSvg("pn-ringout", it, 6) + rectSvg("pn-body is-own", { x: r2(it.x + 4), y: r2(it.y + 4), w: r2(it.w - 8), h: r2(it.h - 8) }, 3);
+      case "rk":
+        return rectSvg("pn-rocker", it, 1.5);
       case "body":
-        return `<rect class="pn-body${it.rim ? " is-soft" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r || 1}"/>`
+        return `<rect class="pn-body${it.rim ? " is-soft" : ""}${it.own ? " is-own" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r || 1}"/>`
           // Doppelkontur: zweite Linie innen.
           + (it.rim && detail === "full" ? `<rect class="pn-rim" x="${r2(it.x + it.rim)}" y="${r2(it.y + it.rim)}" width="${r2(it.w - 2 * it.rim)}" height="${r2(it.h - 2 * it.rim)}" rx="${r2(Math.max(0.5, (it.r || 1) - it.rim))}"/>` : "");
       case "ear": {
@@ -138,6 +172,8 @@
         const handle = it.v
           ? `<rect class="pn-handle" x="${r2(it.x + it.w * 0.2)}" y="${r2(it.y + it.h * 0.82)}" width="${r2(it.w * 0.6)}" height="${r2(Math.min(4, it.h * 0.05))}"/>`
           : `<rect class="pn-handle" x="${r2(it.x + it.w * 0.82)}" y="${r2(it.y + it.h * 0.2)}" width="${r2(Math.min(4, it.w * 0.05))}" height="${r2(it.h * 0.6)}"/>`;
+        // Eigene Front: Griff und Luftschlitze, kein Lämpchen — die Zeichnung weiß nichts vom Zustand des Geräts.
+        if (it.own) return rectSvg("pn-bay", it, 1.2) + (detail === "full" ? bayLines(it).map((r) => rectSvg("pn-hole", r)).join("") : "");
         const led = detail === "full" ? `<rect class="pn-led" x="${r2(it.x + 2)}" y="${r2(it.y + 2)}" width="1.8" height="1.8"/>` : "";
         return `<rect class="pn-bay" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.8"/>${handle}${led}`;
       }
@@ -154,6 +190,7 @@
       case "led":
         return detail === "full" ? `<rect class="pn-led${it.off ? " is-off" : ""}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.sq ? 0.4 : r2(it.w / 2)}"/>${ledIconSvg(it)}` : "";
       case "blk":
+        if (it.own) return rectSvg("pn-body is-own is-block", it, 0.8);
         // Portblock: abgesetzte Fläche hinter einer Buchsengruppe, bei zwei Reihen mit heller Trennlinie.
         return `<rect class="pn-blk" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="0.4"/>`
           + (it.sep && detail === "full" ? `<rect class="pn-sep" x="${it.x}" y="${it.sep}" width="${it.w}" height="0.45"/>` : "");
@@ -186,7 +223,8 @@
     const detail = opts.detail || "full";
     const tone = opts.tone === "light" ? "tone-light" : "tone-dark";
     const body = face.items.map((it) => itemSvg(it, detail)).join("");
-    return `<svg class="rk-panel ${tone}${opts.cls ? " " + opts.cls : ""}" viewBox="0 0 ${face.w} ${face.h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${body}</svg>`;
+    const own = face.items.some((it) => it.t === "body" && it.own) ? " is-own" : "";
+    return `<svg class="rk-panel ${tone}${own}${opts.cls ? " " + opts.cls : ""}" viewBox="0 0 ${face.w} ${face.h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${body}</svg>`;
   }
 
   // Beschriftungen als Anteil der Fläche: { x, y (Grundlinie), size (Anteil der Höhe), text, align }.
@@ -213,8 +251,43 @@
       ctx.fillStyle = fill;
       ctx.fillRect(X(it.x) + inset, Y(it.y) + inset, it.w * sx - 2 * inset, it.h * sy - 2 * inset);
     };
+    const circle = (x, y, r, fill) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(X(x), Y(y), r * Math.min(sx, sy), 0, Math.PI * 2);
+      ctx.fill();
+    };
+    const rounded = (it, r, fill) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(X(it.x), Y(it.y), it.w * sx, it.h * sy, r * Math.min(sx, sy));
+      else ctx.rect(X(it.x), Y(it.y), it.w * sx, it.h * sy);
+      ctx.fill();
+    };
     for (const it of face.items) {
-      if (it.t === "body") {
+      const hole = tones.ownHole || tones.hole;
+      if (it.t === "ln") {
+        ctx.globalAlpha = 0.45;
+        rect(it, hole);
+        ctx.globalAlpha = 1;
+      }
+      else if (it.t === "scr") {
+        circle(it.x, it.y, it.r, tones.metal || tones.ear);
+        for (const r of screwSlots(it)) rect(r, hole);
+      } else if (it.t === "lab") rounded(it, 0.4, tones.label || "#f3f5f4");
+      else if (it.t === "sl") for (const r of slitRects(it)) rounded(r, 1.2, hole);
+      else if (it.t === "brush") {
+        rounded(it, 1, hole);
+        for (const r of brushRects(it)) rect(r, tones.ownBay || tones.bay);
+      } else if (it.t === "ring") {
+        rounded(it, 6, tones.metal || tones.ear);
+        rounded({ x: it.x + 4, y: it.y + 4, w: it.w - 8, h: it.h - 8 }, 3, tones.own || tones.body);
+      } else if (it.t === "rk") rounded(it, 1.5, tones.rocker || tones.socket);
+      else if (it.own && it.t === "bay") {
+        rounded(it, 1.2, tones.ownBay || tones.bay);
+        for (const r of bayLines(it)) rect(r, hole);
+      } else if (it.own && (it.t === "body" || it.t === "blk")) rounded(it, it.r || 0.8, tones.own || tones.body);
+      else if (it.t === "body") {
         if (it.r && ctx.roundRect) {
           // Gerundetes Gehäuse: die Ecken zeigen die Fläche darunter.
           ctx.fillStyle = tones.body;
@@ -297,6 +370,7 @@
       }
       else if (it.t === "btn" || it.t === "slot") rect(it, tones.socket);
       else if (it.t === "p" && it.o) {
+        if (it.fr) rounded({ x: it.x - FRAME, y: it.y - FRAME, w: it.w + 2 * FRAME, h: it.h + 2 * FRAME }, 0.9, tones.metal || tones.ear);
         if (it.o === "c") {
           rect(it, tones.cage || tones.socket);
           ctx.fillStyle = tones.jack || tones.hole;

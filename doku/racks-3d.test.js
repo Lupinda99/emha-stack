@@ -185,7 +185,7 @@ const fakeTextures = () => {
     made.push(t);
     return t;
   };
-  return { made, face: () => mk(), scale: () => mk(), rail: () => mk(), top: () => mk(), marker: () => mk() };
+  return { made, face: () => mk(), scale: () => mk(), rail: () => mk(), top: () => mk(), marker: () => mk(), tag: () => mk(), shadow: () => mk() };
 };
 
 function camera(view) {
@@ -254,7 +254,7 @@ test("buildSceneGraph: Objektzahlen, Rahmen, Kabel je Verbindung, Geräte je Ger
   const st = g.stats();
   assert.equal(st.devices, 4);
   assert.equal(st.cables, 4);
-  assert.equal(tex.made.length, 4 * 2 + 2 + 4, "zwei Flächen je Gerät + HE-Zahlen + Lochraster + eine Marke je Kabelzweck");
+  assert.equal(tex.made.length, 4 * 2 + 2 + 4 + 1, "zwei Flächen je Gerät + HE-Zahlen + Lochraster + eine Marke je Kabelzweck + Schatten");
   assert.equal(st.textures, tex.made.length);
   assert.ok(st.geometries > 10 && st.materials > 10);
   assert.equal(g.root.scale.x, Lay.MM_TO_SCENE);
@@ -269,6 +269,14 @@ test("buildSceneGraph: Objektzahlen, Rahmen, Kabel je Verbindung, Geräte je Ger
     const size = mesh.geometry.boundingBox.getSize(new THREE.Vector3());
     assert.ok(Math.abs(size.x - box.widthMm) < 0.01 && Math.abs(size.z - box.depthMm) < 0.01);
   }
+  // Namensschilder: je eingebautem Gerät eines, von vorn und von hinten lesbar (nur im einzelnen Schrank, nicht im Raum)
+  const tagged = fakeTextures();
+  const t = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, tagged, { tags: 300 });
+  assert.equal(tagged.made.length, tex.made.length + 4);
+  t.dispose();
+  const room = fakeTextures();
+  T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, room, { floor: false }).dispose();
+  assert.equal(room.made.length, tex.made.length - 1, "der Raum hat seinen eigenen Boden");
   // ohne Texturen: Flächen einfarbig, keine Texturen
   const plain = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, null);
   assert.equal(plain.stats().textures, 0);
@@ -323,9 +331,11 @@ test("Auswahl: Gerät → Hülle um das Gerät, Kabel → Klickbalken und Markie
   // Kabel nach außerhalb: nur ein Ende
   g.setSelection({ type: "cable", id: 4 });
   assert.equal(ends.filter((e) => e.visible).length, 1);
-  // ausgeblendeter Zweck: keine Markierung
-  g.setHidden(new Set(["management"]));
-  assert.equal(ends.filter((e) => e.visible).length, 0);
+  // Ein gewähltes Kabel ist zu sehen, auch wenn sein Zweck ausgeblendet ist – ab Werk sind es alle.
+  g.setHidden(new Set(["management", "daten"]));
+  assert.equal(ends.filter((e) => e.visible).length, 1);
+  assert.equal(g.cables.get(4).visible.visible, true);
+  assert.equal(g.cables.get(1).visible.visible, false);
   g.setHidden(new Set());
   g.setSelection(null);
   assert.equal(g.cables.get(4).hit.visible, false);
@@ -361,7 +371,7 @@ test("dispose: alle Geometrien, Materialien und Texturen werden freigegeben, der
 });
 
 test("Neuaufbau (Theme-Wechsel): zweiter Graph aus anderer Palette, der erste bleibt unberührt freigebbar", () => {
-  const dark = { ...T.DEFAULT_PALETTE, card: "#1d242d", body: "#14191f", text: "#eef0ea" };
+  const dark = { ...T.DEFAULT_PALETTE, card: "#1d242d", body: "#14191f", text: "#eef0ea", rk: { ...T.DEFAULT_PALETTE.rk, plate: "#333a41" } };
   const a = T.buildSceneGraph(fixture.model, T.DEFAULT_PALETTE, null);
   const b = T.buildSceneGraph(fixture.model, dark, null);
   const colorOf = (g, id) => g.deviceMeshes.get(id).material[0].color.getHexString();

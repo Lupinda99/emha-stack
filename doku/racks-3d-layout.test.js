@@ -431,7 +431,7 @@ test("buildScene ist deterministisch und verändert die Eingaben nicht", () => {
 test("Browser-Ladeprobe: ohne module, nur window.dokuRack3dLayout", () => {
   const window = {};
   const ctx = vm.createContext({ window, console });
-  for (const f of ["racks-model.js", "racks-library.js", "racks-3d-layout.js"]) {
+  for (const f of ["racks-model.js", "racks-fronts.js", "racks-library.js", "racks-stage.js", "racks-3d-layout.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "public", f), "utf8"), ctx, { filename: f });
   }
   assert.equal(typeof window.dokuRack3dLayout.buildScene, "function");
@@ -654,4 +654,39 @@ test("faceTexture: Schriftgröße folgt der Fronthöhe, schmale Lücke macht kle
   assert.equal(top.depthMm, 90);
   assert.equal(top.text, "Oben");
   assert.ok(top.fontPx >= 14);
+});
+
+test("Kabelkanal: alle Spuren liegen zwischen Schiene und Holm, auch bei vielen Kabeln", () => {
+  const a = dev(1, { position_u: 1, port_count: 24 });
+  const b = dev(2, { position_u: 8, port_count: 24 });
+  const s = Lay.buildScene(rack, [a, b], a.ports.map((p, i) => conn(i + 1, p.id, b.ports[i].id)));
+  const xs = s.cables.flatMap((c) => c.points.map((p) => Math.abs(p.x))).filter((x) => x > s.frame.innerWidthMm / 2);
+  assert.ok(xs.length > 20);
+  const post = s.frame.widthMm / 2 - Lay.POST_MM;
+  assert.ok(Math.min(...xs) - 2.6 >= s.frame.innerWidthMm / 2, "nicht in der Schiene");
+  assert.ok(Math.max(...xs) + 2.6 <= post, "nicht im Holm");
+});
+
+test("Namensschilder: teilen sich vorn und hinten eine HE, trägt jede Seite nur ihres; ein Fachboden nennt seine Geräte", () => {
+  const devs = [
+    dev(1, { name: "Server", position_u: 1, mount_side: "front" }), dev(2, { name: "Leiste", position_u: 1, mount_side: "rear" }),
+    dev(3, { name: "Switch", position_u: 3, mount_side: "front" }),
+  ];
+  const tags = Object.fromEntries(Lay.nameTags(devs, Lay.buildScene(rack, devs, []).boxes).map((t) => [t.lines[0], [t.front, t.rear]]));
+  assert.deepEqual(tags, { Server: [true, false], Leiste: [false, true], Switch: [true, true] });
+});
+
+test("Kamera mit Namensschildern: Schilder und Geräte liegen im Bild, auch von hinten auf flache Geräte vorn", () => {
+  const few = [dev(1, { position_u: 1, depth_mm: 120 }), dev(2, { position_u: 2, depth_mm: 120 })];
+  const s = Lay.buildScene({ ...rack, height_u: 42 }, few, []);
+  const tags = 330;
+  for (const aspect of [0.9, 1.6]) for (const view of ["front", "rear"]) for (const focus of [true, false]) {
+    const p = Lay.cameraPose(view, s, { fov: 38, aspect, focus, tags });
+    const sign = view === "front" ? 1 : -1;
+    const depth = (p.position.z - sign * (s.frame.depthMm / 2)) * sign;
+    assert.ok(depth > 0, "Schild liegt vor der Kamera");
+    const outer = -sign * (s.frame.widthMm / 2 + Lay.TAG_GAP_MM + tags);
+    const share = Math.abs(outer - p.position.x) / (depth * Math.tan((38 * Math.PI) / 360) * aspect);
+    assert.ok(share <= 1, `${view}, ${focus ? "bestückt" : "ganz"}, ${aspect}: Schild bei ${share.toFixed(2)} der halben Bildbreite`);
+  }
 });

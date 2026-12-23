@@ -259,7 +259,7 @@
       }
       const own = M.sideOf(d) === side || box.desk;
       boxes.push({ id: d.id, device: d, ...box, own, shelf: SH.isShelf(d) });
-      const lay = LIB.portPositions(d);
+      const lay = LIB.builtPositions(d);
       for (const pl of lay.ports) {
         if (pl.rackFace !== side) continue;
         ports.push({ portId: pl.portId, deviceId: d.id, x: box.x + pl.x * box.w, y: box.y + pl.y * box.h, w: (pl.w || 0) * box.w, h: (pl.h || 0) * box.h, kind: pl.kind, nr: pl.kind === "rj45" ? pl.portNumber : null, routeY: box.y + box.h - 2 });
