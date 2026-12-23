@@ -236,7 +236,8 @@
 
   const portInfo = (g, portId) => {
     const hit = g.ports.get(portId);
-    return hit ? { portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel" } : null;
+    if (!hit) return null;
+    return { portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel", text: portText(g, portId), mark: P.markOf(hit.port), markNote: hit.port.mark_note || "" };
   };
 
   function portText(g, portId) {
@@ -412,7 +413,7 @@
     const sw = withPorts.find((d) => d.type === "switch" && d !== panel) || withPorts.find((d) => d !== panel);
     const lines = [TEMPLATE_HEAD.map(P.csvCell).join(";")];
     if (panel && sw) {
-      const free = (d) => dataPorts(d).filter((p) => !g.connByPort.has(p.id));
+      const free = (d) => dataPorts(d).filter((p) => P.isOpen(g, p.id));
       const fa = free(panel);
       const fb = free(sw);
       const rackName = (d) => (g.racks.get(d.rack_id) || { name: "" }).name;
@@ -429,7 +430,7 @@
       .filter((d) => (d.ports || []).length)
       .map((d) => {
         const ports = dataPorts(d);
-        return { id: d.id, rack: (g.racks.get(d.rack_id) || { name: "" }).name, name: d.name, type: d.type, total: ports.length, free: ports.filter((p) => !g.connByPort.has(p.id)).length };
+        return { id: d.id, rack: (g.racks.get(d.rack_id) || { name: "" }).name, name: d.name, type: d.type, total: ports.length, free: ports.filter((p) => P.isOpen(g, p.id)).length };
       })
       .sort((x, y) => x.rack.localeCompare(y.rack, "de", { numeric: true }) || x.name.localeCompare(y.name, "de", { numeric: true }));
   }

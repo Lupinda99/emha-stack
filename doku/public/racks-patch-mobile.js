@@ -67,9 +67,12 @@
     for (const p of sortedPorts(dev)) {
       const conn = g.connByPort.get(p.id) || null;
       const busy = !!conn;
+      // „Frei“ zeigt, wo man stecken kann: reservierte und defekte stehen nur unter „Alle“.
+      const open = P.isOpen(g, p.id);
       out.counts.alle++;
-      out.counts[busy ? "belegt" : "frei"]++;
-      if ((want === "frei" && busy) || (want === "belegt" && !busy)) continue;
+      if (busy) out.counts.belegt++;
+      else if (open) out.counts.frei++;
+      if ((want === "frei" && !open) || (want === "belegt" && !busy)) continue;
       const rear = P.rearOf(g, p.id);
       // Der Weg lohnt nur, wenn er über diesen Anschluss hinausführt (Kabel vorn oder Dose/Strecke hinten).
       const path = busy || rear ? P.pathText(g, P.tracePath(g, p.id)) : "";
@@ -77,7 +80,7 @@
         id: p.id, name: M.portShort(p, dev), display: M.portDisplay(p, dev), kind: p.kind || "rj45", label: String(p.label || "").trim(),
         busy, connId: conn ? conn.id : null,
         peer: busy ? P.hopPortText(g, conn.port_a_id === p.id ? conn.port_b_id : conn.port_a_id) : "",
-        rear: rear ? rear.text : "", path,
+        rear: rear ? rear.text : "", path, mark: P.markOf(p), markText: P.markText(p),
       };
       (p.kind === "power" ? out.power : out.data).push(row);
     }

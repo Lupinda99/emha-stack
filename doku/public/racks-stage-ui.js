@@ -90,12 +90,14 @@ function rackPortHtml(d, port, label, placed, geom, connections) {
   // Trägt der Port nur den Namen aus der Vorlage als Beschriftung, nicht doppelt nennen.
   const ownLabel = port.label && placed.name !== port.label && port.label !== kindWord && !(isExtra && kindWord.includes(port.label)) ? ` (${port.label})` : "";
   const peer = conn ? rackPeerText(port.id) : "";
+  // Reserviert oder defekt (racks-marks-ui.js): Zeichen am Anschluss, Wort und Grund im aria-label und im Hinweis.
+  const marked = window.dokuRackPatch.markText(port);
   const state = conn
-    ? [`verbunden${peer ? ` → ${peer}` : ""}`, window.dokuRackCables.vlanText(conn), conn.speed].filter(Boolean).join(", ")
-    : isPending ? RACK_START_WORD : "frei";
+    ? [`verbunden${peer ? ` → ${peer}` : ""}`, window.dokuRackCables.vlanText(conn), conn.speed, marked].filter(Boolean).join(", ")
+    : isPending ? RACK_START_WORD : marked || "frei";
   const name = `${kindLabel}${ownLabel}`;
   const color = vlanColorMode && conn && conn.vlan ? `;--port-fill:${vlanColor(conn.vlan)}` : "";
-  return `<button type="button" class="${cls}" data-port-id="${port.id}" style="--px:${placed.x};--py:${placed.y};--pw:${box.w}px;--ph:${box.h}px${nr ? `;--nr:${nr}px` : ""}${color}" data-name="${escapeHtml(name)}" aria-label="${escapeHtml(`${name} — ${state}`)}"><span class="port-nr">${label}</span></button>`;
+  return `<button type="button" class="${cls}" data-port-id="${port.id}" style="--px:${placed.x};--py:${placed.y};--pw:${box.w}px;--ph:${box.h}px${nr ? `;--nr:${nr}px` : ""}${color}" data-name="${escapeHtml(name)}" aria-label="${escapeHtml(`${name} — ${state}`)}"${marked ? ` data-free="${escapeHtml(marked)}"` : ""}><span class="port-nr">${label}</span>${rackMarkHtml(window.dokuRackPatch.markOf(port))}</button>`;
 }
 
 // Ein Gerät: Herstellerzeichnung oder schlichte Blende, darauf die Anschlüsse an ihren Plätzen.
@@ -319,7 +321,7 @@ function rackStageState(stage) {
   const { inner } = stage;
   const mark = (el, on) => {
     el.classList.toggle("pending", on);
-    el.setAttribute("aria-label", `${el.dataset.name} — ${on ? RACK_START_WORD : "frei"}`);
+    el.setAttribute("aria-label", `${el.dataset.name} — ${on ? RACK_START_WORD : el.dataset.free || "frei"}`);
   };
   inner.querySelectorAll(".port.pending").forEach((el) => mark(el, false));
   const start = !patchUi.on && pendingPortId !== null ? inner.querySelector(`.port[data-port-id="${pendingPortId}"]`) : null;
@@ -505,9 +507,13 @@ function rackPortTipHtml(portId) {
   if (!hit) return "";
   const M = window.dokuRackModel;
   const c = g.connByPort.get(portId);
+  const mark = window.dokuRackPatch.markOf(hit.port);
   const name = M.portDisplay(hit.port, hit.device);
-  const lines = [`<div class="rack-tip-head"><strong>${escapeHtml(hit.device.name)}</strong> <span>${escapeHtml(name)}</span><span class="rack-tip-state">${c ? "belegt" : "frei"}</span></div>`];
+  const lines = [`<div class="rack-tip-head"><strong>${escapeHtml(hit.device.name)}</strong> <span>${escapeHtml(name)}</span><span class="rack-tip-state">${c ? "belegt" : mark || "frei"}</span></div>`];
   if (hit.port.label && hit.port.label !== name) lines.push(`<div class="muted">${escapeHtml(hit.port.label)}</div>`);
+  // Der Zustand steht schon rechts oben; hier der Grund, an einem belegten Anschluss die ganze Markierung.
+  const why = c ? window.dokuRackPatch.markText(hit.port) : mark && hit.port.mark_note;
+  if (why) lines.push(`<div class="rack-tip-note">${escapeHtml(why)}</div>`);
   if (c) {
     const otherId = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
     const other = g.ports.get(otherId);
@@ -521,7 +527,7 @@ function rackPortTipHtml(portId) {
   } else {
     const rear = patchRearOf(portId);
     if (rear) lines.push(`<div class="muted">hinten: ${escapeHtml(rear.text)}</div>`);
-    if (meState.canWrite && !patchUi.on) lines.push(`<div class="muted">${pendingPortId === null ? "Klick beginnt ein Kabel" : pendingPortId === portId ? "Startpunkt – noch ein Klick hebt ihn auf" : "Klick verbindet mit dem Startpunkt"}</div>`);
+    if (meState.canWrite && !patchUi.on && !mark) lines.push(`<div class="muted">${pendingPortId === null ? "Klick beginnt ein Kabel" : pendingPortId === portId ? "Startpunkt – noch ein Klick hebt ihn auf" : "Klick verbindet mit dem Startpunkt"}</div>`);
   }
   if (patchUi.on && (patchUi.pending || patchUi.moving)) {
     const st = patchPortState(portId);
@@ -634,8 +640,17 @@ function rackStageWire(stage) {
     if (patchUi.on && ev.pointerType === "touch" && port.offsetWidth < 28 && meState.canWrite) return patchPickPort(Number(port.closest(".device").dataset.deviceId), ctx);
     ctx.clickPort(Number(port.dataset.portId));
   });
-  // Rechtsklick auf Schild oder Blende: dasselbe Menü wie „⋯“ (Playbook 7a).
+  // Rechtsklick auf Schild oder Blende: dasselbe Menü wie „⋯“ (Playbook 7a). Auf einem Anschluss: was dort geht.
   inner.addEventListener("contextmenu", (ev) => {
+    const port = meState.canWrite && ev.target.closest(".port");
+    if (port) {
+      const items = rackPortMenuItems(Number(port.dataset.portId), ws);
+      if (!items.length) return;
+      ev.preventDefault();
+      rackTipHide();
+      openRackMenu(port, items);
+      return;
+    }
     const el = ev.target.closest(".rack-tag-row, .device:not(.is-ghost)");
     if (!el || ev.target.closest("a")) return;
     ev.preventDefault();

@@ -51,7 +51,9 @@ function freePortsByDevice(devices, connections) {
   return devices
     .map((d) => {
       const free = d.ports.filter((p) => !connections.some((c) => c.port_a_id === p.id || c.port_b_id === p.id));
-      return { device: d, free };
+      // Reservierte und defekte stehen mit ihrem Grund darunter, nicht unter „frei“.
+      const { markOf } = window.dokuRackPatch;
+      return { device: d, free: free.filter((p) => !markOf(p)), marked: free.filter((p) => markOf(p)) };
     })
     .filter((entry) => entry.device.ports.length > 0);
 }
@@ -77,10 +79,12 @@ function openFreePortDialog(devices, connections) {
           if (power.length) parts.push(`${power.length} Stromanschl. frei: ${named(power)}`);
           if (extra.length) parts.push(`Sonderanschlüsse frei: ${named(extra)}`);
           if (!parts.length) parts.push("nichts frei");
+          const marks = entry.marked.map((p) => `${RMf.portDisplay(p, entry.device)} ${window.dokuRackPatch.markText(p)}`);
           return `<div class="list-row">
             <div>
               <div class="name">${escapeHtml(entry.device.name)}</div>
               <div class="meta">${parts.join(" · ")}</div>
+              ${marks.length ? `<div class="meta">${escapeHtml(marks.join(" · "))}</div>` : ""}
             </div>
           </div>`;
         })
@@ -432,6 +436,12 @@ function rackWorkCtx(ws, { reload, render, hash }) {
     anchorFor: (id) => view.querySelector(`.rack-stage .port[data-port-id="${id}"]`),
     focusPort: (id) => ctx.anchorFor(id)?.focus({ preventScroll: true }),
     clickPort: (id) => (patchUi.on ? patchClick(id, ctx) : onPortClick(id, ws)),
+    // Kabel an genau diesem Anschluss beginnen, auch wenn er reserviert ist (racks-marks-ui.js hat es schon gesagt).
+    beginCable: (id) => {
+      if (patchUi.on) return patchBegin(id, ctx, { reservedOk: true });
+      pendingPortId = id;
+      rackRedraw();
+    },
     openDetails: (id) => onPortClick(id, ws),
   };
   return ctx;
@@ -462,6 +472,7 @@ function rackStripHtml(ws) {
     <p class="patch-status" role="status" aria-live="polite"><span class="patch-step">Von</span> <strong>${escapeHtml(start.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(start.port, start.device))}</strong> <span>→ jetzt den zweiten Anschluss anklicken</span></p>
     <div class="cluster">
       <button type="button" class="btn btn-ghost btn-sm" data-strip-cross title="Zweiten Anschluss in einem anderen Schrank wählen">In anderem Schrank …</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-strip-mark title="Diesen Anschluss reservieren oder als defekt markieren">Markieren …</button>
       <button type="button" class="btn btn-secondary btn-sm" data-strip-cancel title="Esc">Abbrechen</button>
     </div>
   </div>`;
@@ -529,6 +540,11 @@ function rackStripWire(ws) {
   if (patchUi.on) patchWireBar(strip, ws.ctx);
   strip.querySelector("[data-patch-show-next]")?.addEventListener("click", () => view.querySelector("[data-rack-side-toggle]")?.click());
   strip.querySelector("[data-strip-cancel]")?.addEventListener("click", rackPendingCancel);
+  strip.querySelector("[data-strip-mark]")?.addEventListener("click", () => {
+    const start = findPort(ws.devices, pendingPortId);
+    rackPendingCancel();
+    if (start) openPortMarksDialog(start.device.id, ws.ctx, { portIds: [start.port.id] });
+  });
   strip.querySelector("[data-strip-cross]")?.addEventListener("click", () => {
     const startId = pendingPortId;
     openRackTargetPicker(ws.customerId, {
@@ -586,6 +602,7 @@ function rackDeviceMenuItems(m, device, ws) {
   if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
     items.push({ label: "Dosen und Rückseite …", onClick: () => openPatchOutletDialog(device.id, ws.ctx) });
   }
+  if (meState.canWrite && device.ports.length > 0) items.push({ label: "Anschlüsse markieren …", onClick: () => openPortMarksDialog(device.id, ws.ctx) });
   if (device.inventory) items.push({ label: "Inventar öffnen", href: `#/kunden/${rack.customer_id}/geraete/${device.inventory.id}` });
   items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
   if (meState.canWrite) items.push({ label: "Gerät löschen", danger: true, onClick: () => deleteRackDevice(device, devices) });
@@ -1074,6 +1091,11 @@ async function onPortClick(portId, ws) {
   // jetzt im Abschlussdialog (openCreateConnectionDialog), zusammen mit „Gegenstelle in anderem
   // Schrank", die aus dem Hinweisstreifen erreichbar ist, solange ein Port vorgemerkt ist.
   if (!meState.canWrite) return; // nur zum Ansehen da — der Hinweis am Anschluss sagt schon alles
+  // Markiert: am Anfang fragt ein Fenster am Anschluss, was werden soll; als Ziel lehnt ein defekter ab, ein reservierter steht
+  // mit seinem Grund im Dialog.
+  const mark = window.dokuRackPatch.markOf(found.port);
+  if (mark && pendingPortId === null) return openPortMarkWindow(portId, ws.ctx);
+  if (mark === "defekt" && pendingPortId !== portId) return stackDialog.warn(`${found.device.name}, ${window.dokuRackModel.portDisplay(found.port, found.device)} ist defekt${found.port.mark_note ? ` (${found.port.mark_note})` : ""}.`);
   if (pendingPortId === null || pendingPortId === portId) {
     pendingPortId = pendingPortId === portId ? null : portId;
     rackRedraw();
@@ -1132,12 +1154,15 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
   rackRedraw();
   const RM = window.dokuRackModel;
   const aPower = aFound.port.kind === "power";
+  // Reservierte Enden nennt der Dialog mit ihrem Grund; mit dem Verbinden gelten sie als eingelöst.
+  const reserved = [aId, bId].map((id) => patchUi.graph?.ports.get(id)).filter((hit) => hit && window.dokuRackPatch.markOf(hit.port) === "reserviert");
 
   openDialog(`
     <h2>Verbindung anlegen</h2>
     <p class="conn-peer">${escapeHtml(aFound.device.name)}, ${escapeHtml(RM.portDisplay(aFound.port, aFound.device))}
       →
       ${bFound ? `${escapeHtml(bFound.device.name)}, ${escapeHtml(RM.portDisplay(bFound.port, bFound.device))}` : escapeHtml(bText || "anderer Schrank")}</p>
+    ${reserved.map((hit) => `<p class="text-sm">! ${escapeHtml(`${hit.device.name}, ${RM.portDisplay(hit.port, hit.device)}: ${window.dokuRackPatch.markText(hit.port)}`)} — mit dem Verbinden ist die Reservierung eingelöst.</p>`).join("")}
     <form id="conn-form">
       ${rackConnPurposeFieldsHtml("conn", null, { power: aPower })}
       <div id="conn-net-fields"${aPower ? " hidden" : ""}>
@@ -1237,6 +1262,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
           note: fd.get("note"),
           trunk: !aPower && fd.get("trunk") === "on",
           tagged_vlans: aPower ? "" : fd.get("tagged_vlans"),
+          confirm: reserved.length > 0,
         }),
       });
       closeDialog();

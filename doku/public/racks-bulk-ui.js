@@ -17,7 +17,7 @@ function bulkDeviceOptions(selectedId) {
     groups.push(
       `<optgroup label="${escapeHtml(rack.name)}">${devs
         .map((d) => {
-          const free = B.dataPorts(d).filter((p) => !g.connByPort.has(p.id)).length;
+          const free = B.dataPorts(d).filter((p) => window.dokuRackPatch.isOpen(g, p.id)).length;
           return `<option value="${d.id}"${d.id === selectedId ? " selected" : ""}>${escapeHtml(d.name)}${typeWord(d) ? ` · ${typeWord(d)}` : ""} (${free} frei)</option>`;
         })
         .join("")}</optgroup>`
@@ -53,7 +53,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     return;
   }
   const here = (d) => !ctx.rackIds || ctx.rackIds.includes(d.rack_id);
-  const hasFree = (d) => B.dataPorts(d).some((p) => !g.connByPort.has(p.id));
+  const hasFree = (d) => B.dataPorts(d).some((p) => window.dokuRackPatch.isOpen(g, p.id));
   const pick = (type, not) =>
     all.find((d) => d !== not && here(d) && d.type === type && hasFree(d)) || all.find((d) => d !== not && d.type === type && hasFree(d)) || all.find((d) => d !== not && d.type === type);
   const first = g.devices.get(keep.devA) || pick("patchpanel") || all[0];
@@ -131,7 +131,8 @@ async function openPatchBulkDialog(ctx, keep = {}) {
   let checked = [];
 
   const stagedOf = (portId) => st.staged.findIndex((p) => p.a === portId || p.b === portId);
-  const taken = (portId) => g.connByPort.has(portId) || stagedOf(portId) >= 0;
+  // Für die Vorschläge zählen auch reservierte und defekte als vergeben; einen reservierten kann man trotzdem anklicken.
+  const taken = (portId) => !window.dokuRackPatch.isOpen(g, portId) || stagedOf(portId) >= 0;
   const devOf = (side) => g.devices.get(st.dev[side]);
 
   // Vorschlag für „Nächstes Paar": gewählter Anschluss links und der nächste freie rechts hinter dem zuletzt gesteckten.
@@ -161,9 +162,10 @@ async function openPatchBulkDialog(ctx, keep = {}) {
         const selected = st.sel && st.sel.portId === p.id;
         const hinted = !selected && sug && sug[side] === p.id && si < 0 && !conn;
         const state = conn ? "belegt" : si >= 0 ? "passend" : selected ? "gewaehlt" : "frei";
-        const word = conn ? "belegt" : si >= 0 ? `Nr. ${si + 1}` : selected ? "gewählt" : hinted ? "nächster" : "frei";
+        const mark = window.dokuRackPatch.markOf(p);
+        const word = conn ? "belegt" : si >= 0 ? `Nr. ${si + 1}` : selected ? "gewählt" : hinted ? "nächster" : mark || "frei";
         const other = conn ? (conn.port_a_id === p.id ? conn.port_b_id : conn.port_b_id === p.id ? conn.port_a_id : null) : null;
-        const title = conn ? `belegt → ${B.portText(g, other)}` : si >= 0 ? "vorgemerkt — Klick nimmt die Vormerkung zurück" : selected ? "gewählt — jetzt den Anschluss auf der anderen Seite wählen" : "frei";
+        const title = conn ? `belegt → ${B.portText(g, other)}` : si >= 0 ? "vorgemerkt — Klick nimmt die Vormerkung zurück" : selected ? "gewählt — jetzt den Anschluss auf der anderen Seite wählen" : window.dokuRackPatch.markText(p) || "frei";
         return `<button type="button" class="btn patch-pick pt pt-${state}${hinted ? " is-hint" : ""}" data-bulk-port="${p.id}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${M.portDisplay(p, dev)} — ${title}`)}"${conn ? ' aria-disabled="true"' : ""}>
           <span class="patch-pick-name">${escapeHtml(M.portShort(p, dev))}</span><span class="patch-pick-word">${escapeHtml(word)}</span></button>`;
       })
@@ -263,6 +265,8 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     if (conn) {
       const other = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
       st.status = `${B.portText(g, portId)} ist belegt (→ ${B.portText(g, other)}).`;
+    } else if (window.dokuRackPatch.markOf(g.ports.get(portId).port) === "defekt") {
+      st.status = `${B.portText(g, portId)}: ${window.dokuRackPatch.markText(g.ports.get(portId).port)}.`;
     } else if (stagedOf(portId) >= 0) {
       st.staged.splice(stagedOf(portId), 1);
       st.lastB = null;

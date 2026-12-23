@@ -250,7 +250,8 @@ async function openRackTargetPicker(customerId, opts) {
     .map((r) => ({
       rack: r.rack,
       devices: r.devices
-        .map((d) => ({ ...d, all: d.ports, ports: d.ports.filter((p) => !p.connected && p.id !== excludePortId) }))
+        // Freie zuerst, dann die reservierten (mit ihrem Grund); an einen defekten lässt sich nichts stecken.
+        .map((d) => ({ ...d, all: d.ports, ports: d.ports.filter((p) => !p.connected && p.id !== excludePortId && p.mark !== "defekt").sort((a, b) => !!a.mark - !!b.mark) }))
         .filter((d) => d.ports.length > 0),
     }))
     .filter((r) => r.devices.length > 0);
@@ -309,7 +310,7 @@ async function openRackTargetPicker(customerId, opts) {
     const r = usable[Number(rackSel.value)];
     const d = r.devices[Number(deviceSel.value)];
     portSel.innerHTML = d.ports
-      .map((p) => `<option value="${p.id}">${escapeHtml(portName(d, p))}${p.label ? " · " + escapeHtml(p.label) : ""}</option>`)
+      .map((p) => `<option value="${p.id}">${escapeHtml([portName(d, p), p.label, window.dokuRackPatch.markText(p)].filter(Boolean).join(" · "))}</option>`)
       .join("");
   }
   rackSel.addEventListener("change", fillDevices);
@@ -387,8 +388,8 @@ async function printRackPatchlist(deviceId) {
             <td>${escapeHtml(p.label || "")}</td>
             <td>${
               p.peer
-                ? escapeHtml(patchPeerText(p.peer))
-                : "frei"
+                ? escapeHtml([patchPeerText(p.peer), window.dokuRackPatch.markText(p)].filter(Boolean).join(" · "))
+                : escapeHtml(window.dokuRackPatch.markText(p) || "frei")
             }</td>
             <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>
             <td>${p.vlan === null || p.vlan === undefined ? "" : escapeHtml(String(p.vlan))}</td>

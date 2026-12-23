@@ -402,7 +402,7 @@ module.exports = function registerRackRoutes(app, deps) {
     let inventory = [];
     if (deviceIds.length > 0) {
       const portsRes = await pool.query(
-        `SELECT id, device_id, port_number, kind, label FROM ports WHERE device_id = ANY($1) ORDER BY device_id, kind, port_number`,
+        `SELECT id, device_id, port_number, kind, label, mark, mark_note FROM ports WHERE device_id = ANY($1) ORDER BY device_id, kind, port_number`,
         [deviceIds]
       );
       ports = portsRes.rows;
@@ -1407,7 +1407,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const head = headRes.rows[0];
 
     const { rows } = await pool.query(
-      `SELECT p.id, p.port_number AS nr, p.kind, p.label,
+      `SELECT p.id, p.port_number AS nr, p.kind, p.label, p.mark, p.mark_note,
               conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm, conn.cable_color,
               pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind, pd.library_model AS peer_model,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal,
@@ -1431,6 +1431,8 @@ module.exports = function registerRackRoutes(app, deps) {
         nr: p.nr,
         kind: p.kind,
         label: p.label,
+        mark: p.mark,
+        mark_note: p.mark_note,
         peer: p.peer_port === null || p.peer_port === undefined
           ? null
           : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, kind: p.peer_kind, ordinal: p.peer_ordinal, label: p.peer_label, model: p.peer_model },
@@ -1489,7 +1491,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const { rows } = await pool.query(
       `SELECT r.id AS rack_id, r.name AS rack_name, COALESCE(l.name, '') AS location_name,
               d.id AS device_id, d.name AS device_name, d.type AS device_type, d.position_u, d.library_model AS device_model,
-              p.id AS port_id, p.port_number, p.kind, p.label,
+              p.id AS port_id, p.port_number, p.kind, p.label, p.mark, p.mark_note,
               EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = p.id OR c.port_b_id = p.id) AS connected
          FROM racks r
          LEFT JOIN locations l ON l.id = r.location_id
@@ -1518,7 +1520,7 @@ module.exports = function registerRackRoutes(app, deps) {
         rack.devices.push(device);
       }
       if (row.port_id === null) continue;
-      device.ports.push({ id: row.port_id, nr: row.port_number, kind: row.kind, label: row.label, connected: row.connected });
+      device.ports.push({ id: row.port_id, nr: row.port_number, kind: row.kind, label: row.label, connected: row.connected, mark: row.mark, mark_note: row.mark_note });
     }
     res.json(racks);
   });
@@ -1561,10 +1563,12 @@ module.exports = function registerRackRoutes(app, deps) {
     // Belegt-Prüfung unter Sperre beider Ports (wie der Patch-Modus, rack-patch-routes.js): zwei gleichzeitige Stecker
     // auf denselben Port laufen nacheinander, der zweite sieht den ersten und bekommt 409.
     let rows;
+    let redeemed = [];
+    const ends = await cableLog.describePorts(pool, [portAId, portBId]);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[portAId, portBId]]);
+      const { rows: locked } = await client.query(`SELECT id, mark, mark_note FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[portAId, portBId]]);
       const existing = await client.query(
         `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
         [[portAId, portBId]]
@@ -1573,6 +1577,16 @@ module.exports = function registerRackRoutes(app, deps) {
         await client.query("ROLLBACK");
         return res.status(409).json({ error: "Mindestens ein Port ist bereits belegt" });
       }
+      // Markierte Anschlüsse (rack-patch-routes.js): defekt lehnt ab, reserviert fragt nach und gilt danach als eingelöst.
+      const marked = locked.filter((p) => p.mark).map((p) => ({ ...p, text: `${cableLog.endText(ends.get(p.id))} ist ${p.mark}${p.mark_note ? ` (${p.mark_note})` : ""}.` }));
+      const broken = marked.filter((p) => p.mark === "defekt");
+      redeemed = marked.filter((p) => p.mark === "reserviert");
+      if (broken.length || (redeemed.length && !req.body.confirm)) {
+        await client.query("ROLLBACK");
+        const list = broken.length ? broken : redeemed;
+        return res.status(409).json({ error: list.map((p) => p.text).join(" "), ...(broken.length ? {} : { needs_confirm: true, warnings: list.map((p) => p.text) }) });
+      }
+      if (redeemed.length) await client.query(`UPDATE ports SET mark = '', mark_note = '' WHERE id = ANY($1::int[])`, [redeemed.map((p) => p.id)]);
       ({ rows } = await client.query(
         `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
@@ -1607,15 +1621,15 @@ module.exports = function registerRackRoutes(app, deps) {
     );
     if (ctxRes.rows.length > 0) {
       const ctx = ctxRes.rows[0];
-      const ends = await cableLog.describePorts(pool, [portAId, portBId]);
       const [a, b] = [ends.get(portAId), ends.get(portBId)];
+      const notes = redeemed.map((p) => p.mark_note).filter(Boolean);
       await logAudit(pool, {
         customerId: ctx.customer_id,
         customerName: ctx.customer_name,
         entityType: "connection",
         entityName: cableLog.cableName(a, b),
         action: "created",
-        detail: viaAssistant(req, cableLog.cableDetail(a, b)),
+        detail: viaAssistant(req, cableLog.cableDetail(a, b, redeemed.length ? `Reservierung eingelöst${notes.length ? ` (${notes.join(", ")})` : ""}` : "")),
         actor: currentUser(req),
       });
     }

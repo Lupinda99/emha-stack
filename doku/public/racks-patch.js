@@ -7,6 +7,7 @@
 //   connections            ein Kabel zwischen zwei Ports (vorn gesteckt) – wie bisher, dazu cable_color (Mantelfarbe)
 //   patch_outlets          was HINTEN an einem Patchfeld-Port aufgelegt ist: Dose (label, room, location_id, note) oder
 //                          Strecke zu einem Port eines anderen Patchfelds (peer_port_id, je Ende eine Zeile)
+//   ports.mark, mark_note  reserviert oder defekt, mit Grund (Migration 202612240900_schrank_tausch_pruefung.sql)
 // Ein Patchfeld-Port gilt als durchgehend: wer vorn ankommt, geht hinten weiter (und umgekehrt). Daraus ergibt sich der
 // Weg „Dose 2.14 → PF1/14 → SW1/14" über beliebig viele Patchfelder.
 "use strict";
@@ -33,13 +34,43 @@
   const COLOR_IDS = COLORS.map((c) => c.id);
   const colorLabel = (id) => (COLORS.find((c) => c.id === id) || { label: "" }).label;
 
-  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96 };
+  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000 };
+
+  const str = (v) => (v === null || v === undefined ? "" : String(v));
 
   // Handelsübliche Patchkabel-Längen in cm: die Schätzung rundet auf die nächste auf.
   const STANDARD_LENGTHS_CM = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 2500, 3000, 4000, 5000];
   const U_CM = 4.445;
   const FACE_CM = 48.26;
   const RACK_W_CM = 60;
+
+  // ------------------------------------------------------------------ Markierung eines Anschlusses
+
+  // Reserviert (für etwas, das noch kommt): stecken nur nach Rückfrage, danach gilt die Reservierung als eingelöst.
+  // Defekt: nimmt kein Kabel mehr an. Vorschläge („nächster freier“, Reihe, Auffüllen) überspringen beide.
+  const MARKS = ["reserviert", "defekt"];
+  const MARK_LABELS = { reserviert: "Reserviert", defekt: "Defekt" };
+  const markOf = (port) => (port && MARKS.includes(port.mark) ? port.mark : "");
+  // „reserviert: Kamera Halle 2“, ohne Grund „defekt“; leer ohne Markierung.
+  const markText = (port) => {
+    const m = markOf(port);
+    return m ? `${m}${port.mark_note ? `: ${port.mark_note}` : ""}` : "";
+  };
+
+  // Markierung aus dem Rumpf prüfen ('' hebt sie auf). Rückgabe { error } oder { mark, note }.
+  function markFieldsFrom(body) {
+    const mark = str(body && body.mark).trim();
+    if (mark && !MARKS.includes(mark)) return { error: "Unbekannte Markierung." };
+    const note = mark ? str(body.note).trim() : "";
+    if (note.length > LIMITS.markNote) return { error: `Der Grund darf höchstens ${LIMITS.markNote} Zeichen haben.` };
+    return { mark, note };
+  }
+
+  // Frei und ohne Markierung – nur solche Anschlüsse schlägt doku vor.
+  function isOpen(g, portId) {
+    const hit = g.ports.get(portId);
+    return !!hit && !g.connByPort.has(portId) && !markOf(hit.port);
+  }
 
   // ------------------------------------------------------------------ Verträglichkeit
 
@@ -73,7 +104,8 @@
     return { level: "warn", text: `Ungewöhnliche Kombination: ${M.kindName(ka)} an ${M.kindName(kb)}.` };
   }
 
-  // Ablehnende Prüfung eines neuen Kabels. `a`/`b`: { portId, deviceId, kind, patch, customerId, busy (Text oder "") }.
+  // Ablehnende Prüfung eines neuen Kabels. `a`/`b`: { portId, deviceId, kind, patch, customerId, busy (Text oder ""),
+  // text (Name für Meldungen), mark, markNote }.
   // Rückgabe { errors: [Text], warnings: [Text] }.
   function checkConnect(a, b) {
     const errors = [];
@@ -84,6 +116,11 @@
     if (a.customerId !== undefined && b.customerId !== undefined && a.customerId !== b.customerId) errors.push("Die Ports gehören zu unterschiedlichen Kunden.");
     if (a.busy) errors.push(a.busy);
     if (b.busy && b.portId !== a.portId) errors.push(b.busy);
+    for (const e of a.portId === b.portId ? [a] : [a, b]) {
+      const why = e.markNote ? ` (${e.markNote})` : "";
+      if (e.mark === "defekt") errors.push(`${e.text || "Der Anschluss"} ist defekt${why}.`);
+      else if (e.mark === "reserviert") warnings.push(`${e.text || "Der Anschluss"} ist reserviert${why}.`);
+    }
     const c = compat(a, b);
     if (c.level === "error") errors.push(c.text);
     else if (c.level === "warn") warnings.push(c.text);
@@ -164,7 +201,6 @@
 
   // ------------------------------------------------------------------ Dosen
 
-  const str = (v) => (v === null || v === undefined ? "" : String(v));
   const MAX_ID = 2147483647;
 
   // Felder einer Dose aus dem Rumpf prüfen. Rückgabe { error } oder { label, room, location_id, note }.
@@ -401,7 +437,7 @@
   }
 
   const api = {
-    COLORS, COLOR_IDS, LIMITS, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
+    COLORS, COLOR_IDS, LIMITS, MARKS, MARK_LABELS, markOf, markText, markFieldsFrom, isOpen, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
     outletText, patchRows, labelRows, csvCell, isPatch,
   };

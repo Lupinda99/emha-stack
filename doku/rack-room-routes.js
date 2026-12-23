@@ -155,7 +155,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     )).rows : [];
     const deviceIds = devices.map((d) => d.id);
     const ports = deviceIds.length ? (await pool.query(
-      `SELECT id, device_id, port_number, kind, label FROM ports WHERE device_id = ANY($1::int[]) ORDER BY device_id, kind, port_number`,
+      `SELECT id, device_id, port_number, kind, label, mark, mark_note FROM ports WHERE device_id = ANY($1::int[]) ORDER BY device_id, kind, port_number`,
       [deviceIds]
     )).rows : [];
     const connections = deviceIds.length ? (await pool.query(

@@ -505,6 +505,15 @@
 .port-area.has-strip .port-rear::before { width: max(5px, calc(var(--ph) * 0.2)); height: max(4px, calc(var(--ph) * 0.17)); }
 .port-rear.is-nr::before { content: none; }
 .port-rear > b { font: var(--fw-semibold) var(--nr) / 1 var(--font-mono); letter-spacing: -0.02em; white-space: nowrap; }
+/* Markierung (racks-marks-ui.js), auch ohne Farbe zu unterscheiden: Ecke oben rechts = reserviert, Kreuz = defekt. */
+.port-mark { --mark: var(--warn-fill); position: absolute; inset: 0; pointer-events: none; }
+.port-mark.is-defekt { --mark: var(--danger); }
+.port-area.is-panel .port-mark.is-defekt, .port-mark.is-defekt.is-key { --mark: color-mix(in srgb, var(--danger-fill) 62%, white); }
+.port-mark.is-reserviert { --corner: max(8px, 44%); background: var(--mark); clip-path: polygon(calc(100% - var(--corner)) 0, 100% 0, 100% var(--corner)); }
+.port-mark.is-defekt { background: linear-gradient(to top right, transparent calc(50% - 1px), var(--mark) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 1px)), linear-gradient(to bottom right, transparent calc(50% - 1px), var(--mark) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 1px)); }
+.port-mark.is-key { position: relative; inset: auto; display: inline-block; box-sizing: border-box; width: 15px; height: 14px; border-radius: 2px; vertical-align: -2px; }
+.port-mark.is-key.is-defekt { background-color: var(--rack-hole); }
+.port-mark.is-key.is-reserviert { background: linear-gradient(to bottom left, var(--mark) 0 32%, var(--rack-hole) 32%); clip-path: none; }
 
 /* Patch-Modus. Solange kein Startpunkt gewählt ist, sieht der Schrank aus wie sonst. Danach treten Anschlüsse zurück, die
    als Ziel nicht in Frage kommen, und was passt, steht hell mit kräftigem Rand da; „passt mit Hinweis“ ist gestrichelt.
@@ -2477,6 +2486,9 @@
 /* Anschluss eines Geräts wählen (Finger): große Knöpfe (≥ 44 px), Zustand als Wort im Knopf. */
 .patch-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
 .btn.patch-pick { min-height: 48px; flex-direction: column; gap: 0; padding: var(--space-1); font-family: var(--font-mono); position: relative; border: 1px solid var(--border); }
+.patch-pick > .port-mark.is-reserviert { --corner: 14px; border-top-right-radius: inherit; }
+.patch-pick > .port-mark.is-defekt { inset: 4px 4px auto auto; width: 12px; height: 12px; }
+.btn.patch-pick.is-chosen { border-color: var(--accent-solid); background: var(--accent-wash-strong); box-shadow: inset 0 0 0 1px var(--accent-solid); font-weight: var(--fw-semibold); }
 .patch-pick-word { font-family: var(--font-sans); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
 /* Viele Kabel stecken (racks-bulk-ui.js): zwei Geräte nebeneinander, Zustand als Wort im Knopf und zusätzlich als Form. */
 .bulk-tabs { margin: 0 0 var(--space-3); }

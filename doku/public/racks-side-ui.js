@@ -127,7 +127,9 @@ function rackSideKeyHtml() {
   const { ws } = rackSide;
   const M = window.dokuRackModel;
   const key = (state, word) => `<li><span class="patch-key pt pt-${state}" aria-hidden="true"></span> ${word}</li>`;
-  const rear = patchRearCounts(ws.units.map((x) => x.rack.id));
+  const rackIds = ws.units.map((x) => x.rack.id);
+  const rear = patchRearCounts(rackIds);
+  const marks = rackMarkCounts(rackIds);
   const types = [...new Set(ws.devices.map((d) => d.type))];
   const purposes = window.dokuRackCables.purposeCounts(ws.connections);
   const list = (title, items) => (items.length ? `<h4>${title}</h4><ul class="rack-key">${items.join("")}</ul>` : "");
@@ -143,6 +145,7 @@ function rackSideKeyHtml() {
     ${list("Anschlüsse", [
       key("frei", "frei"), key("belegt", "belegt"),
       ...(patchUi.on ? [key("gewaehlt", "ausgewählt"), key("passend", "passt"), key("hinweis", "passt mit Hinweis"), key("unpassend", "passt nicht")] : []),
+      ...["reserviert", "defekt"].filter((m) => marks[m]).map((m) => `<li>${rackMarkHtml(m, "is-key")} ${m} (${marks[m]})</li>`),
       ...(rear.dose ? [`<li><i class="port-rear is-dose is-key" aria-hidden="true"></i> hinten: Dose (${rear.dose})</li>`] : []),
       ...(rear.strecke ? [`<li><i class="port-rear is-strecke is-key" aria-hidden="true"></i> hinten: Strecke (${rear.strecke})</li>`] : []),
     ])}

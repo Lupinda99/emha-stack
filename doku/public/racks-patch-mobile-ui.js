@@ -98,19 +98,21 @@ function patchMobileDevicesHtml(racks) {
 
 function patchMobilePortRowHtml(row, dev, pathIds) {
   const st = patchPortState(row.id);
-  const word = PATCH_MOBILE_WORDS[st.state] || st.state;
+  const word = (st.state === "frei" && row.mark) || PATCH_MOBILE_WORDS[st.state] || st.state;
   // Zweite Zeile: was am Anschluss hängt. Belegt → der ganze Weg; frei mit Dose/Strecke hinten → das; dazu die Beschriftung.
   const lines = [];
   // Bei benannten Anschlüssen (Herstellermodell) ist die Beschriftung oft der Name selbst — nicht doppelt zeigen.
   if (row.label && row.label !== row.name) lines.push(row.label);
   if (row.busy) lines.push(row.path && row.path.includes("→") ? row.path : `→ ${row.peer}`);
   else if (row.rear) lines.push(`hinten: ${row.rear}`);
+  // Grund der Markierung; während ein Ziel gesucht wird, nennt ihn schon die Zeile darunter.
+  if (row.markText && (row.busy || st.state === "frei") && row.markText !== word) lines.push(row.busy ? row.markText : row.markText.replace(/^\w+: /, ""));
   if (st.state === "unpassend" || st.state === "hinweis") lines.push(st.word.replace(/^passt (nicht|mit Hinweis): /, ""));
   if (pathIds.has(row.id)) lines.push("liegt auf dem gezeigten Weg");
   const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}${pathIds.has(row.id) ? " · liegt auf dem gezeigten Weg" : ""}`;
   const inner = `<span class="patch-m-nr">${escapeHtml(row.name)}</span>
       <span class="patch-m-main">
-        <span class="patch-m-state">${st.state === "frei" ? "" : `<span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> `}${escapeHtml(word)}</span>
+        <span class="patch-m-state">${st.state === "frei" ? rackMarkHtml(row.mark, "is-key") : `<span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> `}${escapeHtml(word)}</span>
         ${lines.map((l) => `<span class="patch-m-sub">${escapeHtml(l)}</span>`).join("")}
       </span>`;
   const onPath = pathIds.has(row.id);
@@ -139,7 +141,7 @@ function patchMobilePortsHtml(dev) {
       <button type="button" class="btn btn-ghost" data-pm-back><span aria-hidden="true">‹</span> Geräte</button>
       <h2 class="patch-m-h" tabindex="-1" data-pm-focus>${escapeHtml(dev.name)}</h2>
       ${nameRack && rack ? `<p class="muted text-sm patch-m-foreign">in Schrank ${escapeHtml(rack.name)}</p>` : ""}
-      ${meState.canWrite && dev.type === "patchpanel" && dev.ports.length ? `<button type="button" class="btn btn-secondary patch-m-rear" data-pm-outlets="${dev.id}">Dosen und Rückseite …</button>` : ""}
+      ${meState.canWrite && dev.ports.length ? `<div class="cluster patch-m-rear">${dev.type === "patchpanel" ? `<button type="button" class="btn btn-secondary btn-sm" data-pm-outlets="${dev.id}">Dosen und Rückseite …</button>` : ""}<button type="button" class="btn btn-secondary btn-sm" data-pm-marks="${dev.id}">Markieren …</button></div>` : ""}
     </div>
     <div class="segmented patch-m-filter" role="group" aria-label="Anschlüsse filtern">${seg("alle", "Alle")}${seg("frei", "Frei")}${seg("belegt", "Belegt")}</div>
     ${none ? `<p class="muted">${patchMobile.filter === "frei" ? "Kein freier Anschluss an diesem Gerät." : patchMobile.filter === "belegt" ? "An diesem Gerät ist nichts gesteckt." : "Dieses Gerät hat keine Anschlüsse."}</p>` : ""}
@@ -197,6 +199,7 @@ function renderPatchMobile(container, racks, ctx, headHtml) {
   };
   container.querySelectorAll("[data-pm-device]").forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.pmDevice))));
   container.querySelector("[data-pm-back]")?.addEventListener("click", () => show(null));
+  container.querySelector("[data-pm-marks]")?.addEventListener("click", (ev) => openPortMarksDialog(Number(ev.currentTarget.dataset.pmMarks), ctx));
   container.querySelector("[data-pm-outlets]")?.addEventListener("click", (ev) => openPatchOutletDialog(Number(ev.currentTarget.dataset.pmOutlets), ctx));
   container.querySelectorAll("[data-pm-filter]").forEach((b) =>
     b.addEventListener("click", () => {

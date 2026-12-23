@@ -42,6 +42,9 @@ const intOf = (v) => {
   return Number.isInteger(n) && n > 0 && n <= MAX_ID ? n : null;
 };
 
+// Aufzählung von Anschlüssen für Meldungen und Verlauf: „Port 1, Port 2 … (24 Anschlüsse)“.
+const portListText = (names) => (names.length > 6 ? `${names.slice(0, 5).join(", ")} … (${names.length} Anschlüsse)` : names.join(", "));
+
 const CONN_FIELDS = ["port_a_id", "port_b_id", "vlan", "cable_type", "speed", "note", "trunk", "tagged_vlans", "purpose", "length_cm", "cable_color"];
 
 // --- Rückgängig-Nachweis --------------------------------------------------------------------------------------------
@@ -92,12 +95,12 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       db.query(`SELECT id, name, height_u, depth_mm, room_id, room_row, room_pos, location_id FROM racks WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
       db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
-                d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count
+                d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
       ),
       db.query(
-        `SELECT p.id, p.device_id, p.port_number, p.kind, p.label
+        `SELECT p.id, p.device_id, p.port_number, p.kind, p.label, p.mark, p.mark_note
            FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY p.device_id, p.port_number`,
         [customerId]
       ),
@@ -117,7 +120,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const byDevice = new Map(devices.rows.map((d) => [d.id, { ...d, ports: [] }]));
     for (const p of ports.rows) {
       const d = byDevice.get(p.device_id);
-      if (d) d.ports.push({ id: p.id, port_number: p.port_number, kind: p.kind, label: p.label });
+      if (d) d.ports.push({ id: p.id, port_number: p.port_number, kind: p.kind, label: p.label, ...(p.mark ? { mark: p.mark, mark_note: p.mark_note } : {}) });
     }
     return {
       racks: racks.rows, devices: [...byDevice.values()], connections: connections.rows, outlets: outlets.rows, locations: locations.rows,
@@ -141,7 +144,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const ids = [...new Set(portIds)].sort((a, b) => a - b);
     if (!ids.length) return new Map();
     const { rows } = await client.query(
-      `SELECT p.id, p.kind, p.port_number, p.device_id, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id, r.name AS rack_name
+      `SELECT p.id, p.kind, p.port_number, p.device_id, p.mark, p.mark_note, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id, r.name AS rack_name
          FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
         WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id${lock ? " FOR UPDATE OF p" : ""}`,
       [ids, customerId]
@@ -155,6 +158,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     }
     return out;
   }
+
+  // Reservierungen, die ein Rückgängig-Schritt wieder einträgt: höchstens die beiden Enden des Kabels.
+  const marksFrom = (raw) => (Array.isArray(raw) ? raw : []).slice(0, 2)
+    .map((m) => ({ id: intOf(m && m.port_id), note: String((m && m.note) || "").slice(0, P.LIMITS.markNote) })).filter((m) => m.id);
 
   // Ein Steck-Schritt aus dem Rumpf. Rückgabe normalisierte Form oder wirft PatchError(400).
   function normalizeOp(raw, i) {
@@ -172,19 +179,21 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       return {
         op: "connect", a, b, raw: o, vlan: vlanRes.value, ...defaults,
         speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? parseVlanList(o.tagged_vlans).slice(0, 500) : "",
+        // Anschlüsse, deren Reservierung die Oberfläche schon genannt hat („Kabel stecken“ am reservierten Anschluss): nicht noch einmal fragen.
+        reserved: (Array.isArray(o.reserved) ? o.reserved : []).slice(0, 2).map(intOf).filter(Boolean),
       };
     }
     if (o.op === "disconnect") {
       const id = intOf(o.id);
       if (!id) throw new PatchError(400, `${at}Ungültige Verbindung.`);
-      return { op: "disconnect", id, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null };
+      return { op: "disconnect", id, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null, marks: marksFrom(o.marks) };
     }
     if (o.op === "move") {
       const id = intOf(o.id);
       const from = intOf(o.from_port_id);
       const to = intOf(o.to_port_id);
       if (!id || !from || !to) throw new PatchError(400, `${at}Umstecken braucht Verbindung, alten und neuen Port.`);
-      return { op: "move", id, from, to, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null };
+      return { op: "move", id, from, to, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null, marks: marksFrom(o.marks) };
     }
     throw new PatchError(400, `${at}Unbekannter Schritt.`);
   }
@@ -259,7 +268,9 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         const o = other ? ports.get(other) : null;
         return `${ports.get(id).text} ist schon belegt${o ? ` (→ ${o.text})` : ""}.`;
       };
-      const info = (p) => ({ portId: p.id, deviceId: p.device_id, kind: p.kind, patch: p.type === "patchpanel", customerId: p.customer_id });
+      const info = (p) => ({
+        portId: p.id, deviceId: p.device_id, kind: p.kind, patch: p.type === "patchpanel", customerId: p.customer_id, text: p.text, mark: p.mark, markNote: p.mark_note,
+      });
 
       // 1. Prüfen (Schritt für Schritt auf dem gedachten Zustand), nichts schreiben.
       const problems = [];
@@ -269,7 +280,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         if (o.op === "connect") {
           const pa = portOf(o.a);
           const pb = portOf(o.b);
-          const res = P.checkConnect({ ...info(pa), busy: busyText(o.a) }, { ...info(pb), busy: busyText(o.b) });
+          const end = (p) => ({ ...info(p), busy: busyText(p.id), ...(p.mark === "reserviert" && o.reserved.includes(p.id) ? { mark: "" } : {}) });
+          const res = P.checkConnect(end(pa), end(pb));
           const extras = rackModel.connectionExtrasFrom(o.raw, {}, [pa.kind, pb.kind]);
           // Sagt die Prüfung schon, was nicht geht (z. B. Strom an Daten), nicht noch einmal mit anderen Worten (Live-Prüfung 2026-12-21).
           if (extras.error) { if (!res.errors.length) res.errors.push(extras.error); }
@@ -319,7 +331,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const keep = c.port_a_id === o.from ? c.port_b_id : c.port_a_id;
           const pk = portOf(keep);
           const pt = portOf(o.to);
-          const res = P.checkConnect({ ...info(pk), busy: "" }, { ...info(pt), busy: busyText(o.to) });
+          // Das stehende Ende steckt schon: seine Markierung zählt hier nicht.
+          const res = P.checkConnect({ ...info(pk), busy: "", mark: "" }, { ...info(pt), busy: busyText(o.to) });
           res.errors.forEach((t) => problems.push(at + t));
           res.warnings.forEach((t) => warnings.push(at + t));
           busy.delete(o.from);
@@ -339,6 +352,23 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       // Name mit Anschluss, Detail mit Schrank: so sagt der Verlauf hinterher, was wo gesteckt war.
       const pairName = (a, b) => cableLog.cableName(ports.get(a).end, ports.get(b).end);
       const detail = (a, b, more) => cableLog.cableDetail(ports.get(a).end, ports.get(b).end, more);
+      // Ein Kabel an einem reservierten Anschluss löst die Reservierung ein. Rückgabe { text, marks }: Zusatz für den Verlauf und
+      // was ein Rückgängig wieder einträgt.
+      const redeem = async (...ids) => {
+        const hit = ids.map((id) => ports.get(id)).filter((p) => p.mark === "reserviert");
+        if (!hit.length) return { text: "", marks: undefined };
+        await client.query(`UPDATE ports SET mark = '', mark_note = '' WHERE id = ANY($1::int[])`, [hit.map((p) => p.id)]);
+        const marks = hit.map((p) => ({ port_id: p.id, note: p.mark_note }));
+        for (const p of hit) Object.assign(p, { mark: "", mark_note: "" });
+        const notes = marks.map((m) => m.note).filter(Boolean);
+        return { text: `Reservierung eingelöst${notes.length ? ` (${notes.join(", ")})` : ""}`, marks };
+      };
+      // Rückgängig: die Reservierung kommt zurück, wenn der Anschluss wieder frei und nicht inzwischen anders markiert ist.
+      const reserveAgain = async (o, ends) => {
+        for (const m of o.undoOk ? o.marks : []) {
+          if (ends.includes(m.id)) await client.query(`UPDATE ports SET mark = 'reserviert', mark_note = $2 WHERE id = $1 AND mark = ''`, [m.id, m.note]);
+        }
+      };
       for (const o of ops) {
         if (o.op === "connect") {
           const { rows } = await client.query(
@@ -347,8 +377,9 @@ module.exports = function registerRackPatchRoutes(app, deps) {
             [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color]
           );
           results.push({ op: "connect", connection: rows[0] });
-          undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session) });
-          audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: detail(o.a, o.b, label) });
+          const kept = await redeem(o.a, o.b);
+          undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session), marks: kept.marks });
+          audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: detail(o.a, o.b, [label, kept.text].filter(Boolean).join(" · ")) });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
           // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
@@ -356,6 +387,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
             table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id),
           });
           const fresh = !!o.undoOk;
+          await reserveAgain(o, [c.port_a_id, c.port_b_id]);
           results.push({ op: "disconnect", id: c.id });
           const back = { op: "connect" };
           for (const f of CONN_FIELDS) back[f] = c[f];
@@ -366,8 +398,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
           const { rows } = await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2 RETURNING *`, [o.to, c.id]);
           results.push({ op: "move", connection: rows[0] });
-          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session) });
-          audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: detail(o.keep, o.to, `Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`) });
+          await reserveAgain(o, [o.from]);
+          const kept = await redeem(o.to);
+          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session), marks: kept.marks });
+          audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: detail(o.keep, o.to, [`Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`, kept.text].filter(Boolean).join(" · ")) });
         }
       }
       await client.query("COMMIT");
@@ -382,6 +416,62 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       await logAudit(pool, { customerId, customerName: name, entityType: "connection", entityName: a.entityName, action: a.action, detail: a.detail, actor });
     }
     res.json({ results, undo });
+  });
+
+  // --- Anschlüsse markieren ----------------------------------------------------------------------------------------
+  //
+  // PUT /api/devices/:id/port-marks  { port_ids: [id], mark: 'reserviert' | 'defekt' | '', note }
+  // Setzt oder löst die Markierung mehrerer Anschlüsse eines Geräts in einem Schritt (ein Eintrag im Verlauf). Reservieren
+  // geht nur an freien Anschlüssen; defekt kann auch einer sein, in dem noch ein Kabel steckt.
+  app.put("/api/devices/:id/port-marks", async (req, res) => {
+    const deviceId = intOf(req.params.id);
+    const { rows: found } = deviceId
+      ? await pool.query(
+        `SELECT d.id, d.name, r.name AS rack_name, r.customer_id, c.name AS customer_name
+           FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id WHERE d.id = $1`,
+        [deviceId]
+      )
+      : { rows: [] };
+    if (!found.length) return res.status(404).json({ error: "Gerät nicht gefunden" });
+    const device = found[0];
+    const fields = P.markFieldsFrom(req.body);
+    if (fields.error) return res.status(400).json({ error: fields.error });
+    const ids = [...new Set((Array.isArray(req.body.port_ids) ? req.body.port_ids : []).map(intOf))];
+    if (!ids.length) return res.status(400).json({ error: "Bitte mindestens einen Anschluss wählen." });
+    if (ids.some((id) => !id) || ids.length > P.LIMITS.markPorts) return res.status(400).json({ error: "Ungültige Anschlüsse." });
+    let changed = [];
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const ports = await lockPorts(client, device.customer_id, ids);
+      if (ids.some((id) => !ports.has(id) || ports.get(id).device_id !== deviceId)) throw new PatchError(404, "Anschluss nicht gefunden. Bitte neu laden.");
+      const list = [...ports.values()].sort((a, b) => a.port_number - b.port_number);
+      if (fields.mark === "reserviert") {
+        const { rows } = await client.query(
+          `SELECT p.id FROM ports p WHERE p.id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = p.id OR c.port_b_id = p.id)`, [ids]
+        );
+        const busy = list.filter((p) => rows.some((r) => r.id === p.id)).map((p) => p.end.port);
+        if (busy.length) throw new PatchError(409, `Reservieren lässt sich nur ein freier Anschluss. Belegt: ${portListText(busy)}.`);
+      }
+      changed = list.filter((p) => p.mark !== fields.mark || p.mark_note !== fields.note);
+      if (changed.length) await client.query(`UPDATE ports SET mark = $2, mark_note = $3 WHERE id = ANY($1::int[])`, [changed.map((p) => p.id), fields.mark, fields.note]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (err instanceof PatchError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (changed.length) {
+      const names = portListText(changed.map((p) => p.end.port));
+      const what = fields.mark ? `${names} ${fields.mark}${fields.note ? `: ${fields.note}` : ""}` : `Markierung aufgehoben: ${names}`;
+      await logAudit(pool, {
+        customerId: device.customer_id, customerName: device.customer_name, entityType: "device", entityName: device.name, action: "updated",
+        detail: cableLog.inRack(device.rack_name, what), actor: currentUser(req),
+      });
+    }
+    res.json({ port_ids: ids, mark: fields.mark, mark_note: fields.note, changed: changed.length });
   });
 
   // --- Dosen und Strecken auf der Rückseite ------------------------------------------------------------------------

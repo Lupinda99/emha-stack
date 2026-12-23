@@ -105,7 +105,7 @@ test("Einbindung: Liste nur unter 640 px und nur im Patch-Modus, gesteckt wird �
   assert.doesNotMatch(ui, /api\(/, "die Handy-Ansicht schreibt nie selbst");
   // Zustand als Zeichen UND Wort.
   assert.match(ui, /patch-key pt pt-\$\{st\.state\}/);
-  assert.match(ui, /st\.state === "frei" \? ""/, "frei steht nur als Wort: das leere K채stchen s채he wie ein Ankreuzfeld aus");
+  assert.match(ui, /st\.state === "frei" \? rackMarkHtml\(row\.mark/, "frei steht nur als Wort (das leere K채stchen s채he wie ein Ankreuzfeld aus), reserviert und defekt mit ihrem Zeichen");
   assert.match(ui, /PATCH_MOBILE_WORDS/);
   // Lesende: freie Anschl체sse sind keine Schaltfl채che.
   assert.match(ui, /!meState\.canWrite && !row\.busy/);

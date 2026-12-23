@@ -111,7 +111,10 @@ function patchPortText(portId) {
 function patchPortInfo(portId) {
   const hit = patchUi.graph && patchUi.graph.ports.get(portId);
   if (!hit) return null;
-  return { portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel" };
+  return {
+    portId, deviceId: hit.device.id, kind: hit.port.kind, patch: hit.device.type === "patchpanel",
+    text: patchPortText(portId), mark: window.dokuRackPatch.markOf(hit.port), markNote: hit.port.mark_note || "",
+  };
 }
 
 // Lage eines Ports für die Längenschätzung (racks-patch.js estimateLengthCm): am echten Gerät, nicht in der Zeichnung – das Kabel zu
@@ -139,15 +142,16 @@ function patchPortLocation(portId) {
 function patchPortState(portId) {
   const g = patchUi.graph;
   if (!g) return { state: "frei", word: "frei" };
+  const P = window.dokuRackPatch;
   const busy = g.connByPort.get(portId);
+  const marked = P.markText(g.ports.get(portId)?.port);
   const ref = patchUi.moving ? { portId: patchUi.moving.keepPortId } : patchUi.pending;
   if (patchUi.pending && patchUi.pending.portId === portId) return { state: "gewaehlt", word: "ausgewählt (Startpunkt)" };
   if (patchUi.moving && patchUi.moving.fromPortId === portId) return { state: "gewaehlt", word: "wird umgesteckt" };
-  if (busy) return { state: "belegt", word: `belegt → ${window.dokuRackPatch.hopPortText(g, busy.port_a_id === portId ? busy.port_b_id : busy.port_a_id)}` };
-  if (!ref) return { state: "frei", word: "frei" };
-  const a = patchPortInfo(ref.portId);
-  const b = patchPortInfo(portId);
-  const res = window.dokuRackPatch.checkConnect({ ...a, busy: "" }, { ...b, busy: "" });
+  if (busy) return { state: "belegt", word: `belegt → ${P.hopPortText(g, busy.port_a_id === portId ? busy.port_b_id : busy.port_a_id)}${marked ? `, ${marked}` : ""}` };
+  if (!ref) return { state: "frei", word: marked || "frei" };
+  // Die Markierung des Startpunkts ist schon beantwortet (racks-marks-ui.js), hier zählt die des Ziels.
+  const res = P.checkConnect({ ...patchPortInfo(ref.portId), busy: "", mark: "" }, { ...patchPortInfo(portId), busy: "" });
   if (res.errors.length) return { state: "unpassend", word: `passt nicht: ${res.errors[0]}` };
   if (res.warnings.length) return { state: "hinweis", word: `passt mit Hinweis: ${res.warnings[0]}` };
   return { state: "passend", word: "frei, passt" };
@@ -165,7 +169,7 @@ function patchDecorate(container) {
     el.classList.remove(...[...el.classList].filter((c) => /^pt-/.test(c)));
     el.classList.add("pt", `pt-${st.state}`);
     const conn = patchUi.graph.connByPort.get(id);
-    const filtered = (patchUi.filterFree && st.state === "belegt") || (patchUi.filterPurpose && conn && M.effectivePurpose(conn) !== patchUi.filterPurpose);
+    const filtered = (patchUi.filterFree && !window.dokuRackPatch.isOpen(patchUi.graph, id) && st.state !== "gewaehlt") || (patchUi.filterPurpose && conn && M.effectivePurpose(conn) !== patchUi.filterPurpose);
     el.classList.toggle("pt-filtered", !!filtered);
     el.setAttribute("aria-label", `${el.dataset.name} — ${st.word}`);
   });
@@ -467,8 +471,9 @@ async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
     return res;
   } catch (err) {
     if (err && err.status === 409 && err.data && err.data.needs_confirm) {
-      const list = (err.data.warnings || []).slice(0, 6).join("\n");
-      const ok = await stackDialog.confirm(`${list}${(err.data.warnings || []).length > 6 ? "\n…" : ""}\n\nTrotzdem stecken?`, { title: "Ungewöhnliche Verbindung", confirmLabel: "Trotzdem stecken" });
+      const warnings = err.data.warnings || [];
+      const title = warnings.every((w) => / ist reserviert/.test(w)) ? "Reservierter Anschluss" : "Ungewöhnliche Verbindung";
+      const ok = await stackDialog.confirm(`${warnings.slice(0, 6).join("\n")}${warnings.length > 6 ? "\n…" : ""}\n\nTrotzdem stecken?`, { title, confirmLabel: "Trotzdem stecken" });
       if (!ok) return null;
       return patchRun(customerId, ops, { label, confirmed: true });
     }
@@ -491,6 +496,14 @@ async function patchUndo(ctx) {
   await ctx.reload();
 }
 
+// Startpunkt eines neuen Kabels. `reservedOk`: der Anschluss ist reserviert, und genau dieses Kabel soll hinein (racks-marks-ui.js).
+function patchBegin(portId, ctx, { reservedOk = false } = {}) {
+  patchUi.pending = { portId, text: patchPortText(portId), reservedOk };
+  patchUi.status = "";
+  ctx.redraw();
+  ctx.focusPort?.(portId);
+}
+
 // Klick (oder Enter) auf einen Anschluss im Patch-Modus.
 async function patchClick(portId, ctx) {
   const g = patchUi.graph;
@@ -510,17 +523,15 @@ async function patchClick(portId, ctx) {
   }
   if (busy) return patchShowConnection(portId, ctx);
   if (!patchUi.pending) {
-    patchUi.pending = { portId, text: patchPortText(portId) };
-    patchUi.status = "";
-    ctx.redraw();
-    ctx.focusPort?.(portId);
-    return;
+    if (window.dokuRackPatch.markOf(g.ports.get(portId).port)) return openPortMarkWindow(portId, ctx);
+    return patchBegin(portId, ctx);
   }
   if (patchUi.pending.portId === portId) return patchCancel(ctx);
   const st = patchPortState(portId);
   if (st.state === "unpassend") return stackDialog.warn(st.word.replace(/^passt nicht: /, ""));
   const a = patchUi.pending.portId;
   const op = patchConnectOp(a, portId);
+  if (patchUi.pending.reservedOk) op.reserved = [a];
   const res = await patchRun(patchUi.customerId, [op], { label: `${patchPortText(a)} ↔ ${patchPortText(portId)}` });
   if (!res) return;
   patchUi.pending = null;
@@ -627,7 +638,7 @@ function pickButtonsHtml(ports, dev) {
       const rear = patchRearOf(p.id);
       const word = rear ? `${st.word}${PATCH_REAR_SEP}${rear.text}` : st.word;
       return `<button type="button" class="btn patch-pick pt pt-${st.state}${rear ? " has-rear" : ""}" data-pick="${p.id}" title="${escapeHtml(word)}" aria-label="${escapeHtml(`${M.portDisplay(p, dev)} — ${word}`)}">
-          <span class="patch-pick-name">${escapeHtml(M.portShort(p, dev))}</span><span class="patch-pick-word">${escapeHtml(st.state === "belegt" ? "belegt" : st.state === "gewaehlt" ? "gewählt" : st.state === "unpassend" ? "passt nicht" : st.state === "hinweis" ? "Hinweis" : "frei")}</span></button>`;
+          <span class="patch-pick-name">${escapeHtml(M.portShort(p, dev))}</span><span class="patch-pick-word">${escapeHtml(st.state === "belegt" ? "belegt" : st.state === "gewaehlt" ? "gewählt" : st.state === "unpassend" ? "passt nicht" : st.state === "hinweis" ? "Hinweis" : window.dokuRackPatch.markOf(p) || "frei")}</span></button>`;
     })
     .join("");
 }
@@ -680,7 +691,7 @@ function patchPortOptions(deviceId, selectedId) {
   const M = window.dokuRackModel;
   return [...dev.ports]
     .sort((a, b) => a.port_number - b.port_number)
-    .map((p) => `<option value="${p.id}"${p.id === selectedId ? " selected" : ""}>${escapeHtml(M.portDisplay(p, dev))}${g.connByPort.has(p.id) ? " (belegt)" : ""}</option>`)
+    .map((p) => `<option value="${p.id}"${p.id === selectedId ? " selected" : ""}>${escapeHtml(M.portDisplay(p, dev))}${g.connByPort.has(p.id) ? " (belegt)" : window.dokuRackPatch.markOf(p) ? ` (${window.dokuRackPatch.markOf(p)})` : ""}</option>`)
     .join("");
 }
 
@@ -695,7 +706,7 @@ function openPatchRowDialog(ctx) {
     stackDialog.notice("Für „Reihe patchen“ braucht es zwei Geräte mit Anschlüssen.");
     return;
   }
-  const firstFree = (d) => ([...d.ports].sort((a, b) => a.port_number - b.port_number).find((p) => !g.connByPort.has(p.id)) || d.ports[0]).id;
+  const firstFree = (d) => ([...d.ports].sort((a, b) => a.port_number - b.port_number).find((p) => window.dokuRackPatch.isOpen(g, p.id)) || d.ports[0]).id;
   openDialog(`
     <h2>Reihe patchen</h2>
     <p class="muted">Steckt mehrere Kabel der Reihe nach, z. B. Patchfeld-Ports 1–24 auf Switch-Ports 1–24. Erst Vorschau, dann ein Schritt — es wird alles gesteckt oder nichts.</p>
