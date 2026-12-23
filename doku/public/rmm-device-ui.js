@@ -244,13 +244,14 @@ function oidValuesHtml(d) {
   return `<ul class="run-list">${d.oids.map((o) => `<li>${escapeHtml(o.label)}: ${o.value == null ? "–" : escapeHtml(`${o.value}${o.unit ? ` ${o.unit}` : ""}`)} ${oidStateBadge(o)}</li>`).join("")}</ul>`;
 }
 
-async function mountDeviceSnmp(el, device) {
+// onlyExisting: ohne eingerichtetes Ziel bleibt die Karte weg (Windows-Rechner ohne Agent – dort hilft der Agent, nicht SNMP).
+async function mountDeviceSnmp(el, device, { onlyExisting = false } = {}) {
   if (!el) return;
   let s;
   try { s = await api(`/api/devices/${device.id}/snmp`); } catch { el.innerHTML = ""; return; }
   const t = s.target;
   const mayEdit = can("rmm.checks.edit");
-  if (!t && !mayEdit) { el.innerHTML = ""; return; }
+  if (!t && (!mayEdit || onlyExisting)) { el.innerHTML = ""; return; }
   const d = t && t.data ? t.data : {};
   const fresh = t && t.collected_at && Date.now() - new Date(t.collected_at).getTime() < 20 * 60000;
   const status = !t ? "" : !t.collected_at ? rmmStatusBadge("info", "noch kein Ergebnis") : !fresh ? rmmStatusBadge("warn", "veraltet") : t.ok ? rmmStatusBadge("ok", "antwortet") : rmmStatusBadge("danger", `keine Antwort${t.error ? `: ${t.error}` : ""}`);

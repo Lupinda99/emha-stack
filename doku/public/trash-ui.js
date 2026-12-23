@@ -1,7 +1,7 @@
 // --- Papierkorb der IT-Dokumentation ------------------------------------------------------------
 // Runde 3, Spec §4.2: Gelöschte Geräte, Benutzer, Zugänge, Lizenzen und VLANs landen seit Aufgabe 3
 // nicht mehr im Nichts, sondern 30 Tage lang in `record_trash`. Diese Datei ist die Oberfläche dazu:
-// ein Eintrag „Papierkorb (n)" im Werkzeuge-Menü der IT-Dokumentation öffnet `openTrashDialog`.
+// der Eintrag „Papierkorb“ im Mehr-Menü des Kunden (customer-tabs-ui.js, auf jedem Reiter) öffnet `openTrashDialog`.
 //
 // Bewusst ein Dialog und keine eigene Seite: der Papierkorb ist eine seltene Handlung, und man will
 // nach dem Wiederherstellen dort weitermachen, wo man war — die Liste dahinter wird über
@@ -21,7 +21,7 @@ async function loadTrashCount(customerId) {
 // gibt; fehlt sie, wird dieselbe Stelle mit denselben Klassen aus tokens.css selbst gebaut, damit
 // der Hinweis nicht von der Anwesenheit einer fremden Datei abhängt.
 function showTrashToast(message) {
-  const text = message || "In den Papierkorb verschoben — Werkzeuge › Papierkorb";
+  const text = message || "In den Papierkorb verschoben — Mehr › Papierkorb";
   if (window.stackShell && typeof window.stackShell.toast === "function") {
     window.stackShell.toast(text);
     return;

@@ -56,11 +56,16 @@ test("activeNav: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Datenpflege 
     ["#/einstellungen/vorlagen", "einstellungen", false],
   ];
   for (const [hash, key, exact] of cases) assert.deepEqual(M.activeNav(hash), { key, exact }, hash);
-  assert.equal(M.activeNav("#/schrank/7").key, null);
+  // Schrank und Raum gehören zu einem Kunden (seit 2026-12-23): die Leiste zeigt, wo man ist.
+  assert.deepEqual(M.activeNav("#/schrank/7"), { key: "kunden", exact: false });
+  assert.deepEqual(M.activeNav("#/raum/3?seite=hinten"), { key: "kunden", exact: false });
   assert.equal(M.activeNav("#/gibt-es-nicht").key, null);
 });
 
-test("historyTarget: Gerät oder Kunde, sonst nichts", () => {
+test("historyTarget: Gerät, Kunde, Schrank oder Raum, sonst nichts", () => {
+  assert.deepEqual(M.historyTarget("#/schrank/32"), { kind: "rack", ref: "32" });
+  assert.deepEqual(M.historyTarget("#/schrank/32?neben=33&modus=patchen"), { kind: "rack", ref: "32" });
+  assert.deepEqual(M.historyTarget("#/raum/3"), { kind: "room", ref: "3" });
   assert.deepEqual(M.historyTarget("#/kunden/33"), { kind: "customer", ref: "33" });
   assert.deepEqual(M.historyTarget("#/kunden/33/it-doku?tab=netzwerk"), { kind: "customer", ref: "33" });
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete"), { kind: "customer", ref: "33" });
@@ -71,12 +76,15 @@ test("historyTarget: Gerät oder Kunde, sonst nichts", () => {
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete/r7"), { kind: "device", ref: "33:r7" });
   // Bericht ist keine Geräteadresse: der Kunde zählt
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete/bericht"), { kind: "customer", ref: "33" });
-  for (const h of ["#/rmm", "#/kunden", "#/", "", "#/fristen", "#/verlauf/7", "#/einstellungen", "#/kunden/33/abbau", "#/kunden/0", "#/kunden/abc", "#/schrank/3"]) {
+  for (const h of ["#/rmm", "#/kunden", "#/", "", "#/fristen", "#/verlauf/7", "#/einstellungen", "#/kunden/33/abbau", "#/kunden/0", "#/kunden/abc", "#/schrank/0", "#/schrank/abc", "#/raum"]) {
     assert.equal(M.historyTarget(h), null, h);
   }
 });
 
-test("parseFav: customer:<id> und device:<kunde>:<schlüssel>", () => {
+test("parseFav: customer:<id>, device:<kunde>:<schlüssel>, rack:<id> und room:<id>", () => {
+  assert.deepEqual(M.parseFav("rack:32"), { kind: "rack", ref: "32", key: "rack:32" });
+  assert.deepEqual(M.parseFav("room:3"), { kind: "room", ref: "3", key: "room:3" });
+  for (const bad of ["rack:0", "rack:", "rack:1:2", "raum:3"]) assert.equal(M.parseFav(bad), null, bad);
   assert.deepEqual(M.parseFav("customer:33"), { kind: "customer", ref: "33", key: "customer:33" });
   assert.deepEqual(M.parseFav("device:33:513"), { kind: "device", ref: "33:513", key: "device:33:513" });
   assert.deepEqual(M.parseFav("device:33:a12"), { kind: "device", ref: "33:agent-12", key: "device:33:agent-12" });

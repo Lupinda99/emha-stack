@@ -22,6 +22,8 @@ const documentsRoutes = require("./documents-routes");
 // Papierkorb für Schrank, Rack-Gerät und Verbindung (Tiefen-Audit A1, Befund 5): vorher endgültig,
 // samt Anhang-DATEIEN. Jetzt wandern Zeile und Kinder nach record_trash (siehe trash.js CHILDREN).
 const trash = require("./trash");
+const cableLog = require("./lib/cable-log");
+const overviewText = require("./lib/rmm-overview-text");
 // Einbauseite, Tiefe, Leistung, Kabelzweck (Schrank- und Kabelverwaltung, Stufe 1): dieselben Regeln
 // prüft die Oberfläche für ihre Vorschau — ein Modul für beide Seiten.
 const rackModel = require("./public/racks-model");
@@ -290,7 +292,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
   async function rackCustomerContext(rackId) {
     const { rows } = await pool.query(
-      `SELECT r.height_u, r.depth_mm, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+      `SELECT r.height_u, r.depth_mm, r.customer_id, r.name AS rack_name, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [rackId]
     );
     return rows[0] || null;
@@ -304,13 +306,16 @@ module.exports = function registerRackRoutes(app, deps) {
     const { rows } = await pool.query(
       `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id, r.room_id, r.room_row, r.room_pos,
               count(d.id)::int AS device_count,
-              COALESCE(json_agg(json_build_object('position_u', d.position_u, 'height_u', d.height_u))
+              COALESCE(json_agg(json_build_object('position_u', d.position_u, 'height_u', d.height_u, 'type', d.type, 'side', d.mount_side))
                 FILTER (WHERE d.shelf_id IS NULL), '[]'::json) AS spans
          FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
         WHERE r.customer_id = $1 GROUP BY r.id ORDER BY r.name`,
       [customerId]
     );
-    return rows.map(({ spans, ...r }) => ({ ...r, used_u: rackModel.usedUnits(spans || []) }));
+    // slots: Lage, Höhe, Typ und Seite je Einbau – das kleine Bild des Schranks in der Liste (public/app-itdoku-tabs.js rackMiniHtml).
+    return rows.map(({ spans, ...r }) => ({
+      ...r, used_u: rackModel.usedUnits(spans || []), slots: (spans || []).map((s) => ({ u: s.position_u, h: s.height_u, type: s.type, side: s.side })),
+    }));
   }
 
   // --- Racks --------------------------------------------------------------------------------------
@@ -850,7 +855,7 @@ module.exports = function registerRackRoutes(app, deps) {
           entityType: "device",
           entityName: createdShelf.name,
           action: "created",
-          detail: viaAssistant(req, `${rackModel.SIDE_LABELS[createdShelf.mount_side]}, HE ${createdShelf.position_u} · Fachboden mit dem ersten Gerät angelegt`),
+          detail: viaAssistant(req, cableLog.inRack(rackCtx.rack_name, `${rackModel.SIDE_LABELS[createdShelf.mount_side]}, HE ${createdShelf.position_u} · Fachboden mit dem ersten Gerät angelegt`)),
           actor: currentUser(req),
         });
       }
@@ -863,6 +868,7 @@ module.exports = function registerRackRoutes(app, deps) {
         detail: viaAssistant(req, [
           shelfRow ? rackShelf.placeText(device, shelfRow) : `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`,
           inventoryId ? "aus dem Inventar eingebaut" : "",
+          cableLog.inRack(rackCtx.rack_name),
         ].filter(Boolean).join(" · ")),
         actor: currentUser(req),
       });
@@ -1191,7 +1197,7 @@ module.exports = function registerRackRoutes(app, deps) {
         entityType: "device",
         entityName: name,
         action: "updated",
-        detail: viaAssistant(req, parts.join(" · ")),
+        detail: viaAssistant(req, cableLog.inRack(rackCtx.rack_name, parts.join(" · "))),
         actor: currentUser(req),
       });
     }
@@ -1248,7 +1254,7 @@ module.exports = function registerRackRoutes(app, deps) {
         entityType: "device",
         entityName: d.name,
         action: "deleted",
-        detail: `Mit dem Fachboden „${device.name}“ in den Papierkorb verschoben`,
+        detail: cableLog.inRack(rackCtx.rack_name, `Mit dem Fachboden „${device.name}“`),
         actor: currentUser(req),
       });
     }
@@ -1258,7 +1264,7 @@ module.exports = function registerRackRoutes(app, deps) {
       entityType: "device",
       entityName: device.name,
       action: "deleted",
-      detail: "In den Papierkorb verschoben",
+      detail: cableLog.inRack(rackCtx.rack_name),
       actor: currentUser(req),
     });
     res.status(204).end();
@@ -1290,11 +1296,14 @@ module.exports = function registerRackRoutes(app, deps) {
           WHERE g.customer_id = $1 AND g.linked_device_id = $2 ORDER BY g.id LIMIT 1`,
         [device.customer_id, String(device.id)]
       ),
+      // Verlauf des Geräts und seiner Kabel („<Gerät> Port 7 ↔ …“, lib/cable-log.js). Kabel nur mit dem Schrank dieses Geräts: Patchfelder
+      // heißen gern in jedem Schrank gleich.
       pool.query(
-        `SELECT action, detail, actor, created_at FROM audit_log
-          WHERE customer_id = $1 AND entity_type = 'device' AND entity_name = $2
-          ORDER BY created_at DESC LIMIT 15`,
-        [device.customer_id, device.name]
+        `SELECT id, entity_type, entity_name, action, detail, result, actor, created_at FROM audit_log
+          WHERE customer_id = $1 AND ((entity_type = 'device' AND entity_name = $2)
+             OR (entity_type = 'connection' AND strpos(detail, $3) > 0 AND (strpos(entity_name, $2 || ' ') = 1 OR strpos(entity_name, '↔ ' || $2 || ' ') > 0)))
+          ORDER BY created_at DESC LIMIT 60`,
+        [device.customer_id, device.name, device.rack_name]
       ),
       documentsRoutes.documentsFor(pool, "device", device.id),
     ]);
@@ -1302,7 +1311,7 @@ module.exports = function registerRackRoutes(app, deps) {
       device,
       ports: portsRes.rows,
       linkedGeneralDevice: inventoryShape(invRes.rows[0]),
-      audit: auditRes.rows,
+      audit: auditRes.rows.map((r) => { const a = overviewText.auditActivity(r); return { ...r, title: a.title, text_detail: a.detail, sub: a.sub }; }),
       documents,
     });
   });
@@ -1329,7 +1338,7 @@ module.exports = function registerRackRoutes(app, deps) {
     }
 
     const devRes = await pool.query(
-      `SELECT d.id, d.name, r.customer_id, c.name AS customer_name
+      `SELECT d.id, d.name, r.name AS rack_name, r.customer_id, c.name AS customer_name
          FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
         WHERE d.id = $1`,
       [req.params.id]
@@ -1378,7 +1387,7 @@ module.exports = function registerRackRoutes(app, deps) {
       entityType: "device",
       entityName: device.name,
       action: "updated",
-      detail: viaAssistant(req, target ? `Inventargerät verknüpft: ${target.name}` : "Inventar-Verknüpfung entfernt"),
+      detail: viaAssistant(req, cableLog.inRack(device.rack_name, target ? `Inventargerät verknüpft: ${target.name}` : "Inventar-Verknüpfung entfernt")),
       actor: currentUser(req),
     });
     res.json({ inventory: inventoryShape(target) });
@@ -1445,7 +1454,7 @@ module.exports = function registerRackRoutes(app, deps) {
   app.patch("/api/ports/:id", async (req, res) => {
     const label = (req.body.label || "").trim();
     const vorher = await pool.query(
-      `SELECT p.label, p.port_number, d.name AS device_name, r.customer_id, c.name AS customer_name
+      `SELECT p.label, p.port_number, d.name AS device_name, r.name AS rack_name, r.customer_id, c.name AS customer_name
          FROM ports p JOIN devices d ON d.id = p.device_id
          JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
         WHERE p.id = $1`,
@@ -1466,7 +1475,7 @@ module.exports = function registerRackRoutes(app, deps) {
         entityType: "device",
         entityName: ctx.device_name,
         action: "updated",
-        detail: viaAssistant(req, `Port ${ctx.port_number} beschriftet`),
+        detail: viaAssistant(req, cableLog.inRack(ctx.rack_name, `Port ${ctx.port_number} beschriftet`)),
         actor: currentUser(req),
       });
     }
@@ -1591,22 +1600,22 @@ module.exports = function registerRackRoutes(app, deps) {
     }
 
     const ctxRes = await pool.query(
-      `SELECT r.customer_id, c.name AS customer_name,
-              da.name AS device_a_name, db.name AS device_b_name
-       FROM ports pa JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id,
-            ports pb JOIN devices db ON db.id = pb.device_id
-       WHERE pa.id = $1 AND pb.id = $2`,
-      [portAId, portBId]
+      `SELECT r.customer_id, c.name AS customer_name
+       FROM ports pa JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
+       WHERE pa.id = $1`,
+      [portAId]
     );
     if (ctxRes.rows.length > 0) {
       const ctx = ctxRes.rows[0];
+      const ends = await cableLog.describePorts(pool, [portAId, portBId]);
+      const [a, b] = [ends.get(portAId), ends.get(portBId)];
       await logAudit(pool, {
         customerId: ctx.customer_id,
         customerName: ctx.customer_name,
         entityType: "connection",
-        entityName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+        entityName: cableLog.cableName(a, b),
         action: "created",
-        detail: viaAssistant(req, ""),
+        detail: viaAssistant(req, cableLog.cableDetail(a, b)),
         actor: currentUser(req),
       });
     }
@@ -1620,12 +1629,11 @@ module.exports = function registerRackRoutes(app, deps) {
   // geschrieben wird.
   app.patch("/api/connections/:id", async (req, res) => {
     const { rows: found } = await pool.query(
-      `SELECT conn.*, pa.kind AS kind_a, pb.kind AS kind_b,
-              r.customer_id, c.name AS customer_name, da.name AS device_a_name, db.name AS device_b_name
+      `SELECT conn.*, pa.kind AS kind_a, pb.kind AS kind_b, r.customer_id, c.name AS customer_name
          FROM connections conn
          JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id
          JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
-         JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id
+         JOIN ports pb ON pb.id = conn.port_b_id
         WHERE conn.id = $1`,
       [req.params.id]
     );
@@ -1667,13 +1675,15 @@ module.exports = function registerRackRoutes(app, deps) {
     );
     const changed = Object.keys(CONNECTION_FIELD_LABELS).filter((f) => String(before[f] ?? "") !== String(next[f] ?? ""));
     if (changed.length > 0) {
+      const ends = await cableLog.describePorts(pool, [before.port_a_id, before.port_b_id]);
+      const [endA, endB] = [ends.get(before.port_a_id), ends.get(before.port_b_id)];
       await logAudit(pool, {
         customerId: before.customer_id,
         customerName: before.customer_name,
         entityType: "connection",
-        entityName: `${before.device_a_name} ↔ ${before.device_b_name}`,
+        entityName: cableLog.cableName(endA, endB),
         action: "updated",
-        detail: viaAssistant(req, `Geändert: ${changed.map((f) => CONNECTION_FIELD_LABELS[f]).join(", ")}`),
+        detail: viaAssistant(req, cableLog.cableDetail(endA, endB, `Geändert: ${changed.map((f) => CONNECTION_FIELD_LABELS[f]).join(", ")}`)),
         actor: currentUser(req),
       });
     }
@@ -1682,10 +1692,9 @@ module.exports = function registerRackRoutes(app, deps) {
 
   app.delete("/api/connections/:id", async (req, res) => {
     const ctxRes = await pool.query(
-      `SELECT r.customer_id, c.name AS customer_name, da.name AS device_a_name, db.name AS device_b_name
+      `SELECT conn.port_a_id, conn.port_b_id, r.customer_id, c.name AS customer_name
        FROM connections conn
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
-       JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id
        WHERE conn.id = $1`,
       [req.params.id]
     );
@@ -1695,17 +1704,19 @@ module.exports = function registerRackRoutes(app, deps) {
     if (ctxRes.rows.length === 0) return res.status(404).json({ error: "Verbindung nicht gefunden" });
     {
       const ctx = ctxRes.rows[0];
+      const ends = await cableLog.describePorts(pool, [ctx.port_a_id, ctx.port_b_id]);
+      const [a, b] = [ends.get(ctx.port_a_id), ends.get(ctx.port_b_id)];
       await trash.moveToTrashTx(pool, {
         table: "connections", id: req.params.id, customerId: ctx.customer_id, actor: currentUser(req),
-        displayName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+        displayName: cableLog.cableName(a, b),
       });
       await logAudit(pool, {
         customerId: ctx.customer_id,
         customerName: ctx.customer_name,
         entityType: "connection",
-        entityName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+        entityName: cableLog.cableName(a, b),
         action: "deleted",
-        detail: viaAssistant(req, ""),
+        detail: viaAssistant(req, cableLog.cableDetail(a, b)),
         actor: currentUser(req),
       });
     }

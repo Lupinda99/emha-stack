@@ -1,10 +1,12 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
+const { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, TAB_DROP_ORDER, itDokuTab, visibleCustomerTabs, groupCustomerTabs, tabUnitKey, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
 
-test("Kundenreiter in fester Reihenfolge (Ninja-Umbau Welle 2)", () => {
-  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "zugaenge", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
+test("Kundenreiter: eine Reihe, die Dokumentation vorn (2026-12-23)", () => {
+  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "zugaenge", "netzwerk", "standorte", "benutzer", "m365", "lizenzen", "assets", "dokumente",
+    "aktivitaeten", "alarme", "patching", "software", "tickets"]);
+  assert.ok(!CUSTOMER_TABS.some((t) => t.key === "it-doku"), "kein Reiter, hinter dem eine zweite Reihe liegt");
   // RMM-Einstellungen ist ein Knopf im Kundenkopf, kein Reiter — die Seite bleibt, CUSTOMER_PAGES kennt sie.
   assert.ok(!CUSTOMER_TABS.some((t) => t.key === "rmm"));
   assert.deepEqual(CUSTOMER_PAGES.map((t) => t.key), [...CUSTOMER_TABS.map((t) => t.key), "rmm"]);
@@ -24,10 +26,44 @@ test("Reiter mit RMM-Daten verlangen das Recht ihrer API, die anderen kein Recht
   assert.equal(byKey.software, "rmm.software.read");
   assert.equal(byKey.ueberblick, null);
   assert.equal(byKey.geraete, null);
-  assert.equal(byKey["it-doku"], null);
+  for (const k of IT_DOKU_SECTIONS) assert.equal(byKey[k], null, k);
   assert.equal(byKey.tickets, null);
 });
+test("RMM-Reiter nur, wenn es beim Kunden etwas zu sehen gibt", () => {
+  const all = () => true;
+  const keys = (o) => visibleCustomerTabs({ can: all, ...o }).map((t) => t.key);
+  const rmm = (list) => list.filter((k) => ["alarme", "patching", "software"].includes(k));
+  assert.deepEqual(rmm(keys({ counts: { agenten: 0, alarme: 0 } })), [], "ohne Agent keine leeren Reiter");
+  assert.deepEqual(rmm(keys({ counts: { agenten: 3, alarme: 0 } })), ["alarme", "patching", "software"]);
+  assert.deepEqual(rmm(keys({ counts: { agenten: 0, alarme: 2 } })), ["alarme"], "offene Alarme (SNMP, Datensicherung) gibt es auch ohne Agent");
+  // Der offene Reiter steht immer da (Lesezeichen), und ohne Zähler fällt nichts weg.
+  assert.deepEqual(rmm(keys({ counts: { agenten: 0, alarme: 0 }, active: "patching" })), ["patching"]);
+  assert.deepEqual(rmm(keys({ counts: null })), ["alarme", "patching", "software"]);
+  assert.deepEqual(rmm(keys({ counts: { geraete: 2, alarme: 0 } })), ["alarme", "patching", "software"], "älterer Server ohne agenten");
+  // Rechte wie bisher.
+  const plain = visibleCustomerTabs({ can: () => false, counts: { agenten: 3, alarme: 1 } }).map((t) => t.key);
+  assert.deepEqual(plain, ["ueberblick", "geraete", "zugaenge", ...IT_DOKU_SECTIONS, "tickets"]);
+});
+test("Patching und Software klappen aus einem Reiter auf; steht nur einer da, bleibt er ein gewöhnlicher Reiter", () => {
+  const units = groupCustomerTabs(CUSTOMER_TABS).map(tabUnitKey);
+  assert.ok(units.includes("group:RMM") && !units.includes("patching") && !units.includes("software"));
+  assert.deepEqual(groupCustomerTabs(CUSTOMER_TABS.filter((t) => t.key !== "software")).map(tabUnitKey).filter((k) => /RMM|patching/.test(k)), ["patching"]);
+  assert.deepEqual(groupCustomerTabs([]), []);
+  // „Weitere ▾“: jeder Reiter außer Überblick und Geräte kann weichen, sonst liefe die Reihe auf schmalen Fenstern über.
+  const firm = units.filter((k) => !TAB_DROP_ORDER.includes(k));
+  assert.deepEqual(firm, ["ueberblick", "geraete"]);
+  assert.equal(new Set(TAB_DROP_ORDER).size, TAB_DROP_ORDER.length);
+});
+test("itDokuTab: ?tab= der Dokumentation → Reiter, auch mit alten Schlüsseln; sonst Netzwerk", () => {
+  const key = (p) => itDokuTab(p).key;
+  assert.deepEqual(["network-overview", "racks", "users", "m365", "licenses", "assets", "documents"].map(key), IT_DOKU_SECTIONS);
+  assert.deepEqual(["netzwerk", "standorte", "benutzer", "lizenzen", "dokumente"].map(key), ["netzwerk", "standorte", "benutzer", "lizenzen", "dokumente"]);
+  assert.equal(key("notes"), "dokumente");
+  for (const p of [null, undefined, "", "gibt-es-nicht", "geraete"]) assert.equal(key(p), "netzwerk", String(p));
+});
 test("customerTabHref", () => {
+  assert.equal(customerTabHref(7, "standorte"), "#/kunden/7/it-doku?tab=racks", "die Adressen der Abschnitte sind geblieben");
+  assert.equal(customerTabHref(7, "netzwerk", "location=3"), "#/kunden/7/it-doku?tab=network-overview&location=3");
   assert.equal(customerTabHref(7, "ueberblick"), "#/kunden/7");
   assert.equal(customerTabHref(7, "geraete", "filter=probleme"), "#/kunden/7/geraete?filter=probleme");
 });

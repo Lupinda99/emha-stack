@@ -44,7 +44,7 @@ test("Kunden-Übersicht und Änderungsverlauf hängen die Regel nach rmm.view an
   };
   const dash = route('app.get("/api/customers/:id/dashboard"');
   assert.match(dash, /const recentRmmFilter = deviceAudit\.feedWhere\(\{ rmm: hasPermission\(req, "rmm\.view"\) \}\)/);
-  assert.match(dash, /FROM audit_log\s+WHERE customer_id = \$1\$\{recentRmmFilter \? ` AND \$\{recentRmmFilter\}` : ""\} ORDER BY created_at DESC LIMIT 8/);
+  assert.match(dash, /FROM audit_log\s+WHERE customer_id = \$1\$\{recentRmmFilter \? ` AND \$\{recentRmmFilter\}` : ""\} ORDER BY created_at DESC LIMIT 250/, "250 Zeilen (ein Stapel Kabel hat bis zu 200): die Oberfläche bündelt Kabel und Importe eines Tages und zeigt acht Einträge");
   const log = route('app.get("/api/audit-log"');
   assert.match(log, /const rmmFilter = deviceAudit\.feedWhere\(\{ rmm: hasPermission\(req, "rmm\.view"\) \}\);\s+if \(rmmFilter\) where\.push\(rmmFilter\);/);
   assert.ok(log.indexOf("where.push(rmmFilter)") < log.indexOf("SELECT * FROM audit_log"), "Bedingung vor der Abfrage");

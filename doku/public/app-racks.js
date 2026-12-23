@@ -656,6 +656,7 @@ function renderRackView(rack, devices, connections, templates) {
       crumbs,
       title: rack.name,
       cls: "rack-head",
+      lineHtml: placeStarHtml("rack", rack.id),
       statusHtml: `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
       actions: `
@@ -671,7 +672,7 @@ function renderRackView(rack, devices, connections, templates) {
           { label: "QR-Code", id: "qr-btn" },
           { group: "Schrank" },
           { label: "Fotos", id: "rack-photos-btn" },
-          { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
+          { label: "Änderungen in diesem Schrank", href: `#/verlauf/${rack.customer_id}?q=${encodeURIComponent(`"${rack.name}"`)}` },
           ...(rackRoomContext ? [{ label: `Raum „${rackRoomContext.name}“ öffnen`, href: `#/raum/${rackRoomContext.id}` }] : []),
           ...(meState.canWrite ? [{ label: rackRoomContext ? "Im Raum verschieben …" : "In einen Raum stellen …", id: "rack-room-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
@@ -1061,7 +1062,7 @@ async function onPortClick(portId, ws) {
         return;
       }
       closeDialog();
-      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
+      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (beim Kunden: Mehr › Papierkorb)");
       rackReload();
     });
     return;

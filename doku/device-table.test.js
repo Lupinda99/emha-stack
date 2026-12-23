@@ -162,3 +162,30 @@ test("Filter Fernsteuerung nicht abgleichbar: nur Geräte mit einem Recht, das M
   assert.equal(T.matchesProblem(row({ meshUnsynced: 0 }), "fernsteuerung"), false);
   assert.deepEqual(T.filterProblem(rows, "").map((r) => r.key), ["a", "b", "c", "d"], "ohne Filter alle");
 });
+
+test("Gleicher Zustand: erst, was den Betrieb trägt, Patchfelder zuletzt; danach der Name", () => {
+  const none = { st: "st-none" };
+  const rows = [
+    { name: "A", type: "patchpanel", kind: "device", health: none }, { name: "Drucker", type: "Drucker", kind: "printer", health: none },
+    { name: "PC-2", type: "PC", kind: "pc", health: none }, { name: "SRV", type: "Server", kind: "server", health: none },
+    { name: "Aruba", type: "switch", kind: "network", health: none }, { name: "Boden", type: "Fachboden", kind: "device", health: none },
+    { name: "Kritischer PC", type: "PC", kind: "pc", health: { st: "st-crit" } },
+  ];
+  assert.deepEqual(T.sortRows(rows).map((r) => r.name), ["Kritischer PC", "SRV", "Aruba", "PC-2", "Drucker", "A", "Boden"]);
+  assert.deepEqual(T.sortRows(rows, "name").map((r) => r.name)[0], "A", "nach Name sortiert zählt nur der Name");
+});
+
+test("Kunde ohne Agent: eigener Umschalter und Spalten ohne RMM; eine eigene Wahl gilt weiter", () => {
+  assert.deepEqual(T.segmentsFor(true).map(([k]) => k), ["", "agent", "ohne", "probleme"]);
+  assert.deepEqual(T.segmentsFor(false).map(([, l]) => l), ["Alle", "Dokumentiert", "Nur im Schrank"]);
+  const rows = [{ deviceId: 1, rackDeviceId: null }, { deviceId: null, rackDeviceId: 7 }];
+  assert.deepEqual(T.filterSegment(rows, "dokumentiert"), [rows[0]]);
+  assert.deepEqual(T.filterSegment(rows, "schrank"), [rows[1]]);
+  assert.deepEqual(T.docuColumns(T.defaultColumns("customer"), false), ["typ", "ip", "os", "standort"]);
+  // Nur „Alle Geräte“ angepasst: das ist keine Wahl für die Kundenansicht.
+  assert.equal(T.chosenColumns({ global: ["ip"] }, "customer"), null);
+  assert.deepEqual(T.chosenColumns({ customer: [] }, "customer"), []);
+  assert.deepEqual(T.chosenColumns(["ip"], "customer"), ["ip"], "ältere Einstellung: eine Liste für beide");
+  assert.deepEqual(T.docuColumns(["zustand", "ip", "garantie"], true), ["ip", "garantie"]);
+  assert.deepEqual(T.docuColumns(["zustand", "verbindung"], true), ["typ", "ip", "os", "standort"], "nur RMM-Spalten gewählt: Vorgabe statt einer leeren Tabelle");
+});

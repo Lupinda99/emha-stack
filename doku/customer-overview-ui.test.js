@@ -17,9 +17,16 @@ const counts = {
   devices: 27, devices_without_location: 2, rack_devices: 6, pending_suggestions: 3, users: 12, linked_users: 10,
   m365_members: 12, m365_mfa: 6, m365_mfa_unknown: 3, licenses: 7, racks: 1,
 };
-const expiring = { licenses: [], all: { days: 90, total: 3, assets: [] } };
+const expiring = { days: 90, total: 3, overdue: 0, licensesSoon: 0, items: [] };
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const rows = (kinds) => kinds.flatMap(([rowKind, n]) => Array.from({ length: n }, () => ({ rowKind })));
+
+test("Abläufe: Zahl aller Fristen, Überfälliges mit Zeichen und Wort; bald ablaufende Lizenzen stehen an der Lizenzzeile", () => {
+  assert.match(text(coDocuCardHtml({ customerId: 33, counts, expiring })), /Abläufe in 90 Tagen 3 ! nichts überfällig/);
+  const t = text(coDocuCardHtml({ customerId: 33, counts, expiring: { ...expiring, overdue: 2, licensesSoon: 1 } }));
+  assert.match(t, /Abläufe in 90 Tagen 3 ✕ 2 davon abgelaufen/);
+  assert.match(t, /Lizenzen 7 ! 1 laufen bald ab/);
+});
 
 test("Geräte: die Zahl ist die Länge der Liste (dokumentiert + nur Schrank + nur Agent), nicht nur der dokumentierte Bestand", () => {
   const html = coDocuCardHtml({ customerId: 33, counts, expiring, deviceRows: rows([["device", 27], ["rack", 5], ["agent", 1]]), suggestionDevices: 2 });
@@ -27,8 +34,14 @@ test("Geräte: die Zahl ist die Länge der Liste (dokumentiert + nur Schrank + n
   const t = text(html);
   assert.match(t, /33 · 27 dokumentiert · 5 nur im Schrank · 1 nur Agent · 2 ohne Standort/);
   assert.doesNotMatch(t, /davon im Schrank/, "das alte „27 · 6 davon im Schrank“ wirkte, als wären die Schrankgeräte schon mitgezählt");
-  // Schränke zählt weiter alle eingebauten Geräte (auch die mit Doku-Datensatz) und sagt es.
-  assert.match(t, /6 eingebaute Geräte/);
+  // Schränke stehen seit 2026-12-23 einzeln in der Karte „Standorte & Schränke“ (customer-facts-ui.js), hier nicht noch einmal als Zahl.
+  assert.doesNotMatch(t, /eingebaute Geräte/);
+});
+
+test("Kunde ohne Agent: keine Zeile „Erkannte Änderungen“, solange es keine Vorschläge gibt", () => {
+  const none = { ...counts, pending_suggestions: 0 };
+  assert.doesNotMatch(text(coDocuCardHtml({ customerId: 33, counts: none, expiring, agents: false })), /Erkannte Änderungen/);
+  assert.match(text(coDocuCardHtml({ customerId: 33, counts, expiring, agents: false })), /Erkannte Änderungen 3/, "offene Vorschläge verschwinden nie");
 });
 
 test("Geräte: ohne Zeilen der Liste (nicht geladen) bleibt die Zahl des Servers, ohne erfundene Aufteilung", () => {
@@ -135,4 +148,17 @@ test("TX-05: die Zeile eines Schrankgeräts nennt den Typnamen („Patchfeld“)
   assert.equal(rows[0].type, "Patchfeld");
   assert.equal(rows[0].kind, "patchpanel", "das Symbol bleibt am Schlüssel");
   assert.match(vm.runInContext("coDeviceRowHtml", c)(rows[0]), /<span class="stripe-row-sub">Patchfeld<\/span>/);
+});
+
+test("Geräteliste ohne Agent (plain): Schrank und IP statt des immer gleichen Zustands, die Suche kennt beide", () => {
+  const c = vm.createContext({ escapeHtml: esc, dpIcon: (k) => `[${k}]` });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8"), c, { filename: "customer-overview-ui.js" });
+  const row = { name: "Aruba 1960", type: "Switch", os: "", kind: "network", rowKind: "rack", ip: "192.0.2.5", place: "Verteiler 1", dev: "r7", customerId: 3, alerts: 0,
+    health: { st: "st-none", sign: "–", word: "nur Schrank" }, connection: { dot: "is-never", label: "" }, issue: "" };
+  const plain = vm.runInContext("coDeviceRowHtml", c)(row, { plain: true });
+  assert.match(text(plain), /Aruba 1960 Switch · Verteiler 1 192\.0\.2\.5/);
+  assert.doesNotMatch(plain, /nur Schrank/);
+  assert.match(plain, /data-q="aruba 1960 switch  192\.0\.2\.5 verteiler 1"/);
+  assert.match(plain, /\[network\]/, "das Symbol sagt, was es ist, nicht nur „Schrankgerät“");
+  assert.match(vm.runInContext("coDeviceRowHtml", c)(row), /nur Schrank/, "mit Agenten beim Kunden bleibt der Zustand");
 });

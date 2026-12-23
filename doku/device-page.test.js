@@ -19,7 +19,11 @@ test("Reiter eines Geräts mit Agent und allen Rechten: neun in fester Reihenfol
 
 test("Gerät ohne Agent: kein Patching, keine Software, keine Werkzeuge; Details ohne Agent-Punkte", () => {
   const c = { ...full, agent: false, software: false, tools: [] };
-  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "alarme", "aktivitaeten", "doku", "einstellungen"]);
+  // Die Dokumentation steht ohne Agent gleich im Überblick (dpRenderDocuOverview); Alarme nur, wenn welche offen sind.
+  assert.deepEqual(keys(P.tabsFor({ ...c, alerts: 2 })), ["ueberblick", "details", "alarme", "aktivitaeten", "einstellungen"]);
+  assert.deepEqual(keys(P.tabsFor({ ...c, alerts: 0 })), ["ueberblick", "details", "aktivitaeten", "einstellungen"]);
+  assert.equal(P.resolve("doku", "", c).tab, "ueberblick", "alte Adresse …/doku landet im Überblick");
+  assert.equal(P.resolve("doku", "", c).valid, false);
   const details = P.tabsFor(c).find((t) => t.key === "details");
   assert.deepEqual(keys(details.subs), ["laufwerke", "netzwerk", "hardware"]);
   const settings = P.tabsFor(c).find((t) => t.key === "einstellungen");

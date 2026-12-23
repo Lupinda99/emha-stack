@@ -155,21 +155,6 @@ function renderDocumentsCard(documents) {
     </section>`;
 }
 
-function renderAuditCard(audit) {
-  const items = (Array.isArray(audit) ? audit : []).slice(0, 20);
-  return `
-    <section class="card" data-fold="verlauf" data-fold-default="closed">
-      <h2>Verlauf</h2>
-      ${
-        items.length
-          ? `<ul class="plain-list">${items
-              .map((a) => `<li><span class="muted">${fmtDateTime(a.created_at)}</span> — ${escapeHtml(a.detail || a.action)}${a.actor ? ` <span class="muted">(${escapeHtml(a.actor)})</span>` : ""}</li>`)
-              .join("")}</ul>`
-          : `<p class="muted">Kein Verlauf.</p>`
-      }
-    </section>`;
-}
-
 function defRow(label, value, html) {
   if (value == null || value === "") return "";
   return `<div class="def-row"><dt>${escapeHtml(label)}</dt><dd>${html ? value : escapeHtml(String(value))}</dd></div>`;
@@ -195,57 +180,79 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
       title: d.name, viewTitle: `${d.name} · ${customer.name}`,
       // Stern wie auf der Geräteseite (Live-Check B1): Schlüssel = Routenschlüssel r<id>.
       lineHtml: `<button type="button" class="fav-star" data-fav="device:${escapeHtml(customerId)}:${escapeHtml(key)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${typeof dpIcon === "function" ? dpIcon("star", 18) : ""}</button>`,
-      statusHtml: `<span class="muted">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")}</span>${stateBadge("unknown", "Kein RMM-Agent")}<span class="muted">Schrankgerät ohne Doku-Datensatz</span>`,
+      statusHtml: `<span class="muted">${escapeHtml([typeLabel(d.type), d.rack_name, "nur im Schrank dokumentiert"].filter(Boolean).join(" · "))}</span>`,
       actions: `
+        <a class="btn btn-secondary" href="#/schrank/${d.rack_id}">Im Schrank ansehen</a>
         ${ticketHref ? `<span id="dev-ticket-new"></span>` : ""}
         ${moreMenuHtml([
-          { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
           centralId ? { label: "Etikett drucken", action: "labels" } : null,
           meState.canWrite ? { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` } : null,
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
         ], { actions: true })}` })}
 
-    <div class="device-file-grid">
-      <section class="card" data-fold="stammdaten">
-        <h2>Stammdaten</h2>
-        <dl class="def-list">
-          ${defRow("Typ", typeLabel(d.type))}
-          ${defRow("Schrank", `<a href="#/schrank/${d.rack_id}">${escapeHtml(d.rack_name)}</a>`, true)}
-          ${defRow("Position", d.shelf_id ? `auf einem Fachboden in HE ${d.position_u}, ${Math.round(d.shelf_x_mm || 0)} mm von links` : `HE ${d.position_u}–${d.position_u + d.height_u - 1} von ${d.rack_height_u}`)}
-          ${(() => {
-            // Bibliotheksmodell mit Hersteller, Vermerk zur Anordnung und Quelle (Herstellervorlagen 2026-12-20).
-            const m = window.dokuRackLibrary && d.library_model ? window.dokuRackLibrary.findModel(d.library_model) : null;
-            return m ? defRow("Modell", `${escapeHtml(m.vendor === window.dokuRackLibrary.VENDOR ? m.name : `${m.name} (${m.vendor})`)}${rackLibraryModelNoteHtml(m)}`, true) : "";
-          })()}
-          ${defRow("Ports", `${d.port_count} RJ45${d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""} — Belegung/Verkabelung im Schrank`)}
-          ${defRow("Stromquelle", d.power_source)}
-          ${defRow("Anleitung", d.know_url ? `<a href="${escapeHtml(d.know_url)}" target="_blank" rel="noopener">Öffnen</a>` : null, true)}
-        </dl>
-      </section>
-
-      <section class="card" data-fold="verknuepfung">
-        <h2>Verknüpfen</h2>
-        <p>Dieses Schrankgerät ist noch nicht mit einem Gerät aus der Geräteliste verknüpft.
-           Verknüpft laufen Zugänge, Wissen, Tickets und Überwachung in einer gemeinsamen Akte
-           zusammen.</p>
-        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste …")}</div>
-      </section>
-
-      <section class="card" data-fold="wege"><h2>Verkabelung</h2><div id="device-file-paths">${loadingTextHtml("Lädt Wege …")}</div></section>
-
-      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
-
-      ${renderDocumentsCard(detail.documents)}
-      ${renderAuditCard(detail.audit)}
-    </div>
+    <div class="work-body is-fit"><div class="work-cols cols-3 dp-overview dp-docu">
+      <div class="work-col">
+        <section class="card">
+          <div class="card-head"><h2>Informationen zum Gerät</h2></div>
+          <dl class="kv-list">
+            ${dpKv("Typ", typeLabel(d.type))}
+            ${dpKv("Schrank", `<a href="#/schrank/${d.rack_id}">${escapeHtml(d.rack_name)}</a>`, { html: true })}
+            ${dpKv("Position", d.shelf_id ? `auf einem Fachboden in HE ${d.position_u}, ${Math.round(d.shelf_x_mm || 0)} mm von links` : `${heRangeText(d.position_u, d.height_u)} von ${d.rack_height_u}`)}
+            ${rackDeviceModelHtml(d)}
+            ${dpKv("Anschlüsse", [d.port_count ? `${d.port_count} RJ45` : "", d.sfp_port_count ? `${d.sfp_port_count} SFP` : "", d.power_port_count ? `${d.power_port_count} Strom` : ""].filter(Boolean).join(", "))}
+            ${dpKv("Leistung", Number.isInteger(d.power_w) ? `${d.power_w} W` : "")}
+            ${dpKv("Stromquelle", d.power_source)}
+            ${dpKv("Anleitung", d.know_url ? `<a href="${escapeHtml(d.know_url)}" target="_blank" rel="noopener">Öffnen</a>` : "", { html: true })}
+          </dl>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Mit einem Gerät verknüpfen</h2></div>
+          <p class="mt-0 muted text-sm">Verknüpft mit einem Eintrag der Geräteliste stehen Zugänge, Wissen, Tickets und Überwachung auf einer Seite.</p>
+          <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste …")}</div>
+        </section>
+      </div>
+      <div class="work-col is-scroll">
+        <section class="card">
+          <div class="card-head"><h2>Verkabelung</h2></div>
+          <div id="device-file-paths">${loadingTextHtml("Lädt Wege …")}</div>
+        </section>
+      </div>
+      <div class="work-col is-scroll">
+        <section class="card">
+          <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta"><a href="#/verlauf/${customerId}?q=${encodeURIComponent(`"${d.name}"`)}">Verlauf</a></span></div>
+          ${rackDeviceFeedHtml(customerId, key, detail.audit)}
+        </section>
+        ${(detail.documents || []).length ? renderDocumentsCard(detail.documents) : ""}
+        <section class="card" id="device-file-knowledge-card" hidden><div class="card-head"><h2>Wissen</h2></div><div id="device-file-knowledge"></div></section>
+      </div>
+    </div></div>
   `;
   loadDevicePathsCard(customerId, d);
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
   mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-secondary");
   loadLinkForm(customerId, d);
-  loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
+  // Wissen erscheint nur mit Treffern: ein Patchfeld hat selten einen Eintrag.
+  loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" ")).then(() => {
+    const card = document.getElementById("device-file-knowledge-card");
+    if (card && card.querySelector("a[href]")) card.hidden = false;
+  });
+}
+
+// Bibliotheksmodell mit Hersteller, Vermerk zur Anordnung und Quelle (Herstellervorlagen 2026-12-20).
+function rackDeviceModelHtml(d) {
+  const L = window.dokuRackLibrary;
+  const m = L && d.library_model ? L.findModel(d.library_model) : null;
+  return m ? dpKv("Modell", `${escapeHtml(m.vendor === L.VENDOR ? m.name : `${m.name} (${m.vendor})`)}${rackLibraryModelNoteHtml(m)}`, { html: true }) : "";
+}
+
+// Verlauf des Geräts und seiner Kabel, gebündelt wie „Letzte Änderungen“ beim Kunden (customer-overview-ui.js coRecentRow).
+function rackDeviceFeedHtml(customerId, key, audit) {
+  const O = window.dokuOverview;
+  const rows = (audit || []).map((e) => coRecentRow(e, customerId));
+  if (!rows.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
+  return `<ul class="feed-list ov-feed">${O.activityListHtml(rows, O.scopeOf(customerId, key), new Date(), { limit: 10 })}</ul>`;
 }
 
 // --- Karte: Verkabelung (Patchen 2026-12-21) ----------------------------------------------------
@@ -316,7 +323,7 @@ async function loadLinkForm(customerId, d) {
            </ul>`
         : ""
     }
-    <label for="dfl-link-select">Anderes Gerät wählen</label>
+    <label for="dfl-link-select">${suggestions.length ? "Anderes Gerät" : "Gerät aus der Liste"}</label>
     <select id="dfl-link-select">
       <option value="">— Gerät wählen —</option>
       ${suggestions.length ? `<optgroup label="Vorschläge">${suggestions.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}</optgroup>` : ""}
@@ -435,6 +442,9 @@ async function loadMonitorsCard(customerId, targets) {
     .join("")}</ul>`;
 }
 
+// „HE 9“ bei einer Höheneinheit, sonst „HE 9–12“.
+const heRangeText = (from, height) => (height > 1 ? `HE ${from}–${from + height - 1}` : `HE ${from}`);
+
 // --- Karte: Verknüpfung (g-Akte eines verknüpften Geräts, Live-Befund 1) ------------------------
 // "Im Schrank: <Schrank> HE x" mit Link, plus "Verknüpfung lösen" (stackDialog.confirm statt
 // window.confirm). Löst PATCH /api/devices/:rackId/inventory mit general_device_id: null — derselbe
@@ -457,7 +467,7 @@ async function loadRackLinkCard(customerId, key, d) {
   }
   el.innerHTML = `
     <p>Im Schrank: <a href="#/schrank/${linked.rackId}">${escapeHtml(linked.rackName)}</a>
-       HE ${linked.positionU}–${linked.positionU + linked.heightU - 1}</p>
+       ${heRangeText(linked.positionU, linked.heightU)}</p>
     ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dfl-unlink-btn">Verknüpfung lösen</button>` : ""}
   `;
   const unlinkBtn = document.getElementById("dfl-unlink-btn");
@@ -501,7 +511,7 @@ async function loadKnowledgeCard(customerId, key, query) {
 
 // --- Mehr-Menü: "In status überwachen" ----------------------------------------------------------
 
-function wireMoreMenuActions(customerId, key, { host, deviceName, centralId }) {
+function wireMoreMenuActions(customerId, key, { host, deviceName, centralId, onMonitor }) {
   // Inventar 2 N2: „Etikett drucken" über dieselbe Funktion wie Zeilenmenü und Sammelaktion.
   view.querySelector('[data-action="labels"]')?.addEventListener("click", () =>
     openLabelsForDevices(customerId, [/^g\d+$/.test(key) ? Number(key.slice(1)) : key]));
@@ -519,7 +529,8 @@ function wireMoreMenuActions(customerId, key, { host, deviceName, centralId }) {
         body: JSON.stringify({ host, deviceName }),
       });
       if (window.stackDialog) window.stackDialog.notice(r.existing ? "Es gibt schon einen Monitor auf dieses Ziel." : "Monitor angelegt.");
-      loadMonitorsCard(customerId, [host, deviceName].filter(Boolean));
+      await loadMonitorsCard(customerId, [host, deviceName].filter(Boolean));
+      if (onMonitor) onMonitor();
     } catch (err) {
       if (window.stackDialog) window.stackDialog.error(err.message || "Monitor konnte nicht angelegt werden.");
     } finally {

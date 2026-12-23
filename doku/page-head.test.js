@@ -90,3 +90,19 @@ test("Alarm-Segment: der Fokus bleibt nach dem Klick auf dem aktiven Segment", (
   assert.match(src, /closest\("\[data-alarm-segment\]"\)/);
   assert.match(src, /\.seg-btn\.is-active"\);\s*if \(active\) active\.focus\(/);
 });
+
+test("Lange Einleitung: der erste Satz steht da, der Rest hinter „Mehr dazu“; kurze bleiben ganz", () => {
+  const { foldIntro } = require("./public/page-head.js");
+  const short = "Ein Satz. Noch einer.";
+  assert.equal(foldIntro(short), short);
+  const long = "Eine Regel reagiert auf ein Ereignis, z. B. einen Alarm, und führt dann <b>Aktionen</b> aus. Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel. In einer Wartung läuft nichts, beim Notaus nur noch Regeln ohne Geräte-Aktion.";
+  const out = foldIntro(long);
+  assert.match(out, /^Eine Regel reagiert auf ein Ereignis, z\. B\. einen Alarm, und führt dann <b>Aktionen<\/b> aus\. <button type="button" class="intro-more" data-intro-more aria-expanded="false">Mehr dazu<\/button><span class="intro-rest" hidden> Je Gerät/);
+  assert.equal(out.replace(/ <button[\s\S]*?<\/button><span class="intro-rest" hidden>/, "").replace(/<\/span>$/, ""), long, "nichts geht verloren");
+  // Nie mitten in einem Element teilen, nie für einen Halbsatz.
+  const nested = `<b>Alles gehört zusammen. ${"Wort ".repeat(40)}</b>`;
+  assert.equal(foldIntro(nested), nested.trim());
+  const tail = `${"Wort ".repeat(40)}Ende. Kurz.`;
+  assert.equal(foldIntro(tail), tail);
+  assert.ok(pageHeadHtml({ title: "T", introHtml: long }).includes("data-intro-more"));
+});

@@ -29,8 +29,8 @@ der Wahrheit ist `doku/permissions.js`.
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
 | Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
-| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; „Gerät anlegen“, „Importieren“ (Scan, Excel, Dubletten, Typen aus MAC), Ankreuzfelder + Sammelaktionen (Etiketten, Standort, Tags, Papierkorb), Suche `?q=`; Bearbeiten/Standort auf der Geräteseite; Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Software-Updates (WinGet), Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
-| Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen liegen in der IT-Doku |
+| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/zugaenge` · `/it-doku?tab=…` · `/aktivitaeten` · `/alarme` · `/patching` · `/software` · `/rmm` | Seit 2026-12-23 eine Reiterreihe (siehe „Kundenseite: eine Reiterreihe“ am Ende): Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; „Gerät anlegen“, „Importieren“ (Scan, Excel, Dubletten, Typen aus MAC), Ankreuzfelder + Sammelaktionen (Etiketten, Standort, Tags, Papierkorb), Suche `?q=`; Bearbeiten/Standort auf der Geräteseite; Compliance-Bericht unter `/geraete/bericht`), Zugänge, Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Lizenzen, Assets, Dokumente, Aktivitäten, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Software-Updates (WinGet), Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
+| Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen sind die Reiter Dokumente und Assets |
 | Schrank | `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
 | **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&zustand=`) | Kennzahlen, Bedenkzeit-Warteschlange (Abbrechen); nach Kunden; alle Geräte als EINE Liste mit Zustandsspalte/-filter (`GET /api/device-file-list-all?state=`) und Sammelaktionen |
 | **RMM › Alarme** | `#/rmm/alarme` (`?ansicht=vorfaelle`, `?status=aufgeloest`), `#/rmm/vorfaelle/:id` | Offen · Vorfälle · Erledigt, ohne Kundenauswahl (Kunde → Kunde › Alarme) |
@@ -1247,6 +1247,9 @@ Datensatztypen an und baut Schränke sowie drei neue Werkzeuge aus. Vertrag und 
 
 ### Die sechs Reiter
 
+> Stand September 2026. Seit 2026-12-23 ist jeder Abschnitt ein eigener Reiter des Kunden, die `?tab=`-Schlüssel sind geblieben
+> (Assets, Microsoft 365 und Schränke kamen als eigene Abschnitte dazu); siehe „Kundenseite: eine Reiterreihe“.
+
 | Reiter (`?tab=`) | Bezeichnung | Inhalt |
 |---|---|---|
 | `network-overview` | Netzwerk | wie bisher je Standort, plus Abschnitt **IP-Plan** (siehe Werkzeuge unten) und ein **VLAN**-Abschnitt (Kurzliste, Link auf die eigene Seite `#/kunden/:id/vlans`) |
@@ -1886,15 +1889,13 @@ Einrichtung (App-Registrierung, Zustimmung je Kunde): [../betrieb/m365.md](../be
   übrigen nicht auf; Fehler stehen am Tenant und im Lauf. Ein in settings getrennter Tenant wird
   `connected = false`, die Daten bleiben. Wechselt ein Tenant den Kunden, gehen seine Daten mit
   der alten Tenant-Zeile.
-- **Oberfläche** (`public/m365-ui.js`): Reiter Benutzer mit Abschnitt „Microsoft 365
-  (synchronisiert)“ (Status, MFA, Lizenzen, Rollen, letzte Anmeldung, Filter ohne MFA /
-  deaktiviert aber lizenziert / Gäste / Admins / gelöscht, Vorschläge, Protokoll), Reiter
-  Lizenzen & Verträge mit den Abonnements, Kachel „MFA x/y“ in der Kunden-Übersicht,
+- **Oberfläche** (`public/m365-ui.js`, `dokuM365.mount`): Reiter Microsoft 365 mit einem Kopf (Tenant, letzter Abgleich,
+  „Jetzt abgleichen“), darunter **Benutzer** (Status, MFA, Lizenzen, Rollen, letzte Anmeldung, Filter ohne MFA /
+  deaktiviert aber lizenziert / Gäste / Admins / gelöscht, Vorschläge), **Lizenzen** (Abonnements, Vorschläge) und das
+  Protokoll; Zeile „MFA“ in der Karte Dokumentation des Überblicks,
   Verlängerungen in `#/ablauf` (Art „nur Microsoft-365-Verlängerungen“) und in den
-  Fristen-Erinnerungen (Fristart `m365`). Ohne verbundenen Tenant bleibt „Lizenzen & Verträge“
-  leer; „Benutzer“ zeigt seit 26.09.2026 stattdessen einen dezenten Hinweis „Microsoft 365
-  verbinden — in den Einstellungen“ (Link auf settings), aber nur für Nutzer mit dem Recht
-  `doku.m365`.
+  Fristen-Erinnerungen (Fristart `m365`). Ohne verbundenen Tenant sagt der Reiter, was dort stünde; der Knopf „In den
+  Einstellungen verbinden“ steht nur mit dem Recht `doku.m365`.
 - **API**: `GET /api/customers/:id/m365` (ohne eigenes Recht), `POST
   /api/customers/:id/m365/sync`, `POST /api/m365/suggestions/:id/accept|ignore` (Recht
   `doku.m365`, im Gruppenmodell am Schreibrecht).
@@ -2287,8 +2288,8 @@ zu bemerken.
 - **Adressen**: `#/rmm` Überblick · `#/rmm/kunden` · `#/rmm/geraete` · (Patching, Software `#/rmm/programme`, Aktivitäten: Paket D) ·
   `#/rmm/alarme`; Konfiguration wie bisher. Alt `#/rmm?ansicht=kunden|geraete`, `#/geraete-alle` → neue Pfade
   (`nav-map.js`, getestet), `#/rmm/geraete?kunde=<id>` → Kunde › Geräte, Glocken-Links `#/rmm?bedenkzeit=<id>` bleiben.
-  Kunde: `#/kunden/:id` (Überblick) · `/geraete` · `/patching` · `/software` · `/alarme` · `/aktivitaeten` · `/it-doku` ·
-  `/tickets`; `/rmm` (RMM-Einstellungen) ist ein Knopf im Kundenkopf, kein Reiter.
+  Kunde: `#/kunden/:id` (Überblick) · `/geraete` · `/patching` · `/software` · `/alarme` · `/aktivitaeten` · `/it-doku?tab=…`;
+  `/rmm` (RMM für diesen Kunden) steht im Mehr-Menü, `/tickets` ist nur noch die Rückfallseite ohne Kundenstamm-Verweis.
 - **Kopf und Reiter**: `withRmmTabs(active, rendering)` (`rmm-fleet-ui.js`) ersetzt den einfachen `.view-header` einer RMM-Seite
   durch den `.page-head` „Dashboard" mit Knopf Konfiguration und den Reitern (Zähler Kunden, Geräte, Alarme) und rettet dabei
   die Aktionsknöpfe der Seite; Konfigurationsseiten behalten Kopf und Seitenleiste (Pfad RMM › Konfiguration).
@@ -2343,10 +2344,10 @@ zu bemerken.
   `rmm.view`. Einklappbar (`work-side-collapsed`), unter 900 px Schublade (Knopf in der Kopfleiste).
   `main#view` trägt `page-work` (volle Breite) auf `#/rmm…` und `#/kunden/:id…`, sonst `page-wide`.
   `--work-top` (Abstand des ersten `.work-body.is-fit` zum Fensteroberrand) setzt das Skript.
-- **Stern**: `button.fav-star[data-fav="customer:<id>" | "device:<kunde>:<schlüssel>"]` überall; Zustand,
+- **Stern**: `button.fav-star[data-fav="customer:<id>" | "device:<kunde>:<schlüssel>" | "rack:<id>" | "room:<id>"]` überall; Zustand,
   Titel, Symbol und Leiste verdrahtet `shared/work-shell.js` (Schlüssel wie in der Adresse: Zahl = Doku-Gerät, `agent-<id>` = Agent ohne
   Gerät — die Kurzform `a<id>` wird angenommen und vereinheitlicht —, `r<id>` = Schrankgerät).
-- **Daten** (Migration 056, `user-nav-routes.js`): `user_favorites` (höchstens 100 je Benutzer), `user_recent`
+- **Daten** (Migration 056, Schrank und Raum seit `202612232200_user_nav_schrank`, `user-nav-routes.js`): `user_favorites` (höchstens 100 je Benutzer), `user_recent`
   (die 10 neuesten, Upsert), `user_prefs` (Schlüssel `device-table-columns`, `work-side-collapsed`, JSON ≤ 4 KB, gemessen als
   `jsonb::text`; CHECK 8 KB als Rückhalt). Routen `GET/POST /api/me/favorites`, `DELETE /api/me/favorites/:kind/:ref`,
   `GET/POST /api/me/recent`, `GET/PUT /api/me/prefs/:key`. `user_key` = kleingeschriebenes `currentUser(req)`;
@@ -2614,3 +2615,47 @@ ergänzt nur Spalten und einen Minutentakt:
   `console-api.test.js`, `central-customers.test.js`, `attention-perm.test.js`; `TEST_DB=1`: `central-db.test.js`,
   `lib/device-detail-routes-db.test.js`; customers: `test/cockpit-with-perm.test.js`, `cockpit-rmm-filter.test.js`,
   `console-rmm-perm.test.js`, `kpi.test.js`; Wurzel: `scripts/test/status-contrast.test.js`, `scripts/test/policy-cards-phone.test.js`.
+
+## Kundenseite: eine Reiterreihe, Überblick nach Gewicht, Kabelverlauf (2026-12-23)
+
+Anlass: Beim ersten echten Kunden ohne Agent waren die vorderen Reiter leer (Patching, Software, Alarme), Netzwerk und Schränke
+lagen in einer zweiten Reihe, der Überblick begann mit Patchfeldern, und der Verlauf nannte bei Kabeln keinen Anschluss.
+
+- **Reiter** (`public/nav-map.js` `CUSTOMER_TABS`, rein, `nav-map.test.js`): eine Reihe. `section` = Abschnitt der Seite
+  `#/kunden/:id/it-doku?tab=<section>` (Adressen unverändert, `itDokuTab()` kennt auch die deutschen Schlüssel und `notes`),
+  `needs: "agent" | "alarm"` blendet aus, was es beim Kunden nicht gibt (`agenten` aus `/api/customers/:id/tab-counts`; fehlt die
+  Zahl, fällt nichts weg, der offene Reiter bleibt immer), `group` fasst Patching und Software zu „RMM ▾“ zusammen. Was nicht in die
+  Breite passt, wandert in der Reihenfolge `TAB_DROP_ORDER` nach „Weitere ▾“ (`fitCustomerTabs`); am Handy wischt die Reihe.
+  **Tickets** führt direkt in den Service Desk, „Neues Ticket“ steht im Mehr-Menü.
+- **Kopf**: Hauptknopf und Werkzeuge jedes Reiters kommen aus `customerSlotHtml`/`setItDokuTabActions` in den einen Kundenkopf, auch
+  bei der Geräteliste (`dtHeadActionsHtml`). Notiz und „Bearbeiten“ stehen nur im Überblick, sonst „Kunde bearbeiten“ im Mehr-Menü.
+- **Überblick** (`customer-overview-ui.js`, Karten `customer-facts-ui.js`): ohne Agent oder ohne Recht (`docuFirst`) Netzwerk und Schränke |
+  Geräte | Dokumentation, Läuft ab, Letzte Änderungen; mit Agent Geräte | Zustand | Netzwerk … Ausgeführte Aktionen. Felder und
+  Kopierknopf der Karte Netzwerk kommen aus `NETWORK_OVERVIEW_LAYOUT` (`copy`, `short`) und `networkValueHtml` wie im Reiter
+  Netzwerk; `&open=bearbeiten` öffnet dort gleich das Formular. Gleicher Zustand sortiert nach `kindRank` (`device-table-ui.js`):
+  Server und Netzwerk zuerst, Patchfelder und Fachböden zuletzt.
+- **Kabel im Verlauf** (`lib/cable-log.js`): jede Route, die ein Kabel steckt, trennt, umsteckt oder ändert, schreibt
+  „<Gerät> Port 7 ↔ <Gerät> SFP 2“ als Namen und „Schrank X“ bzw. „Schränke X und Y“ in die Einzelheiten; derselbe Name steht im
+  Papierkorb. `auditActivity` (`lib/rmm-overview-text.js`) macht daraus „Kabel gesteckt: …“ und gibt `sub` mit (`cable.*`,
+  `import.<typ>.<handlung>`); `groupActivityRows` (`rmm-overview-ui.js`) fasst gleiche `sub` je Tag und Person zu einem Eintrag
+  zusammen. Einträge von vorher bleiben, wie sie sind (ohne Anschluss). Im Schrank öffnet Mehr → „Änderungen in diesem Schrank“ den
+  Änderungsverlauf mit dem Schranknamen als Suche.
+- **Geräte ohne Agent**: die Tabelle zeigt `docuColumns` und `SEGMENTS_DOCU` statt leerer RMM-Spalten; die Geräteseite zeigt die
+  Dokumentation im Überblick (`dpRenderDocuOverview`) und faltet leere Karten zu einer Zeile.
+- **Listen**: überall `.list-toolbar.is-dense` und `.data-table.is-dense` im `.table-wrap.is-framed`; mehrere Filter tragen am Handy
+  `data-filter-fold` (Playbook, Handy-Schicht). Lange Einleitungen faltet `page-head.js` `foldIntro` ab 170 Zeichen („Mehr dazu“).
+- **Nichts gemessen ist kein „✓“**: sind bei Patching bzw. Software alle Zähler 0, steht „Keine Updates gemeldet …“ bzw. „Noch keine Angaben …“
+  statt „✓ Keine ausstehenden Updates“.
+- **Läuft ab** und die Zeile „Abläufe“ kommen aus `collectAblaufItems` (`assets-routes.js`), derselben Zusammenstellung wie `#/fristen`:
+  Assets, Lizenzen, Zugänge, Microsoft 365, Garantien. `expiring` im Dashboard: `{ days, total, overdue, licensesSoon, items }`.
+- **`?open=<id>` ohne Schreibrecht** öffnet keinen Bearbeiten-Dialog: Benutzer zeigen ihre Detailansicht, sonst bekommt die Zeile den Fokus.
+- **VLANs** werden im Abschnitt „VLANs“ des Reiters Netzwerk angelegt, geändert und in den Papierkorb gelegt (`renderVlanSection`, Dialog
+  `openRecordEditDialog` mit `VLAN_RECORD_TYPE`). Bis dahin führte „VLANs bearbeiten“ auf denselben Reiter zurück.
+- **Papierkorb**: ein Eintrag im Mehr-Menü des Kunden, auf jedem Reiter (`customer-tabs-ui.js`); die Zahl lädt beim Öffnen des Menüs.
+- **Gerät nur im Schrank** (`r<id>`, `renderRackDeviceFile`): dreispaltig wie die anderen Geräteseiten. `/api/devices/:id/detail` liefert im
+  Verlauf auch die Kabel des Geräts (Name am Anfang oder nach „↔“, nur mit dem Schrank dieses Geräts).
+- **Verlauf eines Schranks**: `cableLog.inRack` hängt „Schrank X“ an jeden Eintrag eines Schrankgeräts, auch bei Dosen, Strecken und beim
+  Wiederherstellen (`trash.js` `rackPlace`). Der Änderungsverlauf sucht in Anführungszeichen genau diesen Begriff (`lib/audit-search.js`).
+- Tests: `nav-map.test.js`, `customer-overview-ui.test.js`, `customer-facts-ui.test.js`, `lib/cable-log.test.js`,
+  `rmm-overview-ui.test.js`, `user-nav-routes.test.js`, `user-nav-db.test.js`, `rack-patch-db.test.js`, `lib/audit-search.test.js`,
+  `trash-db.test.js`, `shared/mobile.test.js`.

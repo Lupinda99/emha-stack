@@ -46,12 +46,16 @@ test("403: Titel „Kein Zugriff auf …“, Text nennt das fehlende Recht (mit 
   assert.equal(page("#/kunden/99", { status: 404, message: "Kunde nicht gefunden." }).title, "Nicht gefunden");
 });
 
-test("IT-Doku: der Reiterwechsel schreibt ?tab= in die Adresse (Neuladen behält den Reiter)", () => {
-  const i = app.indexOf("const activate = (key) => {\n    itDokuActiveTab = key;");
+test("Dokumentation: jeder Abschnitt ist ein Reiter mit eigener Adresse, der gewählte Standort steht darin", () => {
+  // Reiter sind Links (customer-tabs-ui.js); ein Menüpunkt wechselt über die Adresse, nicht am Router vorbei.
+  assert.match(app, /const tab = window\.dokuNav\.itDokuTab\(query\.get\("tab"\)\);\s+return dispatchRoute\(withCustomerTabs\(parts\[1\], tab\.key, renderItDoku\(parts\[1\], tab\.section,/);
+  const open = app.slice(app.indexOf("function openItDokuTab("), app.indexOf("function openItDokuTab(") + 400);
+  assert.match(open, /if \(window\.location\.hash === hash\) route\(\);\s+else window\.location\.hash = hash;/, "gleiche Adresse löst keinen Wechsel aus: neu zeichnen");
+  const i = app.indexOf('getElementById("itdoku-location-select")?.addEventListener("change"');
   assert.ok(i > 0);
-  const fn = app.slice(i, app.indexOf("};", i));
-  assert.ok(fn.includes("history.replaceState(history.state, \"\", `#/kunden/${customerId}/it-doku?tab=${encodeURIComponent(key)}`)"));
-  assert.ok(fn.includes("window.location.hash.startsWith(`#/kunden/${customerId}/it-doku`)"), "nur auf der IT-Doku-Seite selbst");
+  const fn = app.slice(i, app.indexOf("});", i));
+  assert.ok(fn.includes("location=${itDokuActiveLocationId}"), "der Standort steht in der Adresse");
+  assert.ok(fn.includes("window.location.hash.startsWith(`#/kunden/${customerId}/it-doku`)"), "nur auf der Seite selbst");
 });
 
 test("Server: die 403 von requirePermission nennt das Recht (permission, permissionLabel)", () => {

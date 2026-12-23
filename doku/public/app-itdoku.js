@@ -212,15 +212,17 @@ async function renderConnections(customerId, opts = {}) {
 // of a plain text input — the admin picks from the customer's real short list instead of retyping
 // free text that then never matches itself between customers. "linkField" pairs a field with a
 // second URL column (see safeUrl in server.js) rendered as a "Link öffnen" input beside it.
+// `copy: true`: Werte, die man woanders eintippt (Adressen, Domäne, Konto) — sie tragen in jeder Leseansicht einen Kopierknopf
+// (networkValueHtml). `short`: kürzere Bezeichnung für die schmale Karte im Kunden-Überblick.
 const NETWORK_OVERVIEW_LAYOUT = [
-  { name: "oeffentliche_ip", label: "Öffentliche IP", group: "network" },
-  { name: "ip_adressbereich", label: "IP-Adressbereich", group: "network" },
-  { name: "dhcp_bereich", label: "DHCP-Bereich", group: "network" },
-  { name: "dns", label: "DNS", group: "network" },
-  { name: "gateway", label: "Gateway", group: "network" },
-  { name: "domaene", label: "Domäne", group: "domain" },
-  { name: "domaenen_admin", label: "Domänen-Admin", group: "domain" },
-  { name: "domaenen_admin_passwort", label: "Domänen-Admin-Passwort", sensitive: true, group: "domain" },
+  { name: "oeffentliche_ip", label: "Öffentliche IP", group: "network", copy: true },
+  { name: "ip_adressbereich", label: "IP-Adressbereich", short: "Netz", group: "network", copy: true },
+  { name: "dhcp_bereich", label: "DHCP-Bereich", group: "network", copy: true },
+  { name: "dns", label: "DNS", group: "network", copy: true },
+  { name: "gateway", label: "Gateway", group: "network", copy: true },
+  { name: "domaene", label: "Domäne", group: "domain", copy: true },
+  { name: "domaenen_admin", label: "Domänen-Admin", group: "domain", copy: true },
+  { name: "domaenen_admin_passwort", label: "Domänen-Admin-Passwort", short: "Admin-Passwort", sensitive: true, group: "domain" },
   { name: "telefonanlage", label: "Telefonanlage", group: "systems", options: ["", "Mitel", "3CX"], linkField: "telefonanlage_link" },
   { name: "mailsystem", label: "Mailsystem", group: "systems", options: ["", "Exchange on prem", "Online Exchange", "POP/IMAP"] },
   { name: "azure_connect", label: "Azure Connect", group: "systems", options: ["", "Ja", "Nein"] },
@@ -235,10 +237,8 @@ const NETWORK_OVERVIEW_GROUPS = [
   { key: "systems", label: "Systeme & Dienste" },
 ];
 
-// Not in RECORD_TYPES (that array drives the IT-Dokumentation tab bar/print export automatically)
-// — VLANs moved to their own page, reached via a button on the Schränke page instead of a Doku
-// tab (2026-09-15), but still uses the same generic renderRecordListSection/openRecordDialog
-// machinery every other record type uses, used by the VLAN fold of IT-Doku › Netzwerk.
+// Not in RECORD_TYPES (that array drives the print export automatically): VLANs are maintained in the VLAN fold of the Netzwerk tab
+// (renderVlanSection), with the same dialog every other record type uses (openRecordEditDialog).
 const VLAN_RECORD_TYPE = {
   key: "vlans",
   tabLabel: "VLANs",
@@ -372,10 +372,6 @@ const RECORD_TYPES = [
   {
     key: "licenses",
     tabLabel: "Lizenzen",
-    // Der Reiter heißt „Lizenzen & Verträge", weil unter der Lizenztabelle der Abschnitt
-    // „Verträge & Dienste" (die Assets) steht. Überall sonst — Suchfeld, Leerzustand, Druckansicht
-    // — bleibt es bei „Lizenzen": dort geht es nur um diese eine Tabelle.
-    navLabel: "Lizenzen & Verträge",
     entityLabel: "Lizenz",
     nameField: "produkt",
     taggable: "license",
@@ -384,9 +380,9 @@ const RECORD_TYPES = [
       { name: "produkt", label: "Produkt" },
       { name: "lizenz", label: "Lizenz / Key" },
       { name: "ablaufdatum", label: "Läuft ab am", type: "date" },
-      { name: "sonstiges", label: "Sonstiges" },
-      { name: "installiert_auf", label: "Installiert auf" },
-      { name: "bemerkung_user_passwort", label: "Bemerkung (Benutzer/Passwort)", sensitive: true },
+      { name: "sonstiges", label: "Sonstiges", clamp: true },
+      { name: "installiert_auf", label: "Installiert auf", clamp: true },
+      { name: "bemerkung_user_passwort", label: "Bemerkung (Benutzer/Passwort)", short: "Bemerkung", sensitive: true },
     ],
   },
 ];
@@ -418,13 +414,16 @@ function formatDateDe(dateStr) {
   return window.stackFormat.date(dateStr);
 }
 
-// Same day-based severity coloring convention lookup.emha.app uses for SSL-Zertifikat expiry.
-function expiryClass(dateStr) {
-  if (!dateStr) return "";
-  const days = Math.round((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-  if (days <= 14) return "st-text st-crit";
-  if (days <= 30) return "st-text st-warn";
-  return "";
+// Ablaufdatum in einer Liste: Zeichen und Wort zur Farbe. Gezählt in Kalendertagen und eingestuft wie unter Fristen
+// (assets.js expiryLevel: 14 Tage kritisch, 30 Tage bald).
+function expiryDateHtml(dateStr, now = new Date()) {
+  const text = escapeHtml(formatDateDe(dateStr));
+  if (!dateStr) return text;
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((Date.parse(String(dateStr).slice(0, 10)) - today) / 86400000);
+  if (!(days <= 30)) return text;
+  const word = days < 0 ? "abgelaufen" : days === 0 ? "läuft heute ab" : days === 1 ? "läuft morgen ab" : `läuft ab in ${days} Tagen`;
+  return `<span class="st-text ${days <= 14 ? "st-crit" : "st-warn"}" title="${word}"><span aria-hidden="true">${days < 0 ? "✕" : "!"}</span> ${text}<span class="sr-only"> (${word})</span></span>`;
 }
 
 // Keyword match against the same --type-* identity colors the rack/Patchfeld view already uses
@@ -446,61 +445,42 @@ function deviceTypeColorVar(typeText) {
 let itDokuActiveTab = "network-overview";
 // Which Standort's Netzwerkübersicht is showing — only meaningful while itDokuActiveTab is
 // "network-overview" (every other tab's data is still customer-wide, see the Standorte plan).
-// Reset in renderItDoku on every navigation to the page, from the ?location= query param or the
-// customer's first location.
+// Set in renderItDoku: the ?location= query param first, then the last choice (the Überblick card
+// "Netzwerk" sets it too) if it belongs to this customer, else coMainLocation.
 let itDokuActiveLocationId = null;
 // `?open=<id>` aus einem Suchtreffer oder einer Verknüpfung: nach dem Zeichnen der Liste geht der
 // Bearbeiten-Dialog genau dieses Datensatzes auf. Ebenfalls einmalig.
 let itDokuOpenRecordId = null;
 
-// Alte Reiterschlüssel auf die heutigen. Ein Lesezeichen, ein Suchergebnis und jede gespeicherte
-// URL aus der Zeit davor sollen weiter dort landen, wo der Inhalt heute steht — siehe Spec §4.1.
-// `netzwerk`/`dokumente` kommen seit dem Navigations-Umbau (Task 1, nav-map.js legacyRedirect) von
-// den alten Adressen `/vlans`, `/verbindungen`, `/netzwerkplan`, `/dokumente` dazu. `assets` zeigte
-// vor Task 4 auf den Lizenzen-Reiter (Migration 021 hatte Assets dort untergebracht) — jetzt gibt es
-// wieder einen eigenen Reiter, der Alias entfällt.
-// Review M4: auch die deutschen Schlüssel aus dokuNav.IT_DOKU_SECTIONS (standorte/benutzer/zugaenge/lizenzen).
-// Zugänge (providers, zugaenge, access-credentials) sind seit Design-Welle 5 ein eigener Kundenreiter (nav-map.js leitet um).
-const IT_DOKU_TAB_ALIASES = { notes: "documents", netzwerk: "network-overview", dokumente: "documents", standorte: "racks", benutzer: "users", lizenzen: "licenses" };
-// Task 4 (Navigations-Umbau Welle 1, 2026-09-28): Microsoft 365 und Assets waren Unterabschnitte
-// von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
-// window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
-function itDokuTabKeys() {
-  // D2 (Abschluss-Fixrunde): „general-devices" gehört zu Kunde › Geräte (eine Liste mit Anlegen, Import und Sammelaktionen), nicht mehr hierher.
-  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices" && k !== "access-credentials"), "m365", "assets", "documents", "racks"];
-}
-
-async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
-  view.innerHTML = loadingHtml("Lädt IT-Dokumentation …");
+// section: Abschnitt der Dokumentation (dokuNav.itDokuTab(…).section: network-overview, racks, users, m365, licenses, assets,
+// documents). Seit 2026-12-23 ist jeder Abschnitt ein Reiter des Kunden, eine zweite Reiterreihe gibt es hier nicht mehr.
+async function renderItDoku(customerId, section, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
+  const { label } = window.dokuNav.itDokuTab(section);
+  const isNetwork = section === "network-overview";
+  view.innerHTML = loadingHtml(`Lädt ${label} …`);
+  const token = dpRouteToken();
   const { customer, locations } = await api(`/api/customers/${customerId}`);
-  // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
-  // for — e.g. a search result landing straight on "Zugänge" instead of Netzwerk-Übersicht.
-  const wantedTab = IT_DOKU_TAB_ALIASES[initialTab] || initialTab;
-  if (wantedTab && itDokuTabKeys().includes(wantedTab)) {
-    itDokuActiveTab = wantedTab;
-    // Fix-Runde 1 (I6): `open=plan|conn|vlan` (aus legacyRedirect, altes /netzwerkplan,
-    // /verbindungen, /vlans) meint im Netzwerk-Reiter einen aufzuklappenden Abschnitt, nirgends
-    // sonst einen Datensatz — die beiden Bedeutungen von `open` überschneiden sich nie: der
-    // Netzwerk-Reiter kennt keine RECORD_TYPES-Liste, die itDokuOpenRecordId läse.
-    // Microsoft 365: `filter=ohne-mfa` zeigt nur die Konten ohne MFA (m365-ui.js); ohne Angabe gilt wieder „Alle".
-    if (wantedTab === "m365" && window.dokuM365) window.dokuM365.presetFilter(customerId, initialFilter || "alle");
-    if (wantedTab === "network-overview" && ["plan", "conn", "vlan"].includes(initialOpenId)) {
-      itDokuFocusNetzFold = initialOpenId;
-      itDokuFocusGeraet = initialGeraet || null;
-      itDokuOpenRecordId = null;
-    } else {
-      itDokuOpenRecordId = initialOpenId || null;
-      itDokuFocusNetzFold = null;
-      itDokuFocusGeraet = null;
-    }
-  }
+  if (dpRouteMoved(token)) return;
+  itDokuActiveTab = section;
+  // Fix-Runde 1 (I6): `open=plan|conn|vlan` (aus legacyRedirect, altes /netzwerkplan, /verbindungen, /vlans) und `open=ipplan`
+  // (Mehr-Menü) meinen im Netzwerk-Reiter einen aufzuklappenden Abschnitt, nirgends sonst einen Datensatz — die beiden
+  // Bedeutungen von `open` überschneiden sich nie: der Netzwerk-Reiter kennt keine RECORD_TYPES-Liste, die itDokuOpenRecordId läse.
+  // Microsoft 365: `filter=ohne-mfa` zeigt nur die Konten ohne MFA (m365-ui.js); ohne Angabe gilt wieder „Alle".
+  if (section === "m365" && window.dokuM365) window.dokuM365.presetFilter(customerId, initialFilter || "alle");
+  const fold = isNetwork && ["plan", "conn", "vlan"].includes(initialOpenId);
+  itDokuFocusNetzFold = fold ? initialOpenId : null;
+  itDokuFocusGeraet = fold ? initialGeraet || null : null;
+  itDokuFocusIpPlan = isNetwork && initialOpenId === "ipplan";
+  // `open=bearbeiten` (Überblick, Karte Netzwerk: „Ergänzen“) öffnet die Stammdaten gleich im Formular.
+  itDokuEditStamm = isNetwork && initialOpenId === "bearbeiten";
+  itDokuOpenRecordId = isNetwork ? null : initialOpenId || null;
   const wantedLocationId = initialLocationId ? Number(initialLocationId) : null;
   if (wantedLocationId && locations.some((l) => l.id === wantedLocationId)) {
     itDokuActiveLocationId = wantedLocationId;
   } else if (!itDokuActiveLocationId || !locations.some((l) => l.id === itDokuActiveLocationId)) {
-    itDokuActiveLocationId = locations[0]?.id || null;
+    itDokuActiveLocationId = (coMainLocation(locations) || {}).id || null;
   }
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`]);
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], label);
   setShellCustomer(customer);
   // Kundenseite (Übersicht-Runde 2026-09-22): Brotkrume „Kunden / <Name>", H1 = Kundenname, rechts
   // EINE kontextabhängige Hauptaktion (setzt der gerade offene Reiter, siehe setItDokuTabActions)
@@ -518,23 +498,21 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },
             { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
-            { label: "Papierkorb", id: "itdoku-trash-btn" },
           ],
           { id: "itdoku-tools", slotId: "itdoku-tab-menu" }
         )}`, })}
-    <div class="tabs no-print" id="itdoku-tabs" role="tablist" aria-label="Bereiche der Kundendokumentation"></div>
     <div class="no-print" id="itdoku-fristen"></div>
     <div class="no-print" id="itdoku-location-bar"></div>
-    <div class="no-print" id="itdoku-content" role="tabpanel" aria-labelledby="itdoku-tab-${escapeHtml(itDokuActiveTab)}"></div>
+    <div class="no-print" id="itdoku-content"></div>
     <div id="itdoku-print-area"></div>
   `;
   document.getElementById("itdoku-print-btn").addEventListener("click", () => printItDoku(customerId, customer.name, locations));
   wireToolsMenu("itdoku-tools");
-  wireItDokuTrashMenu(customerId, locations);
-  wireItDokuMoreMenu(customerId, customer, locations);
+  wireItDokuMoreMenu(customerId);
   // Die Fristen-Leiste lädt ihre eigene Zahl nach und darf dabei scheitern, ohne die Seite
-  // mitzunehmen — sie ist ein Hinweis, keine Voraussetzung (fristen-ui.js).
-  mountFristenBar(document.getElementById("itdoku-fristen"), customerId);
+  // mitzunehmen — sie ist ein Hinweis, keine Voraussetzung (fristen-ui.js). Sie steht nur dort, wo Fristen gepflegt werden;
+  // über Netzwerk, Schränken oder Dokumenten sagte sie bei jedem Besuch dasselbe (der Überblick nennt die Fristen ohnehin).
+  if (section === "licenses" || section === "assets") mountFristenBar(document.getElementById("itdoku-fristen"), customerId);
   drawItDoku(customerId, locations);
 }
 
@@ -543,54 +521,21 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
 // rettet Hauptaktion und Menü von hier in seinen eigenen Kopf. ?open=<id> öffnet einen Zugang (Suche, Verknüpfungen).
 async function renderCustomerAccess(customerId, openId) {
   view.innerHTML = loadingHtml("Lädt Zugänge …");
+  const token = dpRouteToken();
   const { customer } = await api(`/api/customers/${customerId}`);
+  if (dpRouteMoved(token)) return;
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Zugänge");
   setShellCustomer(customer);
   itDokuOpenRecordId = openId || null;
   view.innerHTML = `
     ${customerSlotHtml({ title: "Zugänge", cls: "no-print", actions: `<span id="itdoku-primary"></span>
-        ${toolsMenuHtml([{ label: "Papierkorb", id: "itdoku-trash-btn" }], { id: "itdoku-tools", slotId: "itdoku-tab-menu" })}` })}
+        ${toolsMenuHtml([], { id: "itdoku-tools", slotId: "itdoku-tab-menu" })}` })}
     <div class="no-print" id="itdoku-content"></div>`;
   wireToolsMenu("itdoku-tools");
-  const draw = () => {
-    setItDokuTabActions(null);
-    const content = document.getElementById("itdoku-content");
-    content.innerHTML = loadingTextHtml();
-    renderRecordListSection(content, customerId, RECORD_TYPES.find((r) => r.key === "access-credentials"), takeItDokuOpenId());
-  };
-  wireItDokuTrashMenu(customerId, [], draw);
-  draw();
-}
-
-// „Papierkorb (n)" im Werkzeuge-Menü (Spec §4.2). Die Zahl wird beim Aufbau der Seite einmal geholt
-// und danach bei JEDEM Öffnen des Menüs erneut: zwischendurch wird gelöscht und wiederhergestellt,
-// ohne dass die Kopfzeile neu gezeichnet würde — eine nur einmal geholte Zahl wäre nach dem ersten
-// Löschen falsch. Scheitert die Abfrage, bleibt schlicht „Papierkorb" stehen; der Eintrag selbst
-// funktioniert weiter (der Dialog sagt dann selbst, was los ist).
-function wireItDokuTrashMenu(customerId, locations, redraw) {
-  const entry = document.getElementById("itdoku-trash-btn");
-  if (!entry) return;
-  async function refreshCount() {
-    try {
-      const n = await loadTrashCount(customerId);
-      entry.textContent = `Papierkorb (${n})`;
-    } catch {
-      entry.textContent = "Papierkorb";
-    }
-  }
-  document.getElementById("itdoku-tools-btn")?.addEventListener("click", () => {
-    refreshCount();
-  });
-  entry.addEventListener("click", () => {
-    openTrashDialog(customerId, {
-      onRestored: () => {
-        refreshCount();
-        if (redraw) redraw();
-        else drawItDoku(customerId, locations);
-      },
-    });
-  });
-  refreshCount();
+  setItDokuTabActions(null);
+  const content = document.getElementById("itdoku-content");
+  content.innerHTML = loadingTextHtml();
+  renderRecordListSection(content, customerId, RECORD_TYPES.find((r) => r.key === "access-credentials"), takeItDokuOpenId());
 }
 
 // --- Kundenseite: Kopf-Aktionen je Reiter (Übersicht-Runde 2026-09-22) --------------------------
@@ -609,9 +554,8 @@ const ITDOKU_ADD_LABELS = {
   "access-credentials": "Zugang anlegen",
   licenses: "Lizenz anlegen",
 };
-// Der Reiter „Lizenzen & Verträge" trägt zwei Abschnitte (Lizenzen, Verträge & Dienste), die
-// unabhängig voneinander laden. Deshalb sind die Menügruppen nach Schlüssel abgelegt: jeder
-// Abschnitt setzt seine eigene Gruppe (`key`), ohne die des anderen zu überschreiben.
+// Die Menügruppen sind nach Schlüssel (`key`) abgelegt: laden mehrere Abschnitte eines Reiters unabhängig voneinander, setzt jeder
+// seine eigene Gruppe, ohne die des anderen zu überschreiben.
 // setItDokuTabActions(null) räumt alles ab (Reiterwechsel). Ein Aufruf mit `primary` setzt die
 // Hauptaktion; ohne `primary` bleibt die vorhandene stehen.
 //
@@ -692,8 +636,10 @@ function setShellCustomer(customer) {
   shell.followCustomer({ id: customer.central_id, name: customer.name, number: customer.number || "" });
 }
 
-// Einmaliger Merker: „IP-Plan" im Mehr-Menü öffnet den Netzwerk-Reiter mit aufgeklapptem IP-Plan.
+// Einmalige Merker für den Netzwerk-Reiter: „IP-Plan" im Mehr-Menü (`open=ipplan`) klappt den IP-Plan auf, „Ergänzen“ im
+// Überblick (`open=bearbeiten`) öffnet die Stammdaten im Formular.
 let itDokuFocusIpPlan = false;
+let itDokuEditStamm = false;
 // Fix-Runde 1 (I6): welcher Abschnitt im Netzwerk-Reiter aufgehen soll ("plan"/"conn"/"vlan", aus
 // einer alten Adresse über legacyRedirect) und die Gerät-Hervorhebung für den Netzwerkplan
 // ("Im Netzwerkplan zeigen" aus der Geräteakte). Beide einmalig, wie itDokuFocusIpPlan oben.
@@ -717,21 +663,24 @@ async function confirmDeleteCustomer(customerId, customer) {
   }
 }
 
-function wireItDokuMoreMenu(customerId, customer, locations) {
+function wireItDokuMoreMenu(customerId) {
   const on = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
-  on("itdoku-ipplan-btn", () => {
-    itDokuActiveTab = "network-overview";
-    itDokuFocusIpPlan = true;
-    drawItDoku(customerId, locations);
-  });
+  on("itdoku-ipplan-btn", () => openItDokuTab(customerId, "netzwerk", "open=ipplan"));
   on("itdoku-checklists-btn", () => {
     const state = docListStateFor(customerId);
     state.folder = CHECKLIST_FOLDER;
     state.tag = "";
     state.q = "";
     state.showDeleted = false;
-    itDokuActiveTab = "documents";
-    drawItDoku(customerId, locations);
+    openItDokuTab(customerId, "dokumente");
   });
+}
+
+// Einen Reiter der Dokumentation öffnen (Schlüssel aus dokuNav.CUSTOMER_TABS). Steht seine Adresse schon da, zeichnet ihn route() neu –
+// eine gleiche Adresse löst keinen Wechsel aus, und der Menüpunkt täte sonst nichts.
+function openItDokuTab(customerId, tab, query) {
+  const hash = window.dokuNav.customerTabHref(customerId, tab, query);
+  if (window.location.hash === hash) route();
+  else window.location.hash = hash;
 }
 

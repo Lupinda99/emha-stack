@@ -7,6 +7,7 @@ const deviceAudit = require("../lib/device-audit");
 const documentsRoutes = require("../documents-routes");
 const assetsRoutes = require("../assets-routes");
 const searchLinks = require("../lib/search-links");
+const { auditTextSearch } = require("../lib/audit-search");
 const { unrestricted } = require("../lib/rmm-scope");
 const overviewText = require("../lib/rmm-overview-text");
 
@@ -333,8 +334,9 @@ module.exports = function register(app, deps) {
     if (actionFilter) { params.push(actionFilter); where.push(`action = $${params.length}`); }
     const text = String(req.query.q || "").trim().slice(0, 100);
     if (text) {
-      params.push(`%${text.replace(/[\\%_]/g, "\\$&")}%`);
-      where.push(`(entity_name ILIKE $${params.length} OR detail ILIKE $${params.length} OR actor ILIKE $${params.length} OR customer_name ILIKE $${params.length})`);
+      const search = auditTextSearch(text, params.length + 1);
+      params.push(search.param);
+      where.push(search.sql);
     }
     const days = parseInt(req.query.days, 10);
     if (days > 0 && days <= 3650) { params.push(days); where.push(`created_at >= now() - ($${params.length} || ' days')::interval`); }

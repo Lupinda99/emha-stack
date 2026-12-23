@@ -221,7 +221,7 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
       daysLeft,
       word: assets.expiryWord(daysLeft),
       level: assets.expiryLevel(daysLeft),
-      url: `/kunden/${s.customer_id}/it-doku?tab=licenses`,
+      url: `/kunden/${s.customer_id}/it-doku?tab=m365`,
     };
   });
 

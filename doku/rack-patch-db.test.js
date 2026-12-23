@@ -20,6 +20,7 @@ if (!enabled) {
   let db, server, base;
   const f = {};
 
+  const audits = [];   // Verlaufseinträge, die die Routen schreiben
   before(async () => {
     db = await freshDb();
     const app = express();
@@ -31,7 +32,7 @@ if (!enabled) {
     app.use(express.json({ limit: "1mb" }));
     registerRackRoutes(app, {
       pool: db.pool,
-      logAudit: async () => {},
+      logAudit: async (_db, entry) => { audits.push(entry); },
       currentUser: (req) => req.headers["x-user"] || "tester",
       hasPermission: (req, perm) => !(perm === "doku.delete" && req.headers["x-no-delete"]),
       requirePermission: (req, res, perm) => {
@@ -125,6 +126,30 @@ if (!enabled) {
     assert.equal(again.status, 200);
     assert.equal(await connCount(), 1);
     await patch(again.body.undo);
+  });
+
+  // Der Verlauf muss hinterher sagen, was wo gesteckt war (2026-12-23): Anschluss an beiden Enden, der Schrank im Detail.
+  test("Verlauf: gesteckt, umgesteckt, getrennt – mit Anschluss und Schrank, im Patch-Modus wie über die Einzelrouten", async () => {
+    const mine = () => audits.filter((x) => x.entityType === "connection").pop();
+    const c = (await patch([{ op: "connect", port_a_id: await port(f.pf, 2), port_b_id: await port(f.sw, 2) }], { label: "Liste.csv" })).body.results[0].connection;
+    assert.deepEqual([mine().entityName, mine().action, mine().detail], ["PF1 Port 2 ↔ SW1 Port 2", "created", "Liste.csv · Schrank Verteiler"]);
+    await patch([{ op: "move", id: c.id, from_port_id: await port(f.sw, 2), to_port_id: await port(f.sw2, 3) }]);
+    assert.deepEqual([mine().entityName, mine().action, mine().detail], ["PF1 Port 2 ↔ SW2 Port 3", "updated", "Umgesteckt: SW1 Port 2 → SW2 Port 3 · Schränke Verteiler und Etage"]);
+    await json("PATCH", `/api/connections/${c.id}`, { note: "neu" });
+    assert.deepEqual([mine().entityName, mine().detail], ["PF1 Port 2 ↔ SW2 Port 3", "Geändert: Notiz · Schränke Verteiler und Etage"]);
+    assert.equal((await json("DELETE", `/api/connections/${c.id}`)).status, 204);
+    assert.deepEqual([mine().entityName, mine().action, mine().detail], ["PF1 Port 2 ↔ SW2 Port 3", "deleted", "Schränke Verteiler und Etage"]);
+    const name = (await db.pool.query(`SELECT payload->>'displayName' AS name FROM record_trash WHERE table_name = 'connections' AND record_id = $1`, [c.id])).rows[0].name;
+    assert.equal(name, "PF1 Port 2 ↔ SW2 Port 3", "auch der Papierkorb nennt die Anschlüsse");
+    // Über die Einzelroute (Klick in der Schrankansicht) steht dasselbe da; SFP zählt ab 1.
+    const single = await json("POST", "/api/connections", { port_a_id: await port(f.pf, 3), port_b_id: await port(f.sw, 25) });
+    assert.equal(single.status, 201, JSON.stringify(single.body));
+    assert.deepEqual([mine().entityName, mine().action, mine().detail], ["PF1 Port 3 ↔ SW1 SFP 1", "created", "Schrank Verteiler"]);
+    await patch([{ op: "disconnect", id: single.body.connection.id }]);
+    assert.deepEqual([mine().action, mine().detail], ["deleted", "Schrank Verteiler"]);
+    // Schrankliste: Lage und Typ je Einbau für das kleine Bild des Schranks.
+    const audit = audits.filter((x) => x.entityType === "device" && x.action === "created").map((x) => x.detail);
+    assert.ok(audit.some((d) => / · Schrank Verteiler$/.test(d)), "auch Geräte nennen ihren Schrank");
   });
 
   // Raum auf einen Blick / Schränke nebeneinander (2026-12-21): direkt zwischen zwei Schränken patchen braucht keine neue
@@ -252,6 +277,24 @@ if (!enabled) {
     const clr = await json("PUT", `/api/customers/${f.kunde}/outlets`, { items: [], clear: [await port(f.pf, 4)] });
     assert.equal(clr.status, 200);
     assert.equal((await db.pool.query(`SELECT COUNT(*) FROM patch_outlets WHERE port_id = $1`, [await port(f.pf, 4)])).rows[0].count, "0");
+    const outletAudit = audits.filter((x) => /^Gebäudeverkabelung/.test(x.detail || ""));
+    assert.ok(outletAudit.length >= 3 && outletAudit.every((x) => / · Schrank (?:Verteiler|Etage)$/.test(x.detail)), "Dosen und Strecken nennen ihren Schrank");
+  });
+
+  test("Seite eines Schrankgeräts: der Verlauf nennt auch seine Kabel, aber nicht die eines gleichnamigen Geräts in einem anderen Schrank", async () => {
+    const log = (type, name, action, detail) => db.pool.query(
+      `INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor) VALUES ($1, $2, $3, $4, $5, 'tester')`, [f.kunde, type, name, action, detail]);
+    await log("device", "PF1", "created", "vorn, HE 1 · Schrank Verteiler");
+    await log("connection", "PF1 Port 7 ↔ SW1 Port 3", "created", "Schrank Verteiler");
+    await log("connection", "SW1 Port 4 ↔ PF1 Port 8", "created", "Schränke Verteiler und Etage");
+    await log("connection", "PF1 Port 9 ↔ SW2 Port 1", "created", "Schrank Etage");
+    await log("connection", "PF10 Port 1 ↔ SW1 Port 5", "created", "Schrank Verteiler");
+    const { status, body } = await json("GET", `/api/devices/${f.pf}/detail`);
+    assert.equal(status, 200);
+    assert.deepEqual(body.audit.map((x) => x.title).sort(), [
+      "Kabel gesteckt: PF1 Port 7 ↔ SW1 Port 3", "Kabel gesteckt: SW1 Port 4 ↔ PF1 Port 8", "Gerät im Schrank „PF1“ angelegt",
+    ]);
+    assert.equal(body.audit.filter((x) => x.sub === "cable.created").length, 2);
   });
 
   test("Lesen: Patch-Daten mit Dosen und Farbe; CSV mit Weg, ohne Formelstart", async () => {

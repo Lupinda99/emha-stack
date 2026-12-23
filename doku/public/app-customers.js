@@ -19,6 +19,7 @@ function kundenDevicesCell(risk) {
   const agents = Number(risk.agentsTotal) || 0;
   if (!docs && !agents) return `<span class="muted">keine Geräte</span>`;
   const head = `${docs} ${docs === 1 ? "Gerät" : "Geräte"}`;
+  if (risk.agentsTotal === null) return head;   // ohne „RMM ansehen“ weiß die Liste nichts über Agenten
   if (!agents) return `${head} <span class="muted">· kein Agent</span>`;
   const state = risk.agentsOffline > 0
     ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${agents} Agenten offline</span>`
@@ -99,8 +100,10 @@ async function renderCustomerList() {
 
   const sortHead = (field, label) =>
     `<th scope="col" aria-sort="none" data-sort-field="${field}"><button type="button" class="th-sort">${label}<span class="sort-arrow" aria-hidden="true"></span></button></th>`;
+  const rmm = can("rmm.view");
   const sortOptions = Object.entries(L.FIELDS)
-    .map(([k, f]) => `<option value="${k}"${kundenSort.field === k ? " selected" : ""}>${escapeHtml(f.label)}</option>`)
+    .filter(([k]) => rmm || k !== "alerts")
+    .map(([k, f]) => `<option value="${k}"${kundenSort.field === k ? " selected" : ""}>${escapeHtml(k === "devices" && !rmm ? "Geräte" : f.label)}</option>`)
     .join("");
 
   view.innerHTML = `
@@ -114,7 +117,7 @@ async function renderCustomerList() {
             <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
             ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
           </div>`
-        : `<div class="list-toolbar">
+        : `<div class="list-toolbar is-dense" data-filter-fold>
       <div class="list-toolbar-search" role="search">
         <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
         <input id="kunden-search" type="search" placeholder="Kunden, Geräte, IPs, Benutzer durchsuchen …" autocomplete="off">
@@ -129,16 +132,16 @@ async function renderCustomerList() {
             : ""
         }
       </div>
-      <div class="list-toolbar-actions"><span class="muted" id="kunden-count" role="status"></span></div>
+      <div class="list-toolbar-actions"><span class="muted text-sm" id="kunden-count" role="status"></span></div>
     </div>
     <div id="kunden-search-results" class="hidden"></div>
-    <div class="table-wrap"><table class="data-table" id="customer-table" data-caption="Kunden">
+    <div class="table-wrap is-framed"><table class="data-table is-dense" id="customer-table" data-caption="Kunden">
       <thead><tr>
         ${sortHead("name", "Kunde")}
         ${sortHead("number", "Kundennr.")}
         ${sortHead("score", "Doku-Stand")}
         ${sortHead("devices", "Geräte")}
-        ${sortHead("alerts", "Offene Alarme")}
+        ${rmm ? sortHead("alerts", "Offene Alarme") : ""}
         ${sortHead("changed", "Letzte Änderung")}
         <th scope="col"><span class="sr-only">Aktionen</span></th>
       </tr></thead>
@@ -162,7 +165,7 @@ async function renderCustomerList() {
     // Handy: der Doku-Stand steht in der Meta-Zeile (nicht als „status“ neben dem Titel), damit der Titel die volle Kartenbreite hat.
     return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
       <td data-card="title" class="kunden-name-cell">
-        <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
+        <a class="row-link" href="#/kunden/${r.id}">${escapeHtml(r.name)}</a>
         ${r.active === false ? `<span class="st-text st-crit"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
         ${kundenNoteHtml(r)}
         ${kundenHintsHtml(risk)}
@@ -170,7 +173,7 @@ async function renderCustomerList() {
       <td data-card="meta" class="muted">${r.number ? `<span class="ident">${escapeHtml(r.number)}</span>` : "–"}</td>
       <td data-card="meta">${scoreCell}</td>
       <td data-card="meta">${risksFailed ? fail : kundenDevicesCell(risk)}</td>
-      <td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>
+      ${rmm ? `<td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>` : ""}
       <td data-card="meta" class="kunden-changed">${changed}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
     </tr>`;
@@ -188,7 +191,7 @@ async function renderCustomerList() {
     const narrowed = Boolean(query) || kundenGroupSel.length > 0;
     tbody.innerHTML = rows.length
       ? shown.map(rowHtml).join("")
-      : `<tr><td colspan="7" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
+      : `<tr><td colspan="${rmm ? 7 : 6}" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
     if (focusId) {
       const row = tbody.querySelector(`tr[data-customer-id="${CSS.escape(focusId)}"]`);
       const target = row && (focusMenu ? row.querySelector(".row-menu-btn") : row.querySelector(".row-link"));

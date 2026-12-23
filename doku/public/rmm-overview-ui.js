@@ -274,8 +274,11 @@
     </tr>`;
   }
 
-  function patchEmptyText(s) {
+  // counts: Zahlen aller Umschalter. Sind sie alle 0, hat noch nichts gemessen – dann steht da kein „✓“.
+  const nothingYet = (counts) => Boolean(counts) && !Object.values(counts).some((n) => n > 0);
+  function patchEmptyText(s, counts) {
     if (s.q || s.category) return "Kein Update passt zu Suche oder Filter.";
+    if (nothingYet(counts)) return "Keine Updates gemeldet. Die Angaben kommen von Geräten mit Agent.";
     return {
       pending: "✓ Keine ausstehenden Updates.", installed: `Keine Installationen in den letzten ${s.days || 90} Tagen.`, failed: "✓ Keine fehlgeschlagenen Updates.",
       rejected: "Keine abgelehnten Updates.", open: "✓ Keine offenen Updates.", all: "Keine Updates gemeldet.",
@@ -326,8 +329,9 @@
       <td class="row-menu-cell">${menuButton}</td>
     </tr>`;
   }
-  function softwareEmptyText(s) {
+  function softwareEmptyText(s, counts) {
     if (s.q) return "Kein Programm passt zur Suche.";
+    if (nothingYet(counts)) return "Noch kein Softwarebestand eingelesen. Er kommt von Geräten mit Agent.";
     return { all: "Noch kein Softwarebestand eingelesen.", updates: "✓ Für kein Programm ist ein Update verfügbar.", vulns: "✓ Keine bekannten Schwachstellen." }[s.filter] || "Keine Programme.";
   }
   function softwareCsv(rows) {
@@ -391,34 +395,48 @@
     const head = r.href ? `<a class="ov-feed-link" href="${esc(r.href)}">${esc(r.title)}</a>` : esc(r.title);
     const isAlarm = r.href && r.href.startsWith("#/rmm/alarme");
     const meta = [
-      v.word ? `<span class="${v.cls}">${v.word}</span>` : `<span class="sr-only">Hinweis</span>`,
+      v.word ? `<span class="${v.cls}">${v.word}</span>` : "",
       r.detail ? esc(r.detail) : "",
-      // Steht die Person schon im Detail (Quelle „Patchverwaltung“ und Ersteller „Patchverwaltung“), nicht doppelt.
-      r.actor && !String(r.detail || "").includes(r.actor) ? esc(r.actor) : "",
+      // Steht die Person schon im Detail (Quelle „Patchverwaltung“ und Ersteller „Patchverwaltung“), nicht doppelt. „du“ steckt in vielen Wörtern.
+      r.actor && (r.actor === "du" || !String(r.detail || "").includes(r.actor)) ? esc(r.actor) : "",
       ...placeParts(r, scope),
     ].filter(Boolean);
     return `<li class="${v.st}" data-kind="${esc(r.kind)}"${isAlarm ? ' data-alarm="1"' : ""}>
-      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">${v.glyph}</span><b>${head}</b>
+      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">${v.glyph}</span>${v.word ? "" : `<span class="sr-only">Hinweis</span>`}<b>${head}</b>
         <time datetime="${esc(r.at)}" title="${esc(dateTimeText(r.at))}">${esc(whenText(r.at, now))}</time></div>
-      <p>${meta.join(" · ")}</p>
+      ${meta.length ? `<p>${meta.join(" · ")}</p>` : ""}
     </li>`;
   }
   // Bündelung (Paket P2 timeline): ein Softwarelauf kann Dutzende Programme auf einmal ändern. Mehr als GROUP_OVER
   // Programm-Ereignisse desselben Geräts in derselben Minute werden EIN Eintrag „23 Programme geändert“ an der Stelle des
   // neuesten, aufklappbar mit allen Einzelzeilen. Rein über die geladenen Zeilen — nach „Mehr laden“ wird neu gebündelt.
-  function groupActivityRows(rows) {
-    const keyOf = (r) => (r && r.kind === "device" && String(r.sub || "").startsWith("software.") && r.at
-      ? `${r.customerId || ""}|${r.device || r.deviceName || ""}|${String(r.at).slice(0, 16)}` : null);
+  // Kabel (2026-12-23): wer einen Schrank patcht, erzeugt in einer Stunde fünfzig Einträge. Ab zwei Kabeln derselben Person am
+  // selben Tag beim selben Kunden steht dort „12 Kabel: 9 gesteckt, 3 getrennt“, aufgeklappt jedes Kabel mit seinen Anschlüssen.
+  // Import: ab zwei Datensätzen derselben Art „30 Geräte angelegt“ (Import des Tages, je Person).
+  const hasSub = (r, prefix) => Boolean(r && r.at) && String(r.sub || "").startsWith(prefix);
+  const isCable = (r) => hasSub(r, "cable.");
+  const isImport = (r) => hasSub(r, "import.");
+  // Schlüssel des Bündels, in das ein Eintrag gehört („day|…“ = eins je Tag und Person); null: er steht für sich. Im Verlauf EINES Geräts
+  // bleibt jeder Import-Abgleich ein Eintrag: „2 Geräte geändert“ wäre dort falsch.
+  function groupKeyOf(r, level) {
+    const day = () => `${r.customerId || ""}|${r.actor || ""}|${dateText(r.at)}`;
+    if (isCable(r)) return `day|cable|${day()}`;
+    if (isImport(r)) return level === "device" ? null : `day|${r.sub}|${day()}`;
+    if (hasSub(r, "software.") && r.kind === "device") return `${r.customerId || ""}|${r.device || r.deviceName || ""}|${String(r.at).slice(0, 16)}`;
+    return null;
+  }
+  function groupActivityRows(rows, level) {
     const counts = new Map();
     for (const r of rows) {
-      const k = keyOf(r);
+      const k = groupKeyOf(r, level);
       if (k) counts.set(k, (counts.get(k) || 0) + 1);
     }
+    const enough = (k) => counts.get(k) > (k.startsWith("day|") ? 1 : GROUP_OVER);
     const out = [];
     const groups = new Map();
     for (const r of rows) {
-      const k = keyOf(r);
-      if (!k || counts.get(k) <= GROUP_OVER) { out.push({ row: r }); continue; }
+      const k = groupKeyOf(r, level);
+      if (!k || !enough(k)) { out.push({ row: r }); continue; }
       let g = groups.get(k);
       if (!g) {
         g = { group: true, first: r, rows: [] };
@@ -429,24 +447,60 @@
     }
     return out;
   }
-  function activityGroupHtml(g, scope, now = new Date()) {
-    const n = g.rows.length;
-    const r = g.first;
-    const count = (sub) => g.rows.filter((x) => x.sub === sub).length;
-    const parts = [[count("software.installed"), "installiert"], [count("software.removed"), "entfernt"], [count("software.updated"), "aktualisiert"]]
-      .filter(([c]) => c > 0).map(([c, w]) => `${c} ${w}`);
-    const meta = [esc(parts.join(" · ")), ...placeParts(r, scope)].filter(Boolean);
-    return `<li class="st-none" data-kind="device" data-group="${n}">
+  // Die Schränke aus den Einzelheiten der Kabel („Schrank Verteiler 1“, „Schränke Verteiler 1 und Verteiler 2“, lib/cable-log.js).
+  function cableRacks(rows) {
+    const names = new Set();
+    for (const r of rows) {
+      // „›“ und „↔“ stehen nie in der Ortsangabe: Einträge vom 23.12. tragen davor noch „Schrank EG › B, Port 7 ↔ …“.
+      const m = /(?:^| · )(Schrank|Schränke) ([^·›↔]+?)(?= · |$)/.exec(String(r.detail || ""));
+      if (m) (m[1] === "Schränke" ? m[2].split(" und ") : [m[2]]).forEach((x) => names.add(x));
+    }
+    return [...names];
+  }
+  const CABLE_WORDS = [["cable.created", "gesteckt"], ["cable.deleted", "getrennt"], ["cable.moved", "umgesteckt"], ["cable.updated", "geändert"],
+    ["cable.restored", "wiederhergestellt"], ["cable.purged", "endgültig gelöscht"]];
+  const SOFTWARE_WORDS = [["software.installed", "installiert"], ["software.removed", "entfernt"], ["software.updated", "aktualisiert"]];
+  // Wie oft jede Handlung im Bündel vorkommt: ["9 gesteckt", "3 getrennt"]; was nicht vorkommt, fehlt.
+  function countWords(rows, words) {
+    return words.map(([sub, word]) => [rows.filter((x) => x.sub === sub).length, word]).filter(([c]) => c > 0).map(([c, word]) => `${c} ${word}`);
+  }
+  // Gegenstände eines Imports in der Mehrzahl; was fehlt, heißt „Einträge“.
+  const IMPORT_NOUNS = { general_device: "Geräte", general_devices: "Geräte", user: "Benutzer", it_user: "Benutzer", it_users: "Benutzer", access_credential: "Zugänge", access_credentials: "Zugänge",
+    license: "Lizenzen", vlan: "VLANs", wlan: "WLANs", provider: "Provider" };
+  function groupFrameHtml({ kind, n, glyph, title, at, meta, items }, now) {
+    return `<li class="st-none" data-kind="${esc(kind)}" data-group="${n}">
       <details class="feed-group"><summary>
-        <span class="feed-head"><span class="feed-glyph" aria-hidden="true">≠</span><b>${n} Programme geändert</b>
-          <time datetime="${esc(r.at)}" title="${esc(dateTimeText(r.at))}">${esc(whenText(r.at, now))}</time></span>
-        <span class="feed-group-meta">${meta.join(" · ")}</span>
+        <span class="feed-head"><span class="feed-glyph" aria-hidden="true">${glyph}</span><b>${esc(title)}</b>
+          <time datetime="${esc(at)}" title="${esc(dateTimeText(at))}">${esc(whenText(at, now))}</time></span>
+        <span class="feed-group-meta">${meta.filter(Boolean).join(" · ")}</span>
       </summary>
-      <ul class="feed-list">${g.rows.map((x) => activityItemHtml(x, scope, now)).join("")}</ul></details>
+      <ul class="feed-list">${items}</ul></details>
     </li>`;
   }
-  function activityListHtml(rows, scope, now = new Date()) {
-    return groupActivityRows(rows || []).map((x) => (x.group ? activityGroupHtml(x, scope, now) : activityItemHtml(x.row, scope, now))).join("");
+  function activityGroupHtml(g, scope, now = new Date()) {
+    const { first: r, rows } = g;
+    const n = rows.length;
+    // Kabel und Import: Person und Ort stehen im Kopf des Bündels, die Einzelzeilen wiederholen sie nicht.
+    // Das Gerät nicht: es wäre das der ersten Zeile, das Bündel hat viele.
+    const dayGroupHtml = (title, about) => groupFrameHtml({
+      kind: r.kind, n, glyph: LEVEL_VIEW.info.glyph, title, at: r.at, meta: [esc(about), esc(r.actor || ""), ...placeParts({ ...r, deviceName: "" }, scope)],
+      items: rows.map((x) => activityItemHtml({ ...x, actor: "" }, { ...scope, level: "device" }, now)).join(""),
+    }, now);
+    if (isCable(r)) return dayGroupHtml(`${n} Kabel: ${countWords(rows, CABLE_WORDS).join(", ")}`, cableRacks(rows).join(", "));
+    if (isImport(r)) {
+      const [, entity, action] = r.sub.split(".");
+      // Die Quelle steht in jedem Vermerk vorn („Import via Netzwerk-Scan“, „Import-Abgleich (AD): …“) – bei verschiedenen nur „Import“.
+      const sources = new Set(rows.map((x) => String(x.detail || "").split(":")[0].trim()));
+      return dayGroupHtml(`${n} ${IMPORT_NOUNS[entity] || "Einträge"} ${action === "created" ? "angelegt" : "geändert"}`, sources.size === 1 ? [...sources][0] : "Import");
+    }
+    return groupFrameHtml({
+      kind: "device", n, glyph: "≠", title: `${n} Programme geändert`, at: r.at, meta: [esc(countWords(rows, SOFTWARE_WORDS).join(" · ")), ...placeParts(r, scope)],
+      items: rows.map((x) => activityItemHtml(x, scope, now)).join(""),
+    }, now);
+  }
+  // limit: höchstens so viele Einträge NACH dem Bündeln (Karten im Überblick); ohne Angabe alle.
+  function activityListHtml(rows, scope, now = new Date(), { limit = Infinity } = {}) {
+    return groupActivityRows(rows || [], scope && scope.level).slice(0, limit).map((x) => (x.group ? activityGroupHtml(x, scope, now) : activityItemHtml(x.row, scope, now))).join("");
   }
   // Stufe als Wort (wie im Feed): Erfolgreich · Warnung · Fehler, bei Alarmen „Behoben“, bei Geräte-Ereignissen das Wort der Art;
   // Information ohne Wort.
@@ -665,7 +719,7 @@ async function ovMountPatching(host, scope, query) {
   const rules = O.rulesLink("patching", scope);
   host.innerHTML = `
     <div class="hint-bars" id="ov-hints"></div>
-    <div class="list-toolbar ov-toolbar" role="search">
+    <div class="list-toolbar is-dense" role="search">
       <div class="list-toolbar-filters">
         <span id="ov-segs"></span>
         <select id="ov-cat" aria-label="Kategorie"></select>
@@ -696,7 +750,7 @@ async function ovMountPatching(host, scope, query) {
     const menu = window.stackRowMenu ? window.stackRowMenu.buttonHtml.bind(window.stackRowMenu) : () => "";
     $("ov-table").innerHTML = `<caption class="sr-only">Windows-Updates ${scope.level === "global" ? "aller Kunden" : "des Kunden"}</caption>${O.patchHeadHtml(scope)}
       <tbody>${S.rows.length ? S.rows.map((r) => O.patchRowHtml(r, scope, menu(`Aktionen für ${r.title}`))).join("")
-        : `<tr><td colspan="${O.patchColumnCount(scope)}"><div class="empty-state"><p>${escapeHtml(O.patchEmptyText(st))}</p></div></td></tr>`}</tbody>`;
+        : `<tr><td colspan="${O.patchColumnCount(scope)}"><div class="empty-state"><p>${escapeHtml(O.patchEmptyText(st, S.counts))}</p></div></td></tr>`}</tbody>`;
     const more = S.total - S.rows.length;
     $("ov-foot").innerHTML = ovFootHtml(S.rows.length, S.total, more, S.total === 1 ? "Eintrag" : "Einträgen", O.PAGE.patching);
     $("ov-foot").querySelector("[data-ov-more]")?.addEventListener("click", loadMore);
@@ -781,7 +835,7 @@ async function ovMountSoftware(host, scope, query) {
   host.innerHTML = `
     <div class="hint-bars" id="ov-hints"></div>
     ${inProgram ? `<div class="ov-back"><a class="btn btn-ghost btn-sm" href="${escapeHtml(base)}">← Alle Programme</a></div>` : ""}
-    <div class="list-toolbar ov-toolbar" role="search">
+    <div class="list-toolbar is-dense" role="search">
       <div class="list-toolbar-filters">${inProgram ? `<h2 class="ov-h2" id="ov-title"></h2>` : `<span id="ov-segs"></span>`}</div>
       ${inProgram ? "" : `<div class="list-toolbar-search"><input type="search" id="ov-q" placeholder="Programme durchsuchen" aria-label="Programme durchsuchen" value="${escapeHtml(st.q)}"></div>`}
       <div class="list-toolbar-actions">
@@ -809,7 +863,7 @@ async function ovMountSoftware(host, scope, query) {
         ? `<div class="hint-bar st-warn"><span class="hint-bar-text"><span aria-hidden="true">!</span> Softwarebestand von ${c.scanned} von ${c.total} Geräten eingelesen — der Rest folgt mit dem nächsten Tageslauf.</span></div>` : "";
       $("ov-table").innerHTML = `<caption class="sr-only">Programme ${scope.level === "global" ? "aller Kunden" : "des Kunden"}</caption>${O.softwareHeadHtml()}
         <tbody>${S.rows.length ? S.rows.map((r) => O.softwareRowHtml(r, scope, base, menu(`Aktionen für ${r.name}`))).join("")
-          : `<tr><td colspan="8"><div class="empty-state"><p>${escapeHtml(O.softwareEmptyText(st))}</p></div></td></tr>`}</tbody>`;
+          : `<tr><td colspan="8"><div class="empty-state"><p>${escapeHtml(O.softwareEmptyText(st, S.counts))}</p></div></td></tr>`}</tbody>`;
     }
     const more = S.total - S.rows.length;
     $("ov-foot").innerHTML = ovFootHtml(S.rows.length, S.total, more, inProgram ? (S.total === 1 ? "Gerät" : "Geräten") : (S.total === 1 ? "Programm" : "Programmen"), O.PAGE.software);
@@ -891,7 +945,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
   const dayValue = (d) => (d === null ? "all" : String(d));
   host.innerHTML = `
     <div class="hint-bars" id="ov-hints"></div>
-    <div class="list-toolbar ov-toolbar">
+    <div class="list-toolbar is-dense">
       <div class="list-toolbar-filters">
         <span id="ov-segs"></span>
         <select id="ov-days" aria-label="Zeitraum">${dayOptions.map(([d, label]) => `<option value="${dayValue(d)}"${d === st.days ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>

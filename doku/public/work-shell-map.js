@@ -8,6 +8,7 @@
   const ID = "[1-9]\\d{0,8}";
   const FAV_CUSTOMER = new RegExp(`^customer:(${ID})$`);
   const FAV_DEVICE = new RegExp(`^device:(${ID}):(${ID}|a${ID}|agent-${ID}|r${ID})$`);
+  const FAV_PLACE = new RegExp(`^(rack|room):(${ID})$`);
   const DEVICE_KEY = new RegExp(`^(?:${ID}|a${ID}|agent-${ID}|r${ID})$`);
 
   // Hash → { parts, query }. Alles vor „?" ist der Pfad; ein leerer Hash ist die Startansicht.
@@ -43,6 +44,8 @@
     if (a === "kunden") return { key: "kunden", exact: parts.length === 1 };
     // Kunden-Starter gehört zu „Kunden“ (Einstieg „Neuen Kunden einrichten“), nie exakt.
     if (a === "kunde-einrichten") return { key: "kunden", exact: false };
+    // Schrank und Raum gehören zu einem Kunden.
+    if (a === "schrank" || a === "raum") return { key: "kunden", exact: false };
     if (a === "fristen") return { key: "fristen", exact: parts.length === 1 };
     if (a === "verlauf") return { key: "verlauf", exact: parts.length === 1 };
     if (a === "einstellungen") return { key: "einstellungen", exact: parts.length === 1 };
@@ -67,6 +70,8 @@
   const deviceKeyOf = (key) => (/^a[1-9]/.test(key) ? `agent-${key.slice(1)}` : key);
   function historyTarget(hash) {
     const { parts } = parseHash(hash);
+    // Schrank und Raum (seit 2026-12-23): wer täglich denselben Schrank patcht, findet ihn hier wieder.
+    if ((parts[0] === "schrank" || parts[0] === "raum") && /^[1-9]\d{0,8}$/.test(parts[1] || "")) return { kind: parts[0] === "schrank" ? "rack" : "room", ref: parts[1] };
     if (parts[0] !== "kunden" || parts.length < 2 || !/^[1-9]\d{0,8}$/.test(parts[1])) return null;
     if (parts[2] === "geraete" && parts[3] && DEVICE_KEY.test(parts[3])) {
       return { kind: "device", ref: `${parts[1]}:${deviceKeyOf(parts[3])}` };
@@ -85,6 +90,8 @@
       const key = deviceKeyOf(m[2]);
       return { kind: "device", ref: `${m[1]}:${key}`, key: `device:${m[1]}:${key}` };
     }
+    m = FAV_PLACE.exec(s);   // rack:32, room:3
+    if (m) return { kind: m[1], ref: m[2], key: `${m[1]}:${m[2]}` };
     return null;
   }
   const favKey = (item) => `${item.kind}:${item.ref}`;

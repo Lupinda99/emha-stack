@@ -10,7 +10,7 @@ verbunden, wie kommt man drauf. Die Kundenliste ist eine Tabelle: je Kunde Kunde
 Doku-Stand (in Worten: „gut gepflegt“, „brauchbar“, „lückenhaft“), Geräte (wie viele, davon wie viele Agenten offline; ohne Agent steht „kein Agent“), offene Alarme und letzte Änderung; bald ablaufende
 Lizenzen und offene Vorschläge stehen klein unter dem Namen. Standardmäßig stehen die dringenden
 Kunden oben (Alarme und nicht erreichbare Agenten zuerst); ein Klick auf einen Spaltenkopf oder
-die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
+die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Überblick des Kunden.
 
 Ein neuer Kunde entsteht über **Neuen Kunden einrichten** auf der Startseite: ein Formular, das
 Standorte, Netzwerk, Zugänge, Schränke und Geräte gleich mit abfragt (siehe
@@ -20,87 +20,97 @@ noch keine Dokumentation hat, öffnet **Mehr → Kunde anbinden** dasselbe Formu
 # Die Kundenseite
 
 Die Kundenseite nutzt die volle Bildschirmbreite. Im **Kopf** stehen der Name des Kunden mit
-Kundennummer und dem **Stern** (macht den Kunden zum Favoriten, siehe
-[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)) und darunter die
-Notiz zum Kunden. Rechts im Kopf:
+Kundennummer, der **Stern** (macht den Kunden zum Favoriten, siehe
+[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)) und **Verknüpft: …** (was in anderen
+Apps zu diesem Kunden gehört); im Überblick steht darunter die Notiz zum Kunden. Rechts im Kopf:
 
-- **Bearbeiten** (mit Schreibrecht): Stammdaten des Kunden.
-- **Mehr**: **RMM für diesen Kunden** (mit dem Recht „RMM ansehen“; alles, was nur für diesen Kunden gilt, siehe
-  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)), Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
-  Kundenakte sowie Kunde abbauen (Kündigung) und Kunde löschen (nur Administratoren).
+- **Der Hauptknopf gehört zum offenen Reiter**: **Gerät anlegen**, **Zugang anlegen**, **Schrank anlegen**, **Dokument
+  anlegen** … Im Überblick steht dort **Bearbeiten** (Stammdaten des Kunden).
+- **Mehr**: oben die Werkzeuge des offenen Reiters (bei Geräten zum Beispiel Agent installieren, Importieren und Aufräumen),
+  darunter alles, was für den ganzen Kunden gilt: **RMM für diesen Kunden** (mit dem Recht „RMM ansehen“, siehe
+  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)), Kunde bearbeiten, Daten importieren, Alles
+  exportieren, Änderungsverlauf, Papierkorb, Notfallblatt, der Sprung in die Kundenakte, **Neues Ticket** sowie Kunde abbauen (Kündigung)
+  und Kunde löschen (nur Administratoren).
 
-Darunter stehen die Reiter:
+Darunter stehen die Reiter in einer Reihe:
 
 | Reiter | Inhalt |
 |---|---|
-| Überblick | Geräte, Zustand und Dokumentation in drei Spalten (siehe unten) |
+| Überblick | Netzwerk, Schränke, Geräte und Dokumentation in drei Spalten (siehe unten) |
 | Geräte | die Gerätetabelle des Kunden, die Zahl am Reiter zählt die Geräte (siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite)) |
-| Zugänge | die Zugangsdaten des Kunden in einer Liste (siehe [Passwörter und Zugänge](kapitel:kunden-dokumentieren#passwoerter-und-zugaenge)) |
-| Patching | die Windows-Updates dieses Kunden, je Gerät und Update |
-| Software | die Programme auf den Geräten dieses Kunden (mit dem Recht „Software-Bestand ansehen“) |
-| Alarme | die Alarme dieses Kunden: Offen · Vorfälle · Erledigt; die Zahl zählt die offenen |
+| Zugänge | die Zugangsdaten des Kunden in einer Liste, Zugangsdaten und Provider zusammen (siehe [Passwörter und Zugänge](kapitel:kunden-dokumentieren#passwoerter-und-zugaenge)) |
+| Netzwerk | Internetanschluss und Adressen je Standort, IP-Plan, VLANs, Netzwerkplan, Verbindungen |
+| Standorte & Schränke | Standorte anlegen und bearbeiten, Räume, Schränke |
+| Benutzer | Mitarbeiter des Kunden, mit On-/Offboarding-Checkliste |
+| Microsoft 365 | Konten und Lizenzen aus dem Tenant des Kunden (siehe [Microsoft 365 abgleichen](kapitel:kunden-dokumentieren#microsoft-365-abgleichen)) |
+| Lizenzen | Lizenzen mit Ablaufdatum |
+| Assets | Verträge, Dienste und andere frei definierbare Datensätze |
+| Dokumente | Fließtext wie Netzwerkübersicht, Backup-Konzept, Notizen |
 | Aktivitäten | was bei diesem Kunden zuletzt geschah |
-| IT-Doku | die eigentliche Dokumentation, unterteilt wie in der Tabelle darunter |
-| Tickets | der Sprung in den Service Desk zu den Tickets dieses Kunden |
+| Alarme | die Alarme dieses Kunden: Offen · Vorfälle · Erledigt; die Zahl zählt die offenen |
+| RMM ▾ | **Patching** (die Windows-Updates je Gerät) und **Software** (die Programme auf den Geräten, mit dem Recht „Software-Bestand ansehen“) |
+| Tickets | öffnet den Service Desk mit den Tickets dieses Kunden |
 
-Patching, Software, Alarme und Aktivitäten zeigen dieselben Listen wie im RMM-Lagebild, nur für
-diesen einen Kunden (Beschreibung unter
-[RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)). Ohne das Recht „RMM
-ansehen“ fehlen diese Reiter.
+- **Es steht nur da, was es gibt**: Hat kein Gerät des Kunden einen Agenten, fehlen Patching und Software, und **Alarme**
+  erscheint nur, solange ein Alarm offen ist. Ohne das Recht „RMM ansehen“ fehlen Aktivitäten, Alarme, Patching und Software.
+- Passen nicht alle Reiter in die Breite, stehen die selteneren unter **Weitere ▾**. Am Handy wischst du die Reihe.
+- Aktivitäten, Alarme, Patching und Software zeigen dieselben Listen wie im RMM-Lagebild, nur für diesen einen Kunden
+  (Beschreibung unter [RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)).
+- Bis Dezember 2026 lagen Netzwerk, Schränke, Benutzer, Lizenzen und Dokumente in einer zweiten Reihe unter „IT-Doku“. Alte
+  Lesezeichen führen weiter an die richtige Stelle.
 
 ## Der Überblick
 
-Der Überblick hat drei Spalten, die einzeln scrollen:
+Der Überblick hat drei Spalten, die einzeln scrollen. Er richtet sich danach, ob es Geräte mit Agent gibt.
 
-- **Links, Geräte**: alle Geräte des Kunden, die schlimmsten zuerst, mit Suchfeld. Jede Zeile nennt
-  Typ und Betriebssystem, den Zustand (mit Zeichen und Wort) und den ersten Befund oder die
-  Verbindung; ein Klick öffnet die Geräteseite. **Tabelle** oben in der Karte führt in die
-  Gerätetabelle.
-- **Mitte, Zustand**: **Geräte-Betriebszustand** und **Gerätegesundheit** dieses Kunden, aufgebaut wie im
-  RMM-Lagebild; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter
-  **Geräte nach Typ** mit den häufigsten Tags. Hat der Kunde noch keinen Agenten, steht stattdessen
-  die Karte „Geräte-Betriebszustand“ mit dem Satz „Keine Geräte mit Agent“ und dem Knopf **Agent installieren**.
-- **Rechts, Aktionen und Dokumentation**: **Ausgeführte Aktionen** der letzten 7 Tage (jede Zahl
-  führt in die Liste), die Karte **Dokumentation**, **Standorte** (mit **Importieren** je Standort),
-  **Ablaufende Lizenzen** und **Letzte Änderungen**. Die Karte Dokumentation zeigt oben den
-  **Doku-Reifegrad**: die Lücken stehen offen da, jede führt zu dem Bereich, der sie schließt;
-  höchstens drei stehen offen da („○ offen“), „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Geräte, die nur im Schrank stehen, zählen als Geräte mit; für Standort und IP-Adresse müssen sie erst als Gerät übernommen werden, das sagt der Hinweis der Prüfung. Darunter stehen die Zahlen zu Geräten,
-  erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen, Schränken und Abläufen in
-  90 Tagen, jede mit Link. Jede Zahl führt auf eine Liste mit genau so vielen Einträgen oder nennt
-  daneben ihre Einheit: **Geräte** ist die Länge der Geräteliste (dokumentierte Geräte, dazu Geräte
-  nur im Schrank und Agenten ohne Gerät, einzeln aufgeführt); bei **Erkannten Änderungen** öffnet
-  die Zahl die Geräteliste, gefiltert auf die Geräte mit offenen Vorschlägen (ein Gerät kann
-  mehrere haben, der Zusatz nennt beide Zahlen).
+**Kunde ohne Agent** (reine Dokumentation):
 
-Ohne das Recht „RMM ansehen“ bleibt nur der Dokumentationsteil, auf drei Spalten verteilt. Öffnest du
-eine RMM-Seite trotzdem von Hand (etwa über ein Lesezeichen), steht dort der Titel der Seite und
-**Kein Zugriff** mit dem fehlenden Recht — ohne Reiter, ohne Navigation und ohne dass die Seite
-etwas abfragt.
+- **Links, Netzwerk**: öffentliche IP, Netz, DHCP-Bereich, DNS, Gateway, Domäne, Telefonanlage und so weiter, jede Adresse mit
+  **Kopieren**. Leere Felder stehen gesammelt als „Fehlt noch: …“ darunter, **Ergänzen** öffnet gleich das Formular. Hat der
+  Kunde mehrere Standorte, wählst du oben in der Karte den Standort. Darunter **Standorte & Schränke**: Anschrift und
+  Zugangshinweis, je Standort die Zahl der Geräte und WLANs, jeder Schrank mit seiner Belegung als Balken und Zahl; ein Klick
+  öffnet den Schrank, **nebeneinander** alle Schränke eines Raums. **Importieren** lädt Geräte gleich an diesen Standort.
+- **Mitte, Geräte**: alle Geräte mit Suchfeld, Server und Netzwerkgeräte zuerst, Patchfelder und Fachböden zuletzt. **Tabelle**
+  führt in die Gerätetabelle.
+- **Rechts**: **Dokumentation**, **Läuft ab** (Lizenzen, Assets, Zugänge, Garantien und Microsoft 365 in den nächsten 90 Tagen), **Letzte
+  Änderungen**, **Geräte nach Typ** und, mit dem Recht dazu, der Hinweis auf den Agenten.
 
-## Die IT-Doku
+**Kunde mit Agent**:
 
-Die IT-Doku ist unterteilt:
+- **Links, Geräte**: die schlimmsten zuerst. Jede Zeile nennt Typ und Betriebssystem, den Zustand (mit Zeichen und Wort) und den
+  ersten Befund oder die Verbindung; ein Klick öffnet die Geräteseite.
+- **Mitte, Zustand**: **Geräte-Betriebszustand**, Gesundheitsscore und **Gerätegesundheit** dieses Kunden, aufgebaut wie im
+  RMM-Lagebild; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter **Geräte nach Typ**.
+- **Rechts**: **Netzwerk**, **Standorte & Schränke**, **Dokumentation**, **Läuft ab**, **Letzte Änderungen** und die
+  **Ausgeführten Aktionen** der letzten 7 Tage (jede Zahl führt in die Liste).
 
-| Bereich | Inhalt |
-|---|---|
-| Netzwerk | Internetanschluss, IP-Plan, VLANs, Netzwerkplan, Verbindungen |
-| Standorte & Schränke | Standorte anlegen und bearbeiten, Schränke |
-| Benutzer | Mitarbeiter des Kunden, mit Off-/Onboarding-Checkliste |
-| Microsoft 365 | synchronisierte Benutzer und Lizenzen |
-| Lizenzen & Verträge | Lizenzen mit Ablaufdatum |
-| Assets | Verträge, Dienste und andere frei definierbare Datensätze |
-| Dokumente | Fließtext wie Netzwerkübersicht, Backup-Konzept, Notizen |
+Die Karte **Dokumentation** zeigt oben den **Doku-Reifegrad**: höchstens drei Lücken stehen offen da („○ offen“), jede führt zu
+dem Bereich, der sie schließt; „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Geräte, die nur im Schrank stehen,
+zählen als Geräte mit; für Standort und IP-Adresse müssen sie erst als Gerät übernommen werden, das sagt der Hinweis der Prüfung.
+Darunter stehen die Zahlen zu Geräten, erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen und Abläufen in
+90 Tagen, jede mit Link. Jede Zahl führt auf eine Liste mit genau so vielen Einträgen oder nennt daneben ihre Einheit: **Geräte**
+ist die Länge der Geräteliste (dokumentierte Geräte, dazu Geräte nur im Schrank und Agenten ohne Gerät, einzeln aufgeführt); bei
+**Erkannten Änderungen** öffnet die Zahl die Geräteliste, gefiltert auf die Geräte mit offenen Vorschlägen (ein Gerät kann
+mehrere haben, der Zusatz nennt beide Zahlen).
 
-Die Geräte (Server, Clients, Netzwerkgeräte, Drucker …) stehen im eigenen Reiter **Geräte**, die Zugangsdaten im eigenen Reiter **Zugänge** (Zugangsdaten und Provider in einer Liste, Kategorie Provider/Anwendung/Portal/Sonstiges). Ältere Links auf IT-Doku › Zugänge führen dorthin.
+**Letzte Änderungen** fasst zusammen, was zusammengehört: Steckst du an einem Tag acht Kabel um, steht dort ein Eintrag „8 Kabel:
+6 gesteckt, 2 getrennt“, ein Import mit dreißig Geräten ebenso. Ein Klick klappt die einzelnen Einträge auf. Bei Kabeln stehen
+beide Anschlüsse und der Schrank dabei („Kabel gesteckt: Patchfeld A Port 7 ↔ Switch Port 21“, seit Dezember 2026; ältere
+Einträge nennen nur die Geräte).
+
+Öffnest du ohne das Recht „RMM ansehen“ eine RMM-Seite von Hand (etwa über ein Lesezeichen), steht dort der Titel der Seite und
+**Kein Zugriff** mit dem fehlenden Recht — ohne Reiter, ohne Navigation und ohne dass die Seite etwas abfragt.
+
+## Für alle Datensätze gleich
 
 Für alle Datensätze gilt dasselbe: Tags, Datei-Anhänge, Verknüpfungen mit anderen Datensätzen,
 Änderungsverlauf und Papierkorb. Ein gelöschter Datensatz liegt 30 Tage im Papierkorb, bevor er
 endgültig verschwindet. Das gilt auch für Standorte (mit Netzwerkdaten und WLANs samt
-Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindungen. Zurückholen:
-Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
+Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindungen. Zurückholen: beim Kunden
+**Mehr › Papierkorb**, auf jedem Reiter. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
 dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
 
-**Doppelte Geräte zusammenführen** (Kunde › Geräte › Werkzeuge → Doppel-Einträge finden): der behaltene Eintrag übernimmt
+**Doppelte Geräte zusammenführen** (Kunde › Geräte › Mehr → Doppel-Einträge finden): der behaltene Eintrag übernimmt
 fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
 anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteseite (etwa aus einem
 Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
@@ -154,9 +164,11 @@ Gerät („nur Agent“) und Schrankgeräte ohne eigenen Eintrag („nur Schrank
 einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in der Spalte **Zustand**.
 
 - **Filter**: beim Kunden die Schalter Alle · Mit Agent · Ohne Agent · Probleme (mit Zahlen) sowie
-  Typ, Standort und Tag. Über alle Kunden der Zustand (Alle · Mit Befund · Offline · Kritisch ·
+  Typ, Standort und Tag. Hat der Kunde keinen Agenten, heißen sie Alle · Dokumentiert · Nur im Schrank, und die Tabelle zeigt
+  Typ, Betriebssystem, Standort und IP statt leerer RMM-Spalten. Über alle Kunden der Zustand (Alle · Mit Befund · Offline · Kritisch ·
   Warnung · In Ordnung, mit Zahlen), Typ, Standort, Agent (Mit und ohne Agent · Mit Agent · Agent
-  online · Ohne Agent), „Mit offenem Alarm“, „Neustart ausstehend“ und „Nur aktive Kunden“.
+  online · Ohne Agent), „Offener Alarm“, „Neustart ausstehend“ und „Aktive Kunden“. Am Handy stehen die Filter hinter dem Knopf
+  **Filter** neben der Suche; die Zahl daran sagt, wie viele gesetzt sind.
 - **Suche**: ein Suchfeld, keine Zusatzfelder. Beim Kunden findet es Name, IP, Typ, Betriebssystem,
   Standort, **Seriennummer**, **MAC-Adresse** und **Tags**; über alle Kunden Name, IP, Kunde, Seriennummer, MAC und
   Tags. Mit dem Recht „RMM ansehen“ kommen der **Hostname des Agenten** und der **zuletzt angemeldete
@@ -175,7 +187,8 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   Geräte ohne Datum fehlen dann. In der Adresse steht `alter=5`, die Spalte „> 5 Jahre“ im RMM-Lagebild
   (Reiter Kunden) führt mit diesem Filter hierher.
 - **Sortieren**: Klick auf eine Spaltenüberschrift. Die Vorgabe „Zustand“ stellt die dringendsten
-  Geräte nach oben (kritisch, Warnung, offline, in Ordnung, ohne Agent).
+  Geräte nach oben (kritisch, Warnung, offline, in Ordnung, ohne Agent); bei gleichem Zustand stehen Server und
+  Netzwerkgeräte vor Rechnern und Druckern, Patchfelder und Fachböden zuletzt.
 - **Spalten wählen** (Symbol oben rechts): Zustand, Verbindung, Kunde (nur über alle Kunden), Typ,
   Betriebssystem, Standort, IP, Updates offen, Alarme offen, Tags und Tickets offen (nur beim Kunden),
   Überwachung, Garantie bis und **Alter** (Jahre mit einer Nachkommastelle, ohne Anschaffungsdatum ein
@@ -189,11 +202,10 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
 - **Hinweisleisten** (beim Kunden, über der Tabelle): Schrankgeräte mit möglichem Gegenstück
   (**Prüfen und verknüpfen**), Agenten, die auf **Freigabe** warten (**Freigeben …**, auch gesammelt),
   **Neuanmeldungen** (Freigeben oder Ablehnen) und eingegangenes **Inventar** (Prüfen oder Verwerfen).
-- **Werkzeugleiste** (beim Kunden): **Gerät anlegen** als Hauptknopf und das Menü **Werkzeuge** mit
+- **Im Kundenkopf**: **Gerät anlegen** als Hauptknopf und oben im Menü **Mehr** die Werkzeuge der Geräteliste:
   **Agent installieren**, **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan, Excel-Import,
   Excel-Mappe) und **Aufräumen** (Doppel-Einträge finden, Gerätetypen aus MAC nachtragen). Den kombinierten Geräte-Import (Windows/Scan/RMM)
-  startest du im Kundenkopf unter **Mehr → Daten importieren**. Wer nur lesen darf, sieht statt Hauptknopf
-  und Menü direkt den Knopf **Compliance-Bericht**.
+  startest du im selben Menü unter **Daten importieren**. Wer nur lesen darf, findet dort den **Compliance-Bericht**.
 - **Auswahlleiste**: Zeilen ankreuzen, dann steht oben „n Geräte ausgewählt“ mit den Sammelaktionen:
   **Skript oder Befehl starten …**, **Richtlinie (Geräterolle) zuweisen …**, **Tags vergeben …**,
   **Standort zuweisen …** (Entfernen der Zuordnung nur ausdrücklich), **Etiketten drucken**,
@@ -206,7 +218,7 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   Kunden“ und „Kundenseite“. Was dir nicht zusteht oder nicht zutrifft (etwa Werkzeuge ohne Agent),
   steht nicht im Menü.
 
-**Excel-Mappe (alle Blätter)** (unter Werkzeuge → Importieren, in jeder IT-Doku-Liste und im Dialog **Daten
+**Excel-Mappe (alle Blätter)** (in jeder Liste des Kunden unter **Mehr** und im Dialog **Daten
 importieren**) liest eine ganze Excel-Dokumentation auf einmal: Geräte, Benutzer, Provider,
 Zugangsdaten, Lizenzen und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne, Backup …).
 Jedes Blatt wird nach Name oder Spalten zugeordnet, die Überschriftenzeile gesucht; vorbereitete
@@ -259,7 +271,9 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   ein neues an).
 
 Darunter stehen die Reiter. Nicht jedes Gerät hat alle: Patching, Software und Werkzeuge gibt es nur
-mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentierten Geräten.
+mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentierten Geräten. Ein **Gerät ohne Agent** hat keinen
+eigenen Reiter Dokumentation: Zugang, Schrank, Dokumente und Verknüpfungen stehen gleich im Überblick, was fehlt, in einer Zeile
+(„Noch nichts hinterlegt: …“).
 
 | Reiter | Inhalt |
 |---|---|
@@ -304,6 +318,8 @@ Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor eine
   exportieren. Stromkabel erscheinen dort nicht.
 - **IP-Plan**: je Standort, aus den erfassten Geräten abgeleitet, zeigt belegte und freie
   Adressen.
+- **VLANs**: gelten für den ganzen Kunden; im Reiter **Netzwerk** den Abschnitt aufklappen, dort legst du sie an, änderst sie
+  und legst sie in den Papierkorb.
 
 ## Aufbau der Schrankansicht
 
@@ -526,12 +542,13 @@ gehört zu einem Standort, hat einen Namen, eine Notiz und eine oder mehrere **R
 steht in höchstens einem Raum, in einer Reihe an einem **Platz** (Platz 1 = ganz links, von vorn
 gesehen). Schränke ohne Raum bleiben, wie sie sind.
 
-- **Anlegen**: IT-Doku › Standorte & Schränke › **Raum anlegen**, dabei gleich die Schränke ankreuzen.
+- **Anlegen**: Kunde › Standorte & Schränke › Mehr → **Raum anlegen**, dabei gleich die Schränke ankreuzen.
   Stehen an einem Standort zwei oder mehr Schränke ohne Raum, schlägt doku **Schränke in einen Raum
   legen …** vor: der Dialog hat die Schränke dieses Standorts schon angekreuzt, ein Klick legt den
   Raum an. Rückgängig machen geht über den Papierkorb des Raums.
 - **Schrankliste**: Je Standort stehen erst die Räume mit ihren Schränken in Reihenfolge, dann die
-  Schränke „Ohne Raum“. Sind es zwei oder mehr ohne Raum, öffnet **Alle N Schränke nebeneinander** sie
+  Schränke „Ohne Raum“, jeder mit einem kleinen Bild seiner Belegung. **Standort bearbeiten** und **Standort löschen** stehen im
+  Menü **Standort** daneben. Sind es zwei oder mehr ohne Raum, öffnet **Alle N Schränke nebeneinander** sie
   zusammen (siehe „Schränke nebeneinander“).
 - **Raumansicht** (`#/raum/<Nummer>`): alle Schränke einer Reihe nebeneinander im selben Maßstab,
   unten bündig, mit den Geräten in derselben Zeichnung wie im Schrank. **Vorn**, **Hinten**
@@ -710,7 +727,8 @@ Enden: „hier → dort“, dazu Farbe und Länge) zum Ausschneiden. Für Etiket
 # Fristen im Blick
 
 Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. Die **Fristen-Leiste**
-über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Über alle Kunden zeigt es
+in den Reitern **Lizenzen** und **Assets** zeigt, was in den nächsten 30 Tagen fällig oder schon überfällig ist; im Überblick
+steht es in der Karte **Läuft ab**. Über alle Kunden zeigt es
 **Fristen** (Seitenleiste); die Vorlaufstufen der Fristen-Erinnerungen stellen Admins unter
 **Dokumentations-Einstellungen → Fristen-Erinnerungen** ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
@@ -761,13 +779,13 @@ Dienst- oder Geräteneustart sind eigene Rechte.
 # Microsoft 365 abgleichen
 
 Ist der Kunde in den [Einstellungen](app:settings) mit Microsoft 365 verbunden, stehen im Reiter
-**Benutzer** unter der eigenen Liste die Konten aus seinem Tenant. Du siehst, ob ein Konto aktiv
+**Microsoft 365** unter **Benutzer** die Konten aus seinem Tenant. Du siehst, ob ein Konto aktiv
 ist, ob MFA eingerichtet ist (**✓ MFA**, **! ohne MFA**, **? unbekannt**), welche Lizenzen es hat,
 welche Administratorrollen und wann es sich zuletzt angemeldet hat. Die Filter zeigen zum
 Beispiel „Ohne MFA“ oder „Deaktiviert, aber lizenziert“. „Unbekannt“ heißt: Der Tenant hat kein
 Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
 
-Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
+Unter **Lizenzen** stehen im selben Reiter die gekauften Abonnements mit Menge und Verlängerungsdatum.
 Der Überblick des Kunden zeigt in der Karte Dokumentation die Zeile **MFA (Microsoft 365)**: „6 von 12 aktiven Konten“ mit MFA,
 dazu, wie viele keine haben (**ohne MFA** öffnet genau diese Konten hier im Reiter Microsoft 365) und wie viele unbekannt sind.
 Verlängerungen erscheinen unter

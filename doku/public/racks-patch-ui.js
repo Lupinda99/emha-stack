@@ -450,10 +450,11 @@ function patchConnectOp(aId, bId) {
   };
 }
 
-// Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null.
+// Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null. label steht im Rückgängig-Stapel; in den
+// Verlauf geht es nur bei einem Stapel Kabel („Reihe patchen (12 Kabel)“) – bei einem einzelnen wiederholte es dessen Namen.
 async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
   if (!patchUi.session) patchNewSession();
-  const send = (confirm) => api(`/api/customers/${customerId}/patch`, { method: "POST", body: JSON.stringify({ ops, confirm, label, session: patchUi.session }) });
+  const send = (confirm) => api(`/api/customers/${customerId}/patch`, { method: "POST", body: JSON.stringify({ ops, confirm, label: ops.length > 1 ? label : undefined, session: patchUi.session }) });
   try {
     const res = await send(confirmed);
     if (label) {
@@ -540,7 +541,7 @@ async function patchCut(conn, portId, ctx) {
   if (!res) return;
   if (rackSelectedCableId === conn.id) rackSelectedCableId = null;
   patchUi.status = `Getrennt: ${patchPortText(portId)} ↔ ${patchPortText(other)} (liegt im Papierkorb). Strg+Z steckt es wieder.`;
-  if (!patchUi.on) showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
+  if (!patchUi.on) showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (beim Kunden: Mehr › Papierkorb)");
   await ctx.reload();
 }
 

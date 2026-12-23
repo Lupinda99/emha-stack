@@ -127,6 +127,8 @@ async function renderDuplicatesScreen(container, customerId, rt) {
 // Wörter für Handlung und Gegenstand kommen vom Server (lib/rmm-overview-text.js, GET /api/audit-log: title, filters) – eine Quelle (TX-12).
 // Ergebnis eines Eintrags (seit Migration 006). "ok" wird nicht angezeigt — das ist der Normalfall.
 const AUDIT_RESULT_LABELS = { denied: "abgelehnt", error: "Fehler" };
+// Eine Zeile: Aussage, rechts der Zeitpunkt, darunter Person, Einzelheiten und Spur. Dichter Aufbau des Feeds (tokens.css .feed-list)
+// statt einer Karte je Eintrag (2026-12-23) – vorher standen sieben von fünfzig Einträgen einer Seite auf dem Bildschirm.
 function auditRowHtml(e, showCustomer) {
   const when = window.stackFormat.dateTimeSeconds(e.created_at);
   // Ergebnis als Text UND Farbe (nicht nur Farbe — Regel aus dem Barrierefreiheits-Durchgang).
@@ -137,16 +139,13 @@ function auditRowHtml(e, showCustomer) {
   const traceParts = [];
   if (e.request_id) traceParts.push(`<a href="#/verlauf?request=${encodeURIComponent(e.request_id)}" title="Alle Einträge dieser Anfrage">Anfrage ${escapeHtml(e.request_id.slice(0, 8))}</a>`);
   if (e.source_ip) traceParts.push(escapeHtml(e.source_ip));
-  return `<div class="list-row">
-    <div>
-      <div class="name"${e.entity_type === "request" && e.entity_name ? ` title="${escapeHtml(e.entity_name)}"` : ""}>${escapeHtml(e.title || `${e.entity_name || "Eintrag"} geändert`)}${resultHtml}${
-    showCustomer && e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ""
-  }</div>
-      <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}${
-    traceParts.length ? ` · <span class="audit-trace">${traceParts.join(" · ")}</span>` : ""
-  }</div>
-    </div>
-  </div>`;
+  const meta = [showCustomer && e.customer_name ? `<span class="audit-customer">${escapeHtml(e.customer_name)}</span>` : "", escapeHtml(e.actor), e.detail ? escapeHtml(e.detail) : "",
+    traceParts.length ? `<span class="audit-trace">${traceParts.join(" · ")}</span>` : ""].filter(Boolean);
+  return `<li class="st-none">
+      <div class="feed-head"><b${e.entity_type === "request" && e.entity_name ? ` title="${escapeHtml(e.entity_name)}"` : ""}>${escapeHtml(e.title || `${e.entity_name || "Eintrag"} geändert`)}${resultHtml}</b>
+        <time datetime="${escapeHtml(e.created_at)}">${when}</time></div>
+      <p>${meta.join(" · ")}</p>
+    </li>`;
 }
 
 // Änderungsverlauf seitenweise (Vereinfachung Welle 2, P4): Filter oben (Suchtext, Gegenstand, Handlung, Zeitraum),
@@ -193,23 +192,23 @@ async function renderAuditLog(customerId, query) {
   const opt = (value, label, current) => `<option value="${escapeHtml(String(value))}"${String(value) === String(current) ? " selected" : ""}>${escapeHtml(label)}</option>`;
   view.innerHTML = `
     ${pageHeadHtml({ crumbs: customer ? [["Kunden", "#/kunden"], [customer.name, `#/kunden/${customerId}`], "Verlauf"] : [["Dokumentation", "#/"], "Änderungsverlauf"], title: customer ? "Verlauf" : "Änderungsverlauf", viewTitle: customer ? `Verlauf · ${customer.name}` : "Änderungsverlauf", introHtml: `Wer hat wann was geändert — einschließlich aufgedeckter Passwörter${customer ? " bei diesem Kunden" : ""}.`})}
-    <form class="toolbar" id="audit-filter" role="search">
-      <label for="audit-q" class="sr-only">Suchtext</label>
-      <input id="audit-q" type="search" placeholder="Suche nach Name, Person, Notiz" value="${escapeHtml(f.q)}" maxlength="100">
-      <label for="audit-entity" class="sr-only">Gegenstand</label>
+    <form class="list-toolbar is-dense" id="audit-filter" role="search" data-filter-fold>
+      <div class="list-toolbar-search"><label for="audit-q" class="sr-only">Suchtext</label>
+        <input id="audit-q" type="search" placeholder="Name, Person, Notiz, Schrank …" value="${escapeHtml(f.q)}" maxlength="100"></div>
+      <div class="list-toolbar-filters"><label for="audit-entity" class="sr-only">Gegenstand</label>
       <select id="audit-entity">${opt("", "Alle Gegenstände", f.entity)}${((filters && filters.entities) || []).map((o) => opt(o.value, o.label, f.entity)).join("")}</select>
       <label for="audit-action" class="sr-only">Handlung</label>
       <select id="audit-action">${opt("", "Alle Handlungen", f.action)}${((filters && filters.actions) || []).map((o) => opt(o.value, o.label, f.action)).join("")}</select>
       <label for="audit-days" class="sr-only">Zeitraum</label>
       <select id="audit-days">${AUDIT_DAY_RANGES.map(([d, l]) => opt(d, l, f.days)).join("")}</select>
-      ${filtered ? `<a class="btn btn-ghost btn-sm" href="${auditHash(customerId, {}, 1)}">Filter zurücksetzen</a>` : ""}
+      ${filtered ? `<a class="btn btn-ghost btn-sm" href="${auditHash(customerId, {}, 1)}">Filter zurücksetzen</a>` : ""}</div>
+      <div class="list-toolbar-actions"><span class="muted text-sm" role="status">${total} ${total === 1 ? "Eintrag" : "Einträge"}${filtered ? " (gefiltert)" : ""}${total > AUDIT_LOG_PAGE_SIZE ? ` · Seite ${page} von ${pages}` : ""}</span></div>
     </form>
     ${f.requestId ? `<p class="muted audit-filter">Gefiltert nach Anfrage <code>${escapeHtml(f.requestId)}</code></p>` : ""}
-    <p class="muted" role="status">${total} ${total === 1 ? "Eintrag" : "Einträge"}${filtered ? " (gefiltert)" : ""}${total > AUDIT_LOG_PAGE_SIZE ? ` · Seite ${page} von ${pages}` : ""}</p>
     ${
       entries.length === 0
         ? `<p class="muted">${filtered ? "Zu diesem Filter gibt es keine Einträge." : "Noch keine Änderungen protokolliert."}</p>`
-        : `<div class="list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</div>`
+        : `<section class="card audit-card"><ul class="feed-list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</ul></section>`
     }
     ${
       page > 1 || hasMore

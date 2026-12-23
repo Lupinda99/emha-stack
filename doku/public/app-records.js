@@ -140,7 +140,7 @@ async function openBulkLocationDialog(customerId, ids, onDone) {
         ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
         <option value="__none">Standortzuordnung entfernen</option>
       </select>
-      ${locations.length ? "" : `<p class="muted">Für diesen Kunden ist noch kein Standort angelegt (IT-Doku › Standorte &amp; Schränke).</p>`}
+      ${locations.length ? "" : `<p class="muted">Für diesen Kunden ist noch kein Standort angelegt (Reiter „Standorte &amp; Schränke“).</p>`}
       <div class="form-error field-error" id="bulk-loc-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="bulk-loc-cancel">Abbrechen</button>
@@ -729,7 +729,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // is offered on everything except password columns (their displayed value is "••••••••" for
   // everyone, so sorting by it would be theatre).
   const columns = [
-    ...visibleFields.map((f) => ({ field: f, label: f.label, sortable: !f.sensitive })),
+    ...visibleFields.map((f) => ({ field: f, label: f.short || f.label, sortable: !f.sensitive })),
     ...(rt.taggable ? [{ field: { name: "__tags" }, label: "Tags", sortable: true }] : []),
   ];
   // A chip only exists for a value that's actually on a row — a filter that can only ever return
@@ -815,14 +815,14 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   function cellHtml(f, item) {
     if (f.name === "__tags") return `<td>${tagBadgesHtml(item.tags)}</td>`;
     if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item.has_secret, `/api/${rt.key}/${item.id}/reveal`)}</td>`;
-    if (f.type === "date") return `<td class="${expiryClass(item[f.name])}">${escapeHtml(formatDateDe(item[f.name]))}</td>`;
+    if (f.type === "date") return `<td class="nowrap">${expiryDateHtml(item[f.name])}</td>`;
     // Gespeichert wird der Schlüssel, in der Spalte steht die Beschriftung (Kategorie eines Zugangs).
     if (f.type === "select")
       return `<td>${escapeHtml((f.options || []).find((o) => o.value === item[f.name])?.label || item[f.name] || "")}</td>`;
     if (f.type === "device-select") return `<td>${linkedDeviceBadge(item[f.name])}</td>`;
     if (f.type === "general-device-select") return `<td>${linkedGeneralDeviceBadge(item[f.name], customerId)}</td>`;
     if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
-    if (f.name === rt.nameField) return `<td>${recordNameHtml(item)}</td>`;
+    if (f.name === rt.nameField) return `<td class="rt-name-cell">${recordNameHtml(item)}</td>`;
     if (f.type === "url")
       return `<td>${
         item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
@@ -864,13 +864,12 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     ${
       items.length === 0
         ? ""
-        : `<div class="rt-toolbar">
-      <div class="kunden-search-wrap is-narrow">
-        ${stackIcon("search", 16, { cls: "kunden-search-icon" })}
+        : `<div class="list-toolbar is-dense" id="rt-toolbar" role="search" data-filter-fold>
+      <div class="list-toolbar-search">
         <label class="sr-only" for="rt-filter">${escapeHtml(rt.tabLabel)} durchsuchen</label>
-        <input id="rt-filter" class="kunden-search-input" type="text" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen …" value="${escapeHtml(state.query)}">
+        <input id="rt-filter" type="search" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen …" value="${escapeHtml(state.query)}" autocomplete="off">
       </div>
-      ${chipFilters
+      ${chipFilters.length ? `<div class="list-toolbar-filters">${chipFilters
         .map(
           (cf) => `
         <div class="chips" role="group" aria-label="Nach ${escapeHtml(cf.label)} filtern" data-chip-key="${escapeHtml(cf.key)}">
@@ -887,8 +886,8 @@ async function renderRecordListSection(container, customerId, rt, openId) {
             .join("")}
         </div>`
         )
-        .join("")}
-      <div class="rt-result-count muted" id="rt-result-count" aria-live="polite"></div>
+        .join("")}</div>` : ""}
+      <div class="list-toolbar-actions"><span class="rt-result-count muted" id="rt-result-count" aria-live="polite"></span></div>
     </div>`
     }
     ${
@@ -901,7 +900,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
                   : `<p>Hier ist noch nichts dokumentiert.</p>`
               }
             </div>`
-        : `<div class="table-wrap"><table class="data-table sortable-table" id="rt-table">
+        : `<div class="table-wrap is-framed"><table class="data-table is-dense sortable-table" id="rt-table">
       <thead><tr>
         ${meState.canWrite ? `<th class="select-cell"><input type="checkbox" id="rt-select-all" title="Alle auswählen" aria-label="Alle auswählen"></th>` : ""}
         ${columns
@@ -923,7 +922,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     setItDokuTabActions({
       token: tabToken ?? undefined,
       primary: { id: "rt-add-btn", label: addLabel },
-      groupLabel: rt.navLabel || rt.tabLabel,
+      groupLabel: rt.tabLabel,
       items: rtToolsItems,
     });
   }
@@ -1151,7 +1150,17 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // wäre hier nur im Weg, die Liste dahinter ist ja trotzdem die richtige.
   if (openId) {
     const wanted = items.find((it) => String(it.id) === String(openId));
-    if (wanted) openRecordDialog(wanted);
+    if (!wanted) return;
+    if (meState.canWrite) return openRecordDialog(wanted);
+    // Ohne Schreibrecht kein Bearbeiten-Dialog, dessen „Speichern“ der Server ablehnt: der Benutzer zeigt seine Detailansicht, sonst
+    // steht die Zeile in der Mitte und ihr Menü (mit den übrigen Feldern) hat den Fokus.
+    if (rt.key === "users") return openUserDetail(wanted, customerId);
+    const row = table && [...table.querySelectorAll("tr[data-id]")].find((tr) => tr.dataset.id === String(wanted.id));
+    if (!row) return;
+    row.scrollIntoView({ block: "center" });
+    const target = row.querySelector(".row-menu-btn") || row;
+    if (target === row) row.tabIndex = -1;
+    target.focus({ preventScroll: true, focusVisible: true });
   }
 }
 

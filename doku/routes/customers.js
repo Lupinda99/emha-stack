@@ -100,7 +100,8 @@ module.exports = function register(app, deps) {
   // kein Gerätename, kein Feldwert, kein Geheimnis.
   app.get("/api/customer-risks", async (req, res) => {
     // Agenten ohne Gerät zählen nur mit rmm.view mit – wie der Reiter Geräte (computeTabCounts, includeAlarme), sonst
-    // nennte die Liste wieder eine andere Zahl als der Reiter (Schlussreview W3).
+    // nennte die Liste wieder eine andere Zahl als der Reiter (Schlussreview W3). Ohne das Recht fehlen auch die Zahlen zu Agenten
+    // und Alarmen (null, nicht 0): am Kunden selbst liefert sie der Server dann ebenso wenig.
     const withAgents = typeof hasPermission === "function" ? hasPermission(req, "rmm.view") : true;
     const { rows } = await pool.query(
       `SELECT c.id,
@@ -140,10 +141,10 @@ module.exports = function register(app, deps) {
     res.json({
       risks: rows.map((r) => ({
         id: r.id,
-        agentsTotal: r.agents_total,
+        agentsTotal: withAgents ? r.agents_total : null,
         devicesTotal: r.devices_total,
-        agentsOffline: r.agents_offline,
-        openAlerts: r.open_alerts,
+        agentsOffline: withAgents ? r.agents_offline : null,
+        openAlerts: withAgents ? r.open_alerts : null,
         pendingSuggestions: r.pending_suggestions,
         expiring: r.expiring_licenses + r.credentials_due,
         mergePending: r.merge_pending,

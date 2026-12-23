@@ -56,7 +56,7 @@ if (!enabled) {
       `INSERT INTO rmm_agents (customer_id, hostname, credential_hash, status, general_device_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [c1, name, `hash-${name}`, status, linked ? dev1 : null])).rows[0].id;
     return {
-      c1, c2, gone, dev1, dev2, goneDev, rackDev,
+      c1, c2, gone, dev1, dev2, goneDev, rack, rackDev,
       agentFree: await agent("DESKTOP-NEU", "active", false),
       agentRevoked: await agent("ALT", "revoked", false),
       agentLinked: await agent("VERKNUEPFT", "active", true),
@@ -78,6 +78,19 @@ if (!enabled) {
     await q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'customer', '1')`);
     await assert.rejects(q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'customer', '1')`), /unique|duplicate/i);
     await q(`DELETE FROM user_favorites WHERE user_key = 'x'`);
+  });
+
+  test("Schrank und Raum als Favorit und im Verlauf (Migration 202612232200)", async () => {
+    const u = "schrank@example.com";
+    const room = (await q(`INSERT INTO rack_rooms (customer_id, name) VALUES ($1, 'Serverraum') RETURNING id`, [F.c1])).rows[0].id;
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "rack", ref: String(F.rack) })).status, 200);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "room", ref: String(room) })).status, 200);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "rack", ref: "987654" })).status, 404);
+    assert.deepEqual(labels(await call(u, "GET", "/api/me/favorites")), [`rack:${F.rack}=Schrank 1`, `room:${room}=Serverraum`]);
+    const r = await call(u, "POST", "/api/me/recent", { kind: "rack", ref: String(F.rack) });
+    assert.equal(r.body.recorded, true);
+    assert.equal(r.body.items[0].href, `#/schrank/${F.rack}`);
+    await assert.rejects(q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'ordner', '1')`), /check/i, "andere Arten lehnt die Datenbank weiter ab");
   });
 
   test("Favoriten über die Routen: mit Auflösung, Papierkorb, Agenten und fremdem Kunden", async () => {

@@ -683,12 +683,29 @@ function requestText(entityName, result) {
   return noun && verb ? `${noun} ${verb}` : fallback;
 }
 
+// Kabel im Schrank: „Kabel gesteckt: B Port 7 ↔ Aruba 1960 PoE Port 21“ (Name und Schrank schreibt lib/cable-log.js). „Gelöscht“ heißt
+// hier getrennt; wiederherstellen lässt sich das Kabel trotzdem, das sagt der Papierkorb. `sub` = cable.<Art>: daran bündelt die
+// Oberfläche die Kabel eines Tages zu einem Eintrag (public/rmm-overview-ui.js).
+const CABLE_WORD = { created: "gesteckt", deleted: "getrennt", moved: "umgesteckt", updated: "geändert", restored: "wiederhergestellt", purged: "endgültig gelöscht" };
+function cableActivity(r) {
+  const kind = r.action === "updated" && /^Umgesteckt:/.test(String(r.detail || "")) ? "moved" : r.action;
+  if (!CABLE_WORD[kind]) return null;
+  const name = clean(r.entity_name, 220);
+  return { sub: `cable.${kind}`, title: `Kabel ${CABLE_WORD[kind]}${name ? `: ${name}` : ""}` };
+}
+
+// Ein Import legt dreißig Geräte in einer Minute an: `sub` = import.<Gegenstand>.<Handlung>, daran bündelt die Oberfläche sie zu
+// „30 Geräte angelegt“. Erkannt am Vermerk, den jeder Importweg schreibt („Import via …“, „Import-Abgleich …“).
+const importSub = (r) => (/^Import(?: via |-Abgleich)/.test(String(r.detail || "")) && ["created", "updated"].includes(r.action) ? `import.${r.entity_type}.${r.action}` : "");
+
 function auditActivity(r) {
   if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
   const failed = r.result === "error";
   const denied = r.result === "denied";
   let title;
-  if (r.entity_type === "request") title = requestText(r.entity_name, r.result);
+  const cable = r.entity_type === "connection" ? cableActivity(r) : null;
+  if (cable) title = cable.title;
+  else if (r.entity_type === "request") title = requestText(r.entity_name, r.result);
   else {
     const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
     const action = auditActionLabel(r.action, r.entity_type);
@@ -700,10 +717,14 @@ function auditActivity(r) {
     if (actionIsResult) title = name ? `${entity} „${name}“` : entity;
     else title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   }
+  // Was abgelehnt wurde oder scheiterte, trägt kein Merkmal: es bleibt eine eigene Zeile und verschwindet in keinem Bündel.
+  let sub = "";
+  if (!failed && !denied) sub = cable ? cable.sub : importSub(r);
   return {
     kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
     title: failed ? `${title} — fehlgeschlagen` : denied ? `${title} — abgelehnt` : title,
     detail: clean(auditDetailText(r), 240), actor: clean(r.actor, 80),
+    ...(sub ? { sub } : {}),
   };
 }
 

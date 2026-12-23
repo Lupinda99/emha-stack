@@ -1,11 +1,12 @@
-// customer-overview-ui.js — Kunde › Überblick (#/kunden/:id) (Ninja-Umbau Welle 2, Paket C, 2026-09-30).
+// customer-overview-ui.js — Kunde › Überblick (#/kunden/:id) (Ninja-Umbau Welle 2, Paket C, 2026-09-30; Gewichtung 2026-12-23).
 //
-// Drei Spalten (`.work-body.is-fit`, `.work-cols.cols-3`): links die Geräte des Kunden (schlimmste zuerst,
-// Suche, Zustand und Verbindung, Klick → Geräteseite), in der Mitte Geräte-Betriebszustand und
-// Gerätegesundheit des Kunden (jede Zahl führt in die gefilterte Geräteliste) und die Geräte nach Typ,
-// rechts Ausgeführte Aktionen des Kunden, die Karte Dokumentation (Reifegrad mit Prüfliste und alle
-// bisherigen Kacheln), Standorte (mit Importieren je Standort), ablaufende Lizenzen und letzte Änderungen.
-// Ohne rmm.view: nur der Dokumentationsteil, auf drei Spalten verteilt (keine leere Spalte).
+// Drei Spalten (`.work-body.is-fit`, `.work-cols.cols-3`), je nach Kunde in zwei Aufteilungen:
+//   ohne Agent (oder ohne rmm.view)  Netzwerk und Standorte & Schränke | Geräte | Dokumentation, Läuft ab, letzte Änderungen;
+//                                    der Weg zum ersten Agenten steht leise ganz am Ende
+//   mit Agenten                      Geräte (schlimmste zuerst) | Betriebszustand, Gesundheit, Typen (jede Zahl führt in die
+//                                    gefilterte Geräteliste) | Netzwerk, Standorte & Schränke, Dokumentation, Läuft ab, Änderungen,
+//                                    Ausgeführte Aktionen
+// Die Karten Netzwerk, Standorte & Schränke und Läuft ab stehen in customer-facts-ui.js.
 //
 // Zustand, Karten und Ziele kommen aus rmm-fleet-ui.js und public/rmm-health-map.js — dieselben wie im
 // RMM-Dashboard. Kopf und Reiter setzt withCustomerTabs (customer-tabs-ui.js). Geladen NACH app.js.
@@ -45,6 +46,8 @@ function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId, rmm 
       dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `agent-${r.agentId}` : `r${r.rackDeviceId}`,
       rowKind: r.deviceId != null ? "device" : rack ? "rack" : "agent",
       connection: { dot: conn.dot, label: a || (d && d.last_seen_at) ? conn.label : "" },
+      ip: (d && d.ip_adresse) || (a && a.ip_address) || "",
+      place: rack ? (racks.find((x) => x.id === r.rackDeviceId) || {}).rackName || "" : "",
       issue: fleet && fleet.issues && fleet.issues[0] ? fleet.issues[0].text : "",
       alerts: d && rmm ? d.open_alerts || 0 : 0,
       customerId,
@@ -63,10 +66,19 @@ function coDeviceStatusHtml(r) {
   return `<span class="dp-health ${h.st}"><span aria-hidden="true">${h.sign}</span> ${escapeHtml(h.word)}</span>${more ? ` · <span class="dp-contact">${issue ? "" : `<span class="dot ${r.connection.dot}" aria-hidden="true"></span>`}${escapeHtml(more)}</span>` : ""}`;
 }
 
-function coDeviceRowHtml(r) {
-  const icon = dpIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind, 16);
+// plain: Kunde ohne Agent. Der Zustand wäre in jeder Zeile derselbe („ohne Agent“) – stattdessen stehen Schrank und IP-Adresse da.
+function coDeviceRowHtml(r, { plain = false } = {}) {
+  const icon = dpIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" && r.kind === "device" ? "rack" : r.kind, 16);
   const sub = [r.type, r.os].filter(Boolean).join(" · ");
-  const search = [r.name, r.type, r.os].join(" ").toLowerCase();
+  const search = [r.name, r.type, r.os, r.ip, r.place].join(" ").toLowerCase();
+  if (plain) {
+    return `<li data-q="${escapeHtml(search)}"><a class="stripe-row is-plain" href="#/kunden/${r.customerId}/geraete/${escapeHtml(r.dev)}">
+      <span class="stripe-row-icon">${icon}</span>
+      <span class="stripe-row-main"><span class="stripe-row-name">${escapeHtml(r.name)}</span>
+        <span class="stripe-row-sub">${escapeHtml([sub, r.place].filter(Boolean).join(" · ") || "ohne Angabe")}</span></span>
+      <span class="stripe-row-counts mono">${escapeHtml(r.ip)}</span>
+    </a></li>`;
+  }
   return `<li data-q="${escapeHtml(search)}"><a class="stripe-row ${r.health.st}" href="#/kunden/${r.customerId}/geraete/${escapeHtml(r.dev)}">
     <span class="stripe-row-icon">${icon}</span>
     <span class="stripe-row-main"><span class="stripe-row-name">${escapeHtml(r.name)}</span>
@@ -76,12 +88,12 @@ function coDeviceRowHtml(r) {
   </a></li>`;
 }
 
-function coDevicesCardHtml(rows, customerId) {
+function coDevicesCardHtml(rows, customerId, { plain = false } = {}) {
   return `<section class="card is-fill">
-    <div class="card-head"><h2>Geräte</h2><span class="card-meta"><span id="co-dev-count" role="status">${rows.length} ${rows.length === 1 ? "Ergebnis" : "Ergebnisse"}</span> · <a href="#/kunden/${customerId}/geraete">Tabelle</a></span></div>
-    <div class="card-tools"><label class="sr-only" for="co-dev-q">Geräte suchen</label><input id="co-dev-q" type="search" placeholder="Geräte suchen" autocomplete="off"></div>
+    <div class="card-head"><h2>Geräte</h2><span class="card-meta"><span id="co-dev-count" role="status">${coDeviceCountText(rows.length)}</span> · <a href="#/kunden/${customerId}/geraete">Tabelle</a></span></div>
+    <div class="card-tools"><label class="sr-only" for="co-dev-q">Geräte suchen</label><input id="co-dev-q" type="search" placeholder="Name, Typ, IP …" autocomplete="off"></div>
     <div class="card-scroll">${rows.length
-      ? `<ul class="stripe-list" id="co-dev-list">${rows.map(coDeviceRowHtml).join("")}</ul><p class="muted text-sm m-0" id="co-dev-none" hidden>Kein Gerät passt zur Suche.</p>`
+      ? `<ul class="stripe-list" id="co-dev-list">${rows.map((r) => coDeviceRowHtml(r, { plain })).join("")}</ul><p class="muted text-sm m-0" id="co-dev-none" hidden>Kein Gerät passt zur Suche.</p>`
       : `<div class="empty-state"><p>Für diesen Kunden ist noch kein Gerät erfasst.</p><a class="btn btn-secondary" href="#/kunden/${customerId}/geraete">Zu den Geräten</a></div>`}</div>
   </section>`;
 }
@@ -98,16 +110,9 @@ function coWireDeviceSearch() {
       li.hidden = !hit;
       if (hit) n += 1;
     }
-    document.getElementById("co-dev-count").textContent = `${n} ${n === 1 ? "Ergebnis" : "Ergebnisse"}`;
+    document.getElementById("co-dev-count").textContent = coDeviceCountText(n);
     document.getElementById("co-dev-none").hidden = n > 0;
   });
-}
-
-// Kunde ohne Agent: kein Betriebszustand, dafür der Weg zum ersten Agenten (Installationspakete in den RMM-Einstellungen).
-function coNoAgentsCardHtml(customerId) {
-  return `<section class="card"><div class="card-head"><h2>Geräte-Betriebszustand</h2></div>
-    <p class="m-0 muted">Keine Geräte mit Agent. Betriebszustand und Gerätegesundheit erscheinen, sobald der erste Agent installiert ist.</p>
-    ${can("rmm.enrollment.manage") ? `<p class="mt-3 mb-0"><a class="btn btn-primary btn-sm" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a></p>` : ""}</section>`;
 }
 
 // --- Geräte nach Typ ---------------------------------------------------------------------------------
@@ -142,8 +147,9 @@ function coWireBars(root) {
 // Jede Zahl der Karte führt auf eine Liste, die genau so viele Einträge zeigt — oder nennt ihre Einheit (Abnahme Welle 2, N3):
 // Geräte = Zeilen der Geräteliste (dokumentiert, nur im Schrank, nur Agent), Erkannte Änderungen = Vorschläge mit der Zahl der
 // Geräte, auf die die Liste gefiltert ist, MFA = Konten mit MFA von allen aktiven Konten, „ohne MFA" öffnet genau diese Konten.
-// deviceRows: die Zeilen der Geräteliste (coDeviceRows); suggestionDevices: Geräte mit offenen Vorschlägen.
-function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, suggestionDevices = 0 }) {
+// deviceRows: die Zeilen der Geräteliste (coDeviceRows); suggestionDevices: Geräte mit offenen Vorschlägen; agents: false = Kunde ohne
+// Agent, dort kann es keine erkannten Änderungen geben. Die Schränke stehen in der Karte „Standorte & Schränke“ (customer-facts-ui.js).
+function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, suggestionDevices = 0, agents = true }) {
   const id = customerId;
   const link = (href, text) => `<a href="${href}">${text}</a>`;
   const note = (text) => (text ? ` <span class="muted text-xs">· ${escapeHtml(text)}</span>` : "");
@@ -158,7 +164,7 @@ function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, sugge
   rows.push(["Geräte", `${link(`#/kunden/${id}/geraete`, deviceRows ? deviceRows.length : counts.devices)}${note(devNotes)}`]);
   // Offene Vorschläge des Agenten zuerst (Kap. 122): das ist die Zahl, die eine Handlung verlangt. Die Liste ist auf die Geräte
   // mit Vorschlägen gefiltert (?filter=vorschlaege); ein Gerät kann mehrere haben, deshalb nennt der Zusatz beide Zahlen.
-  rows.push(["Erkannte Änderungen", counts.pending_suggestions > 0
+  if (agents || counts.pending_suggestions > 0) rows.push(["Erkannte Änderungen", counts.pending_suggestions > 0
     ? `${link(suggestionDevices > 0 ? `#/kunden/${id}/geraete?filter=vorschlaege` : `#/kunden/${id}/geraete`, counts.pending_suggestions)}${
       note(suggestionDevices > 0 ? `Vorschläge des Agenten auf ${suggestionDevices} ${suggestionDevices === 1 ? "Gerät" : "Geräten"} prüfen` : "Vorschläge des Agenten prüfen")}`
     : `<span class="muted">keine</span>`]);
@@ -176,16 +182,14 @@ function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, sugge
       ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> <a href="${m365}&amp;filter=ohne-mfa">${missing} ohne MFA</a></span>` : ` <span class="st-text st-ok"><span aria-hidden="true">✓</span> alle mit MFA</span>`) + unknown;
     rows.push(["MFA (Microsoft 365)", `${link(m365, escapeHtml(text))}${state}`]);
   }
-  const expiringSoon = (expiring.licenses || []).filter((l) => l.days_left <= 30).length;
+  const expiringSoon = expiring.licensesSoon || 0;
   rows.push(["Lizenzen", `${link(`#/kunden/${id}/it-doku?tab=licenses`, counts.licenses)}${expiringSoon > 0
     ? ` <span class="st-text st-warn"><span aria-hidden="true">!</span> ${expiringSoon} laufen bald ab</span>` : note(counts.licenses > 0 ? "keine laufen bald ab" : "")}`]);
-  rows.push(["Schränke", `${link(`#/kunden/${id}/it-doku?tab=racks`, counts.racks)}${note(`${counts.rack_devices} eingebaute Geräte`)}`]);
-  // Abläufe (2026-09-21): Assets UND Lizenzen zusammen. Die Zahl ist die ganze Aussage; der Zusatz sagt in
+  // Abläufe: alle Fristen zusammen (Lizenzen, Assets, Zugänge, Garantien, Microsoft 365). Die Zahl ist die ganze Aussage; der Zusatz sagt in
   // Worten, ob etwas schon überfällig ist — nie nur über die Farbe.
-  const e = expiring.all || { days: 90, total: 0, assets: [] };
-  const overdue = (e.assets || []).filter((a) => a.daysLeft < 0).length;
-  const runState = overdue > 0
-    ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> ${overdue} davon abgelaufen</span>`
+  const e = expiring;
+  const runState = e.overdue > 0
+    ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> ${e.overdue} davon abgelaufen</span>`
     : e.total > 0 ? ` <span class="st-text st-warn"><span aria-hidden="true">!</span> nichts überfällig</span>` : note("nichts in Sicht");
   rows.push([`Abläufe in ${e.days} Tagen`, `${link(`#/fristen?tage=${e.days}&kunde=${id}`, e.total)}${runState}`]);
   return `<section class="card" id="co-docu">
@@ -245,62 +249,28 @@ async function coMountCompleteness(customerId, token) {
   details.addEventListener("toggle", () => { summary.textContent = summaryText(details.open); });
 }
 
-// --- Standorte, Lizenzen, Änderungen -----------------------------------------------------------------
+// --- Letzte Änderungen ---------------------------------------------------------------------------------
 
-function coLocationsCardHtml({ customerId, locations, counts }) {
-  const list = locations.length === 0
-    ? `<p class="muted m-0">Noch kein Standort angelegt.</p>`
-    : `<ul class="loc-list">${locations.map((l) => `<li class="loc-item">
-        <div class="loc-main">
-          <div class="loc-head">
-            <a class="loc-name" href="#/kunden/${customerId}/it-doku?location=${l.id}">${escapeHtml(l.name)}</a>
-            ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm loc-import-btn" data-id="${l.id}" data-name="${escapeHtml(l.name)}">Importieren</button>` : ""}
-          </div>
-          ${l.notes ? `<div class="muted loc-notes">${escapeHtml(l.notes)}</div>` : ""}
-          <div class="loc-stats">
-            <span>${l.device_count} Geräte</span>
-            <span>${l.rack_count} ${l.rack_count === 1 ? "Schrank" : "Schränke"}</span>
-            <span>${l.rack_device_count} im Schrank</span>
-            <span>${l.wlan_count} ${l.wlan_count === 1 ? "WLAN" : "WLANs"}</span>
-            ${l.overview_filled ? "" : `<span class="st-text st-warn"><span aria-hidden="true">!</span> Netzwerk-Übersicht leer</span>`}
-          </div>
-        </div></li>`).join("")}
-      ${counts.devices_without_location > 0 ? `<li class="loc-item loc-item-unassigned"><div class="loc-main">
-        <a class="loc-name" href="#/kunden/${customerId}/geraete">Ohne Standort</a>
-        <div class="loc-stats"><span>${counts.devices_without_location} Geräte noch keinem Standort zugeordnet</span></div></div></li>` : ""}
-    </ul>`;
-  return `<section class="card"><div class="card-head"><h2>Standorte</h2><span class="card-meta"><a href="#/kunden/${customerId}/it-doku?tab=racks">Standorte &amp; Schränke</a></span></div>${list}</section>`;
+// Zeilen des Verlaufs (Texte vom Server) in der Form des Aktivitäten-Feeds: derselbe Aufbau, dieselbe Bündelung der Kabel eines Tages
+// (rmm-overview-ui.js activityListHtml). Ein Befehl ohne eigenen Namen („Befehl angelegt: Befehl“) nennt sein Ziel und seinen Anlass.
+// Eigene Änderungen heißen „du“.
+function coRecentRow(e, customerId) {
+  const generic = /: Befehl$/.test(e.title || "");
+  const title = e.title ? e.title.replace(/: Befehl$/, "") : `Eintrag „${e.entity_name}“ geändert`;
+  const target = generic && e.entity_name && !title.includes(e.entity_name) ? `: ${e.entity_name}` : "";
+  return {
+    at: e.created_at, kind: "changes", level: e.result === "error" || e.result === "denied" ? "warn" : "info", sub: e.sub || "", customerId,
+    title: `${title}${target}`, detail: e.text_detail || "", actor: e.actor && e.actor === meState.user ? "du" : e.actor || "",
+  };
 }
 
-function coLicensesCardHtml(customerId, licenses) {
-  const body = licenses.length === 0
-    ? `<p class="muted m-0">In den nächsten 90 Tagen läuft nichts ab.</p>`
-    : `<ul class="dash-list">${licenses.map((l) => `<li>
-        <span class="dash-list-main">${escapeHtml(l.produkt || "Lizenz")}${l.installiert_auf ? ` <span class="muted">· ${escapeHtml(l.installiert_auf)}</span>` : ""}</span>
-        <span class="dash-list-meta ${l.days_left <= 14 ? "st-text st-crit" : l.days_left <= 30 ? "st-text st-warn" : ""}">${l.days_left < 0 ? `<span aria-hidden="true">✕</span> seit ${Math.abs(l.days_left)} Tagen abgelaufen` : l.days_left === 0 ? `<span aria-hidden="true">!</span> läuft heute ab` : `in ${l.days_left} Tagen`}</span>
-      </li>`).join("")}</ul>`;
-  return `<section class="card"><div class="card-head"><h2>Ablaufende Lizenzen</h2><span class="card-meta"><a href="#/kunden/${customerId}/it-doku?tab=licenses">Alle</a></span></div>${body}</section>`;
-}
-
-// Ein Eintrag des Verlaufs als deutscher Satz (Text vom Server, derselbe wie im Feed der Aktivitäten). Ein Befehl ohne eigenen
-// Namen („Befehl angelegt: Befehl") nennt stattdessen sein Ziel und seinen Anlass.
-function coRecentText(e) {
-  if (!e.title) return `Eintrag „${escapeHtml(e.entity_name)}“ geändert`;
-  const generic = /: Befehl$/.test(e.title);
-  const title = generic ? e.title.replace(/: Befehl$/, "") : e.title;
-  const who = e.entity_name && !title.includes(e.entity_name) ? ` · ${e.entity_name}` : "";
-  const why = generic && e.text_detail ? `: ${e.text_detail}` : "";
-  return escapeHtml(`${title}${who}${why}`);
-}
-
+const CO_RECENT_SHOWN = 8;
 function coRecentCardHtml(customerId, recent) {
-  const body = recent.length === 0
-    ? `<p class="muted m-0">Noch nichts protokolliert.</p>`
-    : `<ul class="dash-list">${recent.map((e) => `<li>
-        <span class="dash-list-main">${coRecentText(e)}</span>
-        <span class="dash-list-meta muted">${window.stackFormat.dateTimeSeconds(e.created_at)} · ${escapeHtml(e.actor)}</span>
-      </li>`).join("")}</ul>`;
-  return `<section class="card"><div class="card-head"><h2>Letzte Änderungen</h2><span class="card-meta"><a href="#/verlauf/${customerId}">Verlauf</a></span></div>${body}</section>`;
+  const O = window.dokuOverview;
+  const rows = recent.map((e) => coRecentRow(e, customerId));
+  return `<section class="card" id="co-recent"><div class="card-head"><h2>Letzte Änderungen</h2><span class="card-meta"><a href="#/verlauf/${customerId}">Verlauf</a></span></div>${
+    rows.length === 0 ? `<p class="muted m-0">Noch nichts protokolliert.</p>`
+      : `<ul class="feed-list ov-feed">${O.activityListHtml(rows, O.scopeOf(customerId, null), new Date(), { limit: CO_RECENT_SHOWN })}</ul>`}</section>`;
 }
 
 // --- Seite ---------------------------------------------------------------------------------------------
@@ -310,8 +280,10 @@ async function renderCustomerDashboard(customerId) {
   view.innerHTML = loadingHtml("Lädt Kunden-Überblick …");
   const rmm = can("rmm.view");
   // Alle RMM-Abrufe hängen an rmm.view (die Routen verlangen es): ohne das Recht kein Aufruf, also auch keine 403.
-  const [dash, sum, actions, overview, agentsRes, fileList, fleetRes, healthRes] = await Promise.all([
+  const [dash, places, sum, actions, overview, agentsRes, fileList, fleetRes, healthRes] = await Promise.all([
     api(`/api/customers/${customerId}/dashboard`),
+    // Schränke, Räume und Adressen der Standorte; fallen sie aus, fehlen nur die Schrankzeilen.
+    api(`/api/customers/${customerId}`).catch(() => ({})),
     rmm ? rmmFleetSummary(customerId).catch(() => null) : null,
     rmm ? api(`/api/rmm/actions-summary?customerId=${customerId}&days=7`).catch(() => null) : null,
     api(`/api/customers/${customerId}/devices-overview?limit=500`).catch(() => ({ items: [] })),
@@ -322,49 +294,52 @@ async function renderCustomerDashboard(customerId) {
     rmm ? api(`/api/rmm/health-score/customers/${customerId}`).catch(() => null) : null,
   ]);
   if (dpRouteMoved(token)) return;
-  const { customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags } = dash;
+  const { customer, locations, counts, deviceTypes, expiring, recent, topTags } = dash;
   // Die Kundenseite (#/kunden/:id) ist seit dem Navigations-Umbau selbst die Basis — kein eigenes Ziel dahinter.
   setHeaderPath(customer.name);
   setShellCustomer(customer);
 
+  // Ein Kunde ohne Agent (oder ein Konto ohne RMM-Recht) hat keinen Betriebszustand: dort trägt die Dokumentation die Seite, statt
+  // einer Mitte voller Nullen (Review N6, 2026-12-23). Fällt die Auswertung aus (rmm, aber keine Antwort), gilt das Agenten-Layout mit Hinweis.
+  const noAgents = Boolean(sum) && sum.agents.total === 0 && sum.agentDevices === 0;
+  const docuFirst = !rmm || noAgents;
   const rows = window.dokuDeviceTable.sortRows(coDeviceRows({
     devices: overview.items, agents: agentsRes ? agentsRes.items : [], fileItems: fileList ? fileList.items || [] : [],
     fleetItems: fleetRes ? fleetRes.items : [], customerId, rmm,
   }), "zustand");
-  const left = coDevicesCardHtml(rows, customerId);
+  const devices = coDevicesCardHtml(rows, customerId, { plain: docuFirst });
   const types = coTypesCardHtml(deviceTypes, topTags);
   const suggestionDevices = (overview.items || []).filter((d) => (d.pending_suggestions || 0) > 0).length;
-  const docu = coDocuCardHtml({ customerId, counts, expiring: { licenses: expiringLicenses, all: expiring }, deviceRows: rows, suggestionDevices });
-  const locs = coLocationsCardHtml({ customerId, locations, counts });
-  const lics = coLicensesCardHtml(customerId, expiringLicenses);
+  const docu = coDocuCardHtml({ customerId, counts, expiring, deviceRows: rows, suggestionDevices, agents: !docuFirst });
+  // Netzwerk zeigt den Standort, der zuletzt offen war (auch im Reiter Netzwerk), sonst den größten mit Angaben.
+  const netLocation = locations.find((l) => l.id === itDokuActiveLocationId)
+    || coMainLocation(locations.filter((l) => l.overview_filled)) || coMainLocation(locations);
+  const locationId = netLocation ? netLocation.id : null;
+  const network = coNetworkCardHtml({ customerId, locations, locationId });
+  const placesCard = coPlacesCardHtml({ customerId, locations, details: places.locations, racks: places.racks, rooms: places.rooms, counts });
+  const expires = coExpiringCardHtml({ customerId, expiring });
   const changes = coRecentCardHtml(customerId, recent);
-  let mid;
-  let right;
-  // Ein Kunde ohne Agent hat keinen Betriebszustand: statt einer Mitte voller Nullen das Doku-Layout und der Weg zum ersten Agenten (Review N6).
-  const noAgents = Boolean(sum) && sum.agents.total === 0 && sum.agentDevices === 0;
-  if (sum && !noAgents) {
-    const healthCard = healthRes && window.dokuHealthScore ? window.dokuHealthScore.customerCardHtml(healthRes, { customerId }) : "";
-    mid = rmmBucketCardHtml(sum, { scope: "customer", customerId }) + healthCard + rmmProblemCardHtml(sum, { scope: "customer", customerId }) + types;
-    right = rmmActionsCardHtml(actions, { scope: "customer", customerId }) + docu + locs + lics + changes;
+  let cols;
+  if (docuFirst) {
+    cols = [[network, placesCard], [devices], [docu, expires, changes, types, noAgents ? coNoAgentsCardHtml(customerId) : ""]];
   } else {
-    // Ohne RMM (Recht) oder ohne Agenten: nur der Dokumentationsteil, auf drei Spalten verteilt — keine leere Spalte.
-    // Fällt die Auswertung aus (rmm, aber keine Antwort), sagt es die Mitte auf Deutsch; Aktionen bleiben, wenn sie geladen sind.
-    const note = !rmm ? "" : noAgents ? coNoAgentsCardHtml(customerId) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit");
-    mid = note + docu + types;
-    right = (rmm && !sum ? rmmActionsCardHtml(actions, { scope: "customer", customerId }) : "") + locs + lics + changes;
+    const healthCard = healthRes && window.dokuHealthScore ? window.dokuHealthScore.customerCardHtml(healthRes, { customerId }) : "";
+    const state = sum
+      ? [rmmBucketCardHtml(sum, { scope: "customer", customerId }), healthCard, rmmProblemCardHtml(sum, { scope: "customer", customerId })]
+      : [rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit")];
+    cols = [[devices], [...state, types], [network, placesCard, docu, expires, changes, rmmActionsCardHtml(actions, { scope: "customer", customerId })]];
   }
   view.innerHTML = `
     <div class="work-body is-fit">
       <div class="work-cols cols-3">
-        <div class="work-col">${left}</div>
-        <div class="work-col is-scroll">${mid}</div>
-        <div class="work-col is-scroll">${right}</div>
+        ${cols.map((cards) => `<div class="work-col${cards[0] === devices ? "" : " is-scroll"}">${cards.join("")}</div>`).join("")}
       </div>
     </div>`;
   coWireDeviceSearch();
   coWireBars(view);
   view.querySelectorAll("[data-rmm-refresh]").forEach((b) => b.addEventListener("click", () => { rmmClearSummary(); route(); }));
   coMountCompleteness(customerId, token);
+  coMountNetwork({ customerId, locations, locationId, token });
   // Der Import-Einstieg: einmal je Standort — der Standort wird dann im Import vorausgewählt, damit die
   // importierten Geräte gleich dort landen statt ohne Zuordnung. Der kundenweite Import steht im Kopf.
   view.querySelectorAll(".loc-import-btn").forEach((btn) => {

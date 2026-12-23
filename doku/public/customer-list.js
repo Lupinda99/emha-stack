@@ -44,7 +44,7 @@
     devices: {
       label: "Geräte offline",
       firstDir: "desc",
-      cmp: (a, b) => num(a.risk && a.risk.agentsOffline) - num(b.risk && b.risk.agentsOffline) || num(a.risk && a.risk.agentsTotal) - num(b.risk && b.risk.agentsTotal),
+      cmp: (a, b) => num(a.risk && a.risk.agentsOffline) - num(b.risk && b.risk.agentsOffline) || num(a.risk && a.risk.agentsTotal) - num(b.risk && b.risk.agentsTotal) || num(a.risk && a.risk.devicesTotal) - num(b.risk && b.risk.devicesTotal),
     },
     alerts: { label: "Offene Alarme", firstDir: "desc", cmp: (a, b) => num(a.risk && a.risk.openAlerts) - num(b.risk && b.risk.openAlerts) },
     changed: {

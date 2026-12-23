@@ -1,27 +1,71 @@
 // Routentabelle der Navigation (Runde 2026-09-28): Kundenreiter + Umleitung alter Adressen.
 // Rein, ohne DOM — getestet in doku/nav-map.test.js.
 (function (root) {
-  // Kundenreiter (Ninja-Umbau Welle 2, 2026-09-30; Zugänge seit Design-Welle 5, DK-09): Überblick · Geräte · Zugänge ·
-  // Patching · Software · Alarme · Aktivitäten · IT-Doku · Tickets. Die Reiter mit RMM-Daten zeigen sich nur mit dem Recht ihrer API
-  // (Fix-Runde 1, I2: sonst gäbe es 403 statt eines Reiters). `count` nennt die Zahl am Reiter
-  // (/api/customers/:id/tab-counts). RMM-Einstellungen (`/rmm`) ist kein Reiter mehr, sondern ein Knopf im
-  // Kundenkopf — die Adresse bleibt; CUSTOMER_PAGES kennt sie für Pfad und Titel.
+  // Kundenreiter: EINE Reihe, die Dokumentation vorn (2026-12-23). Vorher standen die RMM-Reiter vorn, und Netzwerk, Schränke,
+  // Benutzer … lagen in einer zweiten Reihe unter „IT-Doku“ – bei einem Kunden ohne Agent waren die vorderen Reiter leer.
+  //   section  Abschnitt der Dokumentationsseite (#/kunden/:id/it-doku?tab=<section>; die Adressen sind geblieben)
+  //   perm     Recht der API hinter dem Reiter (ohne das Recht kein Reiter statt einer 403)
+  //   needs    nur zeigen, wenn es beim Kunden etwas zu sehen gibt: "agent" = ein Gerät mit Agent, "alarm" = Agent oder offener Alarm
+  //   group    stehen mehrere Reiter einer Gruppe da, werden sie EIN Reiter mit Menü („RMM ▾“)
+  //   count    Zahl am Reiter (/api/customers/:id/tab-counts)
+  // RMM für diesen Kunden (`/rmm`) ist kein Reiter, sondern steht im Mehr-Menü; CUSTOMER_PAGES kennt die Seite für Pfad und Titel.
   const CUSTOMER_TABS = [
     { key: "ueberblick", label: "Überblick" },
     { key: "geraete", label: "Geräte", count: "geraete" },
-    // Zugänge waren der Unterreiter einer vierten Ebene (Kunde › IT-Doku › Zugänge, drei Klicks, vier Leisten); jetzt ein Reiter nach Geräte.
     { key: "zugaenge", label: "Zugänge" },
-    { key: "patching", label: "Patching", perm: "rmm.view" },
-    { key: "software", label: "Software", perm: "rmm.software.read" },
-    { key: "alarme", label: "Alarme", perm: "rmm.view", count: "alarme" },
+    { key: "netzwerk", label: "Netzwerk", section: "network-overview" },
+    { key: "standorte", label: "Standorte & Schränke", section: "racks" },
+    { key: "benutzer", label: "Benutzer", section: "users" },
+    { key: "m365", label: "Microsoft 365", section: "m365" },
+    { key: "lizenzen", label: "Lizenzen", section: "licenses" },
+    { key: "assets", label: "Assets", section: "assets" },
+    { key: "dokumente", label: "Dokumente", section: "documents" },
     { key: "aktivitaeten", label: "Aktivitäten", perm: "rmm.view" },
-    { key: "it-doku", label: "IT-Doku" },
+    { key: "alarme", label: "Alarme", perm: "rmm.view", count: "alarme", needs: "alarm" },
+    { key: "patching", label: "Patching", perm: "rmm.view", needs: "agent", group: "RMM" },
+    { key: "software", label: "Software", perm: "rmm.software.read", needs: "agent", group: "RMM" },
     { key: "tickets", label: "Tickets" },
   ];
   const CUSTOMER_PAGES = [...CUSTOMER_TABS, { key: "rmm", label: "RMM für diesen Kunden", perm: "rmm.view" }];
-  const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "lizenzen", "assets", "dokumente"];
-  const customerTabHref = (id, tab, query) =>
-    `#/kunden/${id}${tab === "ueberblick" ? "" : `/${tab}`}${query ? `?${query}` : ""}`;
+  const IT_DOKU_SECTIONS = CUSTOMER_TABS.filter((t) => t.section).map((t) => t.key);
+  // tab: Schlüssel eines Reiters. Die Abschnitte der Dokumentation tragen ihren Reiter in ?tab=.
+  const customerTabHref = (id, tab, query) => {
+    const page = CUSTOMER_TABS.find((t) => t.key === tab);
+    if (page && page.section) return `#/kunden/${id}/it-doku?tab=${page.section}${query ? `&${query}` : ""}`;
+    return `#/kunden/${id}${tab === "ueberblick" ? "" : `/${tab}`}${query ? `?${query}` : ""}`;
+  };
+  // ?tab= der Dokumentationsseite → Reiter. Kennt die heutigen Abschnitte, die deutschen Schlüssel aus alten Adressen
+  // (netzwerk, standorte, benutzer, lizenzen, dokumente) und „notes“; ohne oder mit unbekannter Angabe: Netzwerk.
+  function itDokuTab(param) {
+    const key = param === "notes" ? "documents" : param;
+    return CUSTOMER_TABS.find((t) => t.section && (t.section === key || t.key === key)) || CUSTOMER_TABS.find((t) => t.key === "netzwerk");
+  }
+  // Die Reiter, die dieser Kunde zeigt. counts = Antwort von tab-counts ({ geraete, alarme, agenten }); fehlt sie (Abruf
+  // gescheitert, älterer Server), fällt nichts weg. Der offene Reiter steht immer da, auch wenn er leer ist (Lesezeichen, Link).
+  function visibleCustomerTabs({ can, counts, active } = {}) {
+    const known = Boolean(counts) && Number.isFinite(counts.agenten);
+    const agent = !known || counts.agenten > 0;
+    const has = { agent, alarm: agent || counts.alarme > 0 };
+    const allowed = (t) => !t.perm || (typeof can === "function" && can(t.perm));
+    const useful = (t) => !t.needs || has[t.needs] || t.key === active;
+    return CUSTOMER_TABS.filter((t) => allowed(t) && useful(t));
+  }
+  // Benachbarte Reiter derselben Gruppe zusammenfassen: [{ tab }] oder [{ group, tabs }]. Eine Gruppe mit nur einem
+  // sichtbaren Reiter bleibt ein gewöhnlicher Reiter.
+  function groupCustomerTabs(tabs) {
+    const out = [];
+    for (const tab of tabs || []) {
+      const last = out[out.length - 1];
+      if (tab.group && last && last.group === tab.group) last.tabs.push(tab);
+      else out.push(tab.group ? { group: tab.group, tabs: [tab] } : { tab });
+    }
+    return out.map((x) => (x.group && x.tabs.length === 1 ? { tab: x.tabs[0] } : x));
+  }
+  // Schlüssel eines Platzes in der Reihe: der Reiter selbst oder „group:<Name>“ für einen Reiter mit Menü.
+  const tabUnitKey = (x) => (x.group ? `group:${x.group}` : x.tab.key);
+  // Ist die Reihe breiter als die Seite, verschwinden Reiter in dieser Reihenfolge in „Weitere ▾“ – das Seltenste zuerst.
+  // Überblick und Geräte stehen nicht drin und bleiben immer sichtbar, ebenso der offene Reiter (fitCustomerTabs).
+  const TAB_DROP_ORDER = ["assets", "m365", "aktivitaeten", "lizenzen", "benutzer", "dokumente", "group:RMM", "patching", "software", "tickets", "standorte", "netzwerk", "zugaenge", "alarme"];
   const withQuery = (path, q, extra) => {
     const p = new URLSearchParams(q || "");
     if (extra) for (const [k, v] of Object.entries(extra)) p.set(k, v);
@@ -113,7 +157,7 @@
       open: { vlans: "vlan", verbindungen: "conn", netzwerkplan: "plan" }[m[2]],
       ...Object.fromEntries(new URLSearchParams(q || "")),
     })],
-    // Die frühere Schränke-Seite lebt im IT-Doku-Reiter „Standorte & Schränke" (Durchklick 2026-09-30, K2).
+    // Die frühere Schränke-Seite lebt im Reiter „Standorte & Schränke“ (Durchklick 2026-09-30, K2).
     [/^kunden\/(\d+)\/schraenke$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: "racks" })],
     [/^kunden\/(\d+)\/(assets|dokumente)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: m[2] })],
     // D2: der verdeckte IT-Doku-Reiter „Geräte" ist weg — Liste und Pflege liegen unter Kunde › Geräte
@@ -272,7 +316,7 @@
     return /^[1-9]\d{0,9}$/.test(p[1]) ? { draftId: Number(p[1]) } : null;
   }
   const starterHref = (draftId, query) => `#/kunde-einrichten${draftId ? `/${draftId}` : ""}${query ? `?${query}` : ""}`;
-  const api = { starterRoute, starterHref, CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle };
+  const api = { starterRoute, starterHref, CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, itDokuTab, visibleCustomerTabs, groupCustomerTabs, tabUnitKey, TAB_DROP_ORDER, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

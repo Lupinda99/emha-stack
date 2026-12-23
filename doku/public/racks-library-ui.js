@@ -115,7 +115,8 @@ function rackLibraryModelNoteHtml(m) {
   if (!m || !m.quelle || m.vendor === L.VENDOR) return "";
   // Dasselbe Wort wie in der Schnellauswahl und in „Aus Bibliothek“ (racks-quickadd.js): L.lageText.
   const lage = L.lageText(m);
-  return `<div class="rack-lib-lage"><span class="muted">${escapeHtml(lage)}</span> <span class="muted">· Quelle: ${escapeHtml(m.quelle)}</span>${m.hinweis ? ` <span class="muted">· ${escapeHtml(m.hinweis)}</span>` : ""}</div>`;
+  // Quelle und Vermerk sind Nachweis, keine Angabe zum Gerät: aufklappbar statt fünf Zeilen Kleingedrucktes unter jedem Modell.
+  return `<details class="fold is-plain rack-lib-lage"><summary>${escapeHtml(lage)}</summary><span class="muted">Quelle: ${escapeHtml(m.quelle)}${m.hinweis ? ` · ${escapeHtml(m.hinweis)}` : ""}</span></details>`;
 }
 
 // Hinweis unter dem Modellfeld beim Wechsel des Modells nachziehen.

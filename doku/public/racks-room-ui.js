@@ -46,7 +46,7 @@ function roomNamesSync(root, scale) {
 // --- Schrankansicht: Brotkrumen und Nachbarn --------------------------------------------------------------------------
 
 function rackCrumbs(rack, ctx) {
-  const crumbs = [["Kunden", "#/kunden"], [rack.customer_name, `#/kunden/${rack.customer_id}/it-doku`], ["Schränke", `#/kunden/${rack.customer_id}/it-doku?tab=racks`]];
+  const crumbs = [["Kunden", "#/kunden"], [rack.customer_name, `#/kunden/${rack.customer_id}`], ["Schränke", `#/kunden/${rack.customer_id}/it-doku?tab=racks`]];
   if (ctx) crumbs.push([ctx.name, `#/raum/${ctx.id}`]);
   crumbs.push(rack.name);
   return crumbs;
@@ -147,8 +147,9 @@ function drawRoomView(data) {
   view.innerHTML = `
     ${pageHeadHtml({
       cls: "rack-head",
-      crumbs: [["Kunden", "#/kunden"], [room.customer_name, `#/kunden/${room.customer_id}/it-doku`], ["Schränke", `#/kunden/${room.customer_id}/it-doku?tab=racks`], room.name],
+      crumbs: [["Kunden", "#/kunden"], [room.customer_name, `#/kunden/${room.customer_id}`], ["Schränke", `#/kunden/${room.customer_id}/it-doku?tab=racks`], room.name],
       title: room.name,
+      lineHtml: placeStarHtml("room", room.id),
       statusHtml: facts.map((f) => `<span>${f}</span>`).join(""),
       actionsCls: "no-print",
       actions: `

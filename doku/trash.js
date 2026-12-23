@@ -53,6 +53,7 @@
 const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
+const cableLog = require("./lib/cable-log");
 const rackShelf = require("./public/racks-shelf");
 const R = require("./public/racks-room");
 
@@ -1093,6 +1094,23 @@ const EXTRA_REGISTRY = [
 // selbst kennt nur, was zum Wiederherstellen/Aufräumen nötig ist (TABLE_META oben); entityLabel für
 // die Anzeige lebt bewusst dort, wo auch die anderen Anzeige-Texte der Datensatztypen stehen.
 function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
+  // Wo ein zurückgeholtes Schrankgerät, Kabel oder eine Dose sitzt: derselbe Wortlaut wie beim Stecken und Einbauen, damit „Änderungen in
+  // diesem Schrank“ auch das Zurückholen findet. Fehlt die Angabe, fehlt sie nur im Verlauf.
+  async function rackPlace({ table_name: table, record_id: id }) {
+    if (table === "connections") {
+      const { rows: [c] } = await pool.query(`SELECT port_a_id, port_b_id FROM connections WHERE id = $1`, [id]);
+      if (!c) return "";
+      const ends = await cableLog.describePorts(pool, [c.port_a_id, c.port_b_id]);
+      return cableLog.cablePlace(ends.get(c.port_a_id), ends.get(c.port_b_id));
+    }
+    const from = {
+      devices: `devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = $1`,
+      patch_outlets: `patch_outlets o JOIN ports p ON p.id = o.port_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id WHERE o.id = $1`,
+    }[table];
+    if (!from) return "";
+    const { rows: [r] } = await pool.query(`SELECT r.name FROM ${from}`, [id]);
+    return cableLog.inRack(r && r.name);
+  }
   const byTable = new Map([...EXTRA_REGISTRY, ...(registry || [])].map((r) => [r.table, r]));
 
   app.get("/api/customers/:id/trash", async (req, res) => {
@@ -1148,13 +1166,14 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
     if (result.skipped.length > 0) notes.push(`Nicht wiederhergestellt: ${result.skipped.join(", ")}.`);
     // Auditdetail trägt NUR den Namenswert und ggf. kurze Hinweise — nie das Chiffrat, nie die
     // ganze Zeile (dieselbe Zurückhaltung wie bei "updated" im bisherigen registerRecordType).
+    const place = await rackPlace(result).catch(() => "");
     await logAudit(pool, {
       customerId: result.customerId,
       customerName: result.customerName,
       entityType: meta ? meta.entityType : result.table_name,
       entityName: result.name || (meta ? meta.entityLabel : ""),
       action: "restored",
-      detail: notes.join(" "),
+      detail: [notes.join(" "), place].filter(Boolean).join(" · "),
       actor: currentUser(req),
     });
     // `skipped` nur, wenn etwas fehlt — die bisherige Antwortform bleibt sonst unverändert.

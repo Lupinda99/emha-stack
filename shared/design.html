@@ -975,7 +975,9 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
     <p>Eine Zeile statt drei, vier Filterreihen: links, was die Menge eingrenzt (Selects, Segmente,
        Chips), dann die Suche, ganz rechts Zusatzaktionen (Weitere Filter, Zurücksetzen, ⋯). Sie bricht
        an den Gruppengrenzen um; auf dem Handy steht die Suche zuerst und über die volle Breite.
-       Seltene Filter und die Sortierung gehören in „Weitere Filter", nicht in die Zeile.</p>
+       Seltene Filter und die Sortierung gehören in „Weitere Filter", nicht in die Zeile.
+       Mit <code>data-filter-fold</code> an der Leiste stehen die Filter auf dem Handy hinter einem Knopf
+       „Filter 2“ neben der Suche (<code>mobile.js</code>), die Segmente bleiben stehen und wischen in einer Zeile.</p>
     <div class="demo block">
       <form class="list-toolbar" role="search" aria-label="Beispiel filtern">
         <div class="list-toolbar-filters">

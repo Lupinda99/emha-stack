@@ -59,6 +59,8 @@ test("Kundenliste: Geräte nennt dokumentierte Geräte und Agenten getrennt (DK-
   assert.equal(cell({ devicesTotal: 12, agentsTotal: 10, agentsOffline: 2 }), "12 Geräte · ✕ 2 von 10 Agenten offline");
   assert.equal(cell({ devicesTotal: 1, agentsTotal: 1, agentsOffline: 0 }), "1 Gerät · ✓ 1 Agent erreichbar");
   assert.equal(cell({ devicesTotal: 0, agentsTotal: 0, agentsOffline: 0 }), "keine Geräte");
+  // Ohne „RMM ansehen“ schickt der Server null: kein „kein Agent“ behaupten.
+  assert.equal(cell({ devicesTotal: 12, agentsTotal: null, agentsOffline: null }), "12 Geräte");
   const quiet = vm.runInContext(`kundenDevicesCell({devicesTotal:3,agentsTotal:3,agentsOffline:0})`, ctx);
   assert.match(quiet, /st-ok is-quiet/, "gesund ist leise");
 });

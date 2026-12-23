@@ -1,14 +1,10 @@
-// Microsoft 365 (synchronisiert) in der IT-Dokumentation (Tiefe-Runde, Paket M365).
-//
-// Zwei Abschnitte, beide nur sichtbar, wenn für den Kunden ein Tenant verbunden ist (verbunden wird
-// in den Einstellungen → Microsoft 365):
-//   mountUsers(el, id)     Reiter „Benutzer": Konten mit MFA-, Lizenz- und Anmelde-Spalten, Filter
-//                          (ohne MFA, deaktiviert aber lizenziert, Gäste, Admins), Vorschläge
-//   mountLicenses(el, id)  Reiter „Lizenzen & Verträge": Abonnements mit Menge und Verlängerung
-// Dazu je Abschnitt Abgleich-Zustand, „Jetzt abgleichen" (Recht doku.m365) und das Protokoll.
+// Reiter „Microsoft 365" der Kundenseite (synchronisierter Tenant, verbunden wird in den Einstellungen → Microsoft 365):
+//   mount(el, id)  Kopf mit Abgleich-Zustand und „Jetzt abgleichen" (Recht doku.m365), darunter
+//                  Benutzer: Konten mit MFA-, Lizenz- und Anmelde-Spalten, Filter (ohne MFA, deaktiviert aber lizenziert,
+//                  Gäste, Admins) und Vorschläge; Lizenzen: Abonnements mit Menge und Verlängerung; das Abgleich-Protokoll.
 //
 // Eigene Datei statt weiterer Zeilen in app.js (Hausregel). Klassisches Skript nach app.js:
-// `api`, `escapeHtml`, `renderItDoku`, `relativeTimeDe` kommen von dort.
+// `api`, `escapeHtml`, `can`, `relativeTimeDe` kommen von dort.
 "use strict";
 
 (function () {
@@ -55,7 +51,7 @@
     return parts.join("");
   }
 
-  // Kopf eines Abschnitts: Tenant, letzter Abgleich, Knopf. `data.tenants` hat mindestens einen Eintrag.
+  // Kopf des Reiters: Tenant, letzter Abgleich, Knopf. `data.tenants` hat mindestens einen Eintrag.
   function headHtml(data) {
     const t = data.tenants[0];
     const lastRun = data.runs.find((r) => r.tenant_id) || null;
@@ -156,7 +152,7 @@
     return `
       <div class="chips scroll-row" role="group" aria-label="Microsoft-365-Konten filtern">${chips}</div>
       ${rows.length
-        ? `<div class="table-wrap"><table class="data-table" data-caption="Microsoft-365-Konten">
+        ? `<div class="table-wrap is-framed"><table class="data-table is-dense" data-caption="Microsoft-365-Konten">
             <thead><tr><th scope="col">Konto</th><th scope="col">Status</th><th scope="col">MFA</th><th scope="col">Lizenzen</th><th scope="col">Admin-Rollen</th><th scope="col">Letzte Anmeldung</th><th scope="col">Dokumentiert als</th></tr></thead>
             <tbody>${rows
               .map(
@@ -177,7 +173,7 @@
   function subsTableHtml(data, customerId) {
     const subs = data.subscriptions;
     if (!subs.length) return '<div class="empty-state"><p>Keine Abonnements im Tenant.</p></div>';
-    return `<div class="table-wrap"><table class="data-table" data-caption="Microsoft-365-Abonnements">
+    return `<div class="table-wrap is-framed"><table class="data-table is-dense" data-caption="Microsoft-365-Abonnements">
       <thead><tr><th scope="col">Produkt</th><th scope="col" class="num">Gekauft</th><th scope="col" class="num">Zugewiesen</th><th scope="col" class="num">Frei</th><th scope="col">Status</th><th scope="col">Verlängerung</th><th scope="col">Lizenzeintrag</th></tr></thead>
       <tbody>${subs
         .map((s) => {
@@ -200,7 +196,7 @@
         .join("")}</tbody></table></div>`;
   }
 
-  async function syncNow(btn, customerId) {
+  async function syncNow(btn, el, customerId) {
     btn.disabled = true;
     btn.textContent = "Gleicht ab …";
     try {
@@ -215,10 +211,10 @@
     } catch (err) {
       stackDialog.error(err.message);
     }
-    renderItDoku(customerId);
+    mount(el, customerId);
   }
 
-  async function accept(btn, customerId) {
+  async function accept(btn, el, customerId) {
     btn.disabled = true;
     try {
       const r = await api(`/api/m365/suggestions/${btn.dataset.m365Accept}/accept`, { method: "POST" });
@@ -230,10 +226,10 @@
     } catch (err) {
       stackDialog.error(err.message);
     }
-    renderItDoku(customerId);
+    mount(el, customerId);
   }
 
-  async function acceptAll(btn, customerId, data) {
+  async function acceptAll(btn, el, customerId, data) {
     const kind = btn.dataset.m365AcceptAll;
     const list = data.suggestions.filter((s) => s.kind === kind);
     const what = kind === "benutzer_neu" ? "Benutzer" : "Lizenzen";
@@ -252,10 +248,10 @@
     }
     if (failed.length) stackDialog.warn(`${done} übernommen, ${failed.length} nicht: ${failed.join(" · ")}`);
     else stackDialog.notice(`${done} ${what} übernommen.`);
-    renderItDoku(customerId);
+    mount(el, customerId);
   }
 
-  async function ignore(btn, customerId) {
+  async function ignore(btn, el, customerId) {
     const ok = await stackDialog.confirm("Diesen Vorschlag ignorieren? Derselbe Befund wird danach nicht mehr vorgeschlagen, bis sich die Werte ändern.", { title: "Vorschlag ignorieren", confirmLabel: "Ignorieren" });
     if (!ok) return;
     try {
@@ -263,7 +259,7 @@
     } catch (err) {
       stackDialog.error(err.message);
     }
-    renderItDoku(customerId);
+    mount(el, customerId);
   }
 
   // ?filter=<Schlüssel> der Adresse (Karte Dokumentation: „6 ohne MFA" öffnet genau diese Konten). Unbekanntes wird ignoriert.
@@ -282,11 +278,10 @@
 
   function wire(el, customerId, redraw, data) {
     const syncBtn = el.querySelector("[data-m365-sync]");
-    if (syncBtn) syncBtn.addEventListener("click", () => syncNow(syncBtn, customerId));
-    const allBtn = el.querySelector("[data-m365-accept-all]");
-    if (allBtn) allBtn.addEventListener("click", () => acceptAll(allBtn, customerId, data));
-    el.querySelectorAll("[data-m365-accept]").forEach((b) => b.addEventListener("click", () => accept(b, customerId)));
-    el.querySelectorAll("[data-m365-ignore]").forEach((b) => b.addEventListener("click", () => ignore(b, customerId)));
+    if (syncBtn) syncBtn.addEventListener("click", () => syncNow(syncBtn, el, customerId));
+    el.querySelectorAll("[data-m365-accept-all]").forEach((b) => b.addEventListener("click", () => acceptAll(b, el, customerId, data)));
+    el.querySelectorAll("[data-m365-accept]").forEach((b) => b.addEventListener("click", () => accept(b, el, customerId)));
+    el.querySelectorAll("[data-m365-ignore]").forEach((b) => b.addEventListener("click", () => ignore(b, el, customerId)));
     el.querySelectorAll("[data-m365-filter]").forEach((b) =>
       b.addEventListener("click", () => {
         filterState.set(String(customerId), b.dataset.m365Filter);
@@ -296,62 +291,53 @@
     );
   }
 
-  // Gibt die rohen Daten zurück (auch ohne Tenant, `tenants: []`) — nur bei einem echten
-  // Ladefehler null. Ob "kein Tenant" beim Aufrufer schweigt (Lizenzen) oder einen Hinweis zeigt
-  // (Benutzer, s. u.), entscheidet mountUsers/mountLicenses selbst.
-  async function loadFor(el, customerId) {
-    if (!el) return null;
-    el.innerHTML = "";
-    try {
-      return await api(`/api/customers/${customerId}/m365`);
-    } catch (err) {
-      // Beiwerk: ein Fehler hier darf die Liste darüber nicht mitnehmen.
-      console.warn("M365-Abschnitt:", err.message);
-      el.innerHTML = `<p class="muted small">Microsoft 365 konnte nicht geladen werden: ${esc(err.message)}</p>`;
-      return null;
-    }
+  // Ohne verbundenen Tenant: sagen, was hier stünde, statt einer leeren Seite. Verbinden kann nur, wer den Abgleich darf.
+  function notConnectedHtml() {
+    return `<div class="empty-state">
+      <h2>Microsoft 365 ist nicht verbunden</h2>
+      <p>Danach stehen hier die Konten mit MFA-Stand, die Lizenzen und Vorschläge zum Übernehmen in die Dokumentation.</p>
+      ${can("doku.m365")
+        ? `<a class="btn btn-secondary" href="#" data-link="app:settings">In den Einstellungen verbinden</a>`
+        : `<p class="muted">Verbinden kann es ein Administrator in den Einstellungen.</p>`}
+    </div>`;
   }
 
-  async function mountUsers(el, customerId) {
-    const data = await loadFor(el, customerId);
-    if (!data) return;
+  // Nach Abgleich, Übernehmen und Ignorieren zeichnet dieselbe Funktion nur diesen Reiter neu; bis die Antwort da ist, bleibt der
+  // alte Inhalt stehen.
+  async function mount(el, customerId) {
+    if (!el) return;
+    if (!el.childElementCount) el.innerHTML = loadingTextHtml("Lädt Microsoft 365 …");
+    let data;
+    try {
+      data = await api(`/api/customers/${customerId}/m365`);
+    } catch (err) {
+      el.innerHTML = `<div class="empty-state"><h2>Microsoft 365 konnte nicht geladen werden</h2><p>${esc(err.message)}</p></div>`;
+      return;
+    }
     if (!data.tenants.length) {
-      // Kein Tenant verbunden: dezenter Hinweis statt stummer Leere -- nur für Nutzer, die den
-      // Abgleich überhaupt anstoßen dürften (Recht doku.m365), sonst wäre der Link ein Ziel ohne
-      // Zweck (UX-Tiefe-Runde 2026-09-26).
-      if (can("doku.m365")) {
-        el.innerHTML = `<p class="muted small m365-hint">Microsoft 365 verbinden — <a href="#" data-link="app:settings">in den Einstellungen</a>.</p>`;
-        if (window.stack) window.stack.apply(el);
-      }
+      el.innerHTML = notConnectedHtml();
+      if (window.stack) window.stack.apply(el);
       return;
     }
     const draw = () => {
       el.innerHTML = `
-        <section class="doku-subsection m365-section" aria-labelledby="m365-users-h">
-          <h2 class="doku-subsection-title" id="m365-users-h">Microsoft 365 (synchronisiert)</h2>
-          ${headHtml(data)}
+        ${headHtml(data)}
+        <section class="m365-section" aria-labelledby="m365-users-h">
+          <h2 class="doku-subsection-title" id="m365-users-h">Benutzer</h2>
           ${summaryHtml(data.summary, data.tenants[0])}
           ${suggestionsHtml(data, USER_KINDS)}
           ${usersTableHtml(data, customerId, filterState.get(String(customerId)) || "alle")}
-          ${runsHtml(data)}
-        </section>`;
+        </section>
+        <section class="m365-section" aria-labelledby="m365-lic-h">
+          <h2 class="doku-subsection-title" id="m365-lic-h">Lizenzen</h2>
+          ${suggestionsHtml(data, LICENSE_KINDS)}
+          ${subsTableHtml(data, customerId)}
+        </section>
+        ${runsHtml(data)}`;
       wire(el, customerId, draw, data);
     };
     draw();
   }
 
-  async function mountLicenses(el, customerId) {
-    const data = await loadFor(el, customerId);
-    if (!data || !data.tenants.length) return;
-    el.innerHTML = `
-      <section class="doku-subsection m365-section" aria-labelledby="m365-lic-h">
-        <h2 class="doku-subsection-title" id="m365-lic-h">Microsoft 365 (synchronisiert)</h2>
-        ${headHtml(data)}
-        ${suggestionsHtml(data, LICENSE_KINDS)}
-        ${subsTableHtml(data, customerId)}
-      </section>`;
-    wire(el, customerId, () => mountLicenses(el, customerId), data);
-  }
-
-  window.dokuM365 = { mountUsers, mountLicenses, presetFilter };
+  window.dokuM365 = { mount, presetFilter };
 })();

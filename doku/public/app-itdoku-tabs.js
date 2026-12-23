@@ -122,61 +122,23 @@ async function printItDoku(customerId, customerName, locations) {
   window.print();
 }
 
+// Zeichnet den Abschnitt itDokuActiveTab (die Reiter dazu stehen in der Reihe des Kunden, dokuNav.CUSTOMER_TABS).
 function drawItDoku(customerId, locations) {
-  const tabsEl = document.getElementById("itdoku-tabs");
   const locationBarEl = document.getElementById("itdoku-location-bar");
   const contentEl = document.getElementById("itdoku-content");
-  // Sieben Reiter (seit Design-Welle 5 ohne Zugänge, die sind ein Kundenreiter; Task 4, Navigations-Umbau Welle 1, 2026-09-28 — „Geräte" ist jetzt
-  // Reiter „Geräte" der Kundenseite (Task 3), Microsoft 365 und Assets waren Unterabschnitte von
-  // Benutzer/Lizenzen und sind jetzt eigene Reiter, dieselben Bausteine). Reihenfolge wie
-  // dokuNav.IT_DOKU_SECTIONS (nav-map.js). Alte Reiterschlüssel leiten weiter
-  // (IT_DOKU_TAB_ALIASES), #/kunden/:id/schraenke ebenso (route()). „Geräte" (general-devices)
-  // ist kein IT-Doku-Reiter mehr: Liste, Anlegen, Import und Sammelaktionen liegen in Kunde › Geräte;
-  // alte Links mit ?tab=general-devices leitet nav-map.js dorthin um.
-  const tabs = [
-    { key: "network-overview", label: "Netzwerk" },
-    { key: "racks", label: "Standorte & Schränke" },
-    { key: "users", label: "Benutzer" },
-    { key: "m365", label: "Microsoft 365" },
-    { key: "licenses", label: "Lizenzen & Verträge" },
-    { key: "assets", label: "Assets" },
-    { key: "documents", label: "Dokumente" },
-  ];
-  tabsEl.innerHTML = tabs
-    .map((t) => {
-      const on = t.key === itDokuActiveTab;
-      return `<button type="button" class="tab-btn${on ? " active" : ""}" role="tab" id="itdoku-tab-${t.key}" data-tab="${t.key}"
-        aria-selected="${on}" aria-controls="itdoku-content">${escapeHtml(t.label)}</button>`;
-    })
-    .join("");
-  contentEl.setAttribute("aria-labelledby", `itdoku-tab-${itDokuActiveTab}`);
-  // Tab-Titel nennt den Unterreiter („Zugänge · Musterbau GmbH · …“), nicht nur „IT-Doku“.
-  if (typeof window.setCustomerTabSection === "function") window.setCustomerTabSection((tabs.find((t) => t.key === itDokuActiveTab) || {}).label);
-  const activate = (key) => {
-    itDokuActiveTab = key;
-    // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
-    itDokuOpenRecordId = null;
-    // Der Reiter steht in der Adresse (Neuladen und Lesezeichen behalten ihn; Live-Check N4). replaceState löst keine Navigation aus.
-    if (window.location.hash.startsWith(`#/kunden/${customerId}/it-doku`)) history.replaceState(history.state, "", `#/kunden/${customerId}/it-doku?tab=${encodeURIComponent(key)}`);
-    drawItDoku(customerId, locations);
-    document.getElementById(`itdoku-tab-${key}`)?.focus();
-  };
-  if (typeof window.wireTablist === "function") window.wireTablist(tabsEl, (tab) => activate(tab.dataset.tab));
-  else tabsEl.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => activate(btn.dataset.tab)));
   // Die Kopf-Aktionen gehören dem Reiter, der sie setzt — beim Wechsel erst einmal leer.
   setItDokuTabActions(null);
-  // Netzwerk-Übersicht is per Standort now — only that tab needs the picker, and only when there's
-  // a real choice (one location, the common case, is shown as a plain label instead).
-  if (itDokuActiveTab === "network-overview" && locations.length > 0) {
-    locationBarEl.innerHTML =
-      locations.length === 1
-        ? `<p class="muted itdoku-location-label">Standort: ${escapeHtml(locations[0].name)}</p>`
-        : `<label for="itdoku-location-select" class="muted itdoku-location-label">Standort:</label>
-           <select id="itdoku-location-select">
-             ${locations.map((l) => `<option value="${l.id}" ${l.id === itDokuActiveLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
-           </select>`;
+  // Netzwerk gilt je Standort: die Auswahl steht nur dort und nur, wenn es etwas zu wählen gibt. Bei einem einzigen Standort
+  // nennt ihn der Kartenkopf (renderNetworkOverviewSection), eine eigene Zeile darüber sagte nichts Neues.
+  if (itDokuActiveTab === "network-overview" && locations.length > 1) {
+    locationBarEl.innerHTML = `<label for="itdoku-location-select" class="muted itdoku-location-label">Standort</label>
+      <select id="itdoku-location-select">
+        ${locations.map((l) => `<option value="${l.id}" ${l.id === itDokuActiveLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
+      </select>`;
     document.getElementById("itdoku-location-select")?.addEventListener("change", (ev) => {
       itDokuActiveLocationId = Number(ev.target.value);
+      // Der Standort steht in der Adresse: Neuladen und Weitergeben des Links bleiben dort. replaceState löst keine Navigation aus.
+      if (window.location.hash.startsWith(`#/kunden/${customerId}/it-doku`)) history.replaceState(history.state, "", window.dokuNav.customerTabHref(customerId, "netzwerk", `location=${itDokuActiveLocationId}`));
       drawItDoku(customerId, locations);
     });
   } else {
@@ -188,7 +150,9 @@ function drawItDoku(customerId, locations) {
   const openId = takeItDokuOpenId();
   if (itDokuActiveTab === "network-overview") {
     const focusIpPlan = itDokuFocusIpPlan;
+    const editStamm = itDokuEditStamm;
     itDokuFocusIpPlan = false;
+    itDokuEditStamm = false;
     if (!itDokuActiveLocationId) {
       // Re-Review I6: die einmaligen Merker auch hier verbrauchen, sonst öffnen sie später unerwartet.
       itDokuFocusNetzFold = null;
@@ -199,7 +163,7 @@ function drawItDoku(customerId, locations) {
       contentEl.innerHTML = `
         <p class="muted">Noch kein Standort angelegt — unter „Standorte &amp; Schränke“ einen anlegen.</p>
         <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", vlanOpenNoStandort)}</div>`;
-      renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
+      renderVlanSection(document.getElementById("netz-fold-vlan-body"), customerId);
       wireNetzFoldPersistence(contentEl);
       return;
     }
@@ -237,14 +201,16 @@ function drawItDoku(customerId, locations) {
         ${netzFoldHtml("conn", "Verbindungen", connOpen, true)}
       </div>`;
     wireNetzFoldPersistence(contentEl);
-    renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
+    const overviewReady = renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId, {
+      edit: editStamm, title: (locations.find((l) => l.id === itDokuActiveLocationId) || {}).name || "",
+    });
     renderWlanSection(document.getElementById("netz-fold-wlan-body"), itDokuActiveLocationId).catch((err) => {
       document.getElementById("netz-fold-wlan-body").innerHTML = `<p class="muted">WLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
     });
     // Der IP-Plan lädt für sich und darf scheitern, ohne die Abschnitte drumherum mitzunehmen —
     // er sagt in seinem eigenen Kasten, was los ist.
     mountIpPlan(document.getElementById("netz-fold-ipplan-body"), itDokuActiveLocationId, { fold: "ipplan" });
-    renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
+    renderVlanSection(document.getElementById("netz-fold-vlan-body"), customerId);
     // Netzwerkplan/Verbindungen laden erst beim Aufklappen (können pro Standort/Kunde groß sein,
     // anders als die kurzen Zusammenfassungen darüber) — Details-Element feuert "toggle" auch beim
     // ersten programmatischen Öffnen über das open-Attribut nicht, deshalb hier einmalig anhand des
@@ -269,8 +235,9 @@ function drawItDoku(customerId, locations) {
     document.getElementById("netz-fold-conn")?.addEventListener("toggle", loadConnIfOpen);
     loadPlanIfOpen();
     loadConnIfOpen();
-    if (focusIpPlan) document.getElementById("netz-fold-ipplan")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    if (focusNetzFold) document.getElementById(`netz-fold-${focusNetzFold}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Erst wenn die Stammdaten darüber stehen: vorher rutschte der gemeinte Abschnitt mit ihnen wieder aus dem Bild.
+    const target = focusIpPlan ? "ipplan" : focusNetzFold;
+    if (target) Promise.resolve(overviewReady).catch(() => {}).then(() => document.getElementById(`netz-fold-${target}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   } else if (itDokuActiveTab === "racks") {
     renderRacksSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Schränke konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
@@ -280,12 +247,6 @@ function drawItDoku(customerId, locations) {
     renderDocumentsSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
-  } else if (itDokuActiveTab === "licenses") {
-    // „Lizenzen & Verträge": nur noch die Lizenztabelle (Task 4: Microsoft 365 und Assets/Verträge
-    // sind eigene Reiter, s. u. — vorher hingen beide hier als Unterabschnitt, Migration 021/Spec
-    // §4.1). ?tab=assets zeigt seither direkt den Assets-Reiter statt hierher zu springen.
-    const rt = RECORD_TYPES.find((r) => r.key === "licenses");
-    renderRecordListSection(contentEl, customerId, rt, openId);
   } else if (itDokuActiveTab === "assets") {
     // Verträge & Dienste (Domains, Zertifikate, M365-Tenants, Backup-Jobs, Wartungsverträge) —
     // bis Task 4 der zweite Abschnitt des Lizenzen-Reiters, jetzt eigener Reiter (renderAssetsSection
@@ -295,15 +256,10 @@ function drawItDoku(customerId, locations) {
       contentEl.innerHTML = `<div class="empty-state"><h2>Assets konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
   } else if (itDokuActiveTab === "m365") {
-    // Microsoft 365 (synchronisiert, inkl. MFA) — bis Task 4 Unterabschnitt von Benutzer UND
-    // Lizenzen, jetzt ein eigener Reiter mit beiden Bausteinen unverändert (m365-ui.js). Ohne
-    // verbundenen Tenant zeigt mountUsers ggf. einen Verbinden-Hinweis, mountLicenses bleibt leer.
-    contentEl.innerHTML = `<div id="m365-users-mount"></div><div id="m365-licenses-mount"></div>`;
-    if (window.dokuM365) {
-      window.dokuM365.mountUsers(document.getElementById("m365-users-mount"), customerId);
-      window.dokuM365.mountLicenses(document.getElementById("m365-licenses-mount"), customerId);
-    }
+    // Microsoft 365 (synchronisiert, inkl. MFA): Benutzer und Lizenzen des Tenants in einem Reiter (m365-ui.js).
+    window.dokuM365?.mount(contentEl, customerId);
   } else {
+    // Benutzer und Lizenzen: reine Datensatzlisten.
     const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
     renderRecordListSection(contentEl, customerId, rt, openId);
   }
@@ -347,6 +303,18 @@ function wireNetzFoldPersistence(root) {
       window.stackFold.save("doku.folds", "netz-" + key, details.open);
     });
   });
+}
+
+// Kleines Bild des Schranks (2026-12-23): je Gerät ein Balken in der Farbe seines Typs, an seiner Höheneinheit – man erkennt den Schrank
+// an seiner Belegung, bevor man den Namen liest. Nur Schmuck (aria-hidden), Zahlen und Name stehen daneben. Rückseitige Geräte sind blasser
+// und werden zuerst gezeichnet, damit die vorderen darüberliegen.
+const RACK_MINI_TYPES = new Set(["switch", "patchpanel", "firewall", "router", "server", "ups"]);
+function rackMiniHtml(r) {
+  const U = 3, W = 46, height = (Number(r.height_u) || 0) * U + 4;
+  const isRear = (s) => s.side === "rear";
+  const bars = (r.slots || []).filter((s) => s.u > 0 && s.h > 0).sort((a, b) => isRear(b) - isRear(a)).map((s) =>
+    `<rect class="${RACK_MINI_TYPES.has(s.type) ? `t-${s.type}` : "t-other"}${isRear(s) ? " is-rear" : ""}" x="4" y="${2 + (s.u - 1) * U}" width="${W - 8}" height="${s.h * U - 0.7}" rx="0.5"/>`).join("");
+  return `<svg class="rack-mini" viewBox="0 0 ${W} ${height}" width="${W}" height="${Math.round(height * 0.9)}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="rack-mini-frame" x="0.75" y="0.75" width="${W - 1.5}" height="${height - 1.5}" rx="1.5"/>${bars}</svg>`;
 }
 
 // Schränke als Reiter der Kundenseite (Übersicht-Runde 2026-09-22) — vorher die eigene Seite
@@ -428,9 +396,13 @@ async function renderRacksSection(container, customerId) {
         .map(
           (r) => `
         <a class="rack-card" href="#/schrank/${r.id}">
-          <div class="name">${escapeHtml(r.name)}</div>
-          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte${room ? ` · <span class="nowrap">${escapeHtml(room.row_names[r.room_row - 1] || "")}, Platz ${r.room_pos}</span>` : ""}</div>
-          ${rackUsageHtml(r.used_u, r.height_u)}
+          ${rackMiniHtml(r)}
+          <span class="rack-card-text">
+            <span class="name">${escapeHtml(r.name)}</span>
+            <span class="meta">${r.used_u} von ${r.height_u} HE belegt</span>
+            <span class="meta">${r.device_count} ${r.device_count === 1 ? "Gerät" : "Geräte"}</span>
+            ${room ? `<span class="meta">${escapeHtml(room.row_names[r.room_row - 1] || "")}, Platz ${r.room_pos}</span>` : ""}
+          </span>
         </a>`
         )
         .join("")}
@@ -457,10 +429,10 @@ async function renderRacksSection(container, customerId) {
             ${l.notes ? `<p class="muted location-notes">${escapeHtml(l.notes)}</p>` : ""}
             ${
               meState.canWrite
-                ? `<div class="location-actions">
-                    <button type="button" class="btn btn-ghost btn-sm edit-location-btn" data-id="${l.id}">Standort bearbeiten</button>
-                    <button type="button" class="btn btn-danger btn-sm delete-location-btn" data-id="${l.id}">Löschen</button>
-                  </div>`
+                ? `<div class="location-actions">${toolsMenuHtml([
+                    { label: "Standort bearbeiten", id: `loc-edit-${l.id}` },
+                    { label: "Standort löschen …", id: `loc-delete-${l.id}`, danger: true },
+                  ], { id: `loc-${l.id}`, label: "Standort" })}</div>`
                 : ""
             }
           </div>
@@ -475,15 +447,11 @@ async function renderRacksSection(container, customerId) {
     </div>`;
   container.querySelector("#rack-new-empty")?.addEventListener("click", () => openNewRackDialog(customerId, locations));
   container.querySelector("#rack-group-suggest")?.addEventListener("click", () => openGroupRacksDialog(customerId, racks, locations, redraw));
-  container.querySelectorAll(".edit-location-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
-      openLocationDialog(customerId, loc, redraw);
-    });
-  });
-  container.querySelectorAll(".delete-location-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
+  // Bearbeiten und Löschen stehen im Menü „Standort“: ein ständig sichtbarer roter Knopf wog mehr als die Schränke darunter.
+  for (const loc of locations) {
+    wireToolsMenu(`loc-${loc.id}`);
+    document.getElementById(`loc-edit-${loc.id}`)?.addEventListener("click", () => openLocationDialog(customerId, loc, redraw));
+    document.getElementById(`loc-delete-${loc.id}`)?.addEventListener("click", async () => {
       // Die Rückfrage nennt, was mitgeht (Tiefen-Audit A1): Netzwerkdaten und WLANs wandern mit in
       // den Papierkorb, Schränke und Geräte bleiben stehen und bekommen den Standort beim
       // Wiederherstellen zurück.
@@ -514,7 +482,7 @@ async function renderRacksSection(container, customerId) {
       showTrashToast();
       redraw();
     });
-  });
+  }
 }
 
 // `opts.room`: neuer Schrank direkt in diesem Raum (Raumansicht) — Standort kommt vom Raum, Reihe wählbar.
@@ -588,43 +556,53 @@ function takeItDokuOpenId() {
   return id;
 }
 
-// Kurzliste der VLANs im Netzwerk-Reiter: welche es gibt, mehr nicht — gepflegt werden sie auf
-// ihrer eigenen Seite, die von hier verlinkt ist (Spec §4.1).
-// `opts.fold`: der Abschnitt steht in einem aufklappbaren Kasten (netzFoldHtml), dessen Titel schon
-// „VLANs" sagt — dann keine zweite Überschrift, dafür die Anzahl in den Titel.
-async function renderVlanSummarySection(container, customerId, opts = {}) {
+// VLANs des Kunden: Liste und Pflege im aufklappbaren Abschnitt, wie die WLANs darüber (2026-12-23). Vorher stand hier nur eine Kurzliste, deren
+// Knopf „VLANs bearbeiten“ auf denselben Reiter zurückführte – ein VLAN ließ sich seit dem Wegfall der eigenen Seite nirgends mehr pflegen.
+async function renderVlanSection(container, customerId) {
   if (!container) return;
-  container.innerHTML = `
-    ${opts.fold ? "" : `<h2 class="doku-subsection-title">VLANs</h2>`}
-    <div id="vlan-summary-body">${loadingTextHtml("Lädt VLANs …")}</div>`;
-  const body = document.getElementById("vlan-summary-body");
-  let items = [];
+  let items;
   try {
     ({ items } = await api(`/api/customers/${customerId}/vlans`));
   } catch (err) {
-    body.innerHTML = `<p class="muted">VLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="muted">VLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
     return;
   }
-  if (opts.fold) setNetzFoldCount(opts.fold, items.length);
-  const link = `<a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/vlans">${meState.canWrite ? "VLANs bearbeiten" : "VLANs ansehen"}</a>`;
-  if (items.length === 0) {
-    body.innerHTML = `<p class="muted">Noch keine VLANs hinterlegt. ${link}</p>`;
-    return;
-  }
+  setNetzFoldCount("vlan", items.length);
+  const nameOf = (v) => (v.vlan_id ? `VLAN ${v.vlan_id}` : "VLAN ohne Nummer");
   const sorted = [...items].sort((a, b) => Number(a.vlan_id || 0) - Number(b.vlan_id || 0));
-  body.innerHTML = `
-    <ul class="vlan-summary">
-      ${sorted
-        .map(
-          (v) => `<li class="vlan-summary-item">
-            <span class="vlan-summary-id">VLAN ${escapeHtml(String(v.vlan_id ?? "—"))}</span>
-            <span class="vlan-summary-name">${escapeHtml(v.name || "ohne Namen")}</span>
-            ${v.bemerkung ? `<span class="muted vlan-summary-note">${escapeHtml(v.bemerkung)}</span>` : ""}
-          </li>`
-        )
-        .join("")}
-    </ul>
-    <p class="doku-subsection-foot">${link}</p>`;
+  container.innerHTML = `
+    ${meState.canWrite ? `<div class="field-group-header"><span></span><button type="button" class="btn btn-ghost btn-sm" id="vlan-add-btn">+ VLAN hinzufügen</button></div>` : ""}
+    ${sorted.length === 0 ? `<p class="muted">Noch kein VLAN hinterlegt.</p>` : `<div class="list">${sorted.map((v) => `
+      <div class="list-row" data-id="${v.id}">
+        <div>
+          <div class="name">${escapeHtml([nameOf(v), v.name].filter(Boolean).join(" · "))}</div>
+          ${v.bemerkung ? `<div class="meta">${escapeHtml(v.bemerkung)}</div>` : ""}
+        </div>
+        <div class="actions">
+          ${meState.canWrite ? `<button type="button" class="btn-icon" data-vlan-edit title="Bearbeiten" aria-label="${escapeHtml(nameOf(v))} bearbeiten">${stackIcon("edit", 16)}</button>` : ""}
+          ${can("doku.delete") ? `<button type="button" class="btn-icon is-danger" data-vlan-trash title="In den Papierkorb" aria-label="${escapeHtml(nameOf(v))} in den Papierkorb">${stackIcon("close", 16)}</button>` : ""}
+        </div>
+      </div>`).join("")}</div>`}`;
+  const redraw = () => renderVlanSection(container, customerId);
+  const itemOf = (btn) => items.find((v) => String(v.id) === btn.closest("[data-id]").dataset.id);
+  document.getElementById("vlan-add-btn")?.addEventListener("click", () => openRecordEditDialog(VLAN_RECORD_TYPE, customerId, null, redraw));
+  container.querySelectorAll("[data-vlan-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => openRecordEditDialog(VLAN_RECORD_TYPE, customerId, itemOf(btn), redraw));
+  });
+  container.querySelectorAll("[data-vlan-trash]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const v = itemOf(btn);
+      if (!(await stackDialog.confirm(`${nameOf(v)} in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`))) return;
+      try {
+        await api(`/api/vlans/${v.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
+      showTrashToast();
+      redraw();
+    });
+  });
 }
 
 async function renderWlanSection(container, locationId) {
@@ -745,6 +723,22 @@ async function renderWlanSection(container, locationId) {
   });
 }
 
+// Ein Wert der Stammdaten als Markup: Passwort verdeckt (Auge, Kopieren), Adressen mit Kopierknopf, Telefonanlage mit Link. Auch die
+// Karte „Netzwerk“ im Kunden-Überblick (customer-facts-ui.js). Der Aufrufer verdrahtet wireSensitiveDisplays und stackCopy.wire.
+function networkValueHtml(f, overview, locationId) {
+  if (f.sensitive)
+    return `<span class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!overview.has_secret, `/api/locations/${locationId}/network-overview/reveal`)}</span>`;
+  const dash = `<span class="muted">—</span>`;
+  const v = String(overview[f.name] || "").trim();
+  const link = f.linkField ? String(overview[f.linkField] || "").trim() : "";
+  if (!v && !link) return dash;
+  return `${v ? escapeHtml(v) : dash}${
+    f.copy ? ` <button type="button" class="btn-icon copy-value" data-copy="${escapeHtml(v)}" data-copy-announce="${escapeHtml(f.label)} kopiert" title="Kopieren" aria-label="${escapeHtml(f.label)} kopieren">${COPY_ICON}</button>` : ""}${
+    link ? ` <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="netz-link">Öffnen<span class="sr-only"> (${escapeHtml(f.label)}, neues Fenster)</span></a>` : ""}`;
+}
+// Ist das Feld ausgefüllt? Vom Passwort weiß die Oberfläche nur, ob eins hinterlegt ist.
+const networkFieldFilled = (f, overview) => Boolean(f.sensitive ? overview.has_secret : String(overview[f.name] || "").trim());
+
 // Stammdaten eines Standorts (Netzwerk, Domäne, Systeme & Dienste). Seit den offenen Punkten der
 // Übersicht-Runde (2026-09-22) zuerst eine kompakte LESEansicht (Definitionsliste, 2–3 Spalten) —
 // man liest die Netzwerkdaten viel öfter, als man sie ändert. „Bearbeiten" öffnet das Formular.
@@ -752,7 +746,10 @@ async function renderWlanSection(container, locationId) {
 // PUT /api/locations/:id/network-overview ist seit dem Tiefen-Audit A1 ein Teil-Update: ein nicht
 // mitgeschicktes Feld bleibt stehen. Das Formular schickt trotzdem alle Felder (auch den Link der
 // Telefonanlage) — wer ein Feld leert, schickt es leer mit.
+//
+// opts.title: Name des Standorts für den Kartenkopf (die Auswahl darüber steht nur bei mehreren Standorten).
 async function renderNetworkOverviewSection(container, locationId, opts = {}) {
+  const again = (more) => renderNetworkOverviewSection(container, locationId, { title: opts.title, ...more });
   // Scheitert das Laden (auch nach dem Speichern oder beim Öffnen von „Bearbeiten"), bleibt ein
   // benannter Fehlerzustand mit „Erneut laden" stehen statt einer unbehandelten Ablehnung.
   let overview;
@@ -761,28 +758,18 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   } catch (err) {
     container.innerHTML = `<div class="callout callout-warn" role="alert"><p><span aria-hidden="true">!</span> Stammdaten konnten nicht geladen werden: ${escapeHtml(err.message)}</p>
       <button type="button" class="btn btn-secondary btn-sm" id="netz-retry-btn">Erneut laden</button></div>`;
-    container.querySelector("#netz-retry-btn").addEventListener("click", () => renderNetworkOverviewSection(container, locationId, opts));
+    container.querySelector("#netz-retry-btn").addEventListener("click", () => again(opts));
     return;
   }
   if (opts.edit && meState.canWrite) {
-    drawNetworkOverviewForm(container, locationId, overview);
+    drawNetworkOverviewForm(container, locationId, overview, again);
     return;
   }
-  const valueHtml = (f) => {
-    if (f.sensitive)
-      return `<span class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!overview.has_secret, `/api/locations/${locationId}/network-overview/reveal`)}</span>`;
-    const v = String(overview[f.name] || "").trim();
-    const link = f.linkField ? String(overview[f.linkField] || "").trim() : "";
-    const text = v ? escapeHtml(v) : `<span class="muted">—</span>`;
-    return link
-      ? `${text} <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="netz-link">Öffnen<span class="sr-only"> (${escapeHtml(f.label)}, neues Fenster)</span></a>`
-      : text;
-  };
-  const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => (f.sensitive ? overview.has_secret : String(overview[f.name] || "").trim())).length;
+  const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => networkFieldFilled(f, overview)).length;
   container.innerHTML = `
     <section class="card netz-stamm" data-fold="netz-stamm" aria-labelledby="netz-stamm-title">
       <div class="netz-stamm-head card-head">
-        <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
+        <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten${opts.title ? ` ${escapeHtml(opts.title)}` : ""} <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="netz-edit-btn">Bearbeiten</button>` : ""}
         <span id="no-saved" class="st-text st-ok" role="status" hidden><span aria-hidden="true">✓</span> Gespeichert</span>
       </div>
@@ -793,7 +780,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
             <h3>${escapeHtml(g.label)}</h3>
             <dl class="netz-dl">
               ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
-                .map((f) => `<div class="netz-dl-row"><dt>${escapeHtml(f.label)}</dt><dd>${valueHtml(f)}</dd></div>`)
+                .map((f) => `<div class="netz-dl-row"><dt>${escapeHtml(f.label)}</dt><dd>${networkValueHtml(f, overview, locationId)}</dd></div>`)
                 .join("")}
             </dl>
           </div>`
@@ -801,6 +788,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
       </div>
     </section>`;
   wireSensitiveDisplays(container);
+  stackCopy.wire(container);
   // Einklappbar wie WLAN/IP-Plan/VLANs (Nutzerwunsch 2026-09-23), Zustand je Browser.
   if (window.stackFold) window.stackFold.wire(container, { storageKey: "doku.folds" });
   if (opts.saved) {
@@ -810,9 +798,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   }
   // „Bearbeiten" lädt die Stammdaten FRISCH: PUT ersetzt die ganze Zeile, und eine lange offene
   // Leseansicht würde sonst Änderungen eines Kollegen oder eines Imports überschreiben.
-  container.querySelector("#netz-edit-btn")?.addEventListener("click", () => {
-    renderNetworkOverviewSection(container, locationId, { edit: true });
-  });
+  container.querySelector("#netz-edit-btn")?.addEventListener("click", () => again({ edit: true }));
 }
 
 // Auswahlfeld, das einen gespeicherten Wert AUSSERHALB der Liste nicht verliert: ein Import oder
@@ -824,7 +810,7 @@ function networkSelectOptions(options, current) {
   return selectOptions(cur && !list.includes(cur) ? [...list, cur] : list, cur);
 }
 
-function drawNetworkOverviewForm(container, locationId, overview) {
+function drawNetworkOverviewForm(container, locationId, overview, again) {
   container.innerHTML = `
     <form id="network-overview-form" class="card netz-stamm">
       <div class="netz-stamm-head">
@@ -874,7 +860,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
   wirePasswordInputs(container);
   wireSecretHistory(container);
   container.querySelector("#no-" + NETWORK_OVERVIEW_LAYOUT[0].name)?.focus();
-  container.querySelector("#no-cancel").addEventListener("click", () => renderNetworkOverviewSection(container, locationId));
+  container.querySelector("#no-cancel").addEventListener("click", () => again());
   container.querySelector("#network-overview-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -891,7 +877,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
       stackDialog.fieldError(errorScope(container.querySelector("#no-error")), err.message);
       return;
     }
-    renderNetworkOverviewSection(container, locationId, { saved: true });
+    again({ saved: true });
   });
 }
 

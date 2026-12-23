@@ -3460,12 +3460,15 @@ button.row-link {
      Menü (position: fixed) innerhalb der Reihe ausblenden. */
   /* Die leise Unterebene (.tabs.is-pills.is-sub) wischt ebenso (W3-Nachzug: tickets Einstellungen brach bei 375 px
      in drei Zeilen um); ihre Pillen behalten ihr Polster. */
+  /* position: relative: Vorlesetext (.sr-only, absolut) in einem Reiter außerhalb des Bildes machte sonst die ganze Seite so breit wie
+     die Reihe – sie ließ sich seitlich schieben, und Dialoge standen neben dem Bild (doku Kundenreiter, 2026-12-23). */
   .tabs:not(.is-pills),
   .tabs.is-pills.is-sub,
   .scroll-row {
     flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: hidden;
+    position: relative;
     scrollbar-width: none;
     overscroll-behavior-x: contain;
   }
@@ -4274,7 +4277,8 @@ main.page-work {
 .page-quick { display: inline-flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
 .page-quick .btn-icon { min-width: 32px; min-height: 32px; color: var(--accent); }
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
-.page-actions > .btn, .page-actions .more-menu > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
+/* Auch ein Knopf in einem Platzhalter (doku: #itdoku-primary, #dp-ticket-new) – sonst stand er 44 px hoch neben 34 px hohen Nachbarn. */
+.page-actions > .btn, .page-actions > :where(span, div) > .btn, .page-actions .more-menu > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
 .page-head + .tabs { margin: var(--space-2) 0 0; }
 .tab-btn .tab-count { margin-left: 4px; color: var(--muted); font-weight: var(--fw-medium); }
 .tab-btn > svg { width: 12px; height: 12px; margin-left: 2px; vertical-align: -1px; }
@@ -4501,7 +4505,7 @@ main.page-work {
    die schmale Spalte zu sprengen (Köderdateien auf der Geräteseite, Paket H4). */
 .feed-head > b { font-weight: var(--fw-semibold); min-width: 0; overflow-wrap: anywhere; }
 .feed-head > time { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
-.feed-glyph { width: 14px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); }
+.feed-glyph { flex: none; width: 14px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); }
 .feed-list > li > p { margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 /* Gebündelte Einträge (viele gleichartige derselben Minute, z. B. „23 Programme geändert“), aufklappbar:
    <li><details class="feed-group"><summary><span class="feed-head">…</span><span class="feed-group-meta">…</span></summary>
@@ -4594,7 +4598,8 @@ main.page-work {
        <div class="list-toolbar-filters"><div class="segmented">…</div></div>
        <div class="list-toolbar-search"><input type="search"></div>
        <div class="list-toolbar-actions">…<p class="list-count">25 Tickets</p></div>
-     </form>                                                                                      */
+     </form>
+   data-filter-fold an der Leiste: am Handy stehen die Filter hinter einem Knopf neben der Suche (mobile.js).  */
 .list-toolbar.is-dense { margin: 0; gap: var(--space-2) var(--space-3); }
 .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 34px; padding-block: 0.25rem; font-size: var(--fs-sm); }
 .list-toolbar.is-dense .list-toolbar-search { flex-basis: 10rem; }
@@ -4604,6 +4609,16 @@ main.page-work {
   .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 44px; font-size: 16px; }
   /* W3 Tippziele: 44 statt 40 px – Segment und Knöpfe der dichten Leiste sind am Handy Fingerziele. */
   .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 44px; }
+  /* data-filter-fold: Suche und Knopf „Filter 2“ (setzt mobile.js) in einer Zeile, die Filter erst nach einem Tipp darunter;
+     der Umschalter bleibt stehen und wischt in einer Zeile. Umschalter außerhalb der Leiste: .segmented.is-scroll. */
+  .list-toolbar > .list-filter-btn { order: -1; flex: none; }
+  .list-toolbar:has(> .list-filter-btn) > .list-toolbar-search { order: -2; flex: 1 1 0; }
+  .list-toolbar:has(> .list-filter-btn):not([data-filter-open]) > .list-toolbar-filters > :not(.segmented, :has(.segmented)),
+  .list-toolbar:has(> .list-filter-btn):not([data-filter-open]) > .list-toolbar-filters:not(:has(.segmented)) { display: none; }
+  .segmented.is-scroll,
+  .list-toolbar[data-filter-fold] .segmented { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .segmented.is-scroll > .seg-btn,
+  .list-toolbar[data-filter-fold] .seg-btn { flex: none; }
 }
 /* ============================================================================
    12  NACHTRÄGE — Bausteine, die hinter der Arbeitsfläche stehen müssen

@@ -421,7 +421,8 @@ Abschnitten untereinander; dort lässt sich jeder Check auch **duplizieren** ode
 Geräte ohne Agent (Drucker, USV, Switches, Firewalls, NAS, Access Points) fragt ein **Agent am Standort** per SNMP ab
 (v2c, nur Lese-Community). Eingerichtet wird das auf der Geräteseite im Abschnitt **SNMP-Überwachung**
 (**Einrichten** bzw. **Bearbeiten**, Recht „Checks und Gruppen bearbeiten“): Adresse, Profil (Allgemein, Drucker, USV oder Switch),
-Community, der abfragende Agent und „Überwachung aktiv“. Die Community ist maskiert und wird verschlüsselt gespeichert.
+Community, der abfragende Agent und „Überwachung aktiv“. Bei einem Windows- oder macOS-Gerät ohne Agent steht der Abschnitt nur, wenn
+dort schon etwas eingerichtet ist: dafür ist der Agent da. Die Community ist maskiert und wird verschlüsselt gespeichert.
 Als Adresse gelten nur **private IPv4-Adressen** im Netz des Kunden (10.x, 172.16–31.x, 192.168.x) oder ein
 Gerätename. doku lehnt öffentliche Adressen, Link-Local-Adressen (169.254.x), IPv6-Adressen und Adressen mit der
 Endung .0 oder .255 (Netz- bzw. Broadcast-Adresse) ab; der Agent fragt solche Ziele auch nach der Namensauflösung nicht

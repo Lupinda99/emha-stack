@@ -23,6 +23,7 @@
 
 const crypto = require("crypto");
 const trash = require("./trash");
+const cableLog = require("./lib/cable-log");
 const rackModel = require("./public/racks-model");
 const P = require("./public/racks-patch");
 
@@ -140,19 +141,17 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const ids = [...new Set(portIds)].sort((a, b) => a - b);
     if (!ids.length) return new Map();
     const { rows } = await client.query(
-      `SELECT p.id, p.kind, p.port_number, p.device_id, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id
+      `SELECT p.id, p.kind, p.port_number, p.device_id, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id, r.name AS rack_name
          FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
         WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id${lock ? " FOR UPDATE OF p" : ""}`,
       [ids, customerId]
     );
-    const deviceIds = [...new Set(rows.map((r) => r.device_id))];
-    const { rows: siblings } = deviceIds.length
-      ? await client.query(`SELECT id, device_id, port_number, kind FROM ports WHERE device_id = ANY($1::int[])`, [deviceIds])
-      : { rows: [] };
+    const names = await cableLog.portNames(client, rows);
     const out = new Map();
     for (const r of rows) {
-      const dev = { id: r.device_id, library_model: r.library_model, ports: siblings.filter((s) => s.device_id === r.device_id) };
-      out.set(r.id, { ...r, text: `„${r.device_name}“, ${rackModel.portDisplay({ id: r.id, port_number: r.port_number, kind: r.kind }, dev)}` });
+      const port = names.get(r.id);
+      // text: für Meldungen; end: ein Ende des Kabels für den Verlauf (lib/cable-log.js).
+      out.set(r.id, { ...r, text: `„${r.device_name}“, ${port}`, end: { device: r.device_name, port, rack: r.rack_name } });
     }
     return out;
   }
@@ -210,6 +209,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     if (ops.some((o) => o.op === "move" || (o.op === "disconnect" && !o.token)) && !requirePermission(req, res, "doku.delete")) return;
     const session = typeof body.session === "string" && SESSION_RE.test(body.session) ? body.session : "";
     const actor = currentUser(req);
+    // Woher ein Stapel Kabel kommt („Anschlussliste.csv“, „Viele Kabel stecken“): steht im Verlauf jedes gesteckten Kabels.
+    const label = String(body.label || "").trim().slice(0, 60);
     const client = await pool.connect();
     const audits = [];
     let results;
@@ -335,7 +336,9 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       // 2. Schreiben.
       results = [];
       undo = [];
-      const pairName = (a, b) => `${ports.get(a).device_name} ↔ ${ports.get(b).device_name}`;
+      // Name mit Anschluss, Detail mit Schrank: so sagt der Verlauf hinterher, was wo gesteckt war.
+      const pairName = (a, b) => cableLog.cableName(ports.get(a).end, ports.get(b).end);
+      const detail = (a, b, more) => cableLog.cableDetail(ports.get(a).end, ports.get(b).end, more);
       for (const o of ops) {
         if (o.op === "connect") {
           const { rows } = await client.query(
@@ -345,7 +348,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           );
           results.push({ op: "connect", connection: rows[0] });
           undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session) });
-          audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: "Im Patch-Modus gesteckt" });
+          audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: detail(o.a, o.b, label) });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
           // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
@@ -357,14 +360,14 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const back = { op: "connect" };
           for (const f of CONN_FIELDS) back[f] = c[f];
           undo.unshift(back);
-          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id), action: "deleted", detail: fresh ? "Rückgängig (Patch-Modus)" : "Im Patch-Modus getrennt" });
+          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id), action: "deleted", detail: detail(c.port_a_id, c.port_b_id, fresh ? "Rückgängig gemacht" : "") });
         } else {
           const c = o.conn;
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
           const { rows } = await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2 RETURNING *`, [o.to, c.id]);
           results.push({ op: "move", connection: rows[0] });
           undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session) });
-          audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: `Umgesteckt: ${ports.get(o.from).text} → ${ports.get(o.to).text}` });
+          audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: detail(o.keep, o.to, `Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`) });
         }
       }
       await client.query("COMMIT");
@@ -375,12 +378,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } finally {
       client.release();
     }
-    const label = String(body.label || "").trim().slice(0, 60);
     for (const a of audits) {
-      await logAudit(pool, {
-        customerId, customerName: name, entityType: "connection", entityName: a.entityName, action: a.action,
-        detail: label && a.action === "created" ? `${label}` : a.detail, actor,
-      });
+      await logAudit(pool, { customerId, customerName: name, entityType: "connection", entityName: a.entityName, action: a.action, detail: a.detail, actor });
     }
     res.json({ results, undo });
   });
@@ -424,7 +423,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const mayDelete = hasPermission(req, "doku.delete");
     const client = await pool.connect();
     const changedByDevice = new Map();
-    const removedTexts = [];
+    const removed = [];
     let changed = 0;
     try {
       await client.query("BEGIN");
@@ -502,13 +501,14 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       const note = (portId, text) => {
         const p = ports.get(portId);
         if (!p) return;
-        if (!changedByDevice.has(p.device_name)) changedByDevice.set(p.device_name, []);
-        changedByDevice.get(p.device_name).push(text);
+        if (!changedByDevice.has(p.device_id)) changedByDevice.set(p.device_id, { name: p.device_name, rack: p.rack_name, list: [] });
+        changedByDevice.get(p.device_id).list.push(text);
       };
       // Entfernen = Papierkorb (W1), mit dem vollständigen Vorher-Stand im Eintrag.
       for (const { row, text } of removals.values()) {
         await trash.moveToTrash(client, { table: "patch_outlets", id: row.id, customerId, actor, displayName: text });
-        removedTexts.push(text);
+        const at = ports.get(row.port_id) || far.get(row.port_id);
+        removed.push({ text, rack: at && at.rack_name });
       }
       for (const u of updates) {
         await client.query(
@@ -544,19 +544,19 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } finally {
       client.release();
     }
-    for (const [deviceName, list] of changedByDevice) {
+    for (const { name: deviceName, rack, list } of changedByDevice.values()) {
       await logAudit(pool, {
         customerId, customerName: name, entityType: "device", entityName: deviceName, action: "updated",
-        detail: `Gebäudeverkabelung: ${list.length > 4 ? `${list.slice(0, 4).join(", ")} … (${list.length} Ports)` : list.join(", ")}`, actor,
+        detail: cableLog.inRack(rack, `Gebäudeverkabelung: ${list.length > 4 ? `${list.slice(0, 4).join(", ")} … (${list.length} Ports)` : list.join(", ")}`), actor,
       });
     }
-    for (const text of removedTexts) {
+    for (const { text, rack } of removed) {
       await logAudit(pool, {
         customerId, customerName: name, entityType: "device", entityName: text, action: "deleted",
-        detail: "Gebäudeverkabelung abgenommen (liegt im Papierkorb)", actor,
+        detail: cableLog.inRack(rack, "Gebäudeverkabelung abgenommen (liegt im Papierkorb)"), actor,
       });
     }
-    res.json({ ok: true, changed, removed: removedTexts.length });
+    res.json({ ok: true, changed, removed: removed.length });
   });
 
   // Dosenliste als CSV (Semikolon, UTF-8 mit BOM für Excel): Dose, Raum/Ort, Standort, Patchfeld, Port, Schrank, Weg.

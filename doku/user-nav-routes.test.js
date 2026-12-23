@@ -36,6 +36,28 @@ test("parseRef: Kunde und Gerät, der Rest wird abgelehnt", () => {
   }
 });
 
+test("parseRef: Schrank und Raum tragen nur ihre eigene ID (der Kunde kommt beim Auflösen)", () => {
+  assert.deepEqual(nav.parseRef("rack", "32"), { ok: true, kind: "rack", ref: "32", customerId: null, placeId: 32 });
+  assert.deepEqual(nav.parseRef("room", 3), { ok: true, kind: "room", ref: "3", customerId: null, placeId: 3 });
+  for (const [kind, ref] of [["rack", ""], ["rack", "0"], ["rack", "1:32"], ["rack", "abc"], ["room", "-1"], ["schrank", "32"]]) assert.equal(nav.parseRef(kind, ref).ok, false, `${kind} ${ref}`);
+});
+
+test("Schrank und Raum: aufgelöst mit Kunde und Adresse; Papierkorb und fremder Kundenkreis fehlen", async () => {
+  const s = memoryStore();
+  const rows = [{ kind: "rack", ref: "32" }, { kind: "room", ref: "3" }, { kind: "rack", ref: "33" }, { kind: "rack", ref: "99" }, { kind: "customer", ref: "2" }];
+  const all = await nav.resolveItems(s, rows, { canRmm: true });
+  assert.deepEqual(all, [
+    { kind: "rack", ref: "32", label: "Verteiler 1", customerId: 1, customerName: "Musterbau GmbH", sub: "Musterbau GmbH", href: "#/schrank/32" },
+    { kind: "room", ref: "3", label: "Serverraum", customerId: 1, customerName: "Musterbau GmbH", sub: "Musterbau GmbH", href: "#/raum/3" },
+    { kind: "customer", ref: "2", label: "Kanzlei Muster", customerId: 2, customerName: "Kanzlei Muster", sub: "K-1002", href: "#/kunden/2" },
+  ]);
+  // Kundenkreis: ein alter Favorit nennt keinen Schrank eines Kunden, den der Benutzer nicht mehr sehen darf.
+  const scoped = await nav.resolveItems(s, rows, { canRmm: true, scope: { has: (id) => id === 2 } });
+  assert.deepEqual(scoped.map((i) => i.kind), ["customer"]);
+  // Reihenfolge der Favoriten: Kunden, Geräte, Schränke, Räume.
+  assert.deepEqual(nav.sortFavorites([all[1], all[0], { kind: "device", label: "Z", ref: "1:1" }, all[2]]).map((i) => i.kind), ["customer", "device", "rack", "room"]);
+});
+
 test("validatePref: feste Liste, höchstens 4 KB, Form je Schlüssel", () => {
   assert.equal(nav.validatePref("gibt-es-nicht", true).ok, false);
   assert.equal(nav.validatePref("work-side-collapsed", undefined).ok, false);
@@ -138,6 +160,8 @@ function memoryStore() {
     general: [{ id: 10, customer_id: 1, name: "SRV-FILE01", type: "server" }, { id: 11, customer_id: 2, name: "PC-KANZLEI", type: "pc" }],
     agents: [{ id: 5, customer_id: 1, name: "DESKTOP-NEU", linked: false, status: "active" }, { id: 6, customer_id: 1, name: "ALT", linked: false, status: "revoked" }, { id: 7, customer_id: 1, name: "VERKNÜPFT", linked: true, status: "active" }],
     rack: [{ id: 20, customer_id: 1, name: "SW-CORE", type: "switch" }],
+    racks: [{ id: 32, customer_id: 1, name: "Verteiler 1" }, { id: 33, customer_id: 3, name: "im Papierkorb" }],
+    rooms: [{ id: 3, customer_id: 1, name: "Serverraum" }],
   };
   const favs = [], recent = [], prefs = new Map();
   let clock = 0;
@@ -160,6 +184,8 @@ function memoryStore() {
     async findGeneralDevices(ids) { return data.general.filter((d) => ids.includes(d.id)); },
     async findAgents(ids) { return data.agents.filter((a) => ids.includes(a.id) && !a.linked && !["revoked", "disabled"].includes(a.status)).map((a) => ({ id: a.id, customer_id: a.customer_id, name: a.name })); },
     async findRackDevices(ids) { return data.rack.filter((d) => ids.includes(d.id)); },
+    async findRacks(ids) { return data.racks.filter((d) => ids.includes(d.id)); },
+    async findRooms(ids) { return data.rooms.filter((d) => ids.includes(d.id)); },
   };
 }
 

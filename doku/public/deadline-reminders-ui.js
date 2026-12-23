@@ -16,23 +16,23 @@ function reminderBadgeHtml(item) {
   const r = item.reminder;
   if (!r) return "";
   if (!r.enabled) {
-    return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> Erinnerung aus</span>`;
+    return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> aus</span>`;
   }
   if (r.next === null) {
     return `<span class="muted">keine weitere Stufe</span>`;
   }
-  // „Erinnerung in 7 Tagen (30 Tage vorher)“ statt „nächste Stufe in 30 Tagen Vorlauf“ — wann die
-  // Mail kommt, ist die Frage, die man beim Blick in die Liste hat.
+  // „in 7 Tagen (30 Tage vorher)“ statt „nächste Stufe in 30 Tagen Vorlauf“ — wann die Mail kommt, ist die Frage, die man
+  // beim Blick in die Liste hat. Dass es um die Erinnerung geht, sagt die Spalte.
   const inDays = typeof item.daysLeft === "number" ? item.daysLeft - r.next : null;
   const when = inDays === null ? "" : inDays <= 0 ? "heute" : inDays === 1 ? "morgen" : `in ${inDays} Tagen`;
-  return `<span>Erinnerung ${when} <span class="muted">(${r.next} Tage vorher)</span></span>`;
+  return `<span>${when} <span class="muted">(${r.next} Tage vorher)</span></span>`;
 }
 
 function reminderEditButtonHtml(item) {
   if (!meState.canWrite) return "";
   return `<button type="button" class="btn-icon frist-reminder-edit"
             data-kind="${escapeHtml(item.kind)}" data-id="${item.id}" data-field="${escapeHtml(item.fieldKey || "")}"
-            title="Erinnerung für diese Frist bearbeiten" aria-label="Erinnerung für „${escapeHtml(item.title)}“ bearbeiten">✎</button>`;
+            title="Erinnerung für diese Frist bearbeiten" aria-label="Erinnerung für „${escapeHtml(item.title)}“ bearbeiten">${stackIcon("edit", 14)}</button>`;
 }
 
 const FRIST_MODE_DEFAULT = "default";

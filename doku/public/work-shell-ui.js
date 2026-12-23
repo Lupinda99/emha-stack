@@ -5,7 +5,7 @@
 // Das Verhalten steht im Motor: Seitenleiste #work-side (Einklappen, Schublade unter 900 px), Stern
 // button.fav-star[data-fav], Verlauf, --work-top, .health-bar > [data-w]. Hier stehen nur doku-eigene Dinge:
 //   1. Einträge der Leiste: Dashboard · Geräte · Alarme (Zahl offener Alarme, höchstens einmal je 60 s) · Kunden ·
-//      Konfiguration · Favoriten (Kunden und Geräte) · Zuletzt besucht · Fristen · Änderungsverlauf · Doku-Einstellungen. RMM-Einträge nur mit Recht
+//      Konfiguration · Favoriten (Kunden, Geräte, Schränke, Räume) · Zuletzt besucht · Fristen · Änderungsverlauf · Doku-Einstellungen. RMM-Einträge nur mit Recht
 //      rmm.view (work-shell-map.js navModel).
 //   2. Volle Breite: main#view trägt page-work auf #/rmm… und #/kunden/:id…, sonst page-wide.
 //   3. Endpunkte: /api/me/favorites, /api/me/recent, /api/me/prefs/work-side-collapsed (user-nav-routes.js).
@@ -32,7 +32,9 @@
     ready: () => (typeof loadMe === "function" ? loadMe() : null),
     cacheKey: "doku.workSide",
     // Kettenglied für „Abgleich" (Agent ↔ Gerät); die übrigen Symbole liefert shared/work-shell.js.
-    icons: { log: '<path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h4"/>', match: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' },
+    icons: { log: '<path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h4"/>', match: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+      // Schrank und Raum in Favoriten und „Zuletzt besucht“.
+      rack: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M8 7h8M8 11h8M8 15h8"/>', room: '<path d="M4 20V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v15"/><path d="M3 20h18"/><path d="M8 20v-9h3v9M13 20v-9h3v9"/>' },
     // Die Alarmzahl ist rot (is-danger) und sagt „offen“; die Leiste selbst kennt nur Zahlen mit Bezeichnung.
     model: (hash, state) => {
       const m = M.navModel({ can: typeof can === "function" ? can : () => false, hash, alerts: state.counts });
@@ -42,10 +44,10 @@
       return m;
     },
     groups: [
-      { key: "fav", title: "Favoriten", icon: "star", source: "favorites", empty: "Stern an Kunde oder Gerät setzen." },
+      { key: "fav", title: "Favoriten", icon: "star", source: "favorites", empty: "Stern an Kunde, Gerät oder Schrank setzen." },
       { key: "rec", title: "Zuletzt besucht", icon: "clock", source: "recent", empty: "Noch nichts besucht." },
     ],
-    entry: (item) => ({ icon: item.kind === "device" ? "devices" : "building" }),
+    entry: (item) => ({ icon: { device: "devices", rack: "rack", room: "room" }[item.kind] || "building" }),
     isWorkRoute: M.isWorkRoute,
     parseFav: M.parseFav,
     historyTarget: M.historyTarget,

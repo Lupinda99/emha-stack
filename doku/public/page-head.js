@@ -41,11 +41,34 @@
     }).join(SEP);
   }
 
+  // Lange Einleitungen (Regelseiten der RMM-Einstellungen: bis zu sieben Zeilen) schoben den Inhalt aus dem Bild. Ab FOLD_FROM Zeichen
+  // steht nur der erste Satz da, der Rest hinter „Mehr dazu“ (2026-12-23). Nichts geht verloren: der Text bleibt im Markup.
+  // Geteilt wird nur an einem echten Satzende (Punkt nach einem Wort ab drei Buchstaben, danach ein Großbuchstabe oder ein Tag –
+  // nicht in „z. B.“) und nur, wenn der erste Teil in sich geschlossenes Markup ist. Den Knopf bedient app.js (data-intro-more).
+  const FOLD_FROM = 170;
+  const SENTENCE_END = /[\p{L}\d“)%]{3,}(?:<\/[a-z]+>)*[.!?](?:<\/[a-z]+>)*\s+(?=[\p{Lu}„<])/gu;
+  const plainText = (html) => html.replace(/<[^>]*>/g, "");
+  function foldIntro(html) {
+    const s = String(html || "").trim();
+    if (plainText(s).replace(/\s+/g, " ").length < FOLD_FROM) return s;
+    for (const m of s.matchAll(SENTENCE_END)) {
+      const end = m.index + m[0].length;
+      const first = s.slice(0, end).trimEnd();
+      const rest = s.slice(end);
+      const opened = (first.match(/<[a-z][^>]*>/g) || []).filter((t) => !/^<(?:br|img|input)\b|\/>$/.test(t)).length;
+      const closed = (first.match(/<\/[a-z]+>/g) || []).length;
+      if (opened !== closed) continue;
+      if (plainText(rest).trim().length < 60) return s;
+      return `${first} <button type="button" class="intro-more" data-intro-more aria-expanded="false">Mehr dazu</button><span class="intro-rest" hidden> ${rest}</span>`;
+    }
+    return s;
+  }
+
   function pageHeadHtml(o = {}) {
     const title = o.title != null ? o.title : "";
     const h1Inner = o.titleHtml != null ? o.titleHtml : esc(title);
     const viewTitle = o.viewTitle ? ` data-view-title="${esc(o.viewTitle)}"` : "";
-    const intro = o.introHtml != null ? o.introHtml : o.intro ? esc(o.intro) : "";
+    const intro = foldIntro(o.introHtml != null ? o.introHtml : o.intro ? esc(o.intro) : "");
     const cls = ["view-header", "page-head", o.cls].filter(Boolean).join(" ");
     return `<div class="${cls}"${o.attrs ? ` ${o.attrs}` : ""}>
     <nav class="page-crumbs" aria-label="Pfad">${crumbsHtml(o.crumbs, title)}</nav>
@@ -68,7 +91,7 @@
     return pageHeadHtml({ ...o, crumbs: [o.title || ""], cls: [o.cls, "is-embedded"].filter(Boolean).join(" ") });
   }
 
-  const api = { pageHeadHtml, crumbsHtml, customerSlotHtml };
+  const api = { pageHeadHtml, crumbsHtml, customerSlotHtml, foldIntro };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuPageHead = api;
 })(typeof window !== "undefined" ? window : globalThis);

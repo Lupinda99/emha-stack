@@ -15,6 +15,8 @@
 // #/kunden/33/geraete/<schlüssel>: Zahl (Doku-Gerät), agent-<id> (Agent ohne Gerät) oder r<id>
 // (Schrankgerät). Für den Agenten ohne Gerät gilt der heutige Routenschlüssel agent-<id>; die Kurzform
 // a<id> wird als Eingabe angenommen und zu agent-<id> vereinheitlicht (gespeichert und in der href).
+// Schrank { kind: "rack", ref: "32" } und Raum { kind: "room", ref: "3" } seit Migration 202612232200: die Adresse nennt den Kunden
+// nicht, deshalb steht er auch hier nicht – er wird beim Lesen aufgelöst und dann gegen den Kundenkreis geprüft.
 //
 // Aufgelöst wird beim Lesen: Kunden im Papierkorb, gelöschte Geräte, ein Agent, der inzwischen ein
 // Gerät hat oder gesperrt ist, und (ohne Recht rmm.view) jeder Agent fehlen einfach in der Antwort —
@@ -23,14 +25,16 @@
 // diese Pfade sind persönliche Einstellungen und ausgenommen (isUserNavPath).
 "use strict";
 
-const KINDS = new Set(["customer", "device"]);
+// Arten mit ihrem Namen für Meldungen und Beschriftung; die Reihenfolge ist zugleich die der Favoriten (sortFavorites).
+const KIND_NAMES = { customer: "Kunde", device: "Gerät", rack: "Schrank", room: "Raum" };
+const KINDS = new Set(Object.keys(KIND_NAMES));
 const PREF_KEYS = new Set(["device-table-columns", "work-side-collapsed"]);
 const RECENT_MAX = 10;
 const FAVORITES_MAX = 100;
 const PREF_MAX_BYTES = 4096;
 
 const ID = "[1-9]\\d{0,8}";
-const CUSTOMER_REF = new RegExp(`^(${ID})$`);
+const ID_REF = new RegExp(`^(${ID})$`);   // Kunde, Schrank, Raum: nur die eigene ID
 const DEVICE_REF = new RegExp(`^(${ID}):(${ID}|a${ID}|agent-${ID}|r${ID})$`);
 const AGENT_KEY = new RegExp(`^(?:a|agent-)(${ID})$`);
 const USER_NAV_PATH = /^\/api\/me\/(?:favorites|recent|prefs)(?:\/|$)/;
@@ -47,16 +51,22 @@ function userKeyOf(currentUser, req) {
   return key && key !== "unbekannt" ? key.slice(0, 200) : "";
 }
 
-// Validierung als eigener, ablehnender Schritt. Ergebnis: { ok, kind, ref, customerId, deviceKey } oder
-// { ok: false, error }.
+// Validierung als eigener, ablehnender Schritt. Ergebnis: { ok, kind, ref, customerId, deviceKey }, bei Schrank und Raum
+// { ok, kind, ref, customerId: null, placeId }, oder { ok: false, error }.
 function parseRef(kind, ref) {
-  if (typeof kind !== "string" || !KINDS.has(kind)) return { ok: false, error: "Art: customer oder device." };
+  if (typeof kind !== "string" || !KINDS.has(kind)) return { ok: false, error: "Art: customer, device, rack oder room." };
   if (typeof ref !== "string" && typeof ref !== "number") return { ok: false, error: "Verweis fehlt." };
   const text = String(ref).trim();
   if (kind === "customer") {
-    const m = CUSTOMER_REF.exec(text);
+    const m = ID_REF.exec(text);
     if (!m) return { ok: false, error: "Kunde: Verweis ist die Kunden-ID." };
     return { ok: true, kind, ref: m[1], customerId: Number(m[1]), deviceKey: null, deviceType: null, deviceId: null };
+  }
+  if (kind === "rack" || kind === "room") {
+    const m = ID_REF.exec(text);
+    if (!m) return { ok: false, error: `${KIND_NAMES[kind]}: Verweis ist die ${KIND_NAMES[kind]}-ID.` };
+    // customerId erst beim Auflösen (resolveItems).
+    return { ok: true, kind, ref: m[1], customerId: null, placeId: Number(m[1]) };
   }
   const m = DEVICE_REF.exec(text);
   if (!m) return { ok: false, error: "Gerät: Verweis ist <Kunden-ID>:<Schlüssel> (Zahl, agent-<id> oder r<id>)." };
@@ -189,6 +199,12 @@ function createStore(pool) {
       return (await pool.query(
         `SELECT d.id, r.customer_id, d.name, d.type FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = ANY($1::int[])`, [ids])).rows;
     },
+    async findRacks(ids) {
+      return (await pool.query(`SELECT id, customer_id, name FROM racks WHERE id = ANY($1::int[])`, [ids])).rows;
+    },
+    async findRooms(ids) {
+      return (await pool.query(`SELECT id, customer_id, name FROM rack_rooms WHERE id = ANY($1::int[])`, [ids])).rows;
+    },
   };
 }
 
@@ -196,13 +212,29 @@ function createStore(pool) {
 // scope (Kundenkreis, P1): Einträge zu Kunden außerhalb des Kreises fehlen wie Unauffindbares —
 // ein alter Favorit nennt so keinen Kunden, den der Benutzer nicht mehr sehen darf.
 async function resolveItems(store, rows, { canRmm, scope = null }) {
+  const inScope = (customerId) => !scope || scope.has(Number(customerId));
+  const byId = (list) => new Map(list.map((r) => [Number(r.id), r]));
   const parsed = [];
   for (const row of rows) {
     const p = parseRef(row.kind, row.ref);
-    if (p.ok && (!scope || scope.has(p.customerId))) parsed.push(p);
+    if (p.ok && (p.customerId === null || inScope(p.customerId))) parsed.push(p);
   }
+  // Schränke und Räume zuerst: erst ihre Zeile nennt den Kunden, und erst dann entscheidet der Kundenkreis.
+  const placeIds = (kind) => [...new Set(parsed.filter((p) => p.kind === kind).map((p) => p.placeId))];
+  const rackIds = placeIds("rack"), roomIds = placeIds("room");
+  const [rackRows, roomRows] = await Promise.all([
+    rackIds.length ? store.findRacks(rackIds) : [],
+    roomIds.length ? store.findRooms(roomIds) : [],
+  ]);
+  const visible = (list) => byId(list.filter((r) => inScope(r.customer_id)));
+  const places = { rack: visible(rackRows), room: visible(roomRows) };
   const customerIds = new Set(), general = new Set(), agents = new Set(), racks = new Set();
   for (const p of parsed) {
+    if (p.placeId) {
+      const place = places[p.kind].get(p.placeId);
+      if (place) customerIds.add(Number(place.customer_id));
+      continue;
+    }
     customerIds.add(p.customerId);
     if (p.kind !== "device") continue;
     if (p.deviceType === "agent") { if (canRmm) agents.add(p.deviceId); } else if (p.deviceType === "rack") racks.add(p.deviceId); else general.add(p.deviceId);
@@ -213,10 +245,19 @@ async function resolveItems(store, rows, { canRmm, scope = null }) {
     agents.size ? store.findAgents([...agents]) : [],
     racks.size ? store.findRackDevices([...racks]) : [],
   ]);
-  const byId = (list) => new Map(list.map((r) => [Number(r.id), r]));
   const cMap = byId(customers), gMap = byId(gen), aMap = byId(ag), rMap = byId(rk);
   const out = [];
   for (const p of parsed) {
+    if (p.placeId) {
+      const place = places[p.kind].get(p.placeId);
+      const owner = place && cMap.get(Number(place.customer_id));
+      if (!owner) continue;
+      out.push({
+        kind: p.kind, ref: p.ref, label: place.name || `${KIND_NAMES[p.kind]} ${p.ref}`, customerId: Number(place.customer_id), customerName: owner.name,
+        sub: owner.name, href: `#/${p.kind === "rack" ? "schrank" : "raum"}/${p.ref}`,
+      });
+      continue;
+    }
     const customer = cMap.get(p.customerId);
     if (!customer) continue;
     if (p.kind === "customer") {
@@ -237,10 +278,11 @@ async function resolveItems(store, rows, { canRmm, scope = null }) {
   return out;
 }
 
-// Favoriten: Kunden zuerst, dann Geräte, je nach Name — eine Reihenfolge, die sich nicht mit dem
+// Favoriten: Kunden zuerst, dann Geräte, Schränke und Räume, je nach Name — eine Reihenfolge, die sich nicht mit dem
 // Zeitpunkt des Anlegens verschiebt.
 function sortFavorites(items) {
-  const rank = (i) => (i.kind === "customer" ? 0 : 1);
+  const order = Object.keys(KIND_NAMES);
+  const rank = (i) => order.indexOf(i.kind);
   return [...items].sort((a, b) => rank(a) - rank(b) || String(a.label).localeCompare(String(b.label), "de") || String(a.ref).localeCompare(String(b.ref)));
 }
 
@@ -268,7 +310,7 @@ function register(app, { pool, currentUser, hasPermission, store = createStore(p
     const p = parseRef(bodyOf(req).kind, bodyOf(req).ref);
     if (!p.ok) return res.status(400).json({ error: p.error });
     const found = await resolveItems(store, [p], { canRmm: canRmm(req), scope: req.scope });
-    if (!found.length) return res.status(404).json({ error: p.kind === "customer" ? "Kunde nicht gefunden." : "Gerät nicht gefunden." });
+    if (!found.length) return res.status(404).json({ error: `${KIND_NAMES[p.kind]} nicht gefunden.` });
     const state = await store.favoriteState(user, p.kind, p.ref);
     if (!state.has && state.count >= FAVORITES_MAX) {
       return res.status(409).json({ error: `Höchstens ${FAVORITES_MAX} Favoriten — erst einen entfernen.` });

@@ -38,6 +38,17 @@
     { key: "alter", label: "Alter", def: false, sort: true, num: true },
   ];
   const SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
+  // Kunde ohne Agent (2026-12-23): „Mit Agent 0 · Probleme 0“ sagt dort nichts, und die Spalten aus dem RMM sind in jeder Zeile leer.
+  // Der Umschalter trennt stattdessen, was gepflegt ist, von dem, was nur im Schrank steht; Typ und IP stehen vorn.
+  const SEGMENTS_DOCU = [["", "Alle"], ["dokumentiert", "Dokumentiert"], ["schrank", "Nur im Schrank"]];
+  const RMM_COLUMNS = ["zustand", "verbindung", "updates", "alarme"];
+  const DOCU_COLUMNS = ["typ", "ip", "os", "standort"];
+  const segmentsFor = (hasAgents) => (hasAgents ? SEGMENTS : SEGMENTS_DOCU);
+  // chosen: die für alle Kunden gespeicherte Wahl (normalizeColumns); own: gibt es überhaupt eine eigene Wahl?
+  function docuColumns(chosen, own) {
+    const rest = own ? chosen.filter((k) => !RMM_COLUMNS.includes(k)) : [];
+    return rest.length ? rest : DOCU_COLUMNS;
+  }
   // Weitere ?filter=-Schlüssel der Kunden-Geräteliste, die nicht aus dem Lagebild kommen (also auch ohne RMM-Recht gelten):
   // „Erkannte Änderungen" = Geräte mit offenen Vorschlägen des Agenten (Karte Dokumentation im Kunden-Überblick, Abnahme Welle 2).
   // „Fernsteuerung nicht abgleichbar“ = Geräte mit einem Fernsteuerungs-Recht, das MeshCentral nicht bestätigen kann
@@ -54,8 +65,13 @@
   }
   // Gespeicherte Wahl ({ customer: [...], global: [...] } oder eine Liste) → gültige Spalten in
   // fester Reihenfolge. Unbekanntes fällt weg; nichts gespeichert → Vorgabe.
+  // Die gespeicherte Wahl einer Ansicht ("customer" | "global"), null = nie etwas gewählt. Ältere Einstellungen sind eine Liste für beide.
+  function chosenColumns(pref, mode) {
+    if (Array.isArray(pref)) return pref;
+    return pref && typeof pref === "object" && Array.isArray(pref[mode]) ? pref[mode] : null;
+  }
   function normalizeColumns(pref, mode) {
-    const list = Array.isArray(pref) ? pref : pref && typeof pref === "object" && Array.isArray(pref[mode]) ? pref[mode] : null;
+    const list = chosenColumns(pref, mode);
     if (!list) return defaultColumns(mode);
     const want = new Set(list.map(String));
     return columnsFor(mode).filter((c) => want.has(c.key)).map((c) => c.key);
@@ -92,6 +108,8 @@
     if (seg === "agent") return rows.filter((r) => r.agentId != null);
     if (seg === "ohne") return rows.filter((r) => r.agentId == null);
     if (seg === "probleme") return rows.filter(isProblem);
+    if (seg === "dokumentiert") return rows.filter((r) => r.deviceId != null);
+    if (seg === "schrank") return rows.filter((r) => r.rackDeviceId != null);
     return rows;
   }
 
@@ -118,6 +136,15 @@
       default: return text(r.name).toLowerCase();
     }
   }
+  // Bei gleichem Zustand zuerst, was den Betrieb trägt (Server, Netzwerk, USV), dann Arbeitsplätze und Drucker, zuletzt Patchfelder
+  // und Fachböden (2026-12-23). Ohne Agent haben alle Geräte denselben Zustand – ohne diese Ordnung begann die Liste mit „A“, „A“, „B“,
+  // den Patchfeldern. r.kind kommt aus dokuDevicePage.kindOf, r.type ist der Typ als Schlüssel oder Wort.
+  const KIND_RANK = { server: 0, network: 1, ups: 2, pc: 3, notebook: 3, printer: 4, mobile: 5 };
+  const PASSIVE_TYPE = /patch|fachboden|blindplatte|kabelf|rangier|steckdosenleiste/i;
+  function kindRank(r) {
+    if (PASSIVE_TYPE.test(text(r.type))) return 9;
+    return KIND_RANK[r.kind] ?? 6;
+  }
   // Leere Werte stehen immer hinten; bei Gleichstand nach Name. Zustand heißt Dringlichkeit:
   // kritisch, Warnung, offline, in Ordnung, ohne Agent.
   function sortRows(rows, key = "zustand", dir = "asc") {
@@ -129,7 +156,7 @@
       if (key !== "name" && key !== "zustand" && empty(va) !== empty(vb)) return empty(va) ? 1 : -1;
       if (va < vb) return -sign;
       if (va > vb) return sign;
-      return byName(a, b);
+      return (key === "zustand" ? kindRank(a) - kindRank(b) : 0) || byName(a, b);
     });
   }
 
@@ -180,7 +207,7 @@
     if (!sort || (sort.key === "zustand" && sort.dir === "asc")) return "";
     return `${sort.dir === "desc" ? "-" : ""}${sort.key}`;
   }
-  const api = { COLUMNS, SEGMENTS, EXTRA_FILTERS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, filterOld, matchHint, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
+  const api = { COLUMNS, RMM_COLUMNS, segmentsFor, docuColumns, EXTRA_FILTERS, parseSort, sortParam, columnsFor, defaultColumns, chosenColumns, normalizeColumns, isProblem, filterSegment, filterOld, matchHint, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceTable = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -340,7 +367,7 @@ function dtRows() {
   const s = dtState;
   if (s.mode === "global") return dtGlobalRows();
   const all = dtCustomerRows();
-  s.segmentCounts = Object.fromEntries(T.SEGMENTS.map(([k]) => [k, T.filterSegment(all, k).length]));
+  s.segmentCounts = Object.fromEntries(T.segmentsFor(s.hasAgents).map(([k]) => [k, T.filterSegment(all, k).length]));
   return T.sortRows(T.filterOld(T.filterProblem(T.filterSegment(all, s.segment), s.problem), s.old), s.sort.key, s.sort.dir);
 }
 
@@ -355,7 +382,6 @@ async function renderCustomerDeviceTable(customerId, query) {
   const T = window.dokuDeviceTable;
   const q0 = query || new URLSearchParams();
   const filterParam = q0.get("filter") || "";
-  const segment = T.SEGMENTS.some(([k]) => k === filterParam) ? filterParam : "";
   const rmm = can("rmm.view");
   // Filter der Gerätegesundheit (Katalog public/rmm-health-map.js): nur mit RMM-Recht, denn die Merker kommen aus dem Lagebild.
   const problem = (rmm && window.dokuRmmHealth && window.dokuRmmHealth.isDeviceFilter(filterParam)) || Object.prototype.hasOwnProperty.call(T.EXTRA_FILTERS, filterParam) ? filterParam : "";
@@ -377,10 +403,15 @@ async function renderCustomerDeviceTable(customerId, query) {
   if (dpRouteMoved(token)) return;
   if (tagRes && tagRes.tags) customerTagsCache = tagRes.tags;
   const fileItems = fileList ? fileList.items || [] : [];
+  const agents = agentsRes ? agentsRes.items : [];
+  // Ohne Agent (oder ohne RMM-Recht) die Ansicht der Dokumentation: eigene Spalten, eigener Umschalter.
+  // Scheitert der Abruf, bleibt die Ansicht mit Zustand und Verbindung: „kein Agent“ wäre dann geraten.
+  const hasAgents = agentsRes ? agents.some((a) => !["revoked", "disabled"].includes(a.status)) : rmm;
+  const columnsAll = T.normalizeColumns(prefs, "customer");
   dtState = {
     mode: "customer", customerId: String(customerId), customer,
     items: overview.items, total: overview.total,
-    agents: agentsRes ? agentsRes.items : [], agentsAvailable: Boolean(agentsRes),
+    agents, hasAgents,
     fleetById: new Map(((fleetRes && fleetRes.items) || []).map((i) => [i.id, i])),
     fileItems,
     racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location, rackName: i.rackName || "" })),
@@ -389,23 +420,25 @@ async function renderCustomerDeviceTable(customerId, query) {
     // Alles, was die Tabelle filtert oder ordnet, steht in der Adresse (Live-Check B2): ein Link mit anderen
     // Parametern zeigt nie einen Rest der vorigen Suche.
     filter: qFromHash, serverFiltered: Boolean(qFromHash),
-    segment: agentsRes ? segment : "", problem,
+    segment: T.segmentsFor(hasAgents).some(([k]) => k === filterParam) ? filterParam : "", problem,
     type: (q0.get("typ") || "").trim(), tag: (q0.get("tag") || "").trim(), location: standort,
     // „Älter als 5 Jahre" (Dashboard › Kunden, Spalte „> 5 Jahre"): ?alter=5.
     old: q0.get("alter") === "5",
     sort: T.parseSort(q0.get("sort")),
-    selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "customer"),
+    // columnsAll: die gespeicherte Wahl für alle Kunden, columns: was dieser Kunde davon zeigt.
+    selected: new Map(), prefs, columnsAll, columns: hasAgents ? columnsAll : T.docuColumns(columnsAll, Boolean(T.chosenColumns(prefs, "customer"))),
     extras: null,
   };
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
   setShellCustomer(customer);
   view.innerHTML = `
+    ${customerSlotHtml({ title: "Geräte", cls: "no-print", actions: dtHeadActionsHtml() })}
     <div id="dt-flow" hidden></div>
     <div class="work-body dt-body" id="dt-main">
       <div class="hint-bars" id="dt-hints">${dtHintsHtml()}</div>
       ${dtToolbarHtml()}
       ${dtBulkBarHtml()}
-      <div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
+      <div class="table-wrap is-framed dt-wrap${hasAgents ? "" : " is-docu"}"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
       <div class="dt-foot" id="dt-foot"></div>
     </div>`;
   dtWireHints();
@@ -564,21 +597,13 @@ function dtWireHints() {
 
 // --- Werkzeugleiste -------------------------------------------------------------------------------
 
-function dtToolbarHtml() {
-  const s = dtState;
-  const cid = s.customerId;
-  const M = window.dokuDeviceListMerge;
-  const T = window.dokuDeviceTable;
-  const opt = (v, label, cur) => `<option value="${escapeHtml(v)}"${String(v).toLowerCase() === String(cur || "").toLowerCase() ? " selected" : ""}>${escapeHtml(label)}</option>`;
-  if (s.mode === "global") return dtGlobalToolbarHtml();
-  const allRows = M.mergeDeviceRows(s.items.map((d) => ({ id: d.id, name: d.name, type: d.geraetetyp || "" })), s.agents.map(toMergeAgent), s.racks);
-  const types = M.typesOf(allRows);
-  const locations = [...new Set([...s.items.map((d) => d.location_name), ...s.racks.map((r) => r.location)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
-  if (s.location && !locations.includes(s.location)) locations.unshift(s.location);
-  const allTags = [...new Set([...(s.tagVocab || []), ...s.items.flatMap((d) => d.tags || [])])].filter(Boolean).sort((a, b) => a.localeCompare(b, "de"));
+// Hauptaktion und Werkzeuge der Geräteliste stehen wie auf jedem Reiter im Kopf: der Kundenrahmen übernimmt den Knopf und sortiert das
+// Menü in sein Mehr-Menü ein (customer-tabs-ui.js). Bis 2026-12-23 standen sie in einer zweiten Zeile über der Tabelle.
+function dtHeadActionsHtml() {
+  const cid = dtState.customerId;
   const mayWrite = meState.canWrite;
   const rmm = can("rmm.view");
-  // Eine Hauptaktion (Gerät anlegen), alles Seltene im Mehr-Menü (Knopf-Inventar W3): Agent, Bericht, Importe, Werkzeuge – je ein Ort.
+  // Alles Seltene im Mehr-Menü (Knopf-Inventar W3): Agent, Bericht, Importe, Werkzeuge – je ein Ort.
   const moreItems = [
     ...(rmm && can("rmm.enrollment.manage") ? [{ label: "Agent installieren", href: `#/kunden/${cid}/rmm?abschnitt=installation` }] : []),
     ...(rmm ? [{ label: "Compliance-Bericht", href: `#/kunden/${cid}/geraete/bericht` }] : []),
@@ -592,9 +617,27 @@ function dtToolbarHtml() {
       { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
     ] : []),
   ];
-  return `<div class="list-toolbar dt-toolbar" role="search">
+  return `${mayWrite ? `<button type="button" class="btn btn-primary" id="dev-add-btn">${PLUS_ICON} Gerät anlegen</button>` : ""}
+    ${moreItems.length ? toolsMenuHtml(moreItems, { id: "dev-import", label: "Werkzeuge" }) : ""}`;
+}
+
+function dtToolbarHtml() {
+  const s = dtState;
+  const M = window.dokuDeviceListMerge;
+  const T = window.dokuDeviceTable;
+  const opt = (v, label, cur) => `<option value="${escapeHtml(v)}"${String(v).toLowerCase() === String(cur || "").toLowerCase() ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  if (s.mode === "global") return dtGlobalToolbarHtml();
+  const allRows = M.mergeDeviceRows(s.items.map((d) => ({ id: d.id, name: d.name, type: d.geraetetyp || "" })), s.agents.map(toMergeAgent), s.racks);
+  const types = M.typesOf(allRows);
+  const locations = [...new Set([...s.items.map((d) => d.location_name), ...s.racks.map((r) => r.location)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  if (s.location && !locations.includes(s.location)) locations.unshift(s.location);
+  const allTags = [...new Set([...(s.tagVocab || []), ...s.items.flatMap((d) => d.tags || [])])].filter(Boolean).sort((a, b) => a.localeCompare(b, "de"));
+  const rmm = can("rmm.view");
+  // Ohne Agent lohnt der Umschalter nur, wenn es Geräte gibt, die allein im Schrank stehen.
+  const showSegments = s.hasAgents || (s.racks.length > 0 && (s.total || s.items.length) > 0);
+  return `<div class="list-toolbar is-dense" role="search" data-filter-fold>
     <div class="list-toolbar-filters">
-      ${s.agentsAvailable ? `<div class="segmented" id="dt-segments" role="group" aria-label="Geräte filtern">${T.SEGMENTS.map(([k, label]) =>
+      ${showSegments ? `<div class="segmented" id="dt-segments" role="group" aria-label="Geräte filtern">${T.segmentsFor(s.hasAgents).map(([k, label]) =>
         `<button type="button" class="seg-btn${s.segment === k ? " is-active" : ""}" data-seg="${k}" aria-pressed="${s.segment === k}">${escapeHtml(label)} <span class="chip-count" data-seg-count="${k}"></span></button>`).join("")}</div>` : ""}
       ${types.length > 1 ? `<select id="dt-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => opt(t, t, s.type)).join("")}</select>` : ""}
       ${locations.length ? `<select id="dt-location" aria-label="Standort"><option value="">Alle Standorte</option>${locations.map((l) => opt(l, l, s.location)).join("")}</select>` : ""}
@@ -602,14 +645,7 @@ function dtToolbarHtml() {
       ${s.fileItems.some((i) => i.acquiredAt) || s.old ? `<label class="check"><input type="checkbox" id="dt-old"${s.old ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
     <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, MAC, Tag …" title="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
-    <div class="list-toolbar-actions">
-      ${mayWrite ? `<button type="button" class="btn btn-primary" id="dev-add-btn">Gerät anlegen</button>` : ""}
-      ${moreItems.length === 1 && moreItems[0].href
-        // Ein Menü mit einem einzigen Link (Lesende: nur „Compliance-Bericht“) ist ein Umweg: direkt als Knopf.
-        ? `<a class="btn btn-ghost" href="${escapeHtml(moreItems[0].href)}">${escapeHtml(moreItems[0].label)}</a>`
-        : moreItems.length ? toolsMenuHtml(moreItems, { id: "dev-import", label: "Werkzeuge" }) : ""}
-      ${dtColumnCsvButtonsHtml()}
-    </div>
+    <div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div>
   </div>`;
 }
 
@@ -715,7 +751,9 @@ function dtWireColumnsCsv() {
 async function dtChooseColumns() {
   const T = window.dokuDeviceTable;
   const s = dtState;
-  const cols = T.columnsFor(s.mode);
+  // Kunde ohne Agent: die Spalten aus dem RMM stehen nicht zur Wahl, ihre gespeicherte Auswahl bleibt für die anderen Kunden erhalten.
+  const docu = s.mode === "customer" && !s.hasAgents;
+  const cols = T.columnsFor(s.mode).filter((c) => !docu || !T.RMM_COLUMNS.includes(c.key));
   const chosen = await rmmDialog(`
     <h2>Spalten wählen</h2>
     <form id="dt-cols-form" class="stack" data-form-layout="off">
@@ -729,13 +767,15 @@ async function dtChooseColumns() {
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "dt-cols-form", (form) => [...form.querySelectorAll('input[name="col"]:checked')].map((i) => i.value), (form) => {
     form.querySelector("[data-dt-default]").addEventListener("click", () => {
-      const def = T.defaultColumns(s.mode);
+      const def = docu ? T.docuColumns([], false) : T.defaultColumns(s.mode);
       form.querySelectorAll('input[name="col"]').forEach((i) => { i.checked = def.includes(i.value); });
     });
   });
   if (!chosen || dtState !== s) return;
   s.columns = T.normalizeColumns(chosen, s.mode);
-  const value = { ...(s.prefs && typeof s.prefs === "object" && !Array.isArray(s.prefs) ? s.prefs : {}), [s.mode]: s.columns };
+  const all = docu ? T.normalizeColumns([...s.columnsAll.filter((k) => T.RMM_COLUMNS.includes(k)), ...chosen], s.mode) : s.columns;
+  if (s.mode === "customer") s.columnsAll = all;
+  const value = { ...(s.prefs && typeof s.prefs === "object" && !Array.isArray(s.prefs) ? s.prefs : {}), [s.mode]: all };
   s.prefs = value;
   dtRenderTable();
   try {
@@ -1025,7 +1065,7 @@ function dtRowHtml(r) {
       data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
     <td class="st-cell" data-card="hide"></td>
     <td class="select-cell">${pick}</td>
-    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name ident">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}${r.matchReason ? `<span class="dt-origin">${escapeHtml(window.dokuDeviceTable.matchHint(r.matchReason))}</span>` : ""}</th>
+    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" && r.kind === "device" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name ident">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}${r.matchReason ? `<span class="dt-origin">${escapeHtml(window.dokuDeviceTable.matchHint(r.matchReason))}</span>` : ""}</th>
     ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
     <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
   </tr>`;
@@ -1203,10 +1243,10 @@ async function renderGlobalDeviceTable(query) {
   setHeaderPath(["RMM", "#/rmm"], "Geräte");
   // Der Kopf (Dashboard, Reiter) kommt von withRmmTabs (rmm-fleet-ui.js); der Titel „Geräte" entspricht dem Reiter.
   view.innerHTML = `
-    ${rmmDashHead("geraete", { introHtml: `Alle Geräte aller Kunden, mit und ohne Agent. Filter und Suche gelten für den ganzen Bestand, Sammelaktionen für die Auswahl.`, })}
+    ${rmmDashHead("geraete", { introHtml: `Alle Geräte aller Kunden, mit und ohne Agent.`, })}
     <div class="work-body dt-body" id="dt-main">
-      <div id="dt-states"></div>
-      <div id="dt-groups"></div>
+      <div id="dt-flag"></div>
+      <div class="dt-bar"><div id="dt-states"></div><div id="dt-groups"></div><div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div></div>
       ${dtToolbarHtml()}
       ${dtBulkBarHtml()}
       <div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
@@ -1238,7 +1278,7 @@ function dtGlobalToolbarHtml() {
   const sel = (a, b) => (a === b ? " selected" : "");
   // Ein Typ/Standort aus der Adresse, den es (nicht mehr) gibt: sichtbar als gewählter Eintrag.
   const missing = (list, value) => (value && !list.includes(value) ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (nicht vorhanden)</option>` : "");
-  return `<div class="list-toolbar dt-toolbar" role="search">
+  return `<div class="list-toolbar is-dense" role="search" data-filter-fold>
     <div class="list-toolbar-filters">
       <select id="dt-g-type" aria-label="Typ"><option value="">Alle Typen</option>${missing(data.types, f.type)}${data.types.map((t) => `<option value="${escapeHtml(t)}"${sel(t, f.type)}>${escapeHtml(typeLabel(t))}</option>`).join("")}</select>
       <select id="dt-g-location" aria-label="Standort"><option value="">Alle Standorte</option>${missing(data.locations, f.location)}${data.locations.map((l) => `<option value="${escapeHtml(l)}"${sel(l, f.location)}>${escapeHtml(l)}</option>`).join("")}</select>
@@ -1248,13 +1288,12 @@ function dtGlobalToolbarHtml() {
         <option value="online"${sel("online", f.agent)}>Agent online</option>
         <option value="none"${sel("none", f.agent)}>Ohne Agent</option>
       </select>
-      <label class="check"><input type="checkbox" id="dt-g-alerts"${f.alerts ? " checked" : ""}> Mit offenem Alarm</label>
+      <label class="check"><input type="checkbox" id="dt-g-alerts"${f.alerts ? " checked" : ""}> Offener Alarm</label>
       <label class="check"><input type="checkbox" id="dt-g-reboot"${f.reboot ? " checked" : ""}> Neustart ausstehend</label>
-      <label class="check"><input type="checkbox" id="dt-g-active"${dtState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>
+      <label class="check"><input type="checkbox" id="dt-g-active"${dtState.activeOnly ? " checked" : ""}> Aktive Kunden</label>
       ${data.hasAge || f.alter5 ? `<label class="check"><input type="checkbox" id="dt-g-old"${f.alter5 ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
-    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, MAC, Kunde …" title="${can("rmm.view") ? "Name, IP, MAC, Seriennummer, Tag, Benutzer, Kunde" : "Name, IP, MAC, Seriennummer, Tag, Kunde"}" aria-label="Geräte suchen"></div>
-    <div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div>
+    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, MAC …" title="${can("rmm.view") ? "Name, IP, MAC, Seriennummer, Tag, Benutzer, Kunde" : "Name, IP, MAC, Seriennummer, Tag, Kunde"}" aria-label="Geräte suchen"></div>
   </div>`;
 }
 
@@ -1281,16 +1320,18 @@ function dtRenderStates() {
   const s = dtState;
   if (!el || s.mode !== "global") return;
   const counts = s.server.data.stateCounts;
-  if (!counts) { el.innerHTML = ""; return; }
   const f = s.server.filters;
-  el.innerHTML = (f.flag ? dtFilterHintHtml(f.flag) : "") + `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
+  const flag = document.getElementById("dt-flag");
+  flag.innerHTML = f.flag ? dtFilterHintHtml(f.flag) : "";
+  flag.querySelector("[data-dt-clear-filter]")?.addEventListener("click", () => { f.flag = ""; f.page = 1; dtReloadGlobal(); });
+  if (!counts) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="segmented is-scroll" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
     const on = f.state === k;
     const n = k ? counts[k] : null;
     return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}" aria-pressed="${on}">${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
   }).join("")}</div>`;
   // Ein Segment ersetzt den Filter aus der Gesundheitskarte (?filter=), wie in Kunde › Geräte — sonst bliebe der Chip stehen (Abnahme N5).
   el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { f.state = b.dataset.state; f.flag = ""; f.page = 1; dtReloadGlobal(); }));
-  el.querySelector("[data-dt-clear-filter]")?.addEventListener("click", () => { f.flag = ""; f.page = 1; dtReloadGlobal(); });
 }
 
 // Neu laden nach einer Filteränderung, ohne die Werkzeugleiste neu zu bauen (die Suche behält den

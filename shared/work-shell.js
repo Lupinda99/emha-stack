@@ -195,6 +195,9 @@
       const active = doc.activeElement;
       const fid = active && side.contains(active) ? active.getAttribute("data-fid") : null;
       side.innerHTML = html;
+      // Ein langer Name lässt dem Zusatz (Kundennummer) manchmal nur ein paar Pixel: dann lieber keiner als ein angeschnittener Strich. Der volle
+      // Text steht im title. Eingeklappt ist die Breite 0 und sagt nichts.
+      if (typeof side.querySelectorAll === "function") side.querySelectorAll(".work-nav-meta").forEach((m) => { if (m.offsetWidth > 0 && m.offsetWidth < 24 && m.scrollWidth > m.offsetWidth) m.hidden = true; });
       if (fid) { const again = side.querySelector(`[data-fid="${root.CSS.escape(fid)}"]`); if (again) again.focus({ preventScroll: true }); }
     }
 

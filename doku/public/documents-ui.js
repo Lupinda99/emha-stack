@@ -174,6 +174,8 @@ async function renderDocumentsSection(container, customerId) {
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
           <span class="muted">${docCountLabel(data, state)}</span>
+          ${listSortControlVisible(data.items, state) ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
+          <span class="hint">${escapeHtml(DOC_SECRET_HINT)}</span>
           ${
             // Auf der Kundenseite stehen „Dokument anlegen" (Hauptaktion) und „Vorlagen" (Mehr-Menü,
             // Gruppe „Dokumente") im Seitenkopf — siehe unten, setItDokuTabActions.
@@ -185,8 +187,6 @@ async function renderDocumentsSection(container, customerId) {
           </span>`
           }
         </div>
-        ${listSortControlVisible(data.items, state) ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
-        <p class="hint doc-hint">${escapeHtml(DOC_SECRET_HINT)}</p>
         ${docListHtml(sortListItems(data.items, state, docSortValue), customerId, state)}
       </div>
     </div>`;

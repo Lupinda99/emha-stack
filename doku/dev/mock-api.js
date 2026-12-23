@@ -92,8 +92,13 @@ function apiGet(p, q) {
       locations: locations.map((l) => ({ ...l, device_count: 3, rack_device_count: 2, wlan_count: 1, overview_filled: true })),
       counts: { devices: 6, locations: 2, racks: 2, assets: 4, documents: 5, users: 2, linked_users: 1, licenses: 3, rack_devices: 10, devices_without_location: 0, pending_suggestions: 0, open_alerts: 2, worst_alert: "warning" },
       deviceTypes: [{ typ: "Client", n: 2 }, { typ: "Server", n: 1 }, { typ: "Firewall", n: 1 }, { typ: "Switch", n: 1 }, { typ: "NAS", n: 1 }],
-      expiringLicenses: [{ produkt: "Microsoft 365 Business", installiert_auf: "", days_left: 21 }],
-      expiring: { days: 90, total: 2, assets: [{ daysLeft: 12 }] },
+      expiring: {
+        days: 90, total: 2, overdue: 0, licensesSoon: 1,
+        items: [
+          { kind: "asset", id: 21, typeName: "Domain", title: "musterbau.example", field: "Läuft ab am", daysLeft: 12, url: `/kunden/${c.id}/assets/21` },
+          { kind: "license", id: 61, typeName: "Lizenz", title: "Microsoft 365 Business", field: "Ablaufdatum", daysLeft: 21, url: `/kunden/${c.id}/it-doku?tab=licenses` },
+        ],
+      },
       recent: [{ entity_type: "general_device", entity_name: "DC01", action: "update", created_at: new Date().toISOString(), actor: "Max Mustermann" }],
       topTags: [{ name: "kritisch", n: 1 }],
     };

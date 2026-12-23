@@ -14,18 +14,6 @@
 // Benutzt aus app.js: `api`, `escapeHtml`, `meState`. Geladen wird die Datei nach app.js;
 // aufgerufen wird hier beim Laden nichts.
 
-// „belegt 6 / 12 HE" + schmaler Balken (Spec §5.4). Die Zahl steht IMMER daneben — der Balken
-// allein wäre Status nur über Länge und Farbe.
-function rackUsageHtml(usedU, heightU) {
-  const total = Number(heightU) || 0;
-  const used = Math.max(0, Math.min(Number(usedU) || 0, total));
-  const percent = total > 0 ? Math.round((used / total) * 100) : 0;
-  return `<div class="rack-usage">
-    <span class="rack-usage-text">belegt ${used} / ${total} HE</span>
-    <span class="rack-usage-bar" aria-hidden="true"><span style="width:${percent}%"></span></span>
-  </div>`;
-}
-
 // Was in der Gerätezeile nicht hinpasst, steht im `title` des IP-Felds: MAC, Betriebssystem und
 // Standort aus dem Inventar (Spec §5.5). Die IP selbst bleibt sichtbar — sie ist das, wonach man
 // im Schrank sucht.

@@ -124,17 +124,16 @@ async function renderRmmAlarms(query, opts = {}) {
   const sel = (a, b) => (String(a) === String(b) ? " selected" : "");
   const mayAck = can("rmm.alerts.ack");
   view.innerHTML = `
-    ${opts.embedded ? "" : `${rmmDashHead("alarme", { introHtml: `Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen. Die Alarme eines Kunden: Kundenname anklicken.`, actions: `<a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a>`, })}`}
-    <div class="toolbar">
-      <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde …" title="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
-      <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
+    ${opts.embedded ? "" : `${rmmDashHead("alarme", { introHtml: `Alle Alarme aller Kunden. Angekreuzte lassen sich gemeinsam bearbeiten.`, actions: `<a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a>`, })}`}
+    <div class="list-toolbar is-dense" role="search" data-filter-fold>
+      <div class="list-toolbar-search"><input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde …" title="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen"></div>
+      <div class="list-toolbar-filters"><select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
       ${resolvedMode ? "" : `<select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).filter(([k]) => k !== "resolved" && k !== "all").map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>`}
       <select id="wl-age" aria-label="Alter">${WL_AGES.map(([v, label]) => `<option value="${v}"${sel(v, f.age)}>${label}</option>`).join("")}</select>
-      <button type="button" class="btn-icon" id="wl-csv" title="Als CSV exportieren (gefilterte Alarme)" aria-label="Als CSV exportieren">${OV_ICON_CSV}</button>
-    </div>
-    <div class="mb-3 cluster scroll-row" role="group" aria-label="Schwere">
-      <span class="chip-group-label">Schwere</span>
-      ${["critical", "error", "warning", "info"].map((s) => `<button type="button" class="chip" data-sev="${s}" aria-pressed="${f.severity.includes(s)}">${SEVERITY_LABELS[s]}</button>`).join("")}
+      <span class="cluster scroll-row" role="group" aria-label="Schwere">
+        ${["critical", "error", "warning", "info"].map((s) => `<button type="button" class="chip" data-sev="${s}" aria-pressed="${f.severity.includes(s)}">${SEVERITY_LABELS[s]}</button>`).join("")}
+      </span></div>
+      <div class="list-toolbar-actions"><button type="button" class="btn-icon" id="wl-csv" title="Als CSV exportieren (gefilterte Alarme)" aria-label="Als CSV exportieren">${OV_ICON_CSV}</button></div>
     </div>
     ${mayAck ? `<div class="toolbar" id="wl-bulk" role="region" aria-label="Sammelaktionen" hidden>
       <strong id="wl-count" role="status"></strong>
@@ -145,8 +144,7 @@ async function renderRmmAlarms(query, opts = {}) {
       <span class="spacer"></span>
       <button type="button" class="btn btn-ghost btn-sm" data-bulk="clear">Auswahl aufheben</button>
     </div>` : ""}
-    <section class="card">
-      <div class="table-scroll"><table class="data-table is-cards" id="wl-table">
+    <div class="table-wrap is-framed"><table class="data-table is-dense is-cards" id="wl-table">
         <caption class="sr-only">Alarme</caption>
         <thead><tr>
           ${mayAck ? `<th class="select-cell"><input type="checkbox" id="wl-all" aria-label="Alle Alarme dieser Seite auswählen"></th>` : ""}
@@ -156,7 +154,6 @@ async function renderRmmAlarms(query, opts = {}) {
         </tr></thead>
         <tbody></tbody>
       </table></div>
-    </section>
     <div class="toolbar" id="wl-pager"></div>`;
 
   const set = (key, value) => { f[key] = value; f.page = 1; wlReload(); };
@@ -271,14 +268,14 @@ function wlRenderTable() {
         : escapeHtml(a.device_name || "—");
       return `<tr data-row-menu="" data-id="${a.id}">
         ${mayAck ? `<td class="select-cell"><input type="checkbox" class="wl-select" data-id="${a.id}" aria-label="${escapeHtml(a.title)} auf ${escapeHtml(a.device_name || "")} auswählen"${s.selected.has(a.id) ? " checked" : ""}></td>` : ""}
-        <td data-label="Alarm"><button type="button" class="row-link" data-open="${a.id}">${escapeHtml(a.title)}</button>
-          ${a.detail ? `<div class="text-xs muted">${escapeHtml(a.detail.slice(0, 160))}</div>` : ""}${ticket}</td>
+        <td data-label="Alarm" class="cell-wrap"><button type="button" class="row-link" data-open="${a.id}">${escapeHtml(a.title)}</button>
+          ${a.detail ? `<div class="text-xs muted wl-detail" title="${escapeHtml(a.detail)}">${escapeHtml(a.detail)}</div>` : ""}${ticket}</td>
         <td data-label="Schwere">${severityBadgeHtml(a.severity)}</td>
         <td data-label="Status"><div class="cluster">${wlStatusBadge(a)}${a.in_maintenance ? wlMaintBadge() : ""}</div></td>
         <td data-label="Gerät">${device}</td>
         <td data-label="Kunde"><a class="row-sublink" href="#/kunden/${a.customer_id}/alarme">${escapeHtml(a.customer_name || "")}</a></td>
         <td data-label="Seit" title="${escapeHtml(wlDateTime(a.opened_at))}">${wlAge(a.opened_at)}</td>
-        <td data-label="Notiz">${a.assignee ? `<strong>${escapeHtml(a.assignee)}</strong> ` : ""}${a.note ? `<span class="muted">${escapeHtml(a.note.slice(0, 80))}${a.note.length > 80 ? " …" : ""}</span>` : a.assignee ? "" : `<span class="muted">—</span>`}</td>
+        <td data-label="Notiz" class="wl-note"${a.note ? ` title="${escapeHtml(a.note)}"` : ""}><div>${a.assignee ? `<strong>${escapeHtml(a.assignee)}</strong> ` : ""}${a.note ? `<span class="muted">${escapeHtml(a.note)}</span>` : a.assignee ? "" : `<span class="muted">—</span>`}</div></td>
         <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.title}`) : ""}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm" data-act="history" data-id="${a.id}">Verlauf</button>${acts}</div></td>
       </tr>`;

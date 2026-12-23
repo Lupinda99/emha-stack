@@ -52,8 +52,6 @@
 }
 .rack-card {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -64,26 +62,7 @@
 }
 .rack-card:hover { border-color: var(--accent-solid); background: var(--accent-wash); }
 .rack-card .name { font-weight: var(--fw-semibold); }
-.rack-card .meta { color: var(--muted); font-size: var(--fs-xs); font-family: var(--font-mono); }
-
-/* --- Auslastung eines Schranks (Spec Runde 3 §5.4) -----------------------
-   Der Balken ist die Zugabe, nicht die Aussage: „belegt 6 / 12 HE" steht
-   immer als Text daneben, damit die Angabe nicht an Länge und Farbe hängt. */
-.rack-usage { display: flex; flex-direction: column; gap: 3px; }
-.rack-usage-text {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-.rack-usage-bar {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--border);
-  overflow: hidden;
-}
-.rack-usage-bar > span { display: block; height: 100%; background: var(--accent-solid); }
+.rack-card .meta { color: var(--muted); font-size: var(--fs-xs); }
 
 /* --- Standortgruppen auf der Schrankseite -------------------------------- */
 .location-group { margin-bottom: var(--space-5); }
@@ -96,7 +75,7 @@
   margin-bottom: var(--space-3);
 }
 .location-group-header h2 { margin: 0; font-size: var(--fs-md); }
-.location-group-header .location-notes { margin: 0; flex-basis: 100%; }
+.location-group-header .location-notes { order: 1; margin: 0; flex-basis: 100%; }   /* unter Name und Menü, nicht dazwischen */
 .location-actions { display: flex; gap: var(--space-2); margin-left: auto; }
 .loc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 
@@ -106,26 +85,6 @@
    ========================================================================= */
 
 .page-search-input { max-width: 420px; margin-bottom: var(--space-4); display: block; width: 100%; }
-
-/* Der große Einstieg auf der Kundenseite — bewusst größer als ein normales
-   Feld, weil er dort der Hauptweg weiter ist und nicht eine Option unter
-   vielen. */
-.kunden-search-wrap { position: relative; max-width: 640px; }
-.kunden-search-icon {
-  position: absolute;
-  left: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-  pointer-events: none;
-}
-.kunden-search-input {
-  width: 100%;
-  font-size: var(--fs-md);
-  padding: 0.85rem 1rem 0.85rem 2.6rem;
-  border-radius: var(--radius-md);
-  background-color: var(--card);
-}
 
 
 
@@ -843,8 +802,14 @@
 .sortable-table th .th-sort:hover { color: var(--accent); }
 .sort-arrow { color: var(--accent); font-size: 0.8em; }
 
-.rt-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
-.rt-result-count { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+#rt-toolbar { margin-bottom: var(--space-3); }
+@media (min-width: 641px) { #rt-toolbar > :first-child { flex: 0 1 18rem; } }
+.rt-result-count { font-size: var(--fs-xs); color: var(--muted); }
+/* Datensatzlisten: der Name ist die Spalte, nach der man sucht – er bekommt Platz und bricht nicht auf vier Zeilen um. */
+@media (min-width: 641px) {
+  .data-table.is-dense td.rt-name-cell { min-width: 13rem; max-width: 22rem; white-space: normal; }
+  .data-table.is-dense td.cell-clamp { max-width: clamp(8rem, 11vw, 18rem); }
+}
 
 
 /* ============================================================================
@@ -992,36 +957,21 @@
 .doku-subsection-hint { margin: 0 0 var(--space-3); max-width: 70ch; }
 .doku-subsection-foot { margin: var(--space-3) 0 0; }
 
-/* Microsoft 365 (synchronisiert, m365-ui.js) — steht in einem eigenen Mount unter der Liste, deshalb
-   die Trennlinie hier statt über `.doku-subsection + .doku-subsection`. */
-.m365-section { margin-top: var(--space-6); padding-top: var(--space-5); border-top: 1px solid var(--border); display: grid; gap: var(--space-3); }
-.m365-section .small { font-size: var(--fs-xs); }
-.m365-section .nowrap { white-space: nowrap; }
+/* Microsoft 365 (m365-ui.js): Kopf mit Abgleich, darunter Benutzer und Lizenzen des Tenants. */
+.m365-section { display: grid; gap: var(--space-3); margin: var(--space-4) 0 var(--space-6); }
+.m365-section .doku-subsection-title { margin: 0; }
+.m365-section .small,
+.m365-head .small { font-size: var(--fs-xs); }
 .m365-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
 .m365-sub { font-size: var(--fs-base); margin: 0; }
 .m365-suggestion-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .m365-suggestion { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); }
 
-/* Kurzliste der VLANs im Netzwerk-Reiter. Gepflegt werden sie auf ihrer eigenen
-   Seite — hier steht nur, welche es gibt. */
-.vlan-summary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.vlan-summary-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: 3px 0;
-  border-bottom: 1px solid var(--border);
-}
-.vlan-summary-item:last-child { border-bottom: 0; }
-.vlan-summary-id { font-family: var(--font-mono); font-size: var(--fs-sm); min-width: 6.5rem; }
-.vlan-summary-name { font-weight: var(--fw-semibold); }
-.vlan-summary-note { font-size: var(--fs-sm); }
 
 /* Sortierleiste für Dokumente und Assets — dieselbe Bedienung wie die
    Sortier-Köpfe der Datensatztabellen, nur ohne Tabelle darunter. Der Pfeil
    ist Zugabe: die Richtung steht zusätzlich im aria-label. */
-.sort-control { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.sort-control { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .sort-control .sort-arrow { font-size: var(--fs-xs); margin-left: 4px; }
 
 /* Aufgabenlisten in Dokumenten (- [ ] / - [x]). Im Lesemodus sind die Kästchen
@@ -1075,9 +1025,12 @@
 .dp-health.is-quiet { color: var(--muted); font-weight: var(--fw-normal); } /* gesund: „✓ In Ordnung“ ohne Farbe (W3 ok ist leise) */
 .dp-contact { display: inline-flex; align-items: center; gap: 6px; }
 
-/* Reiter mit Untermenü (Patching ▾, Werkzeuge ▾) stehen in derselben Leiste wie die übrigen. */
-.dp-tabs > .more-menu { display: inline-flex; }
-.dp-tabs > .more-menu > .tab-btn { display: inline-flex; align-items: flex-end; gap: 2px; }
+/* Reiter mit Untermenü (Geräteseite: Patching ▾, Werkzeuge ▾; Kunde: RMM ▾, Weitere ▾) stehen in derselben Leiste wie die übrigen. */
+:is(.dp-tabs, .customer-tabs) > .more-menu { display: inline-flex; flex: none; }
+:is(.dp-tabs, .customer-tabs) > .more-menu > .tab-btn { display: inline-flex; align-items: flex-end; gap: 2px; }
+:is(.dp-tabs, .customer-tabs) .tab-btn > svg { margin-bottom: 4px; }
+/* Menü „Standort“ neben der Überschrift: so hoch wie die Knöpfe im Seitenkopf. */
+.location-actions .more-menu > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
 /* „Aktionen": was gerade nicht geht, bleibt mit Grund (.menu-hint) sichtbar. */
 .dp-actions .menu-item:disabled { color: var(--muted); cursor: not-allowed; background: none; }
 /* Gesperrtes Schnellsymbol: fokussierbar (aria-disabled), ein Klick nennt den Grund. tokens.css kennt
@@ -1110,7 +1063,11 @@
 
 /* Gerätetabelle: Werkzeugleiste, Fußzeile (Zahl, „Weitere laden", Seiten). */
 .dt-body { gap: var(--space-3); }
-.dt-toolbar { margin: 0; }
+/* Alle Geräte: Zustand, Kundengruppen, Spalten und CSV in einer Zeile, darunter Suche und Filter – vorher vier Zeilen vor der Tabelle. */
+.dt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.dt-bar > div { min-width: 0; }   /* der Umschalter wischt am Handy in sich, statt die Seite zu verbreitern */
+.dt-bar > div:empty,
+#dt-flag:empty { display: none; }
 .dt-state { gap: 4px var(--space-2); flex-wrap: nowrap; }
 /* Lange Werte mit „…" kürzen (voller Text im title), damit die Tabelle bei 1280 px möglichst passt. */
 .dt-clip { display: inline-block; max-width: var(--clip, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
@@ -1119,6 +1076,11 @@
 .dt-clip-conn { --clip: 9rem; }
 .dt-clip-os { --clip: 8rem; }
 .dt-clip-loc { --clip: 7rem; }
+/* Kunde ohne Agent: vier Spalten weniger, dafür stehen Name und Betriebssystem ganz da. */
+.dt-wrap.is-docu .dt-clip-name { --clip: 24rem; }
+.dt-wrap.is-docu .dt-clip-os { --clip: 18rem; }
+.dt-wrap.is-docu .dt-clip-loc { --clip: 14rem; }
+@media (min-width: 641px) { #dt-type, #dt-location, #dt-tag { min-width: 0; max-width: 11rem; } }
 .dt-clip-customer { --clip: 11rem; }
 .data-table thead th.dt-th-wrap { white-space: normal; }
 .dt-origin { display: block; margin-left: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); line-height: 1.2; }
@@ -1366,6 +1328,11 @@
 .unlinked-actions .agent-link-select { max-width: 300px; flex: 1 1 200px; }
 .unlinked-or { font-size: var(--fs-xs); color: var(--muted); padding: 0 var(--space-1); }
 
+/* Verlauf: dichte Zeilen ohne Zeichenspalte, der genaue Zeitpunkt rechts gut lesbar. */
+.audit-card { padding: var(--space-1) var(--space-4); }
+.audit-card .feed-list > li > p { margin-left: 0; }
+.audit-card .feed-head > time { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.audit-customer { color: var(--text); }
 /* Verlauf: Ergebnis eines Eintrags (Migration 006). Text + Farbe, nie nur Farbe. */
 .audit-result { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
   font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; vertical-align: middle; }
@@ -1481,7 +1448,10 @@
 .doc-tags .section-label { margin-bottom: var(--space-2); }
 .doc-tag-btn.is-active { background: var(--accent-solid); color: var(--accent-contrast); border-color: var(--accent-solid); }
 .doc-trash-btn { align-self: flex-start; }
-.doc-toolbar { justify-content: space-between; align-items: baseline; }
+@media (min-width: 641px) { .doc-side > .page-search-input { min-height: 34px; padding-block: 0.25rem; margin: 0; } }
+/* Zahl, Sortierung und Hinweis in einer Zeile – jede eigene Zeile schob die Liste weiter nach unten. */
+.doc-toolbar { align-items: center; gap: var(--space-2) var(--space-4); }
+.doc-toolbar > .hint { margin: 0 0 0 auto; }
 .doc-hint { margin: 0 0 var(--space-3); }
 
 .doc-item { display: block; }
@@ -1577,11 +1547,6 @@
 .asset-check { display: inline-flex; align-items: center; gap: var(--space-2); margin: var(--space-2) var(--space-4) var(--space-2) 0;
   font-weight: 400; cursor: pointer; }
 .asset-check input { width: auto; margin: 0; }
-
-/* Filterzeile des Ablauf-Dashboards */
-.ablauf-filter { flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin-bottom: var(--space-4); }
-.ablauf-filter label { margin: 0; }
-.ablauf-filter select { width: auto; min-width: 9rem; }
 
 /* Feld-Editor der Asset-Typen */
 .at-icon-preview { margin: var(--space-1) 0 var(--space-3); color: var(--accent); }
@@ -1723,28 +1688,44 @@
 /* Kundenliste als Tabelle (Design-Runde 2): Name mit kleinen Hinweisen darunter, Zahlen
    tabellarisch. Doku-Stand bleibt einzeilig ("✓ Doku 90 %" nicht auseinanderreißen). */
 #customer-table td { vertical-align: top; }
+@media (min-width: 641px) {
+  #customer-table :is(td, th) { padding-block: 0.45rem; }
+  #customer-table td.kunden-name-cell { min-width: 18rem; max-width: 32rem; white-space: normal; }
+  #customer-table td:nth-child(4) { white-space: normal; }
+}
 #customer-table td[data-card="status"] { white-space: nowrap; }
 .kunden-changed { font-variant-numeric: tabular-nums; }
 .kunden-name-cell .st-text { margin-left: var(--space-2); font-size: var(--fs-sm); }
 .kunden-hinweise { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 
-/* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
-   umbrochener Reihen, bei denen der aktive Reiter unten nicht mehr als Leiste erkennbar wäre. */
-@media (max-width: 720px) {
-  #itdoku-tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-3); scrollbar-width: none; }
-  #itdoku-tabs .tab-btn { flex: none; white-space: nowrap; }
+/* Kundenreiter: EINE Reihe, nie zwei. Was in die Breite nicht passt, klappt aus „Weitere ▾“ auf (customer-tabs-ui.js,
+   fitCustomerTabs); am Handy wischt man die Reihe wie überall (tokens.css). */
+.customer-tabs { flex-wrap: nowrap; gap: var(--space-3); }
+.customer-tabs .tab-btn { flex: none; white-space: nowrap; }
+/* Der Verknüpft-Chip steht in der Titelzeile des Kunden, nicht in einer eigenen Zeile darunter. */
+.page-title-line > .page-related { margin: 0 0 0 var(--space-1); }
+/* „Mehr dazu“ hinter dem ersten Satz einer langen Einleitung (page-head.js foldIntro): ein Textknopf im Fluss. */
+.intro-more {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  text-decoration: underline;
+  cursor: pointer;
 }
+.intro-more::after { content: ""; position: absolute; inset: -12px -8px; }
 .kunde-kopf-nr { font-weight: 400; font-size: 0.6em; margin-left: var(--space-2); }
 
 /* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
-/* Kundendetail (Design-Runde 2): kein Leerraum mehr zwischen Reitern und erstem Abschnitt.
-   main ist hier eine Flex-Spalte mit Lücke — leere Leisten (keine Fristen, kein Standort-
-   wähler) dürfen deshalb gar nicht erst mitzählen, und die Reiter bringen keinen eigenen
-   Abstand nach unten mit. Der Standortwähler rückt an die Stammdaten-Karte heran. */
-#itdoku-tabs { margin-bottom: 0; }
+/* main ist hier eine Flex-Spalte mit Lücke — leere Leisten (keine Fristen, kein Standortwähler) dürfen
+   deshalb gar nicht erst mitzählen. Der Standortwähler rückt an die Stammdaten-Karte heran; steht er nicht da,
+   behält der Inhalt den Abstand zu den Reitern. */
 #itdoku-fristen:empty, #itdoku-location-bar:empty { display: none; }
 #itdoku-location-bar { display: flex; align-items: center; gap: var(--space-2); }
-#itdoku-location-bar + #itdoku-content { margin-top: calc(-1 * var(--space-3)); }
+#itdoku-location-bar:not(:empty) + #itdoku-content { margin-top: calc(-1 * var(--space-3)); }
 .itdoku-location-label { margin: 0; }
 .netz-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
 .netz-folds > .fold { min-width: 0; }
@@ -1780,11 +1761,22 @@
    Tabellen, Listen und Leerzustand kommen seit 2026-09-23 aus shared/tokens.css
    (vorher doku/public/redesign.css, dreifach kopiert mit customers/tickets).
    ============================================================================ */
-.kunden-search-wrap { max-width: 760px; }
-.kunden-search-input { min-height: 56px; padding-left: 50px; box-shadow: var(--shadow-sm); }
 .rack-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
-.rack-card { min-height: 130px; padding: 20px; border-color: var(--border); border-radius: var(--radius-md); box-shadow: none; }
-.rack-card .name { font-size: var(--fs-md); }
+.rack-card { align-items: flex-start; gap: var(--space-4); border-color: var(--border); border-radius: var(--radius-md); box-shadow: none; }
+.rack-card-text { display: grid; gap: 2px; min-width: 0; }
+.rack-card .name { font-size: var(--fs-base); overflow-wrap: anywhere; }
+.rack-card .meta { font-variant-numeric: tabular-nums; }
+/* Kleines Bild des Schranks in der Liste (app-itdoku-tabs.js rackMiniHtml): Balken in den Kennfarben der Gerätetypen. */
+.rack-mini { flex: none; }
+.rack-mini-frame { fill: var(--bg); stroke: var(--control-border, var(--border)); stroke-width: 1.5; }
+.rack-mini .t-switch { fill: var(--type-switch); }
+.rack-mini .t-patchpanel { fill: var(--type-patchpanel); }
+.rack-mini .t-firewall { fill: var(--type-firewall); }
+.rack-mini .t-router { fill: var(--type-router); }
+.rack-mini .t-server { fill: var(--type-server); }
+.rack-mini .t-ups { fill: var(--type-ups); }
+.rack-mini .t-other { fill: var(--type-other); }
+.rack-mini .is-rear { fill-opacity: 0.4; }
 .alert-row { border-color: var(--border); border-radius: var(--radius-sm); }
 @media (max-width: 640px) {
   /* Geräteliste (Paket T2, 2026-09-24): Standort/Garantie sind in der Kartenansicht verzichtbar —
@@ -1947,14 +1939,13 @@
 /* ============================================================================
    Vereinheitlichung Runde „Einheitlich" (2026-09-28, Paket e1-doku) — style=""
    abgebaut. Verbliebene Reste sind echte dynamische Werte (Balken-/Legenden-
-   farben und -breiten aus Gerätedaten, Baumtiefe in documents-ui.js, Prozent-
-   breite in rack-tools.js) — Begründung im Baubericht.
+   farben und -breiten aus Gerätedaten, Baumtiefe in documents-ui.js) —
+   Begründung im Baubericht.
    ========================================================================= */
 #link-customer-list { max-height: min(50vh, 340px); overflow: auto; margin-top: var(--space-3); }
 .qr-dialog-body { display: flex; justify-content: center; padding: var(--space-4) 0; }
 .field-group-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--space-2); }
 .rt-table-empty { padding: var(--space-5); text-align: center; }
-.kunden-search-wrap.is-narrow { max-width: 420px; }
 .field.is-narrow { max-width: 320px; }
 .dash-card.is-accent-edge { border-left: 3px solid var(--accent); }
 .w-7 { width: 7rem; }
@@ -1982,6 +1973,8 @@
    auch bei umbrochenem Namen auf dem Text liegt und nicht in der Lücke zwischen zwei Zeilen unter der
    Zeilen-Fläche (Durchklick 2026-09-30, B3). */
 .data-table .row-sublink { display: inline-block; }
+/* Zeile, auf die ein Link zeigt (?open=<id> ohne Schreibrecht, app-records.js): der Rahmen liegt innen, sonst verdecken ihn die Nachbarzeilen. */
+.data-table tbody tr:focus-visible { outline-offset: -2px; }
 
 /* Gerätetabelle auf dem Handy (Karten, mobile.js): nichts kürzen, die Karte hat Platz nach unten.
    Geräteseite: Kartenköpfe brechen um, die Zusatzangabe rechts darf mehrzeilig werden. */
@@ -1999,6 +1992,23 @@
    ========================================================================= */
 /* Kopf mit Reitern: eng unter dem Titel, nicht in der Höhe eines .view-header + .tabs (weiter oben). */
 .view-header.page-head + .tabs { margin-top: var(--space-2); margin-bottom: var(--space-3); }
+/* Fußzeile einer Karte, deren Inhalt innen rollt (Lagebild › Kunden): Abstand wie der Kopf, damit der Link nicht am Rand klebt. */
+.work-body .card.is-fill > .card-foot { flex: none; margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-top: 1px solid var(--border); }
+/* Gerät ohne Agent: Karten enden, wo ihr Inhalt endet, statt halb leer bis zum unteren Rand zu laufen. */
+.dp-docu .card.is-fill,
+.dp-docu .card.is-fill > .card-scroll { flex: 0 1 auto; }
+/* Handy: die Listen sind Karten – Spaltenwahl gibt es dort nicht, und eine CSV-Datei holt man am Rechner. Die Zeile fällt weg. */
+@media (max-width: 640px) {
+  #dt-columns, #dt-csv, #wl-csv, #rmm-cust-csv { display: none; }
+}
+/* Alarmliste: Einzelheiten auf einer Zeile, die Notiz auf höchstens zwei (ganzer Text im title und im Alarm selbst) – so bleiben
+   alle Zeilen gleich hoch und das Menü in der Breite. Fristen: was abläuft, bekommt den Platz. */
+@media (min-width: 641px) {
+  #wl-table td.wl-note { min-width: 9rem; max-width: 14rem; white-space: normal; }
+  #wl-table td.wl-note > div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3; }
+  #wl-table .wl-detail { max-width: clamp(16rem, 25vw, 44rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ablauf-table td:nth-child(4) { min-width: 14rem; max-width: 24rem; white-space: normal; }
+}
 /* Hinweise über den Spalten (Notaus, Eingangslücke) — leer nimmt der Behälter keinen Platz. */
 .rmm-banners:empty { display: none; }
 .rmm-banners > .callout:last-child { margin-bottom: var(--space-3); }
@@ -2009,6 +2019,11 @@
 /* Zusatz hinter der Beschriftung einer Zeile der Gerätegesundheit („auf 3 Geräten"). Darf schrumpfen und umbrechen —
    mit flex: none schob ein langer Zusatz („1 ohne Gerät (nicht in der Geräteliste)") die Zahl aus der Karte (Nachtest V1). */
 .problem-row > .muted { flex: 0 1 auto; min-width: 0; }
+/* Hinweise über der Geräteliste: eine schmale Zeile je Hinweis, die Liste ist die Hauptsache. */
+@media (min-width: 641px) and (pointer: fine) {
+  .dt-body .hint-bar { padding-block: 3px; }
+  .dt-body .hint-bar .btn-sm { min-height: 28px; padding-block: 0.15rem; }
+}
 /* Gerätetabellen (Kunde › Geräte, RMM › Geräte): Tabellenkopf und Auswahlleiste bleiben beim Scrollen der Seite sichtbar
    (Live-Check B7). Die Tabelle bildet dafür keinen eigenen Bildlaufbereich (clip statt auto); ist sie breiter als die
    Seite, schaltet dtFitCheck (device-table-ui.js) .is-scrolling zu: dann hat sie einen eigenen Bildlaufbereich mit klebendem Kopf. */
@@ -2040,6 +2055,35 @@
 }
 /* Der Antrag, auf den ein Glocken-Link zeigt (#/rmm?bedenkzeit=<id>). */
 .rel-item[aria-current="true"] { background: var(--accent-wash); border-radius: 6px; padding-inline: var(--space-2); }
+/* Kunden-Überblick, Karten Netzwerk und Standorte & Schränke (customer-facts-ui.js). Der Kopierknopf steht direkt am Wert, eine
+   Zeile bleibt dabei so hoch wie ohne ihn; ein Schrank ist eine Zeile: Name, belegte Höhe als Balken, Zahl. */
+.kv-list.co-facts > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); padding-block: 2px; min-height: 31px; }
+.kv-list.co-facts > dt { display: flex; align-items: center; padding-block: 2px; }
+.copy-value { min-width: 26px; min-height: 26px; padding: 0; vertical-align: middle; }
+.card-meta > .co-net-location { max-width: 11rem; min-height: 28px; padding-block: 0.15rem; font-size: var(--fs-xs); }
+.stripe-row.is-plain { padding-left: 6px; }
+.stripe-row.is-plain::before { display: none; }
+.co-racks { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.co-room { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) 6px 0; font-size: var(--fs-sm); }
+.co-room > a + a { margin-left: auto; }
+.co-rack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3rem 4.9rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+.co-rack:hover { background: var(--accent-wash); }
+.co-rack-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); }
+.co-rack-use { text-align: right; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.co-rack .bar-track { height: 6px; background: var(--accent-wash-strong); }
+@media (max-width: 640px), (pointer: coarse) { .co-rack { min-height: 44px; } }
+
 /* Werte der Karte Dokumentation im Kunden-Überblick: lange Angaben umbrechen statt die Spalte zu weiten. */
 #co-docu .kv-list > dd { overflow-wrap: anywhere; }
 #co-docu .reifegrad-details { margin: var(--space-2) 0 var(--space-3); }
@@ -2047,7 +2091,6 @@
    Nur was die drei Listen zusätzlich brauchen; Tabelle, Werkzeugleiste, Segmente, Feed und Hinweisleiste
    kommen aus shared/tokens.css. */
 .ov-body { gap: var(--space-3); }
-.ov-toolbar { margin: 0; }
 .ov-clip { display: inline-block; max-width: var(--clip, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .ov-clip-device { --clip: 11rem; }
 .ov-clip-customer { --clip: 11rem; }
@@ -2087,23 +2130,10 @@
 /* Hinweis „Aus Ticket … geöffnet“ (ticket-handoff.js): beim Hinrollen nicht hinter die feste Kopfleiste. */
 [data-ticket-handoff] { scroll-margin-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-3)); }
 
-/* Handy (Durchklick 2026-12-07): Suchfeld der Alarmliste in voller Breite. */
-@media (max-width: 640px) {
-  #wl-q { flex: 1 1 100%; min-width: 0; }
-}
-
 /* Handy (Design-Welle 3, Tippziele): das Zeilenmenü am rechten Tabellenrand bekommt 2 px Polster, damit seine 44-px-Fläche
    nicht an der Rand der Tabellenhülle (overflow-x: auto) abgeschnitten wird. Kartenansicht (.is-cards) hat ihr eigenes Layout. */
 @media (max-width: 640px) {
   .data-table:not(.is-cards) td.row-menu-cell { padding-right: 2px; }
-}
-
-/* Handy (W3-Nachlauf): Filterleisten in voller Breite, Beschriftung direkt über ihrem Feld. */
-@media (max-width: 640px) {
-  .ablauf-filter { flex-direction: column; align-items: stretch; gap: var(--space-1); }
-  .ablauf-filter select { width: 100%; }
-  .ablauf-filter label:not(:first-child) { margin-top: var(--space-2); }
-  #audit-filter > :where(input, select) { flex: 1 1 100%; width: 100%; min-width: 0; }
 }
 
 /* 3D-Ansicht des Schranks (Stufe 3): Leiste mit Blickrichtungen, Bühne links, Geräte- und Kabelliste rechts
@@ -2368,7 +2398,6 @@
   .rs-room-cable { fill: none; stroke: var(--text); stroke-width: 0.9; }
   .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
 }
-.rack-card .meta .nowrap { white-space: nowrap; }
 
 /* ---- Patchen (2026-12-21, racks-patch-ui.js) ----------------------------------------------------------------------
    Zustände der Anschlüsse stehen oben bei der Schrankansicht (.port.pt-*), hier Wege, Dialoge und Listen. */

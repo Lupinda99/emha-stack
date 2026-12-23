@@ -136,6 +136,11 @@ if (!enabled) {
     assert.equal(r.body.rack.room_pos, 2);
     assert.equal(r.body.rack.location_id, f.locA, "Standort des Raums gewinnt");
     const list = await helpers.racksForCustomer(f.kunde);
+    // slots: Lage, Höhe, Typ und Seite je Einbau für das kleine Bild des Schranks in der Liste (2026-12-23).
+    for (const r of list) {
+      assert.ok(Array.isArray(r.slots), "slots");
+      for (const s of r.slots) assert.deepEqual(Object.keys(s), ["u", "h", "type", "side"]);
+    }
     assert.ok(list.find((x) => x.id === r.body.rack.id).room_id === f.room);
     const rooms = await helpers.roomsForCustomer(f.kunde);
     assert.ok(rooms.find((x) => x.id === f.room).rack_count >= 3);

@@ -1,10 +1,10 @@
 // customer-tabs-ui.js — Kundenrahmen mit festen Reitern (Navigations-Umbau Welle 1, 2026-09-28; Kopf und
 // Reiter neu im Ninja-Umbau Welle 2, 2026-09-30).
 //
-// Jede Kundenseite (Überblick, Geräte, Patching, Software, Alarme, Aktivitäten, IT-Doku, Tickets und die
-// RMM-Einstellungen) bekommt denselben Rahmen: EIN .page-head mit Symbol, Kundenname, Nummer, Stern,
-// Einleitung und den Knöpfen Bearbeiten · ⋯ Mehr (darin RMM-Einstellungen), darunter <nav class="tabs">
-// aus dokuNav.CUSTOMER_TABS (mit Zahlen an Geräte und Alarme), darunter der Inhalt der jeweiligen Ansicht — die eingebettete Seite
+// Jede Kundenseite (die Reiter aus dokuNav.CUSTOMER_TABS und „RMM für diesen Kunden“) bekommt denselben Rahmen: EIN .page-head mit
+// Symbol, Kundenname, Nummer, Stern und Verknüpft-Chip, rechts die Hauptaktion des Reiters und ⋯ Mehr, darunter EINE Reihe
+// <nav class="tabs"> (Dokumentation vorn, RMM-Reiter nur, wenn der Kunde Agenten hat; 2026-12-23), darunter der Inhalt der
+// jeweiligen Ansicht. Notiz und „Bearbeiten“ des Kunden stehen nur im Überblick – die eingebettete Seite
 // baut ihren eigenen Kopf nicht mehr selbst (Vorbild withRmmTabs in rmm-fleet-ui.js, das dieselbe
 // Trennung für die RMM-Seiten schon macht; hier zusätzlich der Kundenkopf selbst, weil er für
 // jeden Reiter gleich aussieht statt nur eine Reiterleiste zu sein).
@@ -15,10 +15,9 @@
 let customerTabsActive = null;
 let customerTabsId = null;
 let customerTabsCustomer = null;
-let customerTabsCounts = null;   // { geraete, alarme } aus /api/customers/:id/tab-counts (null = keine Zähler)
+let customerTabsCounts = null;   // { geraete, alarme, agenten } aus /api/customers/:id/tab-counts (null = keine Zähler)
 let customerTabsObserver = null;
-// Unterreiter der IT-Doku (Netzwerk, Zugänge …): steht im Tab-Titel statt nur „IT-Doku“ (W3-Nachlauf).
-let customerTabsSection = "";
+let customerTabsFit = null;      // ResizeObserver der Reiterreihe (watchCustomerTabs)
 // Fix-Runde 1 (C1): jeder Routenwechsel (routeAfterCustomer) zählt hoch und ruft resetCustomerTabs
 // — withCustomerTabs merkt sich den Stand VOR seinem Ladevorgang und setzt den Rahmen nach dem
 // Laden nur noch ein, wenn währenddessen kein neuerer Routenwechsel dazwischenkam. Ohne das würde
@@ -36,26 +35,92 @@ function resetCustomerTabs() {
   customerTabsId = null;
   customerTabsCustomer = null;
   customerTabsCounts = null;
-  customerTabsSection = "";
   if (customerTabsObserver) {
     customerTabsObserver.disconnect();
     customerTabsObserver = null;
+  }
+  if (customerTabsFit) {
+    customerTabsFit.disconnect();
+    customerTabsFit = null;
   }
 }
 window.resetCustomerTabs = resetCustomerTabs;
 
 function customerTabsNavHtml() {
-  const tabs = window.dokuNav.CUSTOMER_TABS.filter((t) => !t.perm || can(t.perm));
+  const N = window.dokuNav;
   const counts = customerTabsCounts || {};
-  return `<nav class="tabs customer-tabs" aria-label="Kundenbereiche">${tabs
-    .map((t) => {
-      const on = t.key === customerTabsActive;
-      const n = t.count ? counts[t.count] : null;
-      // Eine Zahl am Reiter, wenn es sie gibt; „Alarme 0" bleibt ohne Zahl (nichts offen).
-      const show = Number.isFinite(n) && !(t.count === "alarme" && n === 0);
-      return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${show ? ` <span class="tab-count">${n}</span>` : ""}</a>`;
-    })
-    .join("")}</nav>`;
+  // Tickets führt der Service Desk: der Reiter öffnet gleich dessen Liste (Pfeil im Reiter) statt einer Seite mit zwei Knöpfen. Ohne
+  // Verweis auf den Kundenstamm bleibt die Seite, die das erklärt (renderCustomerTickets).
+  const central = customerTabsCustomer && customerTabsCustomer.central_id;
+  const ticketsUrl = central ? stackModuleUrl("tickets", "/#/tickets", central) : "";
+  const isExternal = (t) => t.key === "tickets" && Boolean(ticketsUrl);
+  const href = (t) => escapeHtml(isExternal(t) ? ticketsUrl : N.customerTabHref(customerTabsId, t.key));
+  const isActive = (t) => t.key === customerTabsActive;
+  const currentAttr = (on) => (on ? ' aria-current="page"' : "");
+  const itemHtml = (t, attrs) => `<a class="menu-item" role="menuitem" href="${href(t)}"${attrs}>${escapeHtml(t.label)}</a>`;
+  const tabHtml = (t) => {
+    const on = isActive(t);
+    const n = t.count ? counts[t.count] : null;
+    // Eine Zahl am Reiter, wenn es sie gibt; „Alarme 0" bleibt ohne Zahl (nichts offen).
+    const show = Number.isFinite(n) && !(t.count === "alarme" && n === 0);
+    return `<a class="tab-btn${on ? " active" : ""}" data-tab-unit="${t.key}" href="${href(t)}"${currentAttr(on)}>${escapeHtml(t.label)}${show ? ` <span class="tab-count">${n}</span>` : ""}${isExternal(t) ? `${stackIcon("external", 12)}<span class="sr-only"> (öffnet den Service Desk)</span>` : ""}</a>`;
+  };
+  // Mehrere Reiter einer Gruppe (Patching, Software) klappen aus EINEM Reiter auf – dasselbe Muster wie auf der Geräteseite.
+  // Ist einer davon offen, steht er im Reiter dabei („RMM: Patching“).
+  const groupHtml = (g) => {
+    const open = g.tabs.find(isActive);
+    const id = `ctabs-group-${g.group.toLowerCase()}`;
+    return `<div class="more-menu tab-menu" data-tab-unit="${escapeHtml(N.tabUnitKey(g))}">
+      <button type="button" class="tab-btn${open ? " active" : ""}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}"${currentAttr(open)}>${escapeHtml(g.group)}${open ? `: ${escapeHtml(open.label)}` : ""}${dpIcon("chevron", 12)}</button>
+      <div class="menu more-menu-list is-left" id="${id}" role="menu" hidden>
+        ${g.tabs.map((t) => itemHtml(t, currentAttr(isActive(t)))).join("")}
+      </div>
+    </div>`;
+  };
+  const units = N.groupCustomerTabs(N.visibleCustomerTabs({ can, counts: customerTabsCounts, active: customerTabsActive }));
+  // „Weitere ▾“ enthält jeden Reiter, der weichen kann; fitCustomerTabs blendet je Breite entweder den Reiter oder seinen Eintrag ein.
+  const spare = units.filter((x) => N.TAB_DROP_ORDER.includes(N.tabUnitKey(x)));
+  return `<nav class="tabs customer-tabs" aria-label="Kundenbereiche">${units.map((x) => (x.group ? groupHtml(x) : tabHtml(x.tab))).join("")}
+    <div class="more-menu tab-menu" data-tab-rest hidden>
+      <button type="button" class="tab-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="ctabs-rest">Weitere${dpIcon("chevron", 12)}</button>
+      <div class="menu more-menu-list" id="ctabs-rest" role="menu" hidden>
+        ${spare.flatMap((x) => (x.tabs || [x.tab]).map((t) => itemHtml(t, ` data-tab-item="${escapeHtml(N.tabUnitKey(x))}" hidden`))).join("")}
+      </div>
+    </div></nav>`;
+}
+
+// Eine Reihe, nie zwei: was nicht in die Breite passt, steht unter „Weitere ▾“ (seltenste Reiter zuerst, dokuNav.TAB_DROP_ORDER);
+// der offene Reiter bleibt stehen. Am Handy wird die Reihe gewischt (tokens.css), dort fehlt nichts und es gibt kein „Weitere“.
+function fitCustomerTabs() {
+  const nav = view.querySelector(":scope > nav.customer-tabs");
+  const rest = nav && nav.querySelector("[data-tab-rest]");
+  if (!rest) return;
+  const place = (unit, inRow) => {
+    nav.querySelector(`[data-tab-unit="${CSS.escape(unit)}"]`).hidden = !inRow;
+    rest.querySelectorAll(`[data-tab-item="${CSS.escape(unit)}"]`).forEach((el) => (el.hidden = inRow));
+  };
+  const units = [...nav.querySelectorAll("[data-tab-unit]")].map((el) => el.dataset.tabUnit);
+  units.forEach((u) => place(u, true));
+  rest.hidden = true;
+  const tooWide = () => nav.scrollWidth > nav.clientWidth + 1;
+  if (window.matchMedia("(max-width: 640px)").matches || !tooWide()) return;
+  rest.hidden = false;
+  const active = nav.querySelector('[data-tab-unit][aria-current="page"], [data-tab-unit]:has([aria-current="page"])')?.dataset.tabUnit;
+  for (const u of window.dokuNav.TAB_DROP_ORDER) {
+    if (!tooWide()) break;
+    if (u !== active && units.includes(u)) place(u, false);
+  }
+}
+function watchCustomerTabs() {
+  if (customerTabsFit) customerTabsFit.disconnect();
+  const nav = view.querySelector(":scope > nav.customer-tabs");
+  if (!nav) return;
+  // Die Leiste ändert ihre Breite mit Fenster und Seitenleiste; ihre eigene Breite hängt nicht davon ab, welche Reiter stehen.
+  customerTabsFit = new ResizeObserver(fitCustomerTabs);
+  customerTabsFit.observe(nav);
+  fitCustomerTabs();
+  // Vor dem Laden der Schrift gemessen, wären die Reiter schmaler oder breiter als danach.
+  if (document.fonts && document.fonts.status !== "loaded") document.fonts.ready.then(fitCustomerTabs);
 }
 
 // Chip „Verknüpft" (Paket objektref, shared/related-chip.js) im Kopf der Kundenseite: Tickets,
@@ -70,23 +135,28 @@ function customerRelatedHtml(customer) {
   return chip ? `<div class="page-related">${chip}</div>` : "";
 }
 
-// Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer und Stern, Einleitung (die Notiz),
-// rechts Bearbeiten und das Mehr-Menü, in dem als erster Eintrag RMM-Einstellungen steht (Adresse #/kunden/:id/rmm, kein Reiter)
+// Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer, Stern und Verknüpft-Chip in EINER Zeile, rechts das Mehr-Menü,
+// in dem als erster Eintrag „RMM für diesen Kunden“ steht (Adresse #/kunden/:id/rmm, kein Reiter)
 // (Vertrag Punkt 3 der Welle-1-Entscheidungen: Daten importieren, Alles exportieren, Änderungsverlauf,
 // Notfallblatt, Kunde abbauen, Kunde löschen). Bereichs-Knöpfe (Geräte, Assets, Dokumente, VLANs …)
 // stehen nicht hier — das sind die Reiter selbst.
+// Die Notiz des Kunden und der Knopf „Bearbeiten“ (Name, Notiz) gehören zum Überblick: auf den anderen Reitern stünde „Bearbeiten“
+// neben dem „Bearbeiten“ des Inhalts, und die Notiz schöbe jede Liste nach unten. Dort steht „Kunde bearbeiten“ im Mehr-Menü.
 function customerHeaderHtml(customer) {
   const id = customer.id;
   const rmmActive = customerTabsActive === "rmm";
+  const isOverview = customerTabsActive === "ueberblick";
   const items = [
     // Selten gebraucht, aber nur hier erreichbar (kein Reiter): Knopf-Inventar W3 – aus dem Kopf ins Mehr-Menü.
     ...(can("rmm.view") ? [{ label: "RMM für diesen Kunden", href: `#/kunden/${id}/rmm`, current: rmmActive }, { sep: true }] : []),
+    ...(meState.canWrite && !isOverview ? [{ label: "Kunde bearbeiten", id: "ctabs-edit-btn" }] : []),
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
     { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
+    { label: "Papierkorb", id: "ctabs-trash-btn" },
     ...notfallblattMenuItems(id),
-    ...customerModuleItems(customer.central_id, { tickets: false }),
+    ...customerModuleItems(customer.central_id, { tickets: "new" }),
     // Abbauen und Löschen gehören zur Dokumentation, nicht in die Gruppe „In anderen Apps“ darüber: eigener Abschnitt.
     ...(meState.isAdmin ? [{ sep: true }, { label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
@@ -96,10 +166,11 @@ function customerHeaderHtml(customer) {
     crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${id}`], page ? page.label : "Kunde"],
     title: customer.name, cls: "customer-view-header", icon: rmmIcon("building", 20),
     lineHtml: `${customer.number ? `<span class="page-tag ident">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
-            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`,
-    intro: customer.notes || undefined, belowHtml: customerRelatedHtml(customer),
+            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
+            ${customerRelatedHtml(customer)}`,
+    intro: isOverview ? customer.notes : "",
     actions: `
-        ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
+        ${meState.canWrite && isOverview ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
         ${toolsMenuHtml(items, { id: "ctabs" })}`,
   });
 }
@@ -110,6 +181,13 @@ function wireCustomerHeader(customer) {
   document.getElementById("ctabs-edit-btn")?.addEventListener("click", () => openCustomerDialog(customer, () => route()));
   document.getElementById("ctabs-import-btn")?.addEventListener("click", () => openImportStartDialog(id, customer.name, {}));
   wireExportAllButton("ctabs-export-all-btn", id, customer.name);
+  // Papierkorb auf jedem Reiter (2026-12-23): vorher gab es ihn bei Geräten und im Überblick nicht, und der Hinweis nach dem Löschen führte ins
+  // Leere. Die Zahl kommt erst beim Öffnen des Menüs – so stimmt sie auch nach dem nächsten Löschen.
+  const trashEntry = document.getElementById("ctabs-trash-btn");
+  document.getElementById("ctabs-btn")?.addEventListener("click", () => {
+    loadTrashCount(id).then((n) => { trashEntry.textContent = n ? `Papierkorb (${n})` : "Papierkorb"; }).catch(() => {});
+  });
+  trashEntry?.addEventListener("click", () => openTrashDialog(id, { onRestored: () => route() }));
   document.getElementById("ctabs-delete-btn")?.addEventListener("click", async () => {
     if (
       !(await stackDialog.confirm(
@@ -141,8 +219,8 @@ function wireCustomerHeader(customer) {
 // hält beides fest.
 const RESCUE_HEADER_SELECTORS = [".page-actions > *", "#itdoku-primary", "[data-edit-customer]", "a[download]", "[data-print]"];
 
-// N2: Einträge eines geretteten Menüs der eingebetteten Seite (IT-Doku: IP-Plan, Reifegrad,
-// Checklisten, Drucken, Papierkorb samt Reiter-Einschub #itdoku-tab-menu; Bericht: Monatsbericht)
+// N2: Einträge eines geretteten Menüs der eingebetteten Seite (IT-Doku: IP-Plan, Checklisten, Drucken samt Reiter-Einschub
+// #itdoku-tab-menu; Zugänge: nur der Einschub, der Überschrift und Linie selbst mitbringt; Bericht: Monatsbericht)
 // wandern als eigene Gruppe an den Anfang des Kundenmenüs — dieselben Knoten, Listener und IDs
 // bleiben erhalten. Einträge, deren Text es im Kundenmenü schon gibt, entfallen (jeder nur einmal).
 function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
@@ -150,7 +228,10 @@ function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
   if (!headMenuList || !list) return;
   const have = new Set([...headMenuList.querySelectorAll(".menu-item")].map((x) => x.textContent.trim()));
   const moved = [...list.children].filter((n) => !(n.classList.contains("menu-item") && have.has(n.textContent.trim())));
-  if (!moved.some((n) => n.classList.contains("menu-item") || n.id)) return;
+  if (!moved.some((n) => n.classList.contains("menu-item"))) {
+    if (moved.some((n) => n.id)) headMenuList.prepend(...moved);
+    return;
+  }
   const frag = document.createDocumentFragment();
   const label = document.createElement("div");
   label.className = "menu-label";
@@ -166,13 +247,6 @@ function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
 
 // Seitentitel je Reiter bzw. Gerät (AX-07): die H1 ist auf jedem Kundenreiter der Kundenname; der
 // Tab-Titel nennt davor, was man sieht („Alarme · MoLe GmbH", „Patchfeld 24 · MoLe GmbH").
-// Der IT-Doku-Rahmen meldet seinen gewählten Unterreiter (drawItDoku); "" nimmt ihn zurück.
-function setCustomerTabSection(label) {
-  customerTabsSection = label || "";
-  if (customerTabsActive === "it-doku") syncCustomerViewTitle(customerTabsSection || "IT-Doku");
-}
-window.setCustomerTabSection = setCustomerTabSection;
-
 function syncCustomerViewTitle(what) {
   const h1 = customerTabsCustomer && view.querySelector(":scope > .customer-view-header h1");
   if (!h1) return;
@@ -227,9 +301,10 @@ function renderCustomerHeaderAndTabs() {
   const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
   // Seitentitel je Reiter bzw. eingebetteter Seite (AX-07): die H1 ist überall der Kundenname, der Titel
   // nennt davor den Reiter oder den Titel der eingebetteten Seite („Alarme · MoLe GmbH · Dokumentation · …").
-  syncCustomerViewTitle(subTitleText || (customerTabsActive === "it-doku" && customerTabsSection) || tabLabel);
+  syncCustomerViewTitle(subTitleText || tabLabel);
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
+  watchCustomerTabs();
 }
 
 // Fügt Kopf+Reiter ein, falls sie (noch) fehlen — z. B. nach einem Neuzeichnen der eingebetteten

@@ -5,13 +5,13 @@
 
 // Safest failure mode for a permission check: if /api/me fails, stay non-admin and assume the
 // most restrictive doku-readonly/doku-no-secrets state rather than the most permissive one.
-let meState = { isAdmin: false, canWrite: false, canViewSecrets: false, permissions: new Set() };
+let meState = { user: "", isAdmin: false, canWrite: false, canViewSecrets: false, permissions: new Set() };
 // Nur fürs Ein-/Ausblenden — der Server prüft jede Aktion selbst (Kap. 124).
 function can(name) { return meState.permissions.has(name); }
 async function loadMe() {
   try {
     const data = await api("/api/me");
-    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets,
+    meState = { user: data.user || "", isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets,
       permissions: new Set(Array.isArray(data.permissions) ? data.permissions : []) };
   } catch {
     // stays maximally restricted — see comment above
@@ -19,6 +19,22 @@ async function loadMe() {
 }
 
 const view = document.getElementById("view");
+// Stern am Kopf eines Schranks oder Raums (Favorit in der Seitenleiste, shared/work-shell.js verdrahtet [data-fav]).
+function placeStarHtml(kind, id) {
+  return `<button type="button" class="fav-star no-print" data-fav="${kind}:${Number(id)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`;
+}
+// „Mehr dazu“ in einer langen Einleitung (page-head.js foldIntro): klappt den Rest auf und wieder zu.
+view.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-intro-more]");
+  if (!btn) return;
+  const rest = btn.parentElement.querySelector(".intro-rest");
+  const open = rest.hidden;
+  rest.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  btn.textContent = open ? "Weniger" : "Mehr dazu";
+  // Aufgeklappt steht der Knopf hinter dem Text, damit man ihn dort findet, wo das Lesen endet.
+  if (open) btn.before(rest); else btn.after(rest);
+});
 const brandEl = document.querySelector(".app-header .brand");
 // Das Ladewort des Gerüsts in index.html kommt aus der gemeinsamen Konstante (TX-14), nicht aus dem Markup.
 document.querySelectorAll("[data-loading-label]").forEach((el) => { el.textContent = stackText.LOADING; });
@@ -1039,8 +1055,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Kunde › Zugänge (Design-Welle 5, DK-09): die Zugangsliste als eigener Reiter; alte Adressen (it-doku?tab=access-credentials …) leitet nav-map.js um.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "zugaenge")
     return dispatchRoute(withCustomerTabs(parts[1], "zugaenge", renderCustomerAccess(parts[1], query.get("open"))));
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
-    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
+  // Die Abschnitte der Dokumentation (Netzwerk, Standorte & Schränke, Benutzer …) sind Reiter des Kunden; ?tab= nennt den Abschnitt.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku") {
+    const tab = window.dokuNav.itDokuTab(query.get("tab"));
+    return dispatchRoute(withCustomerTabs(parts[1], tab.key, renderItDoku(parts[1], tab.section, query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
+  }
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
@@ -1153,14 +1172,14 @@ function stackModuleUrl(slug, path, centralId) {
   const base = window.stack && window.stack.url ? window.stack.url(slug) : "";
   return base ? `${String(base).replace(/\/+$/, "")}${path}${centralId ? `?customer=${encodeURIComponent(centralId)}` : ""}` : "";
 }
-// D8 (Abschluss-Fixrunde): im Kundenkopf ohne die tickets-Einträge (die stehen im Reiter Tickets);
-// das Zeilenmenü der Kundenliste behält sie (dort gibt es keinen Reiter).
+// tickets: true = Liste und „Neues Ticket“ (Zeilenmenü der Kundenliste), "new" = nur „Neues Ticket“ (Kundenkopf: die Liste ist
+// dort ein Reiter, D8).
 function customerModuleItems(centralId, { tickets = true } = {}) {
   if (!centralId) return [];
   return [
     { group: "In anderen Apps" },
     { label: "Kundenakte (Kundenstamm)", href: stackModuleUrl("customers", `/#/kunden/${encodeURIComponent(centralId)}`) },
-    tickets && { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
+    tickets === true && { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
     tickets && { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },
   ].filter((it) => it && (it.group || it.href));
 }

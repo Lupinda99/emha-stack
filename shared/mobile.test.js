@@ -63,3 +63,34 @@ test("scrollEdges: kein Überlauf → leer; Anfang → end; Mitte → start end;
   assert.equal(scrollEdges(224, 343, 567), "start");
   assert.equal(scrollEdges(223.5, 343, 567), "start", "halbe Pixel am Ende zählen als Ende");
 });
+
+// Filter hinter einem Knopf (data-filter-fold, 2026-12-23)
+test("activeFilters: gezählt wird, was von der Vorgabe abweicht – Auswahl, Kästchen, Chips", () => {
+  const { activeFilters } = loadStackMobile();
+  const select = (value, options, base) => ({ value, options: options.map((v) => ({ value: v })), dataset: base === undefined ? {} : { default: base } });
+  const box = ({ selects = [], checked = 0, pressed = 0 }) => ({ querySelectorAll: (sel) => (sel === "select" ? selects : Array(sel.includes("checkbox") ? checked : pressed).fill({})) });
+  assert.equal(activeFilters(box({ selects: [select("", ["", "Server"])] })), 0);
+  assert.equal(activeFilters(box({ selects: [select("Server", ["", "Server"])], checked: 1, pressed: 2 })), 4);
+  // Eine Vorgabe, die nicht der erste Eintrag ist („Nächste 90 Tage“), zählt nicht als gesetzter Filter.
+  assert.equal(activeFilters(box({ selects: [select("90", ["30", "90"], "90")] })), 0);
+  assert.equal(activeFilters(box({ selects: [select("30", ["30", "90"], "90")] })), 1);
+  assert.equal(activeFilters(box({ selects: [select("", [])] })), 0);
+});
+
+test("foldItems: Umschalter und reine Beschriftungen bleiben stehen, Felder und Chipgruppen werden eingeklappt", () => {
+  const { foldItems } = loadStackMobile();
+  const el = (name, { is = [], has = [] } = {}) => ({ name, matches: (sel) => is.some((s) => sel.split(", ").includes(s)), querySelector: (sel) => (has.some((s) => sel.split(", ").includes(s)) ? {} : null) });
+  const children = [
+    el("segmente", { is: [".segmented"] }), el("umschalter-hülle", { has: [".segmented"] }), el("beschriftung"),
+    el("auswahl", { is: ["select"] }), el("kästchen", { has: ["input"] }), el("chips", { has: [".chip"] }),
+  ];
+  assert.deepEqual([...foldItems({ children })].map((c) => c.name), ["auswahl", "kästchen", "chips"]);
+});
+
+test("Wischreihen (Reiter, Chips) halten absolut stehenden Vorlesetext fest, sonst wird die Seite so breit wie die Reihe", () => {
+  const css = fs.readFileSync(path.join(__dirname, "tokens.css"), "utf8");
+  const rule = /\.tabs:not\(\.is-pills\),\s+\.tabs\.is-pills\.is-sub,\s+\.scroll-row \{([^}]*)\}/.exec(css);
+  assert.ok(rule, "Regel der Wischreihen gefunden");
+  assert.match(rule[1], /overflow-x: auto/);
+  assert.match(rule[1], /position: relative/);
+});

@@ -1,6 +1,6 @@
 "use strict";
 // Zähler für die Reiter der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28):
-// GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }. Eigene, kleine Datei statt
+// GET /api/customers/:id/tab-counts → { geraete, tickets, alarme, agenten }. Eigene, kleine Datei statt
 // eines weiteren Blocks in server.js aus demselben Grund wie device-file-routes.js: server.js
 // ruft am Dateiende initDb()/app.listen() auf und lässt sich in keinem Test laden (siehe dort).
 //
@@ -19,6 +19,9 @@
 // Kunde › Geräte — Doku-Geräte, Schrankgeräte ohne Doku-Datensatz (F1) und, mit rmm.view, Agenten
 // ohne Gerät (gesperrte/abgemeldete nicht, wie device-list-merge.js). Ein unbekannter oder
 // gelöschter Kunde ergibt null (Route: 404) statt 0/0.
+//
+// agenten (2026-12-23): Agenten dieses Kunden, ohne gesperrte und abgemeldete. Daran entscheidet die Kundenseite, ob sie die
+// Reiter Alarme, Patching und Software zeigt (dokuNav.visibleCustomerTabs) – ohne Agent sind sie leer. Wie alarme null ohne rmm.view.
 async function computeTabCounts(pool, customerId, opts = {}) {
   const includeAlarme = opts.canSeeAlarme !== false;
   const { rows } = await pool.query(
@@ -30,13 +33,14 @@ async function computeTabCounts(pool, customerId, opts = {}) {
            AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text)) AS schrank
        ${includeAlarme ? `, (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = $1 AND a.general_device_id IS NULL
                                 AND a.status NOT IN ('revoked', 'disabled')) AS nur_agent
+         , (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = $1 AND a.status NOT IN ('revoked', 'disabled')) AS agenten
          , (SELECT count(*)::int FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open','acknowledged')) AS alarme` : ""}`,
     [customerId]
   );
   const row = rows[0] || { geraete: 0, alarme: 0 };
   if (row.found === false) return null;
   const geraete = (row.geraete || 0) + (row.schrank || 0) + (includeAlarme ? row.nur_agent || 0 : 0);
-  return { geraete, tickets: null, alarme: includeAlarme ? row.alarme || 0 : null };
+  return { geraete, tickets: null, alarme: includeAlarme ? row.alarme || 0 : null, agenten: includeAlarme ? row.agenten || 0 : null };
 }
 
 function register(app, { pool, hasPermission }) {

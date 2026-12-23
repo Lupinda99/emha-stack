@@ -18,7 +18,7 @@ export const flows = [
       await page.getByRole("heading", { level: 1, name: customer.name }).waitFor();
       // Der Reiter im Kundenrahmen, nicht der gleichnamige Eintrag der Seitenleiste.
       await page.locator(".customer-tabs").getByRole("link", { name: /^Geräte/ }).waitFor();
-      await page.getByRole("link", { name: "IT-Doku" }).waitFor();
+      await page.locator(".customer-tabs").getByRole("link", { name: "Netzwerk", exact: true }).waitFor();
     },
   },
   {
@@ -71,7 +71,7 @@ export const flows = [
       assert(deleted.status() === 204, `Papierkorb: HTTP ${deleted.status()}`);
       trashed = true;
 
-      // Der Papierkorb des Kunden führt das Gerät auf (Werkzeuge ▸ Papierkorb der IT-Doku).
+      // Der Papierkorb des Kunden führt das Gerät auf (Reiter Netzwerk, Mehr ▸ Papierkorb).
       await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku`, { waitUntil: "domcontentloaded" });
       await page.locator("#ctabs-btn").click();
       await page.locator("#itdoku-trash-btn").click();

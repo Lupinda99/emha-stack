@@ -241,6 +241,12 @@ test("Leere Zustände: deutsch, mit Zeichen wo es gut ist", () => {
   assert.equal(O.patchEmptyText({ status: "pending", q: "kb", category: "" }), "Kein Update passt zu Suche oder Filter.");
   assert.equal(O.softwareEmptyText({ filter: "vulns", q: "" }), "✓ Keine bekannten Schwachstellen.");
   assert.equal(O.softwareEmptyText({ filter: "all", q: "x" }), "Kein Programm passt zur Suche.");
+  // Hat noch nichts gemessen (kein Gerät mit Agent), steht da kein „✓“ (2026-12-23).
+  const none = { pending: 0, installed: 0, failed: 0, rejected: 0 };
+  assert.match(O.patchEmptyText({ status: "pending", q: "", category: "" }, none), /^Keine Updates gemeldet\. Die Angaben kommen von Geräten mit Agent/);
+  assert.equal(O.patchEmptyText({ status: "pending", q: "", category: "" }, { ...none, installed: 12 }), "✓ Keine ausstehenden Updates.");
+  assert.match(O.softwareEmptyText({ filter: "vulns", q: "" }, { all: 0, updates: 0, vulns: 0 }), /^Noch kein Softwarebestand/);
+  assert.equal(O.softwareEmptyText({ filter: "vulns", q: "" }, { all: 40, updates: 0, vulns: 0 }), "✓ Keine bekannten Schwachstellen.");
   assert.match(O.activityEmptyText({ kind: "all" }), /nichts geschehen/);
   assert.match(O.activityEmptyText({ kind: "alerts" }), /dazu nichts/);
   assert.equal(O.activityEmptyText({ kind: "all", days: null }), "Hier ist noch nichts geschehen.");
@@ -522,4 +528,56 @@ test("Geräte-Überblick: Karte „Zuletzt am Gerät“ mit den letzten 5 Gerät
   assert.ok(card.includes('typeof renderDeviceRecentCard !== "function"') && card.includes("!ctx.rmm") && card.includes('ctx.kind !== "device"'), "nur mit rmm.view, an einem Doku-Gerät und mit geladenem Skript");
   const overview = dp.slice(dp.indexOf("function dpRenderOverview("), dp.indexOf("function dpAgentShortcutsHtml"));
   assert.ok(overview.includes("dpRecentCardHtml(ctx)") && overview.includes('renderDeviceRecentCard(recentCard, ctx.customerId, ctx.dev)'));
+});
+
+test("Kabel eines Tages werden ein Eintrag: Zahl je Handlung, Schränke, Person; aufgeklappt jedes Kabel", () => {
+  const now = new Date("2026-12-23T18:00:00Z");
+  const cable = (sub, at, title, detail = "Schrank Verteiler 1", o = {}) => ({ at, kind: "changes", level: "info", sub: `cable.${sub}`, title, detail, actor: "du", customerId: 52, customerName: "Muster GmbH", ...o });
+  const other = { at: "2026-12-23T12:00:00Z", kind: "changes", level: "info", title: "Gerät „X“ geändert", detail: "", actor: "du", customerId: 52 };
+  const rows = [
+    cable("created", "2026-12-23T14:59:00Z", "Kabel gesteckt: B Port 7 ↔ S Port 21"),
+    cable("moved", "2026-12-23T14:54:00Z", "Kabel umgesteckt: C Port 1 ↔ S Port 2", "Umgesteckt: C Port 1 → S Port 2 · Schränke Verteiler 1 und Verteiler 2"),
+    other,
+    cable("deleted", "2026-12-23T11:00:00Z", "Kabel getrennt: A Port 1 ↔ S Port 1", "Schrank Verteiler 1 · über den Assistenten"),
+    cable("created", "2026-12-22T11:00:00Z", "Kabel gesteckt: A Port 9 ↔ S Port 9"),
+  ];
+  const items = O.groupActivityRows(rows);
+  assert.equal(items.length, 3, "ein Bündel für heute, der andere Eintrag, das eine Kabel von gestern");
+  assert.equal(items[0].rows.length, 3);
+  assert.equal(items[2].row, rows[4], "ein einzelnes Kabel bleibt ein gewöhnlicher Eintrag");
+  const html = O.activityListHtml(rows, C, now);
+  assert.ok(html.includes("<b>3 Kabel: 1 gesteckt, 1 getrennt, 1 umgesteckt</b>"));
+  assert.ok(html.includes('<span class="feed-group-meta">Verteiler 1, Verteiler 2 · du</span>'), "Schränke einmal, ohne den Zusatz des Assistenten");
+  assert.ok(html.includes("Kabel getrennt: A Port 1 ↔ S Port 1"));
+  // Andere Person, anderer Kunde: eigenes Bündel bzw. einzeln.
+  assert.ok(O.groupActivityRows([rows[0], { ...rows[1], actor: "Kollege" }]).every((x) => x.row));
+  assert.ok(O.groupActivityRows([rows[0], { ...rows[1], customerId: 53 }]).every((x) => x.row));
+  // Ein Schrank, dessen Name „ und “ enthält, bleibt ganz; Einträge mit dem alten Zusatz „Schrank EG › B, Port 7 ↔ …“ nennen nur den Schrank am Ende.
+  const place = (detail) => O.activityListHtml([1, 2].map((n) => cable("created", "2026-12-23T14:00:00Z", `Kabel gesteckt: B Port ${n} ↔ S Port ${n}`, detail)), C, now);
+  assert.ok(place("Schrank Lager und Versand").includes('<span class="feed-group-meta">Lager und Versand · du</span>'));
+  assert.ok(place("Schrank EG › B, Port 7 ↔ Schrank EG › Aruba · Schrank EG").includes('<span class="feed-group-meta">EG · du</span>'));
+  // limit zählt Einträge nach dem Bündeln.
+  assert.equal((O.activityListHtml(rows, C, now, { limit: 1 }).match(/data-group="3"/g) || []).length, 1);
+  assert.ok(!O.activityListHtml(rows, C, now, { limit: 1 }).includes("Gerät „X“"));
+});
+
+test("Import: dreißig Geräte einer Minute sind ein Eintrag; gemischte Quellen heißen nur „Import“", () => {
+  const now = new Date("2026-12-23T18:00:00Z");
+  const imp = (n, src, sub = "import.general_device.created") => ({ at: "2026-12-23T11:09:00Z", kind: "changes", level: "info", sub, title: `Gerät „PC-${n}“ angelegt`, detail: src, actor: "du", customerId: 52 });
+  const same = O.activityListHtml([1, 2, 3].map((n) => imp(n, "Import via Netzwerk-Scan")), C, now);
+  assert.ok(same.includes("<b>3 Geräte angelegt</b>") && same.includes('<span class="feed-group-meta">Import via Netzwerk-Scan · du</span>'));
+  const mixed = O.activityListHtml([imp(1, "Import via X (AD)"), imp(2, "Import via X (Drucker)")], C, now);
+  assert.ok(mixed.includes('<span class="feed-group-meta">Import · du</span>'));
+  assert.ok(O.activityListHtml([imp(1, "Import via X", "import.gibt_es_nicht.updated"), imp(2, "Import via X", "import.gibt_es_nicht.updated")], C, now).includes("<b>2 Einträge geändert</b>"));
+  // Das Bündel nennt nicht das Gerät seiner ersten Zeile; im Verlauf eines Geräts bleibt jeder Abgleich ein eigener Eintrag.
+  const two = [1, 2].map((n) => ({ ...imp(n, "Import via Netzwerk-Scan"), device: "g17", deviceName: "PC-17" }));
+  assert.ok(O.activityListHtml(two, C, now).includes('<span class="feed-group-meta">Import via Netzwerk-Scan · du</span>'));
+  assert.ok(!O.activityListHtml(two, D, now).includes("feed-group"));
+});
+
+test("Person: „du“ fehlt nicht, nur weil das Detail diese Buchstaben enthält; ein Name im Detail steht nicht doppelt", () => {
+  const now = new Date("2026-12-23T18:00:00Z");
+  const row = (detail, actor) => ({ at: "2026-12-23T12:00:00Z", kind: "changes", level: "info", title: "Lizenz „X“ geändert", detail, actor, customerId: 52 });
+  assert.match(O.activityListHtml([row("Geändert: Produkt", "du")], C, now), /Geändert: Produkt · du<\/p>/);
+  assert.doesNotMatch(O.activityListHtml([row("Quelle Patchverwaltung", "Patchverwaltung")], C, now), /Patchverwaltung · Patchverwaltung/);
 });

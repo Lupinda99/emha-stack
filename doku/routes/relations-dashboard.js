@@ -2,13 +2,12 @@
 // Aus server.js ausgelagert (Vereinfachung Welle 3, M7). Registriert an genau der Stelle, an der der
 // Block in server.js stand (Routen- und Middleware-Reihenfolge unverändert). Abhängigkeiten kommen
 // über `deps` (Getter in server.js); `deps.X` = erst beim Aufruf aufgelöst (dort später angelegt).
-const fieldValidate = require("../lib/field-validate");
 const overviewText = require("../lib/rmm-overview-text");
 const deviceAudit = require("../lib/device-audit");
 const assetsRoutes = require("../assets-routes");
 
 module.exports = function register(app, deps) {
-  const { CUSTOMER_COLUMNS, currentUser, customerNameOf, expiringLicenseRows, hasPermission, logAudit, pool } = deps;
+  const { CUSTOMER_COLUMNS, currentUser, customerNameOf, expiringCredentialRows, expiringLicenseRows, hasPermission, logAudit, pool } = deps;
 
   // --- Geräte-Beziehungen (2026-09-15) ---
   // "Eine kleine Variante" by explicit request: a flat, directed A→B list with a short label, shown
@@ -104,7 +103,7 @@ module.exports = function register(app, deps) {
     if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const recentRmmFilter = deviceAudit.feedWhere({ rmm: hasPermission(req, "rmm.view") });
 
-    const [locationsRes, countsRes, unassignedRes, typesRes, expiringRes, recentRes, tagsRes] = await Promise.all([
+    const [locationsRes, countsRes, unassignedRes, typesRes, due, recentRes, tagsRes] = await Promise.all([
       pool.query(
         `SELECT l.id, l.name, l.notes,
               (SELECT count(*)::int FROM racks r WHERE r.location_id = l.id) AS rack_count,
@@ -119,9 +118,6 @@ module.exports = function register(app, deps) {
         `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) AS devices,
          (SELECT count(*)::int FROM rmm_sync_suggestions WHERE customer_id = $1 AND status = 'pending') AS pending_suggestions,
-         (SELECT count(*)::int FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open','acknowledged')) AS open_alerts,
-         (SELECT severity FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open','acknowledged')
-            ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END LIMIT 1) AS worst_alert,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1) AS users,
          (SELECT count(*)::int FROM licenses WHERE customer_id = $1) AS licenses,
          -- Provider sind seit Migration 021 Zugänge der Kategorie "provider". Der Schlüssel heißt
@@ -155,22 +151,15 @@ module.exports = function register(app, deps) {
        FROM general_devices WHERE customer_id = $1 GROUP BY 1 ORDER BY n DESC, 1`,
         [customerId]
       ),
-      // Same guard as /api/licenses/expiring: ablaufdatum is free text in older rows, and one
-      // malformed value (even "2026-02-30", which passes a plain regex) must not 500 the dashboard.
-      pool.query(
-        `SELECT id, produkt, lizenz, ablaufdatum, installiert_auf,
-              (${fieldValidate.safeDateSql("ablaufdatum")} - CURRENT_DATE) AS days_left
-       FROM licenses
-       WHERE customer_id = $1
-         AND ${fieldValidate.safeDateSql("ablaufdatum")} <= (CURRENT_DATE + INTERVAL '90 days')
-       ORDER BY ablaufdatum ASC LIMIT 8`,
-        [customerId]
-      ),
+      // „Läuft ab“ und die Zeile „Abläufe“: alle Fristen des Kunden (Assets, Lizenzen, Zugänge, Microsoft 365, Garantien), dieselbe
+      // Zusammenstellung wie die Seite #/fristen, auf die „Alle n“ führt.
+      assetsRoutes.collectAblaufItems(pool, { days: 90, customerId, expiringLicenses: expiringLicenseRows, expiringCredentials: expiringCredentialRows }),
       // „Letzte Änderungen": ohne rmm.view keine RMM-Einträge (Befehle, Alarme, Agenten …) — dieselbe Regel wie
-      // der Verlauf auf der Geräteseite (lib/device-audit.js), im SQL, damit trotzdem acht Zeilen kommen.
+      // der Verlauf auf der Geräteseite (lib/device-audit.js), im SQL, damit trotzdem genug Zeilen kommen. 250 statt der gezeigten acht:
+      // die Oberfläche bündelt die Kabel eines Tages zu einem Eintrag. Ein Stapel hat bis zu 200, und dahinter soll noch etwas anderes stehen.
       pool.query(
         `SELECT id, entity_type, entity_name, action, detail, result, actor, created_at FROM audit_log
-       WHERE customer_id = $1${recentRmmFilter ? ` AND ${recentRmmFilter}` : ""} ORDER BY created_at DESC LIMIT 8`,
+       WHERE customer_id = $1${recentRmmFilter ? ` AND ${recentRmmFilter}` : ""} ORDER BY created_at DESC LIMIT 250`,
         [customerId]
       ),
       pool.query(
@@ -180,27 +169,18 @@ module.exports = function register(app, deps) {
       ),
     ]);
 
-    // Ablauf-Kachel (2026-09-21): dieselben 90 Tage, aber über BEIDE Quellen — die Lizenzen oben sind
-    // auf acht Zeilen begrenzt (Anzeige), die Kachel braucht die echte Gesamtzahl. Die vollständige
-    // Liste steht unter #/ablauf; hier stehen nur die Zahl und die nächsten paar Asset-Termine.
-    const [licenseExpiries, assetExpiries] = await Promise.all([
-      expiringLicenseRows(90, customerId),
-      assetsRoutes.expiringAssets(pool, { days: 90, customerId }),
-    ]);
-
     res.json({
       customer: customerRes.rows[0],
       locations: locationsRes.rows,
       counts: { ...countsRes.rows[0], devices_without_location: unassignedRes.rows[0].n },
       deviceTypes: typesRes.rows,
-      expiringLicenses: expiringRes.rows,
       expiring: {
-        days: 90,
-        total: licenseExpiries.length + assetExpiries.length,
-        assets: assetExpiries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8),
+        days: 90, total: due.length, overdue: due.filter((x) => x.daysLeft < 0).length,
+        licensesSoon: due.filter((x) => x.kind === "license" && x.daysLeft <= 30).length,
+        items: due.slice(0, 8).map(({ kind, id, typeName, title, field, daysLeft, url }) => ({ kind, id, typeName, title, field, daysLeft, url })),
       },
       // Die Zeile „Letzte Änderungen" als deutscher Satz — dieselben Texte wie der Feed der Aktivitäten (lib/rmm-overview-text.js), nie „command-created".
-      recent: recentRes.rows.map((r) => { const a = overviewText.auditActivity(r); return { ...r, title: a.title, text_detail: a.detail }; }),
+      recent: recentRes.rows.map((r) => { const a = overviewText.auditActivity(r); return { ...r, title: a.title, text_detail: a.detail, sub: a.sub }; }),
       topTags: tagsRes.rows,
     });
   });

@@ -9,11 +9,14 @@ const express = require("express");
 
 let server, base;
 let central = new Set();
+let rmmView = true;
+const pick = ({ devicesTotal, agentsTotal, agentsOffline, openAlerts, pendingSuggestions }) => ({ devicesTotal, agentsTotal, agentsOffline, openAlerts, pendingSuggestions });
 const calls = [];
 const rows = new Map([[7, { id: 7, name: "Alt GmbH", notes: "" }]]);
 
 const pool = {
   async query(sql, params = []) {
+    if (/AS devices_total/.test(sql)) return { rows: [{ id: 7, devices_total: 5, agents_total: 3, agents_offline: 1, open_alerts: 2, pending_suggestions: 4, expiring_licenses: 0, credentials_due: 0 }] };
     if (/SELECT name FROM customers WHERE id/.test(sql)) {
       const r = rows.get(Number(params[0]));
       return { rows: r ? [{ name: r.name }] : [] };
@@ -34,10 +37,11 @@ const pool = {
 before(async () => {
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => { req.scope = require("@emha/stack-core/stack-scope").SYSTEM; next(); });
   require("./routes/customers")(app, {
     SERVICE_READY: true, CUSTOMERS_URL: "http://customers.test", CustomersUnavailableError: class extends Error {},
     UPLOAD_DIR: "/nonexistent", currentUser: () => "azubi", deleteAttachmentsFor: async () => {},
-    isAdminReq: () => false, logAudit: async () => {}, pool, requirePermission: () => true,
+    isAdminReq: () => false, logAudit: async () => {}, pool, requirePermission: () => true, hasPermission: (_req, key) => key === "rmm.view" && rmmView,
     hasCentralPermission: async (_req, key) => central.has(key),
     stackPerms: { labelOf: (k) => k },
     sync: {
@@ -56,6 +60,15 @@ const send = async (method, path, body) => {
   const res = await fetch(base + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   return { status: res.status, body: await res.json().catch(() => null) };
 };
+
+test("GET /api/customer-risks: Agenten und Alarme nur mit rmm.view, sonst null statt einer Zahl", async () => {
+  const get = async () => (await (await fetch(`${base}/api/customer-risks`)).json()).risks[0];
+  rmmView = true;
+  assert.deepEqual(pick(await get()), { devicesTotal: 5, agentsTotal: 3, agentsOffline: 1, openAlerts: 2, pendingSuggestions: 4 });
+  rmmView = false;
+  assert.deepEqual(pick(await get()), { devicesTotal: 5, agentsTotal: null, agentsOffline: null, openAlerts: null, pendingSuggestions: 4 });
+  rmmView = true;
+});
 
 test("POST /api/customers ohne customers.anlegen → 403, nichts zentral angelegt", async () => {
   const r = await send("POST", "/api/customers", { name: "Neu GmbH" });

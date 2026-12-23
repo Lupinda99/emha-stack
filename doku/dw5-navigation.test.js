@@ -52,7 +52,7 @@ test("DK-01: der Überblick heißt RMM-Lagebild, die Seitenleiste führt ihn unt
   // aktive Markierung: die Seite „Kunden mit Agent“ gehört zum Lagebild
   assert.equal(M.activeNav("#/rmm/kunden").key, "dashboard");
   const src = fs.readFileSync(path.join(__dirname, "public", "rmm-dashboard-ui.js"), "utf8");
-  assert.match(src, /href="#\/rmm\/kunden">Alle Zahlen je Kunde nebeneinander<\/a>/);
+  assert.match(src, /class="card-foot[^"]*"><a href="#\/rmm\/kunden">Alle Zahlen je Kunde nebeneinander<\/a>/, "als Link erkennbar, nicht als Zeilenname");
 });
 
 test("TX-08/DK-08: zwei verschiedene Ziele heißen verschieden – „RMM für diesen Kunden“ (je Kunde) und „RMM-Einstellungen (alle Kunden)“ (Seitenleiste)", () => {
@@ -89,7 +89,7 @@ test("DK-09: IT-Doku zeigt keinen Zugänge-Unterreiter mehr, die Route und die V
   const tabs = fs.readFileSync(path.join(__dirname, "public", "app-itdoku-tabs.js"), "utf8");
   assert.doesNotMatch(tabs, /key: "access-credentials", label: "Zugänge"/);
   const it = fs.readFileSync(path.join(__dirname, "public", "app-itdoku.js"), "utf8");
-  assert.match(it, /k !== "general-devices" && k !== "access-credentials"/);
+  assert.doesNotMatch(it, /itdoku-tabs/, "keine zweite Reiterreihe mehr");
   assert.match(it, /async function renderCustomerAccess\(customerId, openId\)/);
   const app = require("./test/app-source").appSource();
   assert.match(app, /parts\[2\] === "zugaenge"\)\s*return dispatchRoute\(withCustomerTabs\(parts\[1\], "zugaenge", renderCustomerAccess/);

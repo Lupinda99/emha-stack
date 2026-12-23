@@ -359,7 +359,7 @@ function expiryWord(daysLeft) {
   return `läuft ab in ${daysLeft} Tagen`;
 }
 
-// Dieselbe tagebasierte Einstufung, die app.js (expiryClass) und lookup für SSL benutzen.
+// Dieselbe tagebasierte Einstufung wie in der Oberfläche (expiryDateHtml, coTimeLeftHtml) und in lookup für SSL.
 function expiryLevel(daysLeft) {
   if (daysLeft === null || daysLeft === undefined) return "";
   if (daysLeft < 0) return "abgelaufen";

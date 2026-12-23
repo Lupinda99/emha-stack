@@ -135,7 +135,7 @@ test("Seite: Kopf mit H1 und Einleitung über den Reitern, Kundenfilter, Abdecku
   assert.match(html, /<option value="7" selected>Muster GmbH<\/option>/);
   assert.ok(html.includes("RMM-Abdeckung:</strong> 12/15 Geräte · 3 ohne Agent"));
   assert.ok(html.includes("Nur lesend"));
-  assert.ok(!/<button/.test(html));
+  assert.ok(!/<button(?![^>]*data-intro-more)/.test(html), "nur „Mehr dazu“ in der Einleitung, keine Aktion");
   const edit = U.pageHtml({ tab: "geraete", customerId: null }, { ...data, coverageText: "", rights: { edit: true, enroll: true } }, { dateTime: fmt });
   assert.ok(!edit.includes("Nur lesend"));
   assert.ok(edit.includes("Enrollment vorbereiten"));

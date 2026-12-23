@@ -260,7 +260,7 @@ if (!enabled) {
     assert.equal(eintrag.entityType, "device");
     assert.equal(eintrag.entityName, "PP-01");
     assert.equal(eintrag.action, "updated");
-    assert.equal(eintrag.detail, `Port ${ports[0].port_number} beschriftet`);
+    assert.equal(eintrag.detail, `Port ${ports[0].port_number} beschriftet · Schrank Serverraum`);
     assert.equal(eintrag.actor, "tester");
     // Die Beschriftung selbst steht NICHT im Verlauf — sie kann alles enthalten, auch einen Namen.
     assert.ok(!JSON.stringify(eintrag).includes("Büro 1 links"));

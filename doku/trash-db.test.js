@@ -888,6 +888,7 @@ if (!enabled) {
     assert.equal((await portsOf(sw)).length, 2);
     assert.equal((await db.pool.query(`SELECT 1 FROM connections WHERE id = $1`, [conn])).rows.length, 1);
     assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'device' AND a_id = $1`, [sw])).rows.length, 1);
+    assert.equal(audit.filter((x) => x.action === "restored").pop().detail, "Schrank Rack E", "der Verlauf nennt den Schrank");
   });
 
   test("Verbindung: einzeln zurück; ist ein Port inzwischen belegt, 409", async () => {
@@ -906,6 +907,7 @@ if (!enabled) {
     assert.equal((await json("POST", `/api/trash/${await trashIdOf("connections", conn)}/restore`)).status, 200);
     const { rows } = await db.pool.query(`SELECT note, vlan FROM connections WHERE id = $1`, [conn]);
     assert.deepEqual(rows[0], { note: "wichtig", vlan: 20 });
+    assert.equal(audit.filter((x) => x.action === "restored").pop().detail, "Schrank Rack F");
   });
 
   test("purgeTrash entfernt auch die Anhang-Dateien der Rack-Geräte eines Schranks", async () => {

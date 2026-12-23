@@ -125,8 +125,7 @@ function expiryBadgeHtml(entry) {
 
 async function renderAssetsSection(container, customerId) {
   const state = assetListStateFor(customerId);
-  // Auf der Kundenseite (Reiter „Lizenzen & Verträge") stehen Anlegen, CSV und Asset-Typen im
-  // Mehr-Menü des Seitenkopfs (Gruppe „Verträge & Dienste") — ein Menümuster für ganz doku.
+  // Auf der Kundenseite stehen „Asset anlegen" als Hauptknopf, CSV und Asset-Typen im Mehr-Menü des Kopfs.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
   container.innerHTML = loadingTextHtml("Lädt Assets …");
   const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
@@ -159,17 +158,9 @@ async function renderAssetsSection(container, customerId) {
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
           <span class="muted">${assetCountLabel(data, state)}</span>
-          <span class="cluster"${itDokuHost ? ' style="display:none"' : ""}>
-            ${
-              activeType && !state.showDeleted && can("doku.export")
-                ? `<a class="btn btn-ghost btn-sm" href="/api/customers/${customerId}/assets/export.csv?type=${activeType.id}" download>CSV</a>`
-                : ""
-            }
-            ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="asset-new-btn">+ Neues Asset</button>` : ""}
-          </span>
+          ${listSortControlVisible(data.items, state) ? listSortControlHtml(ASSET_SORT_OPTIONS, state) : ""}
+          <span class="hint">${escapeHtml(ASSET_SECRET_HINT)}</span>
         </div>
-        ${listSortControlVisible(data.items, state) ? listSortControlHtml(ASSET_SORT_OPTIONS, state) : ""}
-        <p class="hint doc-hint">${escapeHtml(ASSET_SECRET_HINT)}</p>
         ${assetListHtml({ ...data, items: sortListItems(data.items, state, assetSortValue) }, customerId, state, activeType)}
       </div>
     </div>`;
@@ -205,12 +196,8 @@ async function renderAssetsSection(container, customerId) {
     state.showDeleted = !state.showDeleted;
     reload();
   });
-  container.querySelector("#asset-new-btn")?.addEventListener("click", () =>
-    openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload)
-  );
-  container.querySelector("#asset-new-empty")?.addEventListener("click", () =>
-    openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload)
-  );
+  const newAsset = () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload);
+  container.querySelector("#asset-new-empty")?.addEventListener("click", newAsset);
   container.querySelector("#asset-filter-reset")?.addEventListener("click", () => {
     state.q = "";
     state.typeId = "";
@@ -221,10 +208,10 @@ async function renderAssetsSection(container, customerId) {
     const writable = meState.canWrite && !state.showDeleted;
     setItDokuTabActions({
       token: tabToken ?? undefined,
+      primary: writable ? { label: "Asset anlegen", run: newAsset } : null,
       key: "assets",
-      groupLabel: "Verträge & Dienste",
+      groupLabel: "Assets",
       items: [
-        writable && { label: "Asset anlegen", run: () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload) },
         activeType && !state.showDeleted && can("doku.export") && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
         meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/einstellungen/asset-typen" },
       ],
@@ -874,31 +861,30 @@ async function renderAblaufView(query) {
   const soon = data.items.filter((i) => i.daysLeft >= 0 && i.daysLeft <= 30).length;
 
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Fristen"], title: "Fristen", introHtml: `Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
-          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugängen und das Garantieende der Geräte, über alle Kunden.`, actions: `${meState.isAdmin ? `<a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a>` : ""}`, })}
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Fristen"], title: "Fristen", introHtml: `Was bei allen Kunden abläuft oder abgelaufen ist.`, actions: `${meState.isAdmin ? `<a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a>` : ""}`, })}
 
-    <form class="toolbar ablauf-filter" id="ablauf-filter">
-      <label for="ablauf-tage">Zeitraum</label>
-      <select id="ablauf-tage">
-        ${ABLAUF_RANGES.map((d) => `<option value="${d}" ${d === days ? "selected" : ""}>${d} Tage</option>`).join("")}
+    <form class="list-toolbar is-dense" id="ablauf-filter" data-filter-fold><div class="list-toolbar-filters">
+      <label for="ablauf-tage" class="sr-only">Zeitraum</label>
+      <select id="ablauf-tage" data-default="90">
+        ${ABLAUF_RANGES.map((d) => `<option value="${d}" ${d === days ? "selected" : ""}>Nächste ${d} Tage</option>`).join("")}
       </select>
-      <label for="ablauf-kunde">Kunde</label>
+      <label for="ablauf-kunde" class="sr-only">Kunde</label>
       <select id="ablauf-kunde">
         <option value="">Alle Kunden</option>
         ${(customerData.customers || [])
           .map((c) => `<option value="${c.id}" ${String(c.id) === String(customerId) ? "selected" : ""}>${escapeHtml(c.name)}</option>`)
           .join("")}
       </select>
-      <label for="ablauf-art">Art</label>
+      <label for="ablauf-art" class="sr-only">Art</label>
       <select id="ablauf-art">
-        <option value="" ${art === "" ? "selected" : ""}>Assets, Lizenzen, Zugänge und Garantien</option>
+        <option value="" ${art === "" ? "selected" : ""}>Alle Arten</option>
         <option value="asset" ${art === "asset" ? "selected" : ""}>nur Assets</option>
         <option value="license" ${art === "license" ? "selected" : ""}>nur Lizenzen</option>
         <option value="credential" ${art === "credential" ? "selected" : ""}>nur Zugänge</option>
         <option value="m365" ${art === "m365" ? "selected" : ""}>nur Microsoft-365-Verlängerungen</option>
         <option value="warranty" ${art === "warranty" ? "selected" : ""}>nur Garantien (Geräte)</option>
       </select>
-    </form>
+    </div></form>
 
     <div class="kpi-grid">
       ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/fristen", sub: `in ${days} Tagen` })}
@@ -925,8 +911,8 @@ async function renderAblaufView(query) {
              <p>In den nächsten ${days} Tagen steht bei dieser Auswahl kein Termin an.
                 Ablauffelder legt ein Administrator je Asset-Typ fest.</p>
            </div>`
-        : `<div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Datum</th><th>Zustand</th><th>Kunde</th><th>Was</th><th>Art</th><th>Feld</th><th>Erinnerung</th></tr></thead>
+        : `<div class="table-wrap is-framed"><table class="data-table is-dense" id="ablauf-table">
+      <thead><tr><th>Datum</th><th>Zustand</th><th>Kunde</th><th>Was</th><th>Art</th><th>Erinnerung</th></tr></thead>
       <tbody>
         ${data.items
           .map(
@@ -935,8 +921,7 @@ async function renderAblaufView(query) {
           <td><span class="${expiryLevelClass(i.level)}">${escapeHtml(i.word)}</span></td>
           <td><a href="#/kunden/${i.customerId}">${escapeHtml(i.customer)}</a></td>
           <td><a href="#${escapeHtml(i.url)}">${escapeHtml(i.title)}</a></td>
-          <td>${assetIconHtml(i.icon, 13)} ${escapeHtml(i.typeName)}</td>
-          <td class="muted">${escapeHtml(i.field)}</td>
+          <td><span>${assetIconHtml(i.icon, 13)} ${escapeHtml(i.typeName)} <span class="muted">· ${escapeHtml(i.field)}</span></span></td>
           <td class="ablauf-erinnerung-zelle">${reminderBadgeHtml(i)} ${reminderEditButtonHtml(i)}</td>
         </tr>`
           )

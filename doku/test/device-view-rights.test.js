@@ -33,7 +33,7 @@ test("N1: alle RMM-Hintergrundaufrufe der Geräteseite hängen an can(rmm.view)"
   // Reiter-Inhalte mit RMM-Abrufen nur, wenn der Reiter/Unterpunkt existiert (Recht in dpCaps).
   assert.match(fnBody(page, "dpCaps"), /rmm: ctx\.rmm/);
   assert.match(fnBody(page, "dpLoadSparks"), /if \(!ctx\.rmm \|\| !ctx\.agent/);
-  assert.match(fnBody(page, "dpRenderDoku"), /if \(ctx\.rmm\) \{\s*const snmp[\s\S]{0,80}mountDeviceSnmp/);
+  assert.match(fnBody(page, "dpWireDoku"), /if \(ctx\.rmm\) \{\s*const snmp[\s\S]{0,80}mountDeviceSnmp/);
   // Details › Leistung/Virenschutz/Datensicherung, Einstellungen › Richtlinie/Wartung verlangen rmm.
   for (const key of ["leistung", "virenschutz", "datensicherung", "richtlinie", "wartung"]) {
     assert.match(page, new RegExp(`\\{ key: "${key}",[^}]*need: \\[[^\\]]*"rmm"`), key);
@@ -73,7 +73,8 @@ test("N4: ohne Aktionsknopf heißt der Verlauf „Befehle ansehen“", () => {
 
 // Regressionslauf 2026-09-30 (F2): Compliance-Bericht nur mit rmm.view.
 test("F2: Eintrag Compliance-Bericht der Geräteliste (Menü „Werkzeuge“) hängt an can(rmm.view)", () => {
-  const bar = fnBody(table, "dtToolbarHtml");
+  // Seit 2026-12-23 im Kopf der Seite (dtHeadActionsHtml), nicht mehr in der Werkzeugleiste über der Tabelle.
+  const bar = fnBody(table, "dtHeadActionsHtml");
   assert.match(bar, /const rmm = can\("rmm\.view"\)/);
   assert.match(bar, /\.\.\.\(rmm \? \[\{ label: "Compliance-Bericht", href: `#\/kunden\/\$\{cid\}\/geraete\/bericht` \}\] : \[\]\)/);
   assert.match(bar, /rmm && can\("rmm\.enrollment\.manage"\) \? \[\{ label: "Agent installieren"/, "Agent installieren braucht weiter das Recht zur Installation");

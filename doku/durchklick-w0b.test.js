@@ -70,6 +70,9 @@ test("C: Rückfragen vor Test senden, Ausnahme entfernen, Beziehung entfernen, S
   assert.match(pub("rmm-device-ui.js"), /Bitte einen Grund für den Neustart angeben/);
 });
 
-test("F9: VLAN-Link heißt für Nur-Lesen „ansehen“", () => {
-  assert.match(app, /meState\.canWrite \? "VLANs bearbeiten" : "VLANs ansehen"/);
+test("VLANs werden im Netzwerk-Reiter gepflegt, kein Knopf führt mehr auf denselben Reiter zurück", () => {
+  const src = pub("app-itdoku-tabs.js");
+  assert.match(src, /openRecordEditDialog\(VLAN_RECORD_TYPE, customerId, null, redraw\)/);
+  assert.match(src, /meState\.canWrite \? `<div class="field-group-header">/, "ohne Schreibrecht kein „+ VLAN hinzufügen“");
+  assert.doesNotMatch(src, /href="#\/kunden\/\$\{customerId\}\/vlans"/);
 });

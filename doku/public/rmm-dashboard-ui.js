@@ -32,7 +32,7 @@ function rmmCustomerListCardHtml(sum) {
     <div class="card-scroll">${list.length
       ? `<ul class="stripe-list" id="rmm-cust-list">${list.map(rmmCustomerListRowHtml).join("")}</ul><p class="muted text-sm m-0" id="rmm-cust-none" hidden>Kein Kunde passt zur Suche.</p>`
       : `<div class="empty-state"><p>Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter „RMM für diesen Kunden“ › Agent installieren.</p><a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>`}</div>
-    ${list.length ? `<p class="text-sm m-0"><a class="row-link" href="#/rmm/kunden">Alle Zahlen je Kunde nebeneinander</a></p>` : ""}
+    ${list.length ? `<p class="card-foot text-sm"><a href="#/rmm/kunden">Alle Zahlen je Kunde nebeneinander</a></p>` : ""}
   </section>`;
 }
 
@@ -363,7 +363,7 @@ async function renderRmmCustomers(query) {
     ${rmmDashHead("kunden", { introHtml: `Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie im RMM-Lagebild. Jede Zahl führt in die passende Liste des Kunden.`, })}
     <div class="work-body dt-body">
       ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
-      <div class="list-toolbar dt-toolbar" role="search">
+      <div class="list-toolbar is-dense" role="search">
         <div class="list-toolbar-filters" id="rmm-cust-groups"></div>
         <div class="list-toolbar-search"><input type="search" id="rmm-cust-table-q" placeholder="Kunde suchen" aria-label="Kunden suchen" autocomplete="off"></div>
         <div class="list-toolbar-actions"><button type="button" class="btn-icon" id="rmm-cust-csv" title="Als CSV exportieren" aria-label="Als CSV exportieren">${rmmIcon("download", 16)}</button></div>

@@ -17,6 +17,9 @@
 // 2. Reiterleisten und .scroll-row-Reihen wischt man waagerecht (tokens.css); der aktive
 //    Eintrag wird ins Bild geholt, sobald er wechselt. Liegt links oder rechts noch etwas außerhalb,
 //    zeigt ein Rand-Verlauf das an (data-scroll-more, seit Welle 3) – auch an scrollenden .segmented.
+// 3. Filter einer Listen-Werkzeugleiste (.list-toolbar[data-filter-fold]) stehen hinter einem Knopf neben der Suche: Auswahl-
+//    felder, Kästchen und Chips füllten sonst den ersten Bildschirm, bevor die erste Zeile kam. Umschalter (.segmented) und Suche
+//    bleiben stehen, der Knopf nennt die Zahl der gesetzten Filter.
 // ============================================================================
 (function () {
   "use strict";
@@ -200,6 +203,63 @@
     }
   }
 
+  // --- Filter hinter einem Knopf (data-filter-fold) ---
+  // Was eingeklappt wird: alles mit einem Feld oder Chip in .list-toolbar-filters außer dem Umschalter.
+  const FOLD_CONTROL = "select, input, .chip";
+  function foldItems(box) {
+    return [...box.children].filter((el) => !el.matches(".segmented") && !el.querySelector(".segmented") && (el.matches(FOLD_CONTROL) || el.querySelector(FOLD_CONTROL)));
+  }
+  // Gesetzt: ein Auswahlfeld abseits seiner Vorgabe (data-default, sonst der erste Eintrag), ein Kästchen mit Haken, ein gedrückter Chip.
+  function activeFilters(box) {
+    let n = 0;
+    for (const s of box.querySelectorAll("select")) {
+      const first = s.options.length ? s.options[0].value : "";
+      const base = s.dataset.default !== undefined ? s.dataset.default : first;
+      if (s.value !== base) n++;
+    }
+    return n + box.querySelectorAll('input[type="checkbox"]:checked').length + box.querySelectorAll('.chip[aria-pressed="true"]').length;
+  }
+  // Offen bleibt, was offen war, auch wenn die Ansicht sich nach einer Auswahl neu zeichnet; auf einer anderen Seite ist wieder zu.
+  let foldOpenAt = null;
+  let foldCount = 0;
+  const herePath = () => location.pathname + location.hash.split("?")[0];
+  function drawFold(bar, btn, box) {
+    const open = foldOpenAt === herePath();
+    const n = activeFilters(box);
+    const label = btn.lastElementChild;
+    const text = n ? `Filter ${n}` : "Filter";
+    bar.toggleAttribute("data-filter-open", open);
+    // Knopf nur bei Änderung anfassen: neuer Text löst über den Beobachter unten den nächsten Durchlauf aus.
+    if (btn.getAttribute("aria-expanded") !== String(open)) btn.setAttribute("aria-expanded", String(open));
+    if (label.textContent !== text) label.textContent = text;
+  }
+  function fitFilters() {
+    for (const bar of document.querySelectorAll(".list-toolbar[data-filter-fold]")) {
+      const box = bar.querySelector(".list-toolbar-filters");
+      let btn = bar.querySelector(":scope > .list-filter-btn");
+      // Ein einzelnes Feld braucht keinen Knopf davor.
+      if (!box || foldItems(box).length < 2) { if (btn) btn.remove(); continue; }
+      if (!btn) {
+        if (!box.id) box.id = `list-filter-${++foldCount}`;
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-secondary list-filter-btn";
+        btn.setAttribute("aria-controls", box.id);
+        btn.innerHTML = `${window.stackIcon ? window.stackIcon("filter", 16) : ""}<span></span>`;
+        const draw = () => drawFold(bar, btn, box);
+        btn.addEventListener("click", () => { foldOpenAt = foldOpenAt === herePath() ? null : herePath(); draw(); });
+        // Nach der App: sie setzt aria-pressed und value in ihren eigenen Zuhörern.
+        for (const type of ["change", "click"]) box.addEventListener(type, () => requestAnimationFrame(draw));
+        bar.prepend(btn);
+      }
+      drawFold(bar, btn, box);
+    }
+  }
+  function unfoldFilters() {
+    for (const btn of document.querySelectorAll(".list-filter-btn")) btn.remove();
+    for (const bar of document.querySelectorAll("[data-filter-open]")) bar.removeAttribute("data-filter-open");
+  }
+
   // Apps bauen ihre Ansichten laufend neu (Hash-Routen, Filter, Nachladen). Ein Beobachter auf
   // dem ganzen Dokument, gebündelt auf einen Durchlauf je Bild — und nur solange die Handy-Grenze
   // gilt.
@@ -208,9 +268,11 @@
     if (pending) return;
     pending = requestAnimationFrame(() => {
       pending = 0;
+      if (!mq.matches) return;   // inzwischen über der Handy-Grenze (Drehen): apply() hat schon aufgeräumt
       fitTables();
       fitTabs();
       fitSegments();
+      fitFilters();
     });
   }
   const observer = new MutationObserver(schedule);
@@ -222,6 +284,7 @@
       observer.disconnect();
       unfitTables();
       clearEdges();
+      unfoldFilters();
     }
   }
 
@@ -235,5 +298,5 @@
   else start();
 
   // _test: reine Hilfsfunktionen für shared/mobile.test.js (kein Teil der Schnittstelle).
-  window.stackMobile = { refresh: schedule, _test: { headText, hasCardRoles, scrollEdges } };
+  window.stackMobile = { refresh: schedule, _test: { headText, hasCardRoles, scrollEdges, foldItems, activeFilters } };
 })();

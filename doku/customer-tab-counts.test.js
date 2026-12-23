@@ -34,13 +34,13 @@ function mockRes() {
 test("computeTabCounts: Kunde mit 2 Geräten + 1 offenem Alarm → tickets bleibt null (kein App-Aufruf vorhanden)", async () => {
   const pool = fakePool([[/FROM general_devices/, [{ geraete: 2, alarme: 1 }]]]);
   const counts = await computeTabCounts(pool, 7);
-  assert.deepEqual(counts, { geraete: 2, tickets: null, alarme: 1 });
+  assert.deepEqual(counts, { geraete: 2, tickets: null, alarme: 1, agenten: 0 });
 });
 
 test("computeTabCounts: kein Ergebnis → 0 statt eines Absturzes", async () => {
   const pool = fakePool([[/FROM general_devices/, []]]);
   const counts = await computeTabCounts(pool, 7);
-  assert.deepEqual(counts, { geraete: 0, tickets: null, alarme: 0 });
+  assert.deepEqual(counts, { geraete: 0, tickets: null, alarme: 0, agenten: 0 });
 });
 
 test("register(): GET /api/customers/:id/tab-counts liefert die Zähler als JSON", async () => {
@@ -49,7 +49,7 @@ test("register(): GET /api/customers/:id/tab-counts liefert die Zähler als JSON
   register(app, { pool });
   const res = mockRes();
   await app.routes.get["/api/customers/:id/tab-counts"]({ params: { id: "3" } }, res);
-  assert.deepEqual(res.body, { geraete: 5, tickets: null, alarme: 0 });
+  assert.deepEqual(res.body, { geraete: 5, tickets: null, alarme: 0, agenten: 0 });
 });
 
 test("register(): DB-Fehler → 500 statt eines Absturzes", async () => {
@@ -66,7 +66,7 @@ test("register(): DB-Fehler → 500 statt eines Absturzes", async () => {
 test("computeTabCounts: ohne canSeeAlarme bleibt alarme null, geraete unverändert", async () => {
   const pool = fakePool([[/FROM general_devices/, [{ geraete: 2, alarme: 1 }]]]);
   const counts = await computeTabCounts(pool, 7, { canSeeAlarme: false });
-  assert.deepEqual(counts, { geraete: 2, tickets: null, alarme: null });
+  assert.deepEqual(counts, { geraete: 2, tickets: null, alarme: null, agenten: null });
 });
 
 test("register(): hasPermission(req, 'rmm.view') entscheidet, ob alarme geliefert wird", async () => {
@@ -86,12 +86,13 @@ test("register(): hasPermission(req, 'rmm.view') entscheidet, ob alarme geliefer
 
 // Abschluss-Fixrunde (Review Welle 1 M7): Zähler passt zur Liste, unbekannter Kunde → 404.
 test("computeTabCounts: Geräte = Doku-Geräte + Schrankgeräte ohne Datensatz + Agenten ohne Gerät", async () => {
-  const pool = fakePool([[/FROM general_devices/, [{ found: true, geraete: 2, schrank: 3, nur_agent: 1, alarme: 0 }]]]);
-  assert.deepEqual(await computeTabCounts(pool, 7), { geraete: 6, tickets: null, alarme: 0 });
-  assert.match(pool.calls[0].sql, /status NOT IN \('revoked', 'disabled'\)/);
+  const pool = fakePool([[/FROM general_devices/, [{ found: true, geraete: 2, schrank: 3, nur_agent: 1, alarme: 0, agenten: 4 }]]]);
+  // agenten: daran entscheidet die Kundenseite, ob sie die RMM-Reiter zeigt (dokuNav.visibleCustomerTabs) – gesperrte zählen nicht.
+  assert.deepEqual(await computeTabCounts(pool, 7), { geraete: 6, tickets: null, alarme: 0, agenten: 4 });
+  assert.equal((pool.calls[0].sql.match(/status NOT IN \('revoked', 'disabled'\)/g) || []).length, 2, "Agenten ohne Gerät und Agenten gesamt");
   // ohne rmm.view keine Agentenzeilen (die Liste zeigt dann auch keine).
   const pool2 = fakePool([[/FROM general_devices/, [{ found: true, geraete: 2, schrank: 3 }]]]);
-  assert.deepEqual(await computeTabCounts(pool2, 7, { canSeeAlarme: false }), { geraete: 5, tickets: null, alarme: null });
+  assert.deepEqual(await computeTabCounts(pool2, 7, { canSeeAlarme: false }), { geraete: 5, tickets: null, alarme: null, agenten: null });
   assert.doesNotMatch(pool2.calls[0].sql, /rmm_agents/);
 });
 test("register(): unbekannter oder gelöschter Kunde → 404", async () => {

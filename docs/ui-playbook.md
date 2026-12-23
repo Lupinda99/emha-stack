@@ -436,6 +436,11 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    setzt `data-scroll-more="start|end"`, tokens.css 7c legt den Verlauf in `--scroll-fade` (Seite `--bg`, Karte
    `--card`) darüber — auch an einer `.segmented`, die die App waagerecht scrollen lässt (dashboard Apps-Filter).
    Keine eigene Blende, keine Maske.
+   Eine Werkzeugleiste mit **mehreren Filtern** bekommt `data-filter-fold` (seit 2026-12-23, doku): `mobile.js` legt
+   Auswahlfelder, Kästchen und Chips hinter einen Knopf „Filter 2“ neben der Suche, der die gesetzten Filter zählt; er bleibt
+   offen, wenn die Ansicht sich nach einer Auswahl neu zeichnet. Umschalter (`.segmented`) bleiben stehen und wischen in einer
+   Zeile, außerhalb der Leiste mit `.segmented.is-scroll`. Steht ein Auswahlfeld ab Werk nicht auf seinem ersten Eintrag, nennt
+   `data-default="…"` die Vorgabe, sonst zählt sie als gesetzter Filter.
 3. **Eingabefelder** haben auf dem Handy 16 px Schrift (sonst zoomt iOS beim Antippen),
    Ankreuzfelder 20 px, Beschriftungen als Klickfläche 44 px hoch — zentral, nicht je App.
 4. **Der Assistent sitzt in der Kopfleiste** (Symbolknopf „Sprechblase“ neben der Suche, seit Welle 5, ID-10): er

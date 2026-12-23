@@ -66,9 +66,11 @@
     { key: "patching", label: "Patching", need: ["agent", "rmm"], subs: PATCH_SUBS, menu: true },
     { key: "software", label: "Software", need: ["agent", "software"] },
     { key: "werkzeuge", label: "Werkzeuge", need: ["agent", "tools"], subs: "tools", menu: true },
-    { key: "alarme", label: "Alarme", need: ["device", "rmm"], count: "alerts" },
+    // any: eins davon genügt. Ohne Agent gibt es Alarme nur, wenn welche offen sind (SNMP, Datensicherung per Mail).
+    { key: "alarme", label: "Alarme", need: ["device", "rmm"], any: ["agent", "alerts"], count: "alerts" },
     { key: "aktivitaeten", label: "Aktivitäten", need: ["device"] },
-    { key: "doku", label: "Dokumentation", need: ["device"] },
+    // Ohne Agent steht die Dokumentation gleich im Überblick (dpRenderDocuOverview); der Reiter wäre dieselbe Seite noch einmal.
+    { key: "doku", label: "Dokumentation", need: ["device", "agent"] },
     { key: "einstellungen", label: "Einstellungen", need: [], subs: SETTINGS_SUBS },
   ];
   const DEFAULT_SUB = { werkzeuge: "dienste" };
@@ -82,7 +84,8 @@
     return tab.subs.filter((s) => has(c, s.need));
   }
   function tabsFor(c) {
-    return TABS.filter((t) => has(c, t.need) && (!t.subs || subsFor(t, c).length > 0)).map((t) => ({
+    const shown = (t) => has(c, t.need) && (!t.any || t.any.some((k) => c[k])) && (!t.subs || subsFor(t, c).length > 0);
+    return TABS.filter(shown).map((t) => ({
       key: t.key, label: t.label, menu: Boolean(t.menu),
       count: t.count === "alerts" ? Number(c.alerts) || 0 : null,
       subs: subsFor(t, c),
@@ -710,7 +713,7 @@ async function dpWireHead(ctx) {
     dpTickets(ctx).then((data) => { if (ticketEl.isConnected) ticketEl.innerHTML = window.deviceTickets.newTicketHtml(ticketHref, data, "btn btn-secondary"); });
   }
   view.querySelectorAll(".page-quick [data-dp-why]").forEach((b) => b.addEventListener("click", () => stackDialog.warn(b.dataset.dpWhy)));
-  if (d) wireMoreMenuActions(cid, `g${d.id}`, { host: String(d.ip_adresse || "").trim(), deviceName: d.name, centralId: ctx.customer.central_id });
+  if (d) wireMoreMenuActions(cid, `g${d.id}`, { host: String(d.ip_adresse || "").trim(), deviceName: d.name, centralId: ctx.customer.central_id, onMonitor: () => dpFoldEmptyDoku(ctx, view) });
   const menu = document.getElementById("dp-actions-list");
   if (!menu) return;
   const host = dpName(ctx);
@@ -982,8 +985,55 @@ async function dpRenderSwUpdates(ctx, el) {
 
 // --- Überblick: Leistung | Informationen | Alarme und Aktivitäten --------------------------------
 
+// Gerät ohne Agent (2026-12-23): der Überblick zeigt, was dokumentiert ist – Angaben, Zugang, Schrank, Dokumente, Wissen – statt leerer
+// Karten zu Messwerten und Alarmen. Der Weg zum Agenten steht leise am Ende. Auch die Ansicht ohne RMM-Recht (der Server nennt dann keinen Agenten).
+function dpRenderDocuOverview(ctx, body) {
+  const hasAlerts = ctx.rmm && (ctx.data.alerts || []).length > 0;
+  body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-3 dp-overview dp-docu">
+    <div class="work-col">${suggestionsPanelHtml(ctx.data.suggestions)}${dpInfoCardHtml(ctx)}</div>
+    <div class="work-col is-scroll" data-docu-cards>${dpDokuCardsHtml(ctx, { tickets: false })}</div>
+    <div class="work-col is-scroll">${hasAlerts ? dpAlarmsCardHtml(ctx) : ""}${dpActivityCardHtml(ctx)}${ctx.rmm ? dpPerfColHtml(ctx) : ""}</div>
+  </div></div>`;
+  dpWireDoku(ctx, body).then(() => dpFoldEmptyDoku(ctx, body));
+  if (hasAlerts) dpWireAlerts(ctx, body);
+  dpWireSuggestions(ctx, body);
+  const activityCard = body.querySelector("#dp-activity-card");
+  if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
+  dpFillTickets(ctx, "dp-ov-tickets");
+}
+
+// Leer ist der Zugang ohne Benutzer und Passwort, und von den nachladenden Karten jede, die nur „Keine …“ sagt. „Nicht verfügbar.“ zählt
+// nicht dazu: was gerade nicht erreichbar war, ist kein „nichts hinterlegt“.
+function dpDokuCardIsEmpty(card, d) {
+  const key = card.dataset.fold;
+  if (key === "zugaenge") return !(d.username || d.has_secret);
+  if (!["verknuepfung", "runbooks", "ueberwachung", "wissen"].includes(key) || card.querySelector("a[href], li")) return false;
+  const text = [...card.querySelectorAll("p.muted")].map((p) => p.textContent.trim()).join(" ");
+  return /^(?:Kein|Nicht mit)/.test(text);
+}
+// Leere Karten verschwinden und stehen zusammen in einer Zeile. Noch einmal aufgerufen (neuer Monitor), kommt eine gefüllte Karte zurück;
+// was eine andere Stelle ausgeblendet hat (SNMP), bleibt weg.
+function dpFoldEmptyDoku(ctx, body) {
+  const col = body.querySelector("[data-docu-cards]");
+  if (!col) return;
+  col.querySelector("#dp-docu-empty")?.remove();
+  const names = [];
+  for (const card of col.querySelectorAll(":scope > .card[data-fold]")) {
+    if (!dpDokuCardIsEmpty(card, ctx.device)) {
+      if (card.dataset.empty) card.hidden = false;
+      delete card.dataset.empty;
+      continue;
+    }
+    names.push(card.dataset.fold === "zugaenge" ? "Zugang" : card.querySelector("h2").firstChild.textContent.trim());
+    card.hidden = true;
+    card.dataset.empty = "1";
+  }
+  if (names.length) col.insertAdjacentHTML("beforeend", `<p class="m-0 text-sm muted" id="dp-docu-empty">Noch nichts hinterlegt: ${escapeHtml(names.join(", "))}.</p>`);
+}
+
 function dpRenderOverview(ctx, body) {
   const d = ctx.device;
+  if (d && !ctx.agent) return dpRenderDocuOverview(ctx, body);
   const sugg = d && ctx.data.suggestions && ctx.data.suggestions.length ? suggestionsPanelHtml(ctx.data.suggestions) : "";
   // Gesundheitsscore (Paket D1): Karte oben in der ersten Spalte, lädt nach (health-score-ui.js).
   const health = ctx.rmm && ctx.agent && !ctx.agent.approval_pending_at && typeof hsDevicePlaceholderHtml === "function";
@@ -1040,9 +1090,9 @@ function dpPerfColHtml(ctx) {
   if (!ctx.rmm) return d ? dpNetCardHtml(ctx) : "";
   if (!a) {
     // Nur dokumentiert: Weg zum Agenten statt leerer Messwerte.
-    return `<section class="card dp-noagent"><div class="card-head"><h2>Kein Agent</h2></div>
-      <p class="mt-0 text-sm muted">Dieses Gerät ist nur dokumentiert. Leistung, Werkzeuge, Patching und Software gibt es, sobald ein Agent darauf läuft.</p>
-      ${can("rmm.view") && can("rmm.enrollment.manage") ? `<a class="btn btn-primary btn-sm" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
+    return `<section class="card dp-noagent"><div class="card-head"><h2>Überwachung</h2></div>
+      <p class="mt-0 text-sm muted">Kein Agent auf diesem Gerät. Mit einem Agenten kommen Leistung, Werkzeuge, Patching und Software dazu.</p>
+      ${can("rmm.view") && can("rmm.enrollment.manage") ? `<a class="btn btn-secondary btn-sm" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
     </section>
     ${d ? dpDisksCardHtml(ctx) : ""}`;
   }
@@ -1228,7 +1278,7 @@ function dpInfoCardHtml(ctx) {
   const rel = d ? ctx.data.relations || [] : [];
   const doc = d ? `<h3 class="kv-heading">Aus der Dokumentation</h3><dl class="kv-list">
       ${dpKv("Bemerkungen", d.bemerkungen)}
-      ${d.username || d.has_secret ? dpKv("Zugang", `<a href="${dpHref(ctx, "doku")}">${d.has_secret ? "Benutzername und Passwort hinterlegt" : "Benutzername hinterlegt"}</a>`, { html: true }) : ""}
+      ${a && (d.username || d.has_secret) ? dpKv("Zugang", `<a href="${dpHref(ctx, "doku")}">${d.has_secret ? "Benutzername und Passwort hinterlegt" : "Benutzername hinterlegt"}</a>`, { html: true }) : ""}
       ${(ctx.data.tags || []).length ? dpKv("Tags", `<span class="tags">${ctx.data.tags.map((t) => `<span class="tag">${escapeHtml(t.name)}</span>`).join("")}</span>`, { html: true }) : ""}
       ${rel.length ? dpKv("Abhängigkeiten", `<ul class="rel-list">${rel.map((x) => `<li class="rel-item"><span class="rel-verb">${x.direction === "in" ? "hängt ab von" : "versorgt"}</span> <a href="#/kunden/${cid}/geraete/${x.related_device_id}">${escapeHtml(x.related_name)}</a>${x.label ? ` <span class="muted">(${escapeHtml(x.label)})</span>` : ""}</li>`).join("")}</ul>`, { html: true }) : ""}
     </dl>
@@ -1514,35 +1564,47 @@ function dpRenderActivity(ctx, body) {
 // Reiter „Dokumentation": die Karten der früheren Geräteakte, dazu Dokumente, Verknüpfungen und
 // die SNMP-Überwachung (vorher im Überblick).
 function dpRenderDoku(ctx, body) {
+  body.innerHTML = `<div class="work-body"><div class="device-file-grid">${dpDokuCardsHtml(ctx)}</div></div>`;
+  dpWireDoku(ctx, body);
+}
+
+// Die Karten der Dokumentation: Reiter „Dokumentation“ (mit Agent) und Überblick (ohne Agent; Tickets stehen dort schon bei den Angaben).
+function dpDokuCardsHtml(ctx, { tickets = true } = {}) {
   const d = ctx.device;
   const cid = ctx.customerId;
-  const key = `g${d.id}`;
-  const ip = String(d.ip_adresse || "").trim();
-  body.innerHTML = `<div class="work-body"><div class="device-file-grid">
+  return `
     <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
     <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung …")}</div></section>
-    <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets …")}</div></section>
+    ${tickets ? `<section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets …")}</div></section>` : ""}
     <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe …")}</div></section>
     <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
     <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung …")}</div></section>
     <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
     <section class="card" data-fold="verknuepfungen"><h2>Dokumente und Verknüpfungen</h2>${deviceDocumentsHtml(ctx.data.documents, cid) || ""}<div id="dp-relations"></div></section>
-    ${ctx.rmm ? `<section class="card" data-fold="snmp"><div id="dp-snmp"></div></section>` : ""}
-  </div></div>`;
+    ${ctx.rmm ? `<section class="card" data-fold="snmp"><div id="dp-snmp"></div></section>` : ""}`;
+}
+function dpWireDoku(ctx, body) {
+  const d = ctx.device;
+  const cid = ctx.customerId;
+  const key = `g${d.id}`;
+  const ip = String(d.ip_adresse || "").trim();
   wireFolds();
   wireSensitiveDisplays(body);
-  loadRackLinkCard(cid, key, d);
-  dpFillTickets(ctx, "device-file-tickets");
-  loadRunbooksCard(cid, key);
+  if (document.getElementById("device-file-tickets")) dpFillTickets(ctx, "device-file-tickets");
   loadEmergencyCard(cid, key);
-  loadMonitorsCard(cid, [ip, d.name].filter(Boolean));
-  loadKnowledgeCard(cid, key, [d.name, d.geraetetyp, d.os].filter(Boolean).join(" "));
+  const loaded = Promise.allSettled([
+    loadRackLinkCard(cid, key, d),
+    loadRunbooksCard(cid, key),
+    loadMonitorsCard(cid, [ip, d.name].filter(Boolean)),
+    loadKnowledgeCard(cid, key, [d.name, d.geraetetyp, d.os].filter(Boolean).join(" ")),
+  ]);
   // Geänderte Verknüpfungen: Überblick › Abhängigkeiten beim nächsten Reiterwechsel frisch (L2).
   mountRelations(document.getElementById("dp-relations"), { customerId: cid, type: "general_device", id: d.id, canEdit: meState.canWrite, onChange: dpMarkStale });
   if (ctx.rmm) {
     const snmp = document.getElementById("dp-snmp");
-    mountDeviceSnmp(snmp, d).then(() => { if (!snmp.innerHTML.trim()) snmp.closest(".card").hidden = true; });
+    mountDeviceSnmp(snmp, d, { onlyExisting: !ctx.agent && /windows|mac ?os/i.test(d.os || "") }).then(() => { if (!snmp.innerHTML.trim()) snmp.closest(".card").hidden = true; });
   }
+  return loaded;
 }
 
 // --- Einstellungen ------------------------------------------------------------------------------

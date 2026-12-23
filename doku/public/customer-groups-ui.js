@@ -40,7 +40,7 @@
   // Der Zustand steht als Wort/Zeichen im Chip (✓ bei gewählt), nie nur als Farbe.
   function chipsHtml({ groups, selected = [], label = "Kundengruppe" }) {
     if (!groups || !groups.length) return "";
-    return `<div class="chips" role="group" aria-label="${esc(label)}" data-group-chips>
+    return `<div class="chips scroll-row" role="group" aria-label="${esc(label)}" data-group-chips>
       <span class="chip-group-label">${esc(label)}</span>
       ${groups.map((g) => {
         const on = selected.includes(g.id);
