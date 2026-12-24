@@ -1,0 +1,391 @@
+// racks-check-ui.js — Schrank vor Ort prüfen (2026-12-24, #/schrank/<id>?modus=pruefen): jeden Anschluss mit der Doku
+// vergleichen und antippen, ob er stimmt oder abweicht (mit Notiz). „Rest stimmt“ erledigt ein Gerät mit einem Tipp. Am Rechner
+// steht die Liste rechts neben dem Schrank an der Stelle der Kabelübersicht, am Handy allein – es ist dieselbe Liste.
+//
+// Jedes Antippen wird sofort gespeichert (rack-check-routes.js): das Handy darf ausgehen, zwei Leute können zugleich prüfen,
+// und wer die Seite verlässt, macht später weiter. Nach dem Abschluss steht am Schrank, wann und von wem geprüft wurde und wie
+// viele Abweichungen offen sind. Rechenteil: racks-check.js.
+
+const rackCheck = {
+  on: false, // Prüf-Modus (Adresse ?modus=pruefen)
+  check: null, // laufende Prüfung { id, results, … } oder null, solange noch nichts angetippt ist
+  summary: null, // Stand aus GET /api/racks/:id → check: { open, last }
+  deviceId: null, // gezeigtes Gerät, null = Geräteliste
+  openOnly: false,
+};
+const rackCheckResults = () => (rackCheck.check && rackCheck.check.results) || {};
+
+async function loadRackCheck(rackId) {
+  const { open } = await api(`/api/racks/${rackId}/check`);
+  rackCheck.check = open;
+}
+
+// Ergebnisse speichern: [{ port_id, r, note }]. Die erste Antwort beginnt die Prüfung.
+async function saveRackCheck(ws, results) {
+  const rackId = ws.units[0].rack.id;
+  try {
+    if (!rackCheck.check) ({ check: rackCheck.check } = await api(`/api/racks/${rackId}/check`, { method: "POST", body: "{}" }));
+    const res = await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "PATCH", body: JSON.stringify({ results }) });
+    for (const [id, x] of Object.entries(res.results)) {
+      if (x) rackCheck.check.results[id] = x;
+      else delete rackCheck.check.results[id];
+    }
+  } catch (err) {
+    stackDialog.error(err.message);
+    // Hat jemand anders abgeschlossen oder ein Gerät getauscht, hilft nur der frische Stand.
+    if (err.status === 404 || err.status === 409) await ws.ctx.reload();
+    return false;
+  }
+  rackCheckSync(ws);
+  return true;
+}
+
+// Was laut Doku da sein müsste, was ist anders? Merken – oder gleich berichtigen.
+function openRackCheckIssue(portId, ws) {
+  const C = window.dokuRackCheck;
+  const g = patchUi.graph;
+  const hit = g.ports.get(portId);
+  if (!hit) return;
+  const busy = g.connByPort.has(portId);
+  const known = rackCheckResults()[portId];
+  openDialog(`
+    <h2>${escapeHtml(hit.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(hit.port, hit.device))} weicht ab</h2>
+    <p class="muted">Laut Doku: ${escapeHtml(C.expected(g, portId))}</p>
+    <form id="rc-form" novalidate>
+      <div class="chips" role="group" aria-label="Häufige Antworten">${C.suggestions(busy).map((t) => `<button type="button" class="chip" data-check-say="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join("")}</div>
+      <label class="field"><span>Was ist anders?</span><input name="note" type="text" maxlength="${C.MAX_NOTE}" autocomplete="off" value="${escapeHtml(known && known.r === "abw" ? known.note || "" : "")}" placeholder="z. B. Kabel geht nach Dose 2.14"></label>
+      <p class="muted text-sm">Gemerkte Abweichungen stehen nach der Prüfung am Schrank, bis sie erledigt sind.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rc-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-secondary" value="fix">Merken und gleich berichtigen …</button>
+        <button type="submit" class="btn btn-primary">Merken</button>
+      </div>
+    </form>`);
+  const form = document.getElementById("rc-form");
+  form.addEventListener("click", (ev) => {
+    const say = ev.target.closest("[data-check-say]");
+    if (!say) return;
+    form.note.value = say.dataset.checkSay;
+    form.note.focus();
+  });
+  document.getElementById("rc-cancel").addEventListener("click", closeDialog);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fix = ev.submitter && ev.submitter.value === "fix";
+    if (!(await saveRackCheck(ws, [{ port_id: portId, r: "abw", note: form.note.value }]))) return;
+    closeDialog();
+    if (!fix) return;
+    // Berichtigt wird mit den gewohnten Werkzeugen: belegt → Verbindung (umstecken, trennen, ändern), frei → Patchen von hier aus.
+    if (busy) return ws.ctx.openDetails(portId);
+    rackCheckLeave(ws, { patch: true });
+    patchBegin(portId, rackPatchCtx, { reservedOk: true });
+  });
+  form.note.focus();
+}
+
+// --- Liste ------------------------------------------------------------------------------------------------------------------
+
+function rackCheckDeviceRowHtml(row) {
+  const state = row.done === row.total ? (row.issues ? "" : "✓ geprüft") : `${row.done}/${row.total}`;
+  const issues = row.issues ? `<span class="check-issues">! ${row.issues}<span class="sr-only"> ${row.issues === 1 ? "Abweichung" : "Abweichungen"}</span></span>` : "";
+  const sub = [row.place, row.rear ? "hinten eingebaut" : ""].filter(Boolean).join(" · ");
+  return `<li><button type="button" class="patch-m-row" data-check-device="${row.id}">
+      <span class="patch-m-main"><span class="patch-m-name">${escapeHtml(row.name)}</span>${sub ? `<span class="patch-m-sub">${escapeHtml(sub)}</span>` : ""}</span>
+      <span class="patch-m-count">${issues} ${state}</span><span class="patch-m-go" aria-hidden="true">›</span></button></li>`;
+}
+
+function rackCheckPortRowHtml(p) {
+  const r = p.result && p.result.r;
+  const note = r === "abw" ? `weicht ab${p.result.note ? `: ${p.result.note}` : ""}` : "";
+  const act = (kind, sign, word, on) => `<button type="button" class="btn btn-icon check-act" data-check-set="${kind}" data-port="${p.id}" aria-pressed="${on}" aria-label="${escapeHtml(`${p.display}: ${word}`)}" title="${word}">${sign}</button>`;
+  return `<li class="patch-m-row is-port check-row" data-check-row="${p.id}">
+      <span class="patch-m-nr">${escapeHtml(p.name)}</span>
+      <span class="patch-m-main"><span class="check-expect">${escapeHtml(p.expect.main)}</span>${p.expect.more ? `<span class="patch-m-sub">${escapeHtml(p.expect.more)}</span>` : ""}${note ? `<span class="patch-m-sub check-note">✕ ${escapeHtml(note)}</span>` : ""}</span>
+      <span class="check-acts">${act("ok", "✓", "Stimmt", r === "ok")}${act("abw", "✕", "Weicht ab …", r === "abw")}</span></li>`;
+}
+
+function rackCheckListHtml(ws) {
+  const C = window.dokuRackCheck;
+  const g = patchUi.graph;
+  const rackId = ws.units[0].rack.id;
+  const rows = C.deviceProgress(g, window.dokuRackPatchMobile.deviceRows(g, rackId), rackCheckResults());
+  const total = rows.reduce((n, r) => ({ total: n.total + r.total, done: n.done + r.done, ok: n.ok + r.ok, issues: n.issues + r.issues }), { total: 0, done: 0, ok: 0, issues: 0 });
+  const head = `<div class="swap-list-head"><p role="status" aria-live="polite"><strong>${total.done} von ${total.total}</strong> Anschlüssen geprüft${total.issues ? ` · <span class="check-issues">! ${total.issues} ${total.issues === 1 ? "Abweichung" : "Abweichungen"}</span>` : ""}</p>${rackProgressHtml(total.done, total.total)}</div>`;
+  const dev = rackCheck.deviceId !== null ? rows.find((r) => r.id === rackCheck.deviceId) : null;
+  if (!dev) {
+    rackCheck.deviceId = null;
+    return `${head}<h2 class="patch-m-h" tabindex="-1" data-check-focus>Geräte</h2>
+      ${rows.length ? `<ul class="patch-m-list">${rows.map(rackCheckDeviceRowHtml).join("")}</ul>` : `<p class="muted">In diesem Schrank hat kein Gerät Anschlüsse.</p>`}`;
+  }
+  const ports = C.portRows(g, dev.id, rackCheckResults());
+  const shown = ports.filter((p) => !rackCheck.openOnly || !p.result);
+  const open = dev.total - dev.done;
+  const list = (items) => `<ul class="patch-m-list">${items.map(rackCheckPortRowHtml).join("")}</ul>`;
+  const power = shown.filter((p) => p.power);
+  const data = shown.filter((p) => !p.power);
+  return `${head}
+    <div class="patch-m-devhead"><button type="button" class="btn btn-ghost" data-check-back><span aria-hidden="true">‹</span> Geräte</button><h2 class="patch-m-h" tabindex="-1" data-check-focus>${escapeHtml(dev.name)}</h2></div>
+    <div class="cluster check-tools">
+      ${open ? `<button type="button" class="btn btn-secondary btn-sm" data-check-rest>${dev.done ? "Rest" : "Alles"} stimmt (${open})</button>` : `<span class="muted">${dev.issues ? "Alle Anschlüsse geprüft." : "✓ Alles stimmt."}</span>`}
+      ${dev.done ? `<label class="check"><input type="checkbox" data-check-open${rackCheck.openOnly ? " checked" : ""}> Nur ungeprüfte</label>` : ""}
+    </div>
+    ${shown.length ? "" : `<p class="muted">Kein ungeprüfter Anschluss mehr an diesem Gerät.</p>`}
+    ${data.length ? list(data) : ""}${power.length ? `<h3 class="patch-pick-head">Strom</h3>${list(power)}` : ""}`;
+}
+
+const rackCheckSideHtml = (ws) => `<aside class="rack-side rack-check no-print" id="rack-side" aria-label="Prüfung vor Ort"><div class="rack-check-list" data-check-list>${rackCheckListHtml(ws)}</div></aside>`;
+
+function wireRackCheckList(container, ws) {
+  const list = container.querySelector("[data-check-list]");
+  if (!list) return;
+  const show = (deviceId) => rackCheckShow(deviceId, ws);
+  list.addEventListener("click", async (ev) => {
+    const dev = ev.target.closest("[data-check-device]");
+    if (dev) return show(Number(dev.dataset.checkDevice));
+    if (ev.target.closest("[data-check-back]")) return show(null);
+    const rest = ev.target.closest("[data-check-rest]");
+    if (rest) {
+      rest.disabled = true;
+      const open = window.dokuRackCheck.portRows(patchUi.graph, rackCheck.deviceId, rackCheckResults()).filter((p) => !p.result);
+      if (!(await saveRackCheck(ws, open.map((p) => ({ port_id: p.id, r: "ok" }))))) rest.disabled = false;
+      else list.querySelector("[data-check-focus]")?.focus({ preventScroll: true });
+      return;
+    }
+    const set = ev.target.closest("[data-check-set]");
+    if (set) await rackCheckSet(Number(set.dataset.port), set.dataset.checkSet, ws);
+  });
+  list.addEventListener("change", (ev) => {
+    if (!ev.target.matches("[data-check-open]")) return;
+    rackCheck.openOnly = ev.target.checked;
+    rackCheckSync(ws);
+    list.querySelector("[data-check-open]")?.focus({ preventScroll: true });
+  });
+}
+
+// Ein Gerät in der Liste aufschlagen (null = alle Geräte).
+function rackCheckShow(deviceId, ws) {
+  rackCheck.deviceId = deviceId;
+  rackCheck.openOnly = false;
+  rackCheckSync(ws);
+  const list = view.querySelector("[data-check-list]");
+  if (!list) return;
+  list.scrollTop = 0;
+  if (patchMobileNarrow()) window.scrollTo(0, 0);
+  list.querySelector("[data-check-focus]")?.focus({ preventScroll: true });
+}
+
+// Antippen: noch einmal auf dieselbe Antwort nimmt sie zurück.
+async function rackCheckSet(portId, kind, ws) {
+  if (kind === "abw") return openRackCheckIssue(portId, ws);
+  const now = rackCheckResults()[portId];
+  await saveRackCheck(ws, [{ port_id: portId, r: now && now.r === "ok" ? null : "ok" }]);
+  view.querySelector(`[data-check-set="ok"][data-port="${portId}"]`)?.focus({ preventScroll: true });
+}
+
+// Liste und Zeichnung nachziehen, ohne dass etwas springt.
+function rackCheckSync(ws) {
+  const list = view.querySelector("[data-check-list]");
+  if (list) {
+    const top = list.scrollTop;
+    list.innerHTML = rackCheckListHtml(ws);
+    list.scrollTop = top;
+  }
+  // Mit der ersten Antwort läuft die Prüfung: erst dann gibt es „Später weiter“ und „Verwerfen“.
+  const actions = document.getElementById("rack-check-later")?.parentElement;
+  if (actions && !!document.getElementById("rack-check-discard") !== !!rackCheck.check) {
+    actions.innerHTML = rackCheckActionsHtml();
+    wireRackCheckActions(ws);
+  }
+  const finish = document.getElementById("rack-check-finish");
+  if (finish) finish.disabled = !Object.keys(rackCheckResults()).length;
+  if (rackStage && rackStage.host.isConnected) rackCheckMark(rackStage.inner);
+}
+
+// --- In der Zeichnung ------------------------------------------------------------------------------------------------------
+
+// Häkchen bzw. Ausrufezeichen am Anschluss, der Stand am Namensschild.
+function rackCheckMark(inner) {
+  inner.querySelectorAll(".port-check, .check-word").forEach((el) => el.remove());
+  if (!rackCheck.on) return;
+  const C = window.dokuRackCheck;
+  const results = rackCheckResults();
+  inner.querySelectorAll(".port[data-port-id]").forEach((el) => {
+    const r = results[el.dataset.portId];
+    el.classList.toggle("is-checked", !!r);
+    if (r) el.insertAdjacentHTML("beforeend", `<i class="port-check${r.r === "abw" ? " is-issue" : ""}" aria-hidden="true">${r.r === "ok" ? "✓" : "!"}</i>`);
+    el.setAttribute("aria-label", `${el.dataset.name} — ${r ? (r.r === "ok" ? "stimmt" : `weicht ab${r.note ? `: ${r.note}` : ""}`) : "noch nicht geprüft"}`);
+  });
+  inner.querySelectorAll(".rack-tag-row[data-device-id]").forEach((row) => {
+    const d = patchUi.graph.devices.get(Number(row.dataset.deviceId));
+    if (!d || !d.ports.length || row.parentElement.querySelectorAll(".rack-tag-row").length > 1) return;
+    const n = C.countResults(results, d.ports.map((p) => p.id));
+    row.insertAdjacentHTML("afterend", `<div class="check-word">${n.done === n.total ? (n.issues ? `! ${n.issues} weicht ab` : "✓ geprüft") : `${n.done}/${n.total} geprüft`}</div>`);
+  });
+}
+
+// Klick auf einen Anschluss im Prüf-Modus: Fenster mit dem, was laut Doku da ist, und den beiden Antworten; die Liste daneben
+// zeigt das Gerät.
+function rackCheckPort(portId, ws) {
+  const g = patchUi.graph;
+  const hit = g.ports.get(portId);
+  const anchor = ws.ctx.anchorFor?.(portId);
+  if (!hit || !anchor) return;
+  if (rackCheck.deviceId !== hit.device.id) {
+    rackCheck.deviceId = hit.device.id;
+    rackCheck.openOnly = false;
+    rackCheckSync(ws);
+  }
+  view.querySelector(`[data-check-row="${portId}"]`)?.scrollIntoView({ block: "nearest" });
+  const r = rackCheckResults()[portId];
+  const btn = (act, label, cls) => `<button type="button" class="btn ${cls} btn-sm" data-check-pop="${act}">${label}</button>`;
+  const el = openRackPopover(anchor, `${rackPortTipHtml(portId)}${r ? `<div class="rack-tip-note">${r.r === "ok" ? "✓ stimmt" : `✕ weicht ab${r.note ? `: ${escapeHtml(r.note)}` : ""}`}</div>` : ""}
+    <div class="rack-pop-actions">${r && r.r === "ok" ? "" : btn("ok", "✓ Stimmt", "btn-secondary")}${btn("abw", r && r.r === "abw" ? "Notiz ändern …" : "✕ Weicht ab …", "btn-secondary")}${r ? btn("", "Zurücksetzen", "btn-ghost") : ""}</div>`, "rack-tip rack-pop");
+  if (!el) return;
+  rackPlaceBeside(el, anchor);
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", patchPortText(portId));
+  el.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-check-pop]");
+    if (!b) return;
+    closeRackPopover();
+    if (b.dataset.checkPop === "abw") return openRackCheckIssue(portId, ws);
+    await saveRackCheck(ws, [{ port_id: portId, r: b.dataset.checkPop || null }]);
+    ws.ctx.focusPort?.(portId);
+  });
+}
+
+// --- Beginnen, verlassen, abschließen --------------------------------------------------------------------------------------
+
+function rackCheckEnter(rackId) {
+  window.location.hash = `#/schrank/${rackId}?modus=pruefen`;
+}
+
+// Zurück zur Schrankansicht, die Prüfung bleibt offen.
+function rackCheckLeave(ws, { patch = false } = {}) {
+  rackCheck.on = false;
+  patchUi.on = patch;
+  const { rack } = ws.units[0];
+  history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, patch));
+  if (!patch) return ws.ctx.reload();
+  ws.ctx.render();
+}
+
+async function finishRackCheck(ws) {
+  const C = window.dokuRackCheck;
+  const ids = ws.devices.flatMap((d) => d.ports.map((p) => p.id));
+  const n = C.countResults(rackCheckResults(), ids);
+  const open = n.total - n.done;
+  if (open && !(await stackDialog.confirm(`${open === 1 ? "Ein Anschluss ist" : `${open} Anschlüsse sind`} noch nicht geprüft.`, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) return;
+  try {
+    const { count } = await api(`/api/rack-checks/${rackCheck.check.id}/finish`, { method: "POST", body: "{}" });
+    stackDialog.notice(`Prüfung abgeschlossen: ${C.countText(count)}.`);
+  } catch (err) {
+    return stackDialog.error(err.message);
+  }
+  rackCheck.check = null;
+  rackCheckLeave(ws);
+}
+
+async function discardRackCheck(ws) {
+  if (!(await stackDialog.confirm("Alle Häkchen und Notizen dieser Prüfung gehen verloren.", { title: "Prüfung verwerfen?", confirmLabel: "Verwerfen" }))) return;
+  try {
+    if (rackCheck.check) await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "DELETE" });
+  } catch (err) {
+    return stackDialog.error(err.message);
+  }
+  rackCheck.check = null;
+  rackCheckLeave(ws);
+}
+
+const rackCheckActionsHtml = () => `
+  ${rackCheck.check ? `<button type="button" class="btn btn-ghost" id="rack-check-discard">Verwerfen</button>` : ""}
+  <button type="button" class="btn btn-secondary" id="rack-check-later">${rackCheck.check ? "Später weiter" : "Zurück"}</button>
+  <button type="button" class="btn btn-primary" id="rack-check-finish"${Object.keys(rackCheckResults()).length ? "" : " disabled"}>Prüfung abschließen</button>`;
+
+function wireRackCheckActions(ws) {
+  document.getElementById("rack-check-later")?.addEventListener("click", () => rackCheckLeave(ws));
+  document.getElementById("rack-check-finish")?.addEventListener("click", () => finishRackCheck(ws));
+  document.getElementById("rack-check-discard")?.addEventListener("click", () => discardRackCheck(ws));
+}
+
+// Handy: die Liste allein, unter derselben Adresse wie am Rechner.
+function renderRackCheckMobile(ws, { crumbs, title }) {
+  ws.ctx.anchorFor = null;
+  ws.ctx.redraw = ws.ctx.render;
+  rackPatchCtx = ws.ctx;
+  patchUi.ctx = null;
+  view.innerHTML = `${pageHeadHtml({ crumbs, title, intro: "Prüfung vor Ort: antippen, was mit der Doku übereinstimmt und was abweicht.", cls: "patch-m-head", actionsCls: "no-print", actions: rackCheckActionsHtml() })}
+    <section class="card patch-m rack-check no-print" aria-label="Prüfung vor Ort"><div data-check-list>${rackCheckListHtml(ws)}</div></section>`;
+  wireRackCheckActions(ws);
+  wireRackCheckList(view, ws);
+}
+
+// --- Am Schrank ------------------------------------------------------------------------------------------------------------
+
+// Statuszeile: „vor Ort geprüft 24.12.2026 von anna“, dahinter offene Abweichungen.
+function rackCheckStatusHtml() {
+  const last = rackCheck.summary && rackCheck.summary.last;
+  if (!last) return "";
+  const n = last.issues;
+  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} von ${escapeHtml(rackPerson(last.finished_by))}${n ? ` · <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
+}
+
+function rackCheckBarHtml(rackIds) {
+  const open = !rackCheck.on && rackIds.length === 1 && rackCheck.summary && rackCheck.summary.open;
+  if (!open || !meState.canWrite) return "";
+  return `<div class="hint-bar no-print">
+    <span class="hint-bar-text"><strong>Prüfung vor Ort läuft:</strong> ${open.done} von ${open.total} Anschlüssen geprüft${open.issues ? `, ${open.issues} ${open.issues === 1 ? "Abweichung" : "Abweichungen"}` : ""} <span class="muted">· begonnen von ${escapeHtml(rackPerson(open.started_by))} am ${new Date(open.started_at).toLocaleDateString("de-DE")}</span></span>
+    <a class="btn btn-secondary btn-sm" href="#/schrank/${rackIds[0]}?modus=pruefen">Weiter prüfen</a></div>`;
+}
+
+// Offene Abweichungen der letzten Prüfung: ansehen, zum Anschluss springen, als erledigt abhaken.
+async function openRackCheckIssues(rackId, ws) {
+  const C = window.dokuRackCheck;
+  let last;
+  try {
+    ({ last } = await api(`/api/racks/${rackId}/check`));
+  } catch (err) {
+    return stackDialog.error(err.message);
+  }
+  let changed = false;
+  const draw = () => {
+    const list = last ? C.issues(patchUi.graph, last.results) : [];
+    const rows = list.map((x) => `<div class="list-row"><div>
+        <div class="name">${escapeHtml([x.device, x.port].filter(Boolean).join(", "))}</div>
+        <div class="meta">${escapeHtml(x.note || "ohne Notiz")} · ${escapeHtml(rackPerson(x.by))}</div>
+        ${x.gone ? "" : `<div class="meta">Laut Doku jetzt: ${escapeHtml(x.expect)}</div>`}</div>
+      <div class="actions">${x.gone ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-issue-open="${x.portId}">${meState.canWrite ? "Berichtigen …" : "Ansehen …"}</button>`}${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-issue-done="${x.portId}">Erledigt</button>` : ""}</div></div>`);
+    dialogContent.querySelector("[data-issues]").innerHTML = rows.length ? `<div class="list">${rows.join("")}</div>` : `<p>✓ Alle Abweichungen sind erledigt.</p>`;
+  };
+  openDialog(`
+    <h2>Abweichungen aus der Prüfung</h2>
+    <p class="muted">Gefunden am ${last ? new Date(last.finished_at).toLocaleDateString("de-DE") : ""} vor Ort. Erledigt ist eine, wenn Doku und Schrank wieder übereinstimmen.</p>
+    <div data-issues></div>
+    <div class="actions"><button type="button" class="btn btn-primary" id="ri-done">Fertig</button></div>`, { wide: true });
+  draw();
+  dialogContent.querySelector("[data-issues]").addEventListener("click", async (ev) => {
+    const open = ev.target.closest("[data-issue-open]");
+    const done = ev.target.closest("[data-issue-done]");
+    if (open) {
+      const id = Number(open.dataset.issueOpen);
+      closeDialog();
+      if (patchUi.graph.connByPort.has(id) || !meState.canWrite) return ws.ctx.openDetails(id);
+      return ws.ctx.beginCable(id);
+    }
+    if (!done) return;
+    done.disabled = true;
+    try {
+      const res = await api(`/api/rack-checks/${last.id}`, { method: "PATCH", body: JSON.stringify({ results: [{ port_id: Number(done.dataset.issueDone), r: "ok" }] }) });
+      Object.assign(last.results, res.results);
+      changed = true;
+      draw();
+    } catch (err) {
+      done.disabled = false;
+      stackDialog.error(err.message);
+    }
+  });
+  document.getElementById("ri-done").addEventListener("click", () => {
+    closeDialog();
+    if (changed) ws.ctx.reload();
+  });
+}

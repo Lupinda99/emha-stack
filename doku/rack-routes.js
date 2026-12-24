@@ -36,6 +36,8 @@ const registerRackRoomRoutes = require("./rack-room-routes");
 const registerRackPatchRoutes = require("./rack-patch-routes");
 // Gerät tauschen (2026-12-24) → rack-swap-routes.js
 const registerRackSwapRoutes = require("./rack-swap-routes");
+// Schrank vor Ort prüfen (2026-12-24) → rack-check-routes.js
+const registerRackCheckRoutes = require("./rack-check-routes");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
@@ -125,6 +127,8 @@ module.exports = function registerRackRoutes(app, deps) {
   const swapRoutes = registerRackSwapRoutes(app, {
     pool, logAudit, currentUser, requirePermission: deps.requirePermission, prepareDevice, insertDevice, DeviceError, rackCustomerContext, patchData: patchRoutes.patchData,
   });
+
+  const checkRoutes = registerRackCheckRoutes(app, { pool, logAudit, currentUser, rackCustomerContext });
 
   // --- Ports anlegen ------------------------------------------------------------------------------
   //
@@ -465,6 +469,8 @@ module.exports = function registerRackRoutes(app, deps) {
     data.room = data.rack.room_id != null ? await roomRoutes.rackRoomContext(req.params.id) : null;
     // Vorbereitete und kürzlich ausgeführte Tausche (Umsteckliste, zurücknehmen).
     data.swaps = await swapRoutes.swapsForRack(data.rack.id);
+    // Laufende und letzte Prüfung vor Ort.
+    data.check = await checkRoutes.checkSummary(data.rack.id);
     res.json(data);
   });
 

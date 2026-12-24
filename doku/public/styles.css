@@ -2503,6 +2503,28 @@
 .swap-way { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
 .swap-step.is-done .swap-way { color: var(--muted); text-decoration: line-through; }
 
+/* ---- Schrank vor Ort prüfen (racks-check-ui.js) ----------------------------------------------------------------- */
+.rack-work.is-checking { --rack-side-w: clamp(320px, 27vw, 460px); }
+.rack-check .patch-m-row { gap: var(--space-2); padding-inline: var(--space-2); }
+.rack-check .patch-m-nr { min-width: 2.2rem; }
+.rack-check-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.check-tools { margin: var(--space-2) 0; }
+.check-issues { color: var(--danger); font-weight: var(--fw-semibold); }
+.check-row { cursor: default; }
+.check-expect { overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.patch-m-sub.check-note { color: var(--danger); }
+.check-acts { display: flex; gap: var(--space-1); margin-left: auto; }
+.check-act { min-width: 40px; min-height: 40px; border: 1px solid var(--border); font-size: var(--fs-base); }
+@media (max-width: 640px) { .check-act { min-width: 44px; min-height: 44px; } }
+.check-act[data-check-set="ok"][aria-pressed="true"] { border-color: var(--ok-fill); background: var(--ok-fill); color: var(--card); }
+.check-act[data-check-set="abw"][aria-pressed="true"] { border-color: var(--danger-solid); background: var(--danger-solid); color: white; }
+.check-word { padding-right: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); text-align: right; line-height: 1.2; }
+.check-word ~ .rack-tag-facts { display: none; }
+/* Am Anschluss steht statt der Nummer die Antwort; was noch fehlt, bleibt hell. */
+.port.is-checked .port-nr { visibility: hidden; }
+.port-check { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--rack-hole) 70%, transparent); color: color-mix(in srgb, var(--ok-fill) 45%, white); font: var(--fw-bold) max(9px, calc(var(--ph) * 0.6)) / 1 var(--font-sans); pointer-events: none; }
+.port-check.is-issue { background: var(--danger-solid); color: white; }
+
 /* ---- Dose anschließen (racks-plug-ui.js) ------------------------------------------------------------------------- */
 .op-way { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .op-way .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); }

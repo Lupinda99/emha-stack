@@ -146,9 +146,9 @@ function rackTagFactsHtml(m, d, { ghost }) {
 }
 
 function rackTagRowHtml(d, { sub = false } = {}) {
-  const drag = meState.canWrite && !patchUi.on;
+  const drag = meState.canWrite && !patchUi.on && !rackCheck.on;
   const cls = drag ? "device-handle" : meState.canWrite ? "" : "is-static";
-  const hint = drag ? " — Klick bearbeitet, Ziehen verschiebt" : meState.canWrite ? " — Klick bearbeitet" : "";
+  const hint = drag ? " — Klick bearbeitet, Ziehen verschiebt" : rackCheck.on ? " — Klick zeigt die Anschlüsse" : meState.canWrite ? " — Klick bearbeitet" : "";
   return `<div class="rack-tag-row${sub ? " is-sub" : ""}" data-device-id="${d.id}">
       <span class="device-name ${cls}"${drag ? ` draggable="true"` : ""} title="${escapeHtml(`${d.name}${hint}`)}">${escapeHtml(window.dokuRackStage.shortName(d.name))}</span>
       <button type="button" class="device-more-btn no-print" data-device-id="${d.id}" aria-label="${escapeHtml(`Weitere Aktionen für ${d.name}`)}" title="Weitere Aktionen">${stackIcon("more", 14)}</button>
@@ -207,7 +207,7 @@ function rackRulerHtml(m, u) {
 // Freie Höheneinheiten: mit Schreibrecht Knöpfe zum Einbauen (racks-view-ui.js), sonst nur die Linie. Im Patch-Modus zählen
 // sie nicht — lange freie Abschnitte sind ein Streifen.
 function rackFreeRowsHtml(m) {
-  if (meState.canWrite && !patchUi.on) return rackSlotsHtml(m.rack, m.devices, m.side);
+  if (meState.canWrite && !patchUi.on && !rackCheck.on) return rackSlotsHtml(m.rack, m.devices, m.side);
   const free = window.dokuRackModel.freeUnits(m.devices, m.rack.height_u, m.side)
     .filter((n) => !m.map.folded(n))
     .map((n) => `<div class="rack-free" style="--at:${m.map.at(n)}"></div>`);
@@ -302,6 +302,7 @@ function rackStageMount(host, ws) {
     rackStageWires(stage);
     patchHighlightPath(inner);
     rackImpactMark(inner);
+    rackCheckMark(inner);
     rackStageZoomSync(stage);
     // „Ansicht drucken“: 42 HE bzw. zwei Schränke passen auf ein A4-Blatt hochkant.
     host.style.setProperty("--rack-print", S.printZoom({ units: units.length, unitW: geo.tagW + sp.ruler + geo.faceW + 2 * sp.pad, gap: sp.gap, height: inner.offsetHeight }));
@@ -331,6 +332,7 @@ function rackStageState(stage) {
   rackStageWires(stage);
   patchHighlightPath(inner);
   rackImpactMark(inner);
+  rackCheckMark(inner);
 }
 
 // Größe des Fensters (und Ein-/Ausblenden der Kabelübersicht): nur die Fläche neu zeichnen, nicht die Seite.
@@ -627,6 +629,7 @@ function rackStageWire(stage) {
     const name = ev.target.closest(".device-name");
     if (name) {
       const device = deviceOf(Number(name.closest("[data-device-id]").dataset.deviceId));
+      if (device && rackCheck.on) return rackCheckShow(device.id, ws);
       if (device && meState.canWrite) openEditDeviceDialog(device, stage.unitOf(device.id).rack);
       return;
     }
@@ -644,7 +647,7 @@ function rackStageWire(stage) {
   });
   // Rechtsklick auf Schild oder Blende: dasselbe Menü wie „⋯“ (Playbook 7a). Auf einem Anschluss: was dort geht.
   inner.addEventListener("contextmenu", (ev) => {
-    const port = meState.canWrite && ev.target.closest(".port");
+    const port = meState.canWrite && !rackCheck.on && ev.target.closest(".port");
     if (port) {
       const items = rackPortMenuItems(Number(port.dataset.portId), ws);
       if (!items.length) return;

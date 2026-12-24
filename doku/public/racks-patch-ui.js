@@ -71,6 +71,7 @@ function patchViewHash(kind, id, side, on, extra = "") {
   if (side === "rear") q.set("seite", "hinten");
   else if (side === "3d") q.set("seite", "3d");
   if (on) q.set("modus", "patchen");
+  else if (kind === "rack" && rackCheck.on) q.set("modus", "pruefen");
   const s = q.toString();
   return `#/${kind === "room" ? "raum" : "schrank"}/${id}${s ? `?${s}` : ""}${s && extra ? `&${extra}` : !s && extra ? `?${extra}` : ""}`;
 }

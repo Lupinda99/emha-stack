@@ -329,15 +329,17 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
-  const [{ rack, devices, connections, room, swaps }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections, room, swaps, check }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
+    rackCheck.on ? loadRackCheck(rackId) : null,
   ]);
   await loadRackSurroundings(rack.customer_id);
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke (racks-room-ui.js).
   rackRoomContext = room || null;
   rackSwaps = (swaps || []).map((s) => ({ ...s, rack_id: rack.id }));
+  rackCheck.summary = check || null;
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
   // Sprung auf einen Weg (?weg=<port-id>): die Seite zeigen, auf der dieser Port liegt.
   const wayHit = wayPortId ? findPort(devices, wayPortId) : null;
@@ -437,7 +439,7 @@ function rackWorkCtx(ws, { reload, render, hash }) {
     },
     anchorFor: (id) => view.querySelector(`.rack-stage .port[data-port-id="${id}"]`),
     focusPort: (id) => ctx.anchorFor(id)?.focus({ preventScroll: true }),
-    clickPort: (id) => (patchUi.on ? patchClick(id, ctx) : onPortClick(id, ws)),
+    clickPort: (id) => (rackCheck.on ? rackCheckPort(id, ws) : patchUi.on ? patchClick(id, ctx) : onPortClick(id, ws)),
     // Kabel an genau diesem Anschluss beginnen, auch wenn er reserviert ist (racks-marks-ui.js hat es schon gesagt).
     beginCable: (id) => {
       if (patchUi.on) return patchBegin(id, ctx, { reservedOk: true });
@@ -480,8 +482,9 @@ function rackStripHtml(ws) {
   </div>`;
 }
 
-// Zeilen zwischen Leiste und Schrank: gezeigter Weg, vorbereiteter oder eben ausgeführter Tausch, „Was hängt daran?“.
-const rackNoticeBarsHtml = (rackIds) => patchPathBarHtml() + rackSwapBarHtml(rackIds) + rackImpactBarHtml();
+// Zeilen zwischen Leiste und Schrank: gezeigter Weg, vorbereiteter oder eben ausgeführter Tausch, laufende Prüfung, „Was hängt
+// daran?“.
+const rackNoticeBarsHtml = (rackIds) => patchPathBarHtml() + rackSwapBarHtml(rackIds) + rackCheckBarHtml(rackIds) + rackImpactBarHtml();
 function wireRackNoticeBars(container, ctx) {
   patchWirePathBar(container, ctx.redraw);
   wireRackSwapBar(container, ctx);
@@ -498,7 +501,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
       ${left}
       ${rackCableLegendHtml(ws.connections)}
       ${in3d ? "" : `${vlan}
-      <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackSideToggleHtml()}</div>`}
+      <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackCheck.on ? "" : rackSideToggleHtml()}</div>`}
     </div>
     ${in3d ? "" : `<div data-rack-strip>${rackStripHtml(ws)}</div>`}
     <div data-rack-path>${rackNoticeBarsHtml(ws.ctx.rackIds)}</div>
@@ -506,9 +509,9 @@ function rackBarsHtml(ws, { left, in3d = false }) {
 }
 
 function rackWorkHtml(ws) {
-  return `<div class="rack-work${rackSideVisible() ? "" : " is-side-hidden"}">
+  return `<div class="rack-work${rackCheck.on ? " is-checking" : rackSideVisible() ? "" : " is-side-hidden"}">
     <div class="rack-stage" data-rack-stage></div>
-    ${rackSideHtml(ws)}
+    ${rackCheck.on ? rackCheckSideHtml(ws) : rackSideHtml(ws)}
   </div>`;
 }
 
@@ -523,7 +526,8 @@ function rackWorkMount(ws) {
     rackStageWires(stage);
     if (scroll && id != null) rackStageReveal(stage, id);
   };
-  rackSideWire(view);
+  if (rackCheck.on) wireRackCheckList(view, ws);
+  else rackSideWire(view);
   if (patchUi.on) patchWireBar(view.querySelector("#rack-side"), ctx);
   rackStripWire(ws);
   wireRackZoomTools(view, stage);
@@ -675,20 +679,25 @@ function renderRackView(rack, devices, connections, templates) {
   setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
   const crumbs = rackCrumbs(rack, rackRoomContext);
   if (patchUi.on && !rackView3d && patchMobileNarrow()) return renderRackPatchMobile(ws, { crumbs, title: rack.name });
+  if (rackView3d) rackCheck.on = false; // geprüft wird an der Zeichnung oder an der Liste
+  const checking = rackCheck.on;
+  if (checking && patchMobileNarrow()) return renderRackCheckMobile(ws, { crumbs, title: rack.name });
   // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt (gemeinsame Zählung, racks-model.js).
   const usedU = RM.usedUnits(devices);
   const patching = patchUi.on && !rackView3d;
 
   view.innerHTML = `
-    ${rackView3d || patching ? "" : rackSkipHtml(rack, devices, side)}
+    ${rackView3d || patching || checking ? "" : rackSkipHtml(rack, devices, side)}
     ${pageHeadHtml({
       crumbs,
       title: rack.name,
       cls: "rack-head",
       lineHtml: placeStarHtml("rack", rack.id),
-      statusHtml: `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackNeighboursHtml(rack, rackRoomContext)}`,
+      statusHtml: checking
+        ? "<span>Prüfung vor Ort: Anschluss anklicken oder rechts antippen, was mit der Doku übereinstimmt und was abweicht.</span>"
+        : `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackCheckStatusHtml()}${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
-      actions: `
+      actions: checking ? rackCheckActionsHtml() : `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "rack-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
@@ -700,6 +709,7 @@ function renderRackView(rack, devices, connections, templates) {
           { label: "Kabel-Beschriftung", id: "rack-cablelabels-btn" },
           { label: "QR-Code", id: "qr-btn" },
           { group: "Schrank" },
+          ...(meState.canWrite ? [{ label: "Vor Ort prüfen …", href: `#/schrank/${rack.id}?modus=pruefen` }] : []),
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Änderungen in diesem Schrank", href: `#/verlauf/${rack.customer_id}?q=${encodeURIComponent(`"${rack.name}"`)}` },
           ...(rackRoomContext ? [{ label: `Raum „${rackRoomContext.name}“ öffnen`, href: `#/raum/${rackRoomContext.id}` }] : []),
@@ -710,7 +720,7 @@ function renderRackView(rack, devices, connections, templates) {
         <button type="button" class="btn btn-secondary" id="rack-pair-btn">Schrank daneben …</button>
         ${meState.canWrite && !rackView3d && !patching ? `<button type="button" class="btn btn-secondary" id="rack-patch-toggle">Patchen</button>` : ""}
         ${meState.canWrite && !patching ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
-    ${rackView3d ? "" : `<p class="patch-m-entry no-print"><button type="button" class="btn btn-secondary" id="rack-patch-mobile">${meState.canWrite ? "Patchen: Anschlüsse als Liste" : "Anschlüsse als Liste"}</button></p>`}
+    ${rackView3d || checking ? "" : `<p class="patch-m-entry no-print"><button type="button" class="btn btn-secondary" id="rack-patch-mobile">${meState.canWrite ? "Patchen: Anschlüsse als Liste" : "Anschlüsse als Liste"}</button></p>`}
     ${rackBarsHtml(ws, { left: rackSideSwitchHtml(devices, side, rackView3d), in3d: rackView3d })}
     ${rackView3d ? "" : rackEmptyHintHtml(devices)}
     <div class="rack-print-header">
@@ -754,6 +764,8 @@ function renderRackView(rack, devices, connections, templates) {
     render();
   });
   wireRackSkip(view);
+  if (checking) return wireRackCheckActions(ws); // die übrigen Knöpfe im Kopf gibt es dann nicht
+  document.getElementById("rack-check-issues")?.addEventListener("click", () => openRackCheckIssues(rack.id, ws));
   // Nur unter 640 px sichtbar (styles.css .patch-m-entry): öffnet den Patch-Modus als Liste, auch für Lesende.
   document.getElementById("rack-patch-mobile")?.addEventListener("click", () => ws.ctx.setMode(true));
   // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.

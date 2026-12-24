@@ -1065,6 +1065,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     // Umsteckliste eines Tauschs (2026-12-24, racks-swap-ui.js): ?umstecken=<tausch>.
     if (/^\d+$/.test(query.get("umstecken") || "")) {
       patchUi.on = false;
+      rackCheck.on = false;
       return dispatchRoute(renderSwapList(parts[1], query.get("umstecken")));
     }
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
@@ -1073,6 +1074,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     // ?weg=<port-id> zeigt den Weg dieses Ports (Sprung aus Suche, Dosenliste, Geräteakte).
     // Am Handy (unter 640 px) ist der Patch-Modus eine Liste der Anschlüsse und steht auch Lesenden offen (nicht in 3D).
     const patchList = patchMobileNarrow() && seite !== "3d";
+    // Prüfung vor Ort (2026-12-24, racks-check-ui.js): ?modus=pruefen, immer für genau einen Schrank.
+    rackCheck.on = query.get("modus") === "pruefen" && meState.canWrite && seite !== "3d";
+    rackCheck.deviceId = null;
     patchUi.on = query.get("modus") === "patchen" && (meState.canWrite || patchList);
     patchUi.status = ""; // die Meldung gehört zum Schritt davor, nicht zur neu geöffneten Seite
     patchUi.pathPortId = Number(query.get("weg")) || null;
@@ -1085,6 +1089,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "raum" && parts.length === 2 && /^\d+$/.test(parts[1])) {
     const side = { hinten: "rear", "3d": "3d" }[query.get("seite")] || "front";
     patchUi.on = false;
+    rackCheck.on = false;
     patchUi.pathPortId = Number(query.get("weg")) || null;
     // Gepatcht wird in der Schrankansicht mit den Schränken nebeneinander: ?modus=patchen führt dorthin.
     if (query.get("modus") === "patchen" && meState.canWrite) return dispatchRoute(openRoomPatch(parts[1], side));

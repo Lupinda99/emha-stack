@@ -1,0 +1,91 @@
+// racks-check.js — Schrank vor Ort prüfen (2026-12-24), Rechenteil ohne DOM: was steht in der Doku an einem Anschluss, wie weit
+// ist die Prüfung je Gerät, welche Abweichungen sind offen. Der Server (rack-check-routes.js) zählt mit denselben Funktionen,
+// gezeichnet wird in racks-check-ui.js.
+//
+// Ergebnisse: { "<port_id>": { r: 'ok' | 'abw', note, by, at } }; was fehlt, ist noch nicht geprüft.
+"use strict";
+
+(function (root) {
+  const NODE = typeof module !== "undefined" && module.exports;
+  const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
+  const P = NODE ? require("./racks-patch.js") : root.dokuRackPatch;
+
+  const MAX_NOTE = 300;
+
+  // Zählung über die Anschlüsse, die es (noch) gibt.
+  function countResults(results, portIds) {
+    const r = results || {};
+    const n = { total: 0, ok: 0, issues: 0, done: 0 };
+    for (const id of portIds) {
+      n.total++;
+      const hit = r[id];
+      if (!hit) continue;
+      n.done++;
+      if (hit.r === "abw") n.issues++;
+      else n.ok++;
+    }
+    return n;
+  }
+
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // „36 stimmen, 2 Abweichungen, 12 nicht geprüft“
+  function countText(n) {
+    const open = n.total - n.done;
+    return [`${plural(n.ok, "Anschluss stimmt", "Anschlüsse stimmen")}`, n.issues ? plural(n.issues, "Abweichung", "Abweichungen") : "keine Abweichung", open ? `${open} nicht geprüft` : ""].filter(Boolean).join(", ");
+  }
+
+  // Was laut Doku an einem Anschluss ist: { main: „→ PF1/7“ oder „frei“ bzw. „frei, reserviert: Kamera“, more: „Blau · 1 m ·
+  // VLAN 10 · Dose 2.14, Büro“ }. Zuerst, was man am Schrank sieht (Farbe, Länge).
+  function expectedParts(g, portId) {
+    const hit = g.ports.get(portId);
+    if (!hit) return { main: "", more: "" };
+    const c = g.connByPort.get(portId);
+    const rear = P.rearOf(g, portId);
+    const mark = P.markText(hit.port);
+    const label = String(hit.port.label || "").trim();
+    const own = label && label !== M.modelPortName(hit.port, hit.device) ? `„${label}“` : "";
+    const extra = [own, rear ? `hinten ${rear.text}` : ""];
+    const join = (list) => list.filter(Boolean).join(" · ");
+    if (!c) return { main: mark ? `frei, ${mark}` : "frei", more: join(extra) };
+    const other = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
+    const peer = g.ports.get(other);
+    const rack = peer && peer.device.rack_id !== hit.device.rack_id ? (g.racks.get(peer.device.rack_id) || {}).name : "";
+    const cm = c.length_cm;
+    const length = !Number.isInteger(cm) ? "" : cm < 100 ? `${cm} cm` : `${String(cm / 100).replace(".", ",")} m`;
+    return { main: `→ ${P.hopPortText(g, other)}${rack ? ` (${rack})` : ""}`, more: join([P.colorLabel(c.cable_color), length, c.vlan ? `VLAN ${c.vlan}` : "", ...extra, mark]) };
+  }
+  // Dasselbe in einer Zeile.
+  const expected = (g, portId) => Object.values(expectedParts(g, portId)).filter(Boolean).join(" · ");
+
+  // Geräte eines Schranks in der Reihenfolge der Handy-Liste (racks-patch-mobile.js deviceRows) mit ihrem Stand.
+  function deviceProgress(g, rows, results) {
+    return rows.map((row) => ({ ...row, ...countResults(results, g.devices.get(row.id).ports.map((p) => p.id)) }));
+  }
+
+  // Anschlüsse eines Geräts: { id, name, display, power, expect, busy, result }.
+  function portRows(g, deviceId, results) {
+    const d = g.devices.get(deviceId);
+    if (!d) return [];
+    return [...d.ports].sort((a, b) => a.port_number - b.port_number).map((p) => ({
+      id: p.id, name: M.portShort(p, d), display: M.portDisplay(p, d), power: p.kind === "power", expect: expectedParts(g, p.id), busy: g.connByPort.has(p.id), result: (results || {})[p.id] || null,
+    }));
+  }
+
+  // Offene Abweichungen, nach Gerät und Anschluss; ein Anschluss, den es nicht mehr gibt, bleibt mit seiner Notiz stehen.
+  function issues(g, results) {
+    return Object.entries(results || {}).filter(([, x]) => x.r === "abw").map(([id, x]) => {
+      const hit = g.ports.get(Number(id));
+      return {
+        portId: Number(id), note: x.note || "", by: x.by, at: x.at, gone: !hit,
+        device: hit ? hit.device.name : "", port: hit ? M.portDisplay(hit.port, hit.device) : "Anschluss gibt es nicht mehr", nr: hit ? hit.port.port_number : 0, expect: hit ? expected(g, Number(id)) : "",
+      };
+    }).sort((a, b) => a.gone - b.gone || a.device.localeCompare(b.device, "de", { numeric: true }) || a.nr - b.nr);
+  }
+
+  // Häufige Antworten auf „Was ist anders?“, je nachdem, was die Doku sagt.
+  const suggestions = (busy) => (busy ? ["Hier steckt kein Kabel", "Kabel geht woanders hin", "Andere Farbe oder Länge"] : ["Hier steckt ein Kabel", "Anschluss ist beschädigt", "Beschriftung fehlt"]);
+
+  const api = { MAX_NOTE, countResults, countText, expected, deviceProgress, portRows, issues, suggestions };
+  if (NODE) module.exports = api;
+  else root.dokuRackCheck = api;
+})(typeof window !== "undefined" ? window : globalThis);

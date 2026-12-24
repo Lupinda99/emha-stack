@@ -1,0 +1,165 @@
+// Schrank vor Ort prüfen (2026-12-24): Anschluss für Anschluss mit der Doku vergleichen – stimmt oder weicht ab, mit Notiz.
+// Registriert von rack-routes.js; Zählung und Texte in public/racks-check.js.
+//
+//   GET    /api/racks/:id/check          laufende Prüfung und die letzte abgeschlossene, je mit allen Ergebnissen
+//   POST   /api/racks/:id/check          Prüfung beginnen (läuft schon eine, kommt diese zurück)
+//   PATCH  /api/rack-checks/:id          { results: [{ port_id, r: 'ok' | 'abw' | null, note }] } – jedes Antippen wird sofort
+//                                        gespeichert; an einer abgeschlossenen nur: Abweichung erledigt (r: 'ok')
+//   POST   /api/rack-checks/:id/finish   abschließen; am Schrank steht danach, wann und von wem geprüft wurde
+//   DELETE /api/rack-checks/:id          laufende Prüfung verwerfen
+//
+// Höchstens eine laufende Prüfung je Schrank (Index uq_rack_checks_open): wer dazukommt, prüft an derselben weiter. Die Zeile
+// ist beim Schreiben gesperrt, zwei Handys überschreiben sich nicht.
+"use strict";
+
+const cableLog = require("./lib/cable-log");
+const C = require("./public/racks-check");
+
+const KEEP = 5; // abgeschlossene Prüfungen je Schrank, die aufgehoben werden
+const intOf = (v) => {
+  const n = typeof v === "number" ? v : /^\d{1,9}$/.test(String(v ?? "").trim()) ? Number(String(v).trim()) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+class CheckError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+module.exports = function registerRackCheckRoutes(app, { pool, logAudit, currentUser, rackCustomerContext }) {
+  const inTx = async (res, work) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await work(client);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (!(err instanceof CheckError)) throw err;
+      res.status(err.status).json({ error: err.message });
+      return null;
+    } finally {
+      client.release();
+    }
+  };
+  const log = (rackCtx, detail, action, actor) => logAudit(pool, {
+    customerId: rackCtx.customer_id, customerName: rackCtx.customer_name, entityType: "rack", entityName: rackCtx.rack_name, action, detail, actor,
+  });
+  const portIdsOf = async (db, rackId) => (await db.query(`SELECT p.id FROM ports p JOIN devices d ON d.id = p.device_id WHERE d.rack_id = $1`, [rackId])).rows.map((r) => r.id);
+
+  // Laufende und letzte abgeschlossene Prüfung eines Schranks, mit Ergebnissen.
+  async function checksOf(rackId) {
+    const { rows } = await pool.query(
+      `(SELECT * FROM rack_checks WHERE rack_id = $1 AND finished_at IS NULL) UNION ALL
+       (SELECT * FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1)`,
+      [rackId]
+    );
+    return { open: rows.find((r) => !r.finished_at) || null, last: rows.find((r) => r.finished_at) || null };
+  }
+
+  app.get("/api/racks/:id/check", async (req, res) => {
+    const rackCtx = intOf(req.params.id) && (await rackCustomerContext(intOf(req.params.id)));
+    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    res.json(await checksOf(intOf(req.params.id)));
+  });
+
+  app.post("/api/racks/:id/check", async (req, res) => {
+    const rackId = intOf(req.params.id);
+    const rackCtx = rackId && (await rackCustomerContext(rackId));
+    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    const { rows } = await pool.query(
+      `INSERT INTO rack_checks (customer_id, rack_id, started_by) VALUES ($1, $2, $3) ON CONFLICT (rack_id) WHERE finished_at IS NULL DO NOTHING RETURNING *`,
+      [rackCtx.customer_id, rackId, currentUser(req)]
+    );
+    res.status(rows.length ? 201 : 200).json({ check: rows[0] || (await checksOf(rackId)).open });
+  });
+
+  app.patch("/api/rack-checks/:id", async (req, res) => {
+    const list = Array.isArray(req.body?.results) ? req.body.results : [];
+    if (!list.length || list.length > 5000) return res.status(400).json({ error: "Kein Ergebnis angegeben." });
+    const changes = [];
+    for (const x of list) {
+      const portId = intOf(x && x.port_id);
+      const r = x && x.r === null ? null : String((x && x.r) || "");
+      const note = r === "abw" ? String(x.note || "").trim() : "";
+      if (!portId || (r !== null && r !== "ok" && r !== "abw")) return res.status(400).json({ error: "Ungültiges Ergebnis." });
+      if (note.length > C.MAX_NOTE) return res.status(400).json({ error: `Die Notiz darf höchstens ${C.MAX_NOTE} Zeichen haben.` });
+      changes.push({ portId, r, note });
+    }
+    const actor = currentUser(req);
+    const out = await inTx(res, async (client) => {
+      const { rows } = await client.query(`SELECT * FROM rack_checks WHERE id = $1 FOR UPDATE`, [intOf(req.params.id)]);
+      if (!rows.length) throw new CheckError(404, "Diese Prüfung gibt es nicht (mehr). Bitte neu laden.");
+      const check = rows[0];
+      const own = new Set(await portIdsOf(client, check.rack_id));
+      const at = new Date().toISOString();
+      const changed = {};
+      const fixed = [];
+      for (const { portId, r, note } of changes) {
+        const before = check.results[portId];
+        if (check.finished_at) {
+          // Abgeschlossen: nur noch eine offene Abweichung erledigen, auch wenn es den Anschluss inzwischen nicht mehr gibt.
+          if (!before || before.r !== "abw" || r !== "ok") throw new CheckError(409, "Diese Prüfung ist abgeschlossen. Bitte eine neue beginnen.");
+          fixed.push({ portId, note: before.note });
+          changed[portId] = check.results[portId] = { r: "ok", by: actor, at, fixed: before.note || "erledigt" };
+          continue;
+        }
+        if (!own.has(portId)) throw new CheckError(404, "Anschluss nicht gefunden (Gerät inzwischen getauscht oder gelöscht?). Bitte neu laden.");
+        if (r === null) delete check.results[portId];
+        else check.results[portId] = { r, by: actor, at, ...(note ? { note } : {}) };
+        changed[portId] = r === null ? null : check.results[portId];
+      }
+      await client.query(`UPDATE rack_checks SET results = $2 WHERE id = $1`, [check.id, JSON.stringify(check.results)]);
+      const ends = fixed.length ? await cableLog.describePorts(client, fixed.map((x) => x.portId)) : new Map();
+      return { check, changed, fixed: fixed.map((x) => [cableLog.endText(ends.get(x.portId)), x.note].filter(Boolean).join(" – ")) };
+    });
+    if (!out) return;
+    if (out.fixed.length) {
+      const rackCtx = await rackCustomerContext(out.check.rack_id);
+      if (rackCtx) await log(rackCtx, `Abweichung erledigt: ${out.fixed.slice(0, 4).join("; ") || "Anschluss gelöscht"}${out.fixed.length > 4 ? ` … (${out.fixed.length})` : ""}`, "updated", actor);
+    }
+    res.json({ results: out.changed });
+  });
+
+  app.post("/api/rack-checks/:id/finish", async (req, res) => {
+    const actor = currentUser(req);
+    const out = await inTx(res, async (client) => {
+      const { rows } = await client.query(`SELECT * FROM rack_checks WHERE id = $1 FOR UPDATE`, [intOf(req.params.id)]);
+      if (!rows.length || rows[0].finished_at) throw new CheckError(409, "Diese Prüfung ist schon abgeschlossen oder verworfen. Bitte neu laden.");
+      const count = C.countResults(rows[0].results, await portIdsOf(client, rows[0].rack_id));
+      if (!count.done) throw new CheckError(400, "Noch ist kein Anschluss geprüft.");
+      const { rows: done } = await client.query(`UPDATE rack_checks SET finished_by = $2, finished_at = now() WHERE id = $1 RETURNING *`, [rows[0].id, actor]);
+      await client.query(
+        `DELETE FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL
+            AND id NOT IN (SELECT id FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT ${KEEP})`,
+        [rows[0].rack_id]
+      );
+      return { check: done[0], count };
+    });
+    if (!out) return;
+    const rackCtx = await rackCustomerContext(out.check.rack_id);
+    if (rackCtx) await log(rackCtx, `Vor Ort geprüft: ${C.countText(out.count)}`, "reviewed", actor);
+    res.json({ check: out.check, count: out.count });
+  });
+
+  app.delete("/api/rack-checks/:id", async (req, res) => {
+    await pool.query(`DELETE FROM rack_checks WHERE id = $1 AND finished_at IS NULL`, [intOf(req.params.id)]);
+    res.status(204).end();
+  });
+
+  // Für die Schrankansicht: läuft gerade eine Prüfung, und wann war die letzte?
+  async function checkSummary(rackId) {
+    const { open, last } = await checksOf(rackId);
+    if (!open && !last) return null;
+    const ids = await portIdsOf(pool, rackId);
+    return {
+      open: open && { id: open.id, started_by: open.started_by, started_at: open.started_at, ...C.countResults(open.results, ids) },
+      last: last && { id: last.id, finished_by: last.finished_by, finished_at: last.finished_at, issues: Object.values(last.results).filter((x) => x.r === "abw").length },
+    };
+  }
+
+  return { checkSummary };
+};

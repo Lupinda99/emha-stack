@@ -408,10 +408,13 @@ const CHILDREN = {
       for (const d of rows) devices.push(await collectRackDevice(client, d));
       const connections = await connectionsForDevices(client, rows.map((d) => d.id));
       const outlets = await outletsForDevices(client, rows.map((d) => d.id));
+      // Prüfungen vor Ort und Tausche (2026-12-24) gehören zum Schrank und gehen per CASCADE mit ihm.
+      const checks = (await client.query(`SELECT * FROM rack_checks WHERE rack_id = $1 ORDER BY id`, [id])).rows;
+      const swaps = (await client.query(`SELECT * FROM device_swaps WHERE rack_id = $1 ORDER BY id`, [id])).rows;
       for (const d of rows) await removeRackDeviceSideData(client, d.id);
-      return { devices, connections, outlets };
+      return { devices, connections, outlets, checks, swaps };
     },
-    async restore(client, children, { customerId }) {
+    async restore(client, children, { customerId, recordId }) {
       const portMap = new Map();
       // Erst alle Geräte, dann ihre Kanten: eine Kante zwischen zwei Geräten desselben Schranks
       // fände ihre Gegenstelle sonst noch nicht vor.
@@ -433,7 +436,24 @@ const CHILDREN = {
         await restoreSequence(client, "ports");
       }
       const skipped = await restoreConnections(client, children.connections || [], portMap);
-      return skipped.concat(await restoreOutlets(client, children.outlets || [], portMap));
+      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap)));
+      // Beide nennen Anschlüsse mit ihrer Kennung; die ist fast immer dieselbe geblieben, sonst zählt die neue.
+      const portNow = (pid) => portMap.get(Number(pid)) ?? Number(pid);
+      for (const c of children.checks || []) {
+        const results = Object.fromEntries(Object.entries(c.results || {}).map(([pid, x]) => [portNow(pid), x]));
+        await insertKeepingId(client, "rack_checks", { ...c, rack_id: recordId, results: JSON.stringify(results) });
+      }
+      for (const s of children.swaps || []) {
+        const deviceId = idMap.get(Number(s.device_id));
+        if (!deviceId) continue;
+        const moves = (s.moves || []).map((m) => ({ ...m, port_id: portNow(m.port_id) }));
+        await insertKeepingId(client, "device_swaps", {
+          ...s, rack_id: recordId, device_id: deviceId, target: JSON.stringify(s.target || {}), moves: JSON.stringify(moves), undo: s.undo ? JSON.stringify(s.undo) : null,
+        });
+      }
+      if ((children.checks || []).length) await restoreSequence(client, "rack_checks");
+      if ((children.swaps || []).length) await restoreSequence(client, "device_swaps");
+      return skipped;
     },
     counts(children) {
       return { devices: (children.devices || []).length, connections: (children.connections || []).length, outlets: (children.outlets || []).length };

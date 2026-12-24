@@ -352,7 +352,7 @@ function swapStepHtml(m) {
 }
 
 // Fortschritt einer Liste (Umsteckliste, Prüfung vor Ort); die Zahl steht als Text daneben.
-const rackProgressHtml = (done, total) => `<div class="bar-track" role="progressbar" aria-label="Fortschritt" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span class="bar-fill" style="--bar:${total ? Math.round((done / total) * 100) : 0}%"></span></div>`;
+const rackProgressHtml = (done, total) => `<div class="bar-track" role="progressbar" aria-label="Fortschritt" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}">${done ? `<span class="bar-fill" style="--bar:${Math.round((done / total) * 100)}%"></span>` : ""}</div>`;
 
 // Wer es war: „du“ oder der Teil vor dem @ – für eine kurze Zeile genügt das.
 const rackPerson = (user) => (user && user === meState.user ? "du" : String(user || "").split("@")[0] || "unbekannt");
