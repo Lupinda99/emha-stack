@@ -1,7 +1,7 @@
 # Browser-Netz: die Kernwege nach jedem promote
 
-Stand 2026-12-23. Eine kleine Playwright-Suite (`scripts/e2e/`) meldet sich wie ein Mensch bei der
-laufenden Installation an und geht 17 Abläufe durch. Sie **meldet, sie blockiert nie**: `promote.sh`
+Stand 2026-12-24. Eine kleine Playwright-Suite (`scripts/e2e/`) meldet sich wie ein Mensch bei der
+laufenden Installation an und geht 18 Abläufe durch. Sie **meldet, sie blockiert nie**: `promote.sh`
 ruft sie als letzten Schritt auf und behält seinen eigenen Exitcode. Sie ersetzt weder `scripts/ci.sh`
 noch den Browser-Smoke (`scripts/smoke`, läuft vor dem Push gegen den Klon), sondern fängt, was erst
 nach dem Umschalten auf Produktion auffällt: kaputte Anmeldung, eine App, die nicht mehr antwortet,
@@ -37,7 +37,7 @@ Fehlen `E2E_BASE_DOMAIN`, `E2E_USER` oder `E2E_PASSWORD`, schreibt die Suite „
 und endet mit Exit 0. `promote.sh` startet sie nur, wenn Node, `scripts/e2e/node_modules/playwright` und
 die Zugangsdatei da sind; sonst steht dort ein Hinweis auf diese Seite.
 
-**Testkunde und Testkonten.** Die schreibenden Abläufe (5, 6, 7, 15, 17) arbeiten ausschließlich beim
+**Testkunde und Testkonten.** Die schreibenden Abläufe (5, 6, 7, 15, 17, 18) arbeiten ausschließlich beim
 Kunden aus `E2E_CUSTOMER`; fehlt die Variable oder gibt es den Kunden nicht, sind sie
 ÜBERSPRUNGEN (nicht rot). Die Konten dürfen keine echten Personen sein und brauchen keine Rechte über
 ihre Aufgabe hinaus (das lesende Konto: nur Lesen in der IT-Dokumentation).
@@ -73,10 +73,11 @@ ein Screenshot in `scripts/e2e/out/` (gitignored). Exit 1 bei mindestens einem R
 | 15 | Lesendes Konto: Schreibknöpfe fehlen, ein Schreibversuch am Server wird mit 403 abgelehnt | nein (nur ein abgelehnter Versuch) |
 | 16 | Portal-Anmeldeseite lädt (ohne Anmeldelink anzufordern) | nein |
 | 17 | VLAN im Reiter Netzwerk anlegen, ändern, in den Papierkorb legen (über die alte Adresse der VLAN-Seite) | ja |
+| 18 | Schrank mit Patchfeld und Switch: Switch über „⋯“ tauschen, das Kabel steckt am neuen Gerät; zurücknehmen, es steckt wieder am alten | ja |
 
 Testdaten tragen den Präfix `e2e-netz-` und eine Zufallskennung. Jeder Ablauf räumt hinter sich auf,
 auch nach einem Fehler; scheitert das Aufräumen, ist der Ablauf ROT und nennt, was liegen blieb.
-Geräte und Zugänge landen dabei im Papierkorb des Kunden (30 Tage, danach endgültig weg), Tickets
+Geräte, Zugänge, Schrank und Standort landen dabei im Papierkorb des Kunden (30 Tage, danach endgültig weg), Tickets
 bleiben als geschlossene Tickets stehen (Tickets lassen sich nicht löschen). Es gehen nie Mails oder
 SMS raus: Tickets ohne Melder-Adresse, Kommentar nur intern, Alarmregel ausgeschaltet.
 

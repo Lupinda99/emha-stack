@@ -333,13 +333,15 @@ der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
 - **Anschluss**: Zeigst du darauf, nennt ein Hinweis Zustand, Gegenstelle, Zweck, Kabel und was hinten aufliegt; beide
   Enden des Kabels werden umrandet. Klick auf einen belegten Anschluss öffnet seine Verbindung, Klick auf einen freien
   beginnt ein Kabel: ein Streifen unten nennt den Startpunkt, der zweite Klick öffnet „Verbindung anlegen“. Der zweite
-  Anschluss darf auch in einem anderen Schrank liegen (**In anderem Schrank …**). **Esc** bricht ab.
+  Anschluss darf auch in einem anderen Schrank liegen (**In anderem Schrank …**). **Esc** bricht ab. **Rechtsklick** auf
+  einen Anschluss zeigt, was dort geht: Kabel beginnen, Verbindung bearbeiten, umstecken, reservieren, als defekt markieren.
 - **Kabel sind zuerst nicht eingezeichnet**, auch keine Uplinks. **Kabel zeigen** in der Leiste schaltet sie je Zweck
   ein, für 2D und 3D des Schranks zusammen; die Wahl gilt, bis du die Seite neu lädst.
 - **Kabelübersicht**: alle Kabel, nach Gerätepaaren zusammengefasst: Kabel zwischen den gezeigten Schränken, dann je
   Schrank, dann die nach außerhalb. Ein Klick auf eine Zeile wählt das Kabel: beide Enden sind im Schrank umrandet, nur
   dieses Kabel wird gezeichnet, und darunter stehen **Umstecken** (an jedem Ende), **Bearbeiten …** und **Trennen**. Die
-  Suche findet Gerät, Anschluss („A 15“), VLAN und Notiz. Darunter klappen **Strom** und **Zeichen und Bedienung** auf.
+  Suche findet Gerät, Anschluss („A 15“), VLAN und Notiz. Darunter klappen **Strom** und **Zeichen und Bedienung** auf, dazu
+  der **Switch-Abgleich**, wenn ein Agent den Switch abfragt.
   **Kabelübersicht »** in der Leiste blendet sie aus, wenn der Schrank mehr Platz haben soll.
 - **VLAN-Farben** (sobald an einem Kabel ein VLAN steht) färbt belegte Anschlüsse nach ihrem VLAN; welche Farbe welches ist, steht unter „Zeichen und
   Bedienung“.
@@ -375,7 +377,8 @@ Fahre über eine freie Höheneinheit oder gehe mit der Tabulatortaste hinein (Pf
 Höheneinheit) und wähle sie mit Klick oder Enter. Per Tastatur kommst du mit **Tab** zuerst auf die Sprungmarke „Zu den freien Höheneinheiten springen“ (sie erscheint erst bei Fokus; davor steht nur „Zum Hauptinhalt“), **Enter** setzt den Fokus in die Spalte der freien Höheneinheiten. Die Spalte ist **ein einziger Tab-Stopp**: Pfeil hoch und runter wechseln die Höheneinheit, **Enter** öffnet das Schnell-Hinzufügen, **Tab** verlässt die Spalte wieder. Ein frisch angelegter Schrank öffnet leer mit dem Hinweis „Freie HE anklicken …“ und dem Fokus auf der ersten freien Höheneinheit. Im Dialog suchst du in den Geräten des Kunden, die noch in keinem Schrank stehen, in den
 Gerätevorlagen und in der Modellbibliothek. Die Vorschau sagt sofort, ob das Gerät
 an dieser Stelle passt („✓ Passt: HE 3–4, vorn.“) oder woran es scheitert („✕ Passt nicht: …“).
-Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft.
+Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft. Verdeckt ein Filter alle Treffer (ein NAS steht
+nicht unter „Server“), sucht **In allen Arten und Herstellern suchen** ohne Filter weiter.
 
 ## Modellbibliothek und Port-Raster
 
@@ -527,7 +530,7 @@ Mehr › **Schrankblatt** gibt ein Blatt mit Vorder- und Rückseite nebeneinande
 Stromsumme, der **Geräteliste** (voller Name, Höheneinheit, Seite, Typ, Leistung; im Raster stehen
 lange Namen gekürzt) und der Kabelliste (von, nach, Port, Zweck, Typ, Länge, VLAN) aus. Teilen sich
 ein vorn und ein hinten eingebautes Gerät eine Höheneinheit, steht jedes nur auf der Ansicht seiner
-eigenen Seite. Als PDF speichern geht über den Druckdialog des Browsers. **Ansicht drucken** im selben Menü
+eigenen Seite. Im Kopf steht, wann der Schrank zuletzt vor Ort geprüft wurde. Als PDF speichern geht über den Druckdialog des Browsers. **Ansicht drucken** im selben Menü
 druckt die gezeigte Ansicht, verkleinert auf ein A4-Blatt (auch zwei Schränke nebeneinander); die Patchliste eines
 Geräts steht im Menü „⋯“ des Geräts.
 
@@ -726,6 +729,89 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
 - Dosen stehen im Verlauf, gehen mit Patchfeld oder Schrank in den Papierkorb und kommen mit ihm zurück
   (Strecken auch dort nur mit beiden Enden), stehen im Gesamtexport (Dosenliste.csv) und verschwinden
   mit dem Kunden.
+
+## Dose anschließen
+
+**Mehr › Dose anschließen …** (im Schrank, bei Schränken nebeneinander und im Raum) steckt das Patchkabel zu einer Dose, ohne
+dass du ihren Anschluss am Patchfeld kennen musst: Dose oder Raum eintippen, doku kennt den Weg bis zum Patchfeld und schlägt den
+nächsten freien Switch-Anschluss vor, Switches im selben Schrank zuerst. **Nur Switches mit PoE** grenzt für Kamera, Access Point
+oder Telefon ein (PoE ist je Gerät eingetragen), ein VLAN gibst du gleich mit an. Der ganze Weg steht als Vorschau da, **Kabel
+stecken** legt das Kabel an; Zweck, Farbe, Kabelart und Länge kommen aus „Nächstes Kabel“. Eine Dose, die schon angeschlossen ist,
+zeigt ihren Weg. Reservierte und defekte Anschlüsse schlägt doku nicht vor.
+
+## Anschlüsse markieren
+
+Ein Anschluss lässt sich **reservieren** (für etwas, das noch kommt) oder als **defekt** markieren, beides mit Grund („Kamera
+Lager“, „Buchse wackelt“). Er zählt dann nicht mehr als frei: „Freien Port finden“, „Dose anschließen“, „Der Reihe nach
+auffüllen“ und das nächste Paar lassen ihn aus.
+
+- **Markieren**: „⋯“ am Gerät › **Anschlüsse markieren …** für mehrere auf einmal, sonst **Rechtsklick** auf den Anschluss; am
+  Handy der Knopf über der Anschlussliste. Reservieren geht nur an freien Anschlüssen.
+- **Zeichen**: gelbe Ecke = reserviert, rotes Kreuz = defekt. Zustand und Grund stehen im Hinweis beim Zeigen, in der Liste am
+  Handy und auf dem Schrank-PDF.
+- **Stecken**: An einem defekten Anschluss lässt sich nichts stecken. Bei einem reservierten fragt doku nach; steckt das Kabel,
+  ist die Reservierung eingelöst und verschwindet. Rückgängig bringt sie zurück.
+- Ein Klick auf einen markierten Anschluss nennt den Grund und bietet **Kabel stecken**, **Markierung ändern …** und
+  **Aufheben** bzw. **Wieder in Ordnung** an.
+
+## Was hängt daran?
+
+Vor einem Neustart oder Umbau zeigt „⋯“ am Gerät › **Was hängt daran? …**, was mit ausfällt: Geräte **ohne Strom**, **ohne Netz**
+und **ohne Internet**, Dosen nach Raum, virtuelle Maschinen laut Inventar – und was **weiterläuft**, etwa ein Server mit zweitem
+Netzteil oder zweitem Uplink. **Im Schrank zeigen** markiert die Geräte in der Zeichnung mit Rahmen und Wort, bis du es
+ausblendest; **Text kopieren** gibt die Liste zum Weitergeben, zum Beispiel für die Ankündigung beim Kunden.
+
+Gerechnet wird mit dem, was in der Doku steht. Kabel mit dem Zweck Management, HA/Cluster und Storage halten kein Gerät „am Netz“,
+wenn es auch Datenkabel hat. Mehrere Wege erkennt doku nur, wenn sie eingetragen sind.
+
+## Gerät tauschen
+
+„⋯“ am Gerät › **Gerät tauschen …** ersetzt ein Gerät, ohne dass du alle Kabel neu eintragen musst.
+
+1. **Neues Gerät wählen**: aus dem Inventar, den Vorlagen, der Modellbibliothek, ein Gerät mit freiem Namen (mit so vielen
+   Anschlüssen wie das alte, änderbar) oder eines, das **schon in diesem Schrank steckt** – dann wandern die Kabel auf dessen freie
+   Anschlüsse. Das neue Gerät übernimmt Platz und Namen des alten, beides änderbar.
+2. **Anschlüsse zuordnen**: doku schlägt gleiche Namen („LAN 1“, „WAN“) und gleiche Nummern vor, SFP auf SFP und Strom auf Strom.
+   Was keinen Platz hat, steht als **offen** da: links den alten Anschluss wählen, rechts seinen Platz. **Rest auffüllen** setzt
+   alle offenen auf freie Anschlüsse gleicher Art, **Nicht übernehmen** lässt ein Kabel weg (es liegt danach mit dem alten Gerät im
+   Papierkorb). Solange etwas offen oder falsch ist, lässt sich nicht tauschen.
+
+Mit umziehen: Kabel mit Zweck, VLAN, Farbe, Länge und Notiz, aufgelegte Dosen und Strecken, eigene Beschriftungen, Reservierungen,
+Stromquelle, Anleitung, Verknüpfungen, Dokumente und (abwählbar) der Inventareintrag. Das alte Gerät liegt danach mit seinen
+Fotos im Papierkorb.
+
+- **Jetzt tauschen** stellt die Doku sofort um. Über dem Schrank stehen dann **Umsteckliste** und **Zurücknehmen**; später findest
+  du beides im Menü „⋯“ des neuen Geräts. Zurücknehmen geht, solange das alte Gerät im Papierkorb liegt.
+- **Für später vorbereiten** lässt die Doku, wie sie ist, und legt nur die **Umsteckliste** an: je Kabel alter Anschluss, neuer
+  Anschluss, Gegenstelle, Farbe, Länge und VLAN. Vor Ort hakst du am Handy ab, auch zu zweit an derselben Liste, oder druckst sie
+  aus. **Tausch abschließen** stellt die Doku um. Bis dahin steht am Schrank, dass ein Tausch vorbereitet ist; hat sich inzwischen
+  etwas am alten Gerät geändert, sagt es die Liste.
+- **Rechte**: vorbereiten und abhaken geht mit Schreibrecht. Tauschen, abschließen und zurücknehmen brauchen „Einträge in den
+  Papierkorb legen“, weil das alte Gerät dorthin geht.
+
+## Schrank vor Ort prüfen
+
+Mit **Mehr › Vor Ort prüfen …** gleichst du die Doku mit dem echten Schrank ab, am Handy als Liste, am Rechner mit der Zeichnung
+daneben. Jeder Anschluss sagt, was laut Doku dort steckt; **✓** heißt „stimmt“, **✕** „weicht ab“ mit einer kurzen Notiz. Stimmt
+der Rest eines Geräts, bestätigt **Rest stimmt** alles auf einmal.
+
+- **Merken und gleich berichtigen …** öffnet die Verbindung bzw. beginnt am freien Anschluss ein Kabel. Alles andere bleibt nach der
+  Prüfung unter dem Namen des Schranks stehen (**! 2 Abweichungen**); ein Klick zeigt die Liste zum Berichtigen und Abhaken.
+- **Später weiter** unterbricht: über dem Schrank steht dann der Stand mit **Weiter prüfen**, auch für Kollegen. Je Schrank läuft
+  höchstens eine Prüfung.
+- Nach **Prüfung abschließen** steht unter dem Namen des Schranks, wann und von wem er zuletzt geprüft wurde, ebenso auf
+  Schrankblatt, Ansicht und Schrank-PDF. Aufgehoben werden die letzten fünf Prüfungen je Schrank.
+
+## Switch-Abgleich
+
+Fragt ein Agent am Standort den Switch ab ([SNMP](kapitel:ueberwachen-und-alarmieren#checks-auf-geraeten-mit-agent)) und
+ist das Schrankgerät mit seinem Inventargerät verknüpft, klappt unter der Kabelübersicht der **Switch-Abgleich** auf: Anschlüsse, die **am Switch aktiv, hier aber frei** sind –
+da steckt etwas, das niemand eingetragen hat –, eingetragene, die am Switch abgeschaltet sind, und solche gerade ohne Verbindung
+(oft nur ein ausgeschalteter Rechner). Ein Klick auf die Nummer zeigt den Anschluss im Schrank. Derselbe Zustand steht im Hinweis
+beim Zeigen und in der Prüfung vor Ort; „Dose anschließen“ schlägt einen aktiven Anschluss nicht als ersten vor.
+
+Der Stand ist so alt, wie darunter steht. Bei Switches im Stapel und bei unklaren Portnamen ordnet doku nichts zu und sagt das.
+Den Abgleich sieht, wer das RMM sehen darf.
 
 ## Patchliste und Kabel-Beschriftung
 

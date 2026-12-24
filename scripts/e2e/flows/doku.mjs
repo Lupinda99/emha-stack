@@ -1,4 +1,5 @@
-// IT-Dokumentation: Kunde öffnen, Gerät, Zugangsdaten, RMM-Lagebild, Alarmregel (Abläufe 4, 5, 6, 8, 9).
+// IT-Dokumentation: Kunde öffnen, Gerät, Zugangsdaten, RMM-Lagebild, Alarmregel, VLAN, Gerät im Schrank tauschen (Abläufe 4, 5, 6,
+// 8, 9, 17, 18).
 // Schreibende Abläufe nur beim Testkunden (E2E_CUSTOMER), Namen mit Präfix e2e-netz-.
 import { assert, idOf, pageFetch, PREFIX, stamp } from "../lib/helpers.mjs";
 import { testCustomer } from "./customer.mjs";
@@ -168,6 +169,68 @@ export const flows = [
       assert(deleted.status() === 204, `Papierkorb: HTTP ${deleted.status()}`);
       removed = true;
       await row.waitFor({ state: "detached" });
+    },
+  },
+  {
+    nr: 18,
+    name: "Schrank: Gerät tauschen und zurücknehmen",
+    async run(t) {
+      const customer = await testCustomer(t);
+      const tag = stamp();
+      const names = { rack: `${PREFIX}schrank-${tag}`, panel: `${PREFIX}patchfeld-${tag}`, old: `${PREFIX}switch-alt-${tag}`, neu: `${PREFIX}switch-neu-${tag}` };
+      const page = await t.page();
+      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku?tab=racks`, { waitUntil: "domcontentloaded" });
+      const call = async (method, url, body, ok) => {
+        const r = await pageFetch(page, method, url, body);
+        assert(r.status === ok, `${method} ${url}: HTTP ${r.status} ${(r.json && r.json.error) || ""}`);
+        return r.json;
+      };
+      const remove = (label, url) => t.onCleanup(label, async () => {
+        const r = await pageFetch(page, "DELETE", url);
+        if (![200, 204, 404].includes(r.status)) throw new Error(`HTTP ${r.status}`);
+      });
+      // Der Bestand kommt über die Schnittstelle, geprüft wird der Weg durch die Oberfläche.
+      const { location } = await call("POST", `/api/customers/${customer.id}/locations`, { name: `${PREFIX}standort-${tag}` }, 201);
+      remove("Standort in den Papierkorb legen", `/api/locations/${location.id}`);
+      const { rack: { id: rack } } = await call("POST", `/api/customers/${customer.id}/racks`, { name: names.rack, height_u: 6, location_id: location.id }, 201);
+      remove("Schrank in den Papierkorb legen", `/api/racks/${rack}`);
+      const add = (name, type, position) => call("POST", `/api/racks/${rack}/devices`, { name, type, position_u: position, height_u: 1, port_count: 8 }, 201);
+      await add(names.panel, "patchpanel", 1);
+      await add(names.old, "switch", 2);
+      const load = () => call("GET", `/api/racks/${rack}`, undefined, 200);
+      const portOf = (data, name, nr) => data.devices.find((d) => d.name === name)?.ports.find((p) => p.port_number === nr)?.id;
+      const first = await load();
+      const { connection: { id: cable } } = await call("POST", "/api/connections", { port_a_id: portOf(first, names.panel, 3), port_b_id: portOf(first, names.old, 3), note: "e2e-netz" }, 201);
+
+      await page.goto(`${t.origin("doku")}/#/schrank/${rack}`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: `Weitere Aktionen für ${names.old}` }).first().click();
+      await page.getByRole("menuitem", { name: "Gerät tauschen …" }).click();
+      await page.locator("#qa-search").fill(names.neu);
+      await page.locator("[data-hit]", { hasText: "Neues Gerät" }).click();
+      await page.getByRole("button", { name: "Weiter: Anschlüsse zuordnen" }).click();
+      const [swapped] = await Promise.all([
+        page.waitForResponse(isPost("/swap")),
+        page.getByRole("button", { name: "Jetzt tauschen" }).click(),
+      ]);
+      assert(swapped.status() === 201, `Tauschen: HTTP ${swapped.status()}`);
+      const bar = page.locator(".hint-bar", { hasText: "Getauscht:" });
+      await bar.waitFor();
+      const after = await load();
+      const moved = after.connections.find((c) => c.id === cable);
+      assert(!after.devices.some((d) => d.name === names.old), "das alte Gerät steckt noch im Schrank");
+      assert(moved && [moved.port_a_id, moved.port_b_id].includes(portOf(after, names.neu, 3)), "das Kabel steckt nicht an Anschluss 3 des neuen Geräts");
+
+      await bar.getByRole("button", { name: "Zurücknehmen" }).click();
+      const [undone] = await Promise.all([
+        page.waitForResponse(isPost("/undo")),
+        page.getByRole("button", { name: "Zurücknehmen", exact: true }).last().click(),
+      ]);
+      assert(undone.status() === 200, `Zurücknehmen: HTTP ${undone.status()}`);
+      await bar.waitFor({ state: "detached" });
+      const back = await load();
+      const home = back.connections.find((c) => c.id === cable);
+      assert(home && [home.port_a_id, home.port_b_id].includes(portOf(first, names.old, 3)), "das Kabel steckt nach dem Zurücknehmen nicht wieder am alten Gerät");
+      assert(!back.devices.some((d) => d.name === names.neu), "das neue Gerät steckt noch im Schrank");
     },
   },
   {

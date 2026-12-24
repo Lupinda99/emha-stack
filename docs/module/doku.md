@@ -31,7 +31,7 @@ der Wahrheit ist `doku/permissions.js`.
 | Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
 | Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/zugaenge` · `/it-doku?tab=…` · `/aktivitaeten` · `/alarme` · `/patching` · `/software` · `/rmm` | Seit 2026-12-23 eine Reiterreihe (siehe „Kundenseite: eine Reiterreihe“ am Ende): Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; „Gerät anlegen“, „Importieren“ (Scan, Excel, Dubletten, Typen aus MAC), Ankreuzfelder + Sammelaktionen (Etiketten, Standort, Tags, Papierkorb), Suche `?q=`; Bearbeiten/Standort auf der Geräteseite; Compliance-Bericht unter `/geraete/bericht`), Zugänge, Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Lizenzen, Assets, Dokumente, Aktivitäten, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Software-Updates (WinGet), Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
 | Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen sind die Reiter Dokumente und Assets |
-| Schrank | `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
+| Schrank | `#/schrank/:id` (`?seite=hinten\|3d`, `?neben=<id>`, `?modus=patchen\|pruefen`, `?umstecken=<tausch>`) | Höheneinheiten, Ports, Verbindungen, Patchplan, Prüfung vor Ort, Umsteckliste, QR-Codes |
 | **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&zustand=`) | Kennzahlen, Bedenkzeit-Warteschlange (Abbrechen); nach Kunden; alle Geräte als EINE Liste mit Zustandsspalte/-filter (`GET /api/device-file-list-all?state=`) und Sammelaktionen |
 | **RMM › Alarme** | `#/rmm/alarme` (`?ansicht=vorfaelle`, `?status=aufgeloest`), `#/rmm/vorfaelle/:id` | Offen · Vorfälle · Erledigt, ohne Kundenauswahl (Kunde → Kunde › Alarme) |
 | **RMM › Globale Einstellungen** (bis 2026-09-29 „Konfiguration“) | `#/rmm/konfiguration` + `#/rmm/richtlinien`, `/checks`, `/benachrichtigungen`, `/wartung`, `/software`, `/updates`, `/skripte`, `/jobs`, `/agenten`, `/agent-versionen`, `/gruppen`, `/flags`, `/monatsberichte` | Seitenleiste ohne Kundenwähler; `?kunde=<id>` filtert auf kundeneigene Einträge; Überblick mit Einrichtungs-Leitfaden; „Richtlinie anlegen“ (Assistent mit Vorlagen aus `policies.POLICY_TEMPLATES`) für Rolle, Kunde, Standort, Gerät; Checks im Dialog; Herkunft je Wert als „geerbt von: …“ mit Link; Funktionsschalter-Notaus nur global (Kunde/Standort/Gerät beim Kunden) |
@@ -2691,3 +2691,42 @@ Portnummern gehen vor Echtheit. Im Raum (2D) und auf dem Schrankblatt ändert si
 - **Druck** („Ansicht drucken“): die Marken `--rack-*` werden im Druck hell gesetzt, Papier bleibt weiß.
 - Tests: `racks-fronts.test.js` (jedes Modell: Netzwerk vorn, auf der Platte, ohne Überlappung), `racks-library.test.js`,
   `racks-stage.test.js`, `racks-3d*.test.js`, `racks-cables.test.js`.
+
+## Schrank: tauschen, prüfen, markieren, „Was hängt daran?“, Dose anschließen, Switch-Abgleich (2026-12-24)
+
+Sechs Funktionen auf demselben Datenbestand (Patch-Graph aus `patchData`, `rack-patch-routes.js`). Jede hat ein reines Rechenmodul mit
+`node --test` und eine Oberflächendatei daneben. Migration `202612240900_schrank_tausch_pruefung.sql`.
+
+- **Markierungen** (`ports.mark` '' | reserviert | defekt, `mark_note`; `racks-marks-ui.js`, Regeln in `racks-patch.js`: `markOf`, `markText`,
+  `isOpen`, `checkConnect`): `PUT /api/devices/:id/port-marks`. „Frei“ heißt überall `isOpen` (kein Kabel, nicht markiert) – neue Vorschläge
+  nehmen diese Funktion, nicht `connByPort`. Stecken an einen defekten Anschluss ist ein Fehler, an einen reservierten ein 409 mit
+  `needs_confirm` und danach eingelöst (`redeem`); das Rückgängig stellt die Reservierung über `op.marks` wieder her. Der Assistent bekommt
+  den Zustand statt „frei“.
+- **Gerät tauschen** (`racks-swap.js`, `racks-swap-ui.js`, `rack-swap-routes.js`, Tabelle `device_swaps`): `suggest` ordnet zu, `check` prüft auf
+  beiden Seiten dasselbe, `stepsOf` schreibt die Umsteckliste als Text (das alte Gerät gibt es danach nicht mehr). `POST /api/devices/:id/swap` mit
+  `plan: true` legt nur den Plan an (Schreibrecht), sonst wird in einer Transaktion getauscht: neues Gerät anlegen (`prepareDevice` und
+  `insertDevice` aus `rack-routes.js`, das alte zählt nicht als belegt), Kabel, Dosen, Texte und Verknüpfungen umhängen, altes Gerät in den
+  Papierkorb. `undo` in der Zeile hält fest, was wohin gewandert ist. Ausführen, abschließen und zurücknehmen brauchen `doku.delete`
+  (`lib/permission-gates.js`). `same_place`: folgt dem alten Gerät, wenn es bis zum Abschluss umzieht. Je Gerät höchstens ein Plan (Index).
+  Adresse der Liste: `#/schrank/<id>?umstecken=<tausch>`.
+- **Vor Ort prüfen** (`racks-check.js`, `racks-check-ui.js`, `rack-check-routes.js`, Tabelle `rack_checks`): `#/schrank/<id>?modus=pruefen`, am Handy
+  die Liste allein. Antworten liegen als `results` (jsonb, je Port `{ r: ok | abw, note, by, at }`) an der Prüfung und werden serverseitig
+  je Port zusammengeführt, damit zwei Leute gleichzeitig prüfen können. Höchstens eine offene je Schrank, die letzten fünf bleiben. Die
+  Prüfung ändert nie Kabel; offene Abweichungen stehen am Schrank, bis sie abgehakt sind.
+- **Was hängt daran?** (`racks-impact.js`, `racks-impact-ui.js`, ohne Server): Strom über eingetragene Stromkabel (die Freitext-Stromquelle steht
+  getrennt als „nur beschriftet“), Netz als Suche vom Übergang ins Internet (Router, Firewall) aus. Management, HA/Cluster und Storage tragen kein Netz, außer das Gerät hat sonst kein Datenkabel.
+- **Dose anschließen** (`racks-plug.js`, `racks-plug-ui.js`): `outletRows`, `targets` (eigener Schrank, Raum, Rest), `plannedPath`; gesteckt wird mit
+  `patchRun` wie im Patch-Modus.
+- **Switch-Abgleich** (`racks-portstatus.js`, `racks-portstatus-ui.js`): `GET /api/racks/:id` liefert `port_status` nur mit `rmm.view`, aus
+  `rmm_snmp_status.data.interfaces` der über `general_devices.linked_device_id` verknüpften Switches. `mapInterfaces` führt die Namen der Hersteller
+  auf Portnummern zurück (logische Schnittstellen fallen weg, eigene 10G-Gruppe → SFP, ab 0 gezählte verschoben) und sagt bei Stapeln
+  oder unklaren Namen, dass nichts zuzuordnen ist, statt zu raten. Neue Schreibweise: Fall in `racks-portstatus.test.js` ergänzen.
+- **Papierkorb** (`trash.js`): ein getauschtes Gerät kommt nur über „Tausch zurücknehmen“ zurück, solange der Tausch besteht; ein Schrank
+  nimmt Pläne und Prüfungen mit.
+- **PDF und Ausdrucke**: Schrank-PDF mit Markierungen, Prüfdatum und dem fernen Ende von Kabeln in andere Schränke; Schrankblatt und Ansicht
+  mit Prüfdatum im Kopf.
+- **Verlauf**: Handlungen `swapped` und `reviewed` (Worte in `lib/rmm-overview-text.js` und `settings/public/protokoll.js`).
+- **DB-Tests ohne Server**: `test/rack-db.js` (`rackDb()`: Wegwerf-Datenbank mit den echten Routen), `test/rack-net.js` (`net()`: Netz aus
+  „SW:7-PF:7“-Zeilen), `test/rack-sample.js` (Browser-Attrappe).
+- Tests: `racks-marks`, `rack-marks-db`, `racks-swap`, `racks-swap-ui`, `rack-swap-db`, `racks-check`, `rack-check-db`, `racks-impact`,
+  `racks-plug`, `racks-portstatus`, `rack-portstatus-db` (je `.test.js`).
