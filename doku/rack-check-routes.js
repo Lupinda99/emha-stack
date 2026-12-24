@@ -151,12 +151,12 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
             AND id NOT IN (SELECT id FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT ${KEEP})`,
         [rows[0].rack_id]
       );
-      return { check: done[0], count };
+      return { check: done[0], count, carried: still.length };
     });
     if (!out) return;
     const rackCtx = await rackCustomerContext(out.check.rack_id);
-    if (rackCtx) await log(rackCtx, `Vor Ort geprüft: ${C.countText(out.count)}`, "reviewed", actor);
-    res.json({ check: out.check, count: out.count });
+    if (rackCtx) await log(rackCtx, `Vor Ort geprüft: ${C.countText(out.count, out.carried)}`, "reviewed", actor);
+    res.json({ check: out.check, count: out.count, carried: out.carried });
   });
 
   app.delete("/api/rack-checks/:id", async (req, res) => {

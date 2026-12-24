@@ -449,7 +449,7 @@ if (!enabled) {
     assert.equal((await putOutlets({ items: [{ port_id: p18, label: "5.18" }] })).status, 200);
     const r = await restoreTrash("devices", f.pf2);
     assert.equal(r.ok, true, r.error && r.error.message);
-    assert.ok(r.skipped.some((t) => /Strecke hinten/.test(t)), JSON.stringify(r.skipped));
+    assert.ok(r.skipped.some((t) => /^Strecke PF1 .*PF2 .*bleibt im Papierkorb/.test(t)), JSON.stringify(r.skipped));
     assert.equal((await outletAt(p18)).label, "5.18");
     assert.equal(await outletAt(q9), undefined, "keine halbe Strecke am wiederhergestellten Patchfeld");
   });

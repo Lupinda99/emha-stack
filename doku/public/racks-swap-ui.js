@@ -245,7 +245,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = nul
     const buttons = ["sw-plan", "sw-go"].map((id) => document.getElementById(id)).filter(Boolean);
     buttons.forEach((b) => (b.disabled = true));
     const { keep_inventory: _k, same_place: _s, ...spec } = target;
-    const moves = items.filter((it) => it.busy || Number.isInteger(st.map.get(it.portId))).map((it) => ({ port_id: it.portId, to: st.map.get(it.portId) === S.DROP ? null : st.map.get(it.portId), sig: it.sig }));
+    const moves = items.map((it) => ({ port_id: it.portId, to: st.map.get(it.portId) === S.DROP ? null : st.map.get(it.portId), sig: it.sig }));
     try {
       const res = await api(`/api/devices/${device.id}/swap`, {
         method: "POST", body: JSON.stringify({ target: spec, moves, plan: asPlan, keep_inventory: q("[data-swap-inventory]")?.checked }),
@@ -356,7 +356,7 @@ async function renderSwapList(rackId, swapId) {
     if (turn !== routeTurn) return;
     const old = g.devices.get(swap.device_id);
     if (old) {
-      drift = window.dokuRackSwap.planDrift(g, old, swap.moves);
+      drift = window.dokuRackSwap.planDrift(g, old, swap.moves, swap.texts);
       // Wurde die Gegenseite inzwischen umgesteckt oder anders beschriftet, nennt die Liste, was jetzt gilt.
       fresh = (moves) => window.dokuRackSwap.freshSteps(g, old, moves);
       swap.moves = fresh(swap.moves);
@@ -387,7 +387,7 @@ function drawSwapList(swap, drift, fresh) {
   const done = swap.moves.filter((m) => m.done_at).length;
   const list = [...swap.moves].sort((a, b) => (swapList.sort === "neu" ? (a.to ?? Infinity) - (b.to ?? Infinity) : 0)).filter((m) => !swapList.open || !m.done_at);
   const seg = (key, value, label) => `<button type="button" class="seg-btn${swapList[key] === value ? " is-active" : ""}" aria-pressed="${swapList[key] === value}" data-swap-${key}="${value}">${label}</button>`;
-  const changed = drift && (drift.added.length || drift.changed.length || drift.removed.length);
+  const changed = drift && [drift.added, drift.changed, drift.noted, drift.removed].some((x) => x.length);
   setHeaderPath([swap.customer_name, `#/kunden/${swap.customer_id}`], swap.rack_name);
   view.innerHTML = `
     ${pageHeadHtml({
@@ -404,7 +404,7 @@ function drawSwapList(swap, drift, fresh) {
         ${planned && meState.canWrite ? `<button type="button" class="btn btn-secondary" id="swl-edit">Zuordnung ändern …</button>` : ""}
         ${planned && patchMayDelete() ? `<button type="button" class="btn btn-primary" id="swl-finish">Tausch abschließen</button>` : ""}`,
     })}
-    ${changed ? `<div class="hint-bar st-warn no-print"><span class="hint-bar-text">! Seit der Vorbereitung geändert: ${escapeHtml([drift.added.length ? `neu gesteckt ${drift.added.join(", ")}` : "", drift.changed.length ? `jetzt anders belegt ${drift.changed.join(", ")}` : "", drift.removed.length ? `nicht mehr gesteckt ${drift.removed.join(", ")}` : ""].filter(Boolean).join("; "))}.</span>${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="swl-fix">Zuordnung anpassen …</button>` : ""}</div>` : ""}
+    ${changed ? `<div class="hint-bar st-warn no-print"><span class="hint-bar-text">! Seit der Vorbereitung geändert: ${escapeHtml([drift.added.length ? `neu gesteckt ${drift.added.join(", ")}` : "", drift.changed.length ? `jetzt anders belegt ${drift.changed.join(", ")}` : "", drift.noted.length ? `neu reserviert oder beschriftet ${drift.noted.join(", ")}` : "", drift.removed.length ? `nicht mehr gesteckt ${drift.removed.join(", ")}` : ""].filter(Boolean).join("; "))}.</span>${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="swl-fix">Zuordnung anpassen …</button>` : ""}</div>` : ""}
     <section class="card swap-list" aria-label="Umsteckliste">
       <div class="swap-list-head">
         <p role="status" aria-live="polite" data-swap-progress><strong>${done} von ${total}</strong> umgesteckt</p>
@@ -463,8 +463,19 @@ function drawSwapList(swap, drift, fresh) {
     const open = total - done;
     if (open && !(await stackDialog.confirm(`${open === 1 ? "Ein Schritt ist" : `${open} Schritte sind`} noch nicht abgehakt. Die Doku zeigt danach trotzdem alles am neuen Gerät.`, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) return;
     btn.disabled = true;
+    const finish = (confirm) => api(`/api/device-swaps/${swap.id}/finish`, { method: "POST", body: JSON.stringify({ confirm }) });
     try {
-      await api(`/api/device-swaps/${swap.id}/finish`, { method: "POST", body: "{}" });
+      try {
+        await finish(false);
+      } catch (err) {
+        // Am schon eingebauten Ziel hat seit der Vorbereitung jemand einen der Anschlüsse reserviert.
+        if (!err.data || !err.data.needs_confirm) throw err;
+        if (!(await stackDialog.confirm(err.message, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) {
+          btn.disabled = false;
+          return;
+        }
+        await finish(true);
+      }
       rackSwapJust = swap.id;
       patchUi.undo = [];
       window.location.hash = `#/schrank/${swap.rack_id}`;

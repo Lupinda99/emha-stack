@@ -186,6 +186,8 @@ test("Ohne gültige Zuordnung: neu gesteckt, beim Zuordnen noch frei, „nicht �
   const without = new Map(map);
   without.delete(n.port("SW:24"));
   assert.deepEqual([nrs(without, sig), nrs(without, null), nrs(map, null)], [[24], [24], []]);
+  without.delete(n.port("SW:9"));
+  assert.deepEqual([nrs(without, sig), nrs(without, null)], [[9, 24], [24]], "auch eine neue Beschriftung, wenn der Aufrufer seinen Stand nennt");
 });
 
 test("Umsteckliste: ein Schritt je Kabel, mit Gegenstelle und Merkmalen; Haken bleiben, solange das Ziel gleich ist", () => {
@@ -227,10 +229,12 @@ test("Seit der Vorbereitung geändert: neue und verschwundene Kabel werden genan
   const neu = plan({ port_count: 24, sfp_port_count: 2, power_port_count: 1 });
   const items = S.itemsOf(n.g, old);
   const steps = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, S.suggest(n.g, old, neu, items)));
-  assert.deepEqual(S.planDrift(n.g, old, steps), { added: [], changed: [], removed: [] });
+  const known = [{ port_id: n.port("SW:9"), to: 9 }];
+  assert.deepEqual(S.planDrift(n.g, old, steps, known), { noted: [], added: [], changed: [], removed: [] });
   const c = { id: 77, port_a_id: n.port("SW:3"), port_b_id: n.port("PF:3"), purpose: "" };
   n.g.connByPort.set(c.port_a_id, c).set(c.port_b_id, c);
   n.g.connByPort.delete(n.port("SW:1"));
   n.g.connByPort.set(n.port("SW:7"), { id: 78, port_a_id: n.port("SW:7"), port_b_id: n.port("PF:9"), purpose: "" });
-  assert.deepEqual(S.planDrift(n.g, old, steps), { added: ["Port 3"], changed: ["Port 7"], removed: ["Port 1"] });
+  assert.deepEqual(S.planDrift(n.g, old, steps), { noted: ["Port 9"], added: ["Port 3"], changed: ["Port 7"], removed: ["Port 1"] });
+  assert.deepEqual(S.planDrift(n.g, old, steps, [{ port_id: n.port("SW:9"), to: 9 }]).noted, [], "beim Vorbereiten schon bekannt");
 });

@@ -162,7 +162,7 @@
     const panel = neu.type === "patchpanel";
     return items.map((item) => {
       const v = map.has(item.portId) ? map.get(item.portId) : null;
-      const row = (state, msg = "", to = null) => ({ item, to, state, text: msg });
+      const row = (state, msg = "", to = null, more = {}) => ({ item, to, state, text: msg, ...more });
       const self = belongsTo(neu, item.peerId);
       const loop = belongsTo(neu, item.rearPeerId);
       if (v === DROP) return row("weg", self || loop ? "Verbindet altes und neues Gerät – entfällt." : item.busy && kindOf(item.port) === "power" && powered(g, neu) ? "Das neue Gerät hat schon Strom." : "");
@@ -180,7 +180,7 @@
         if (res.level === "error") return row("fehler", res.text, to);
         if (res.level === "warn") return row("hinweis", res.text, to);
       } else if ((kindOf(to) === "power") !== (kindOf(item.port) === "power")) return row("fehler", "Strom lässt sich nur mit Strom verbinden.", to);
-      if (held.has(v) && item.conn) return row("hinweis", `${M.portDisplay(to, neu)} ist ${P.markText(to)} – mit dem Tausch ist die Reservierung eingelöst.`, to);
+      if (held.has(v) && item.conn) return row("hinweis", `${M.portDisplay(to, neu)} ist ${P.markText(to)} – mit dem Tausch ist die Reservierung eingelöst.`, to, { held: true });
       return row("ok", "", to);
     });
   }
@@ -202,14 +202,14 @@
   function stepsOf(g, old, neu, checked, done = []) {
     const before = new Map(done.map((s) => [s.port_id, s]));
     const home = old.rack_id;
-    return checked.filter((x) => x.item.busy).map(({ item, to }) => {
+    return checked.filter((x) => x.item.busy).map(({ item, to, held }) => {
       const peer = item.peerId ? g.ports.get(item.peerId) : null;
       const step = {
         port_id: item.portId, to: to ? to.port_number : null,
         from: M.portDisplay(item.port, old), dest: to ? M.portDisplay(to, neu) : "",
         peer: peer ? `${peer.device.name}, ${M.portDisplay(peer.port, peer.device)}` : "",
         peer_rack: peer && peer.device.rack_id !== home ? (g.racks.get(peer.device.rack_id) || { name: "" }).name : "",
-        rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig,
+        rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig, ...(held ? { held } : {}),
       };
       const was = before.get(item.portId);
       return was && was.to === step.to && was.sig === step.sig && was.done_at ? { ...step, done_by: was.done_by, done_at: was.done_at } : step;
@@ -225,25 +225,28 @@
     });
   }
 
-  // Was sich am alten Gerät geändert hat, seit die Liste entstand: neue Kabel ohne Platz, solche, die nicht mehr stecken, und
-  // Anschlüsse, an denen inzwischen etwas anderes steckt.
-  function planDrift(g, old, steps) {
-    const now = itemsOf(g, old).filter((it) => it.busy);
+  // Was sich am alten Gerät geändert hat, seit die Liste entstand: neue Kabel ohne Platz, solche, die nicht mehr stecken, Anschlüsse,
+  // an denen inzwischen etwas anderes steckt, und neue Reservierungen oder Beschriftungen (texts = die damals bekannten).
+  function planDrift(g, old, steps, texts = []) {
+    const all = itemsOf(g, old);
+    const now = all.filter((it) => it.busy);
     const planned = new Map(steps.map((s) => [s.port_id, s]));
+    const noted = new Set(texts.map((t) => t.port_id));
     return {
+      noted: all.filter((it) => !it.busy && !planned.has(it.portId) && !noted.has(it.portId)).map((it) => M.portDisplay(it.port, old)),
       added: now.filter((it) => !planned.has(it.portId)).map((it) => M.portDisplay(it.port, old)),
       changed: now.filter((it) => planned.has(it.portId) && planned.get(it.portId).sig !== it.sig).map((it) => M.portDisplay(it.port, old)),
       removed: steps.filter((s) => !now.some((it) => it.portId === s.port_id)).map((s) => s.from),
     };
   }
 
-  // Belegte Anschlüsse, für die eine Zuordnung nicht (mehr) gilt: ohne Eintrag, beim Zuordnen noch frei oder „nicht übernehmen“ für
-  // ein Kabel, das inzwischen ein anderes ist – es ginge sonst still in den Papierkorb. sigs: Map portId → sig beim Zuordnen;
-  // null, wenn der Aufrufer sie nicht nennt.
+  // Anschlüsse, für die eine Zuordnung nicht (mehr) gilt: ohne Eintrag, beim Zuordnen noch frei oder „nicht übernehmen“ für ein Kabel,
+  // das inzwischen ein anderes ist – es ginge sonst still in den Papierkorb. sigs: Map portId → sig beim Zuordnen, auch für bloße
+  // Beschriftungen (leer); null, wenn der Aufrufer sie nicht nennt – dann zählen nur belegte Anschlüsse.
   function unplaced(items, map, sigs = null) {
     return items.filter((it) => {
+      if (!map.has(it.portId)) return it.busy || !!sigs;
       if (!it.busy) return false;
-      if (!map.has(it.portId)) return true;
       if (!sigs) return false;
       const was = sigs.get(it.portId);
       return !was || (was !== it.sig && map.get(it.portId) === DROP);

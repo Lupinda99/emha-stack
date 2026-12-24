@@ -30,9 +30,10 @@
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // „36 stimmen, 2 Abweichungen, 12 nicht geprüft“
-  function countText(n) {
+  // carried = Abweichungen aus der vorigen Prüfung, die diesmal niemand angesehen hat.
+  function countText(n, carried = 0) {
     const open = n.total - n.done;
-    return [`${plural(n.ok, "Anschluss stimmt", "Anschlüsse stimmen")}`, n.issues ? plural(n.issues, "Abweichung", "Abweichungen") : "keine Abweichung", open ? `${open} nicht geprüft` : ""].filter(Boolean).join(", ");
+    return [`${plural(n.ok, "Anschluss stimmt", "Anschlüsse stimmen")}`, n.issues ? plural(n.issues, "Abweichung", "Abweichungen") : `keine ${carried ? "neue " : ""}Abweichung`, carried ? `${carried} von früher noch offen` : "", open ? `${open} nicht geprüft` : ""].filter(Boolean).join(", ");
   }
 
   // Was laut Doku an einem Anschluss ist: { main: „→ PF1/7“ oder „frei“ bzw. „frei, reserviert: Kamera“, more: „Blau · 1 m ·

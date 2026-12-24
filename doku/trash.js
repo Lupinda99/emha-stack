@@ -207,7 +207,7 @@ class TrashConflictError extends Error {}
 async function collectRelations(client, relationType, id) {
   if (!relationType) return [];
   const { rows } = await client.query(
-    `SELECT a_type, a_id, b_type, b_id, label, created_by, created_at FROM relations
+    `SELECT id, a_type, a_id, b_type, b_id, label, created_by, created_at FROM relations
       WHERE (a_type = $1 AND a_id = $2) OR (b_type = $1 AND b_id = $2)`,
     [relationType, id]
   );
@@ -242,6 +242,9 @@ async function collectAttachments(client, entityType, id) {
   );
   return rows;
 }
+
+// Anschlüsse sperren, bevor ihre Kabel eingesammelt werden: ein im selben Moment gestecktes Kabel ginge sonst per CASCADE verloren.
+const lockPorts = (client, deviceIds) => client.query(`SELECT id FROM ports WHERE device_id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [deviceIds]);
 
 // Ein Rack-Gerät mit allem, was an ihm hängt und nicht per Fremdschlüssel mitverschwindet
 // (Kanten, Dokument-Links, Anhang-Zeilen) — plus seine Ports, die per CASCADE gehen.
@@ -406,6 +409,7 @@ const CHILDREN = {
       }
       // Fachböden vor ihren Tischgeräten (die beim Wiederherstellen auf den Boden verweisen).
       const { rows } = await client.query(`SELECT * FROM devices WHERE rack_id = $1 ORDER BY (shelf_id IS NOT NULL), position_u, id`, [id]);
+      await lockPorts(client, rows.map((d) => d.id));
       const devices = [];
       for (const d of rows) devices.push(await collectRackDevice(client, d));
       const connections = await connectionsForDevices(client, rows.map((d) => d.id));
@@ -416,7 +420,8 @@ const CHILDREN = {
       for (const d of rows) await removeRackDeviceSideData(client, d.id);
       return { devices, connections, outlets, checks, swaps };
     },
-    async restore(client, children, { customerId, recordId }) {
+    async restore(client, children, ctx) {
+      const { customerId, recordId } = ctx;
       const portMap = new Map();
       // Erst alle Geräte, dann ihre Kanten: eine Kante zwischen zwei Geräten desselben Schranks
       // fände ihre Gegenstelle sonst noch nicht vor.
@@ -437,8 +442,8 @@ const CHILDREN = {
         await restoreSequence(client, "devices");
         await restoreSequence(client, "ports");
       }
-      const skipped = await restoreConnections(client, children.connections || [], portMap);
-      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap)));
+      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx);
+      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap, ctx)));
       // Beide nennen Anschlüsse mit ihrer Kennung; die ist fast immer dieselbe geblieben, sonst zählt die neue.
       const portNow = (pid) => portMap.get(Number(pid)) ?? Number(pid);
       for (const c of children.checks || []) {
@@ -462,6 +467,7 @@ const CHILDREN = {
     async collect(client, id) {
       // Kanten/Links/Anhänge der Hauptzeile räumt moveToTrash selbst ab (TABLE_META), hier nur
       // die Ports und Verbindungen (für den Payload; beide gehen per CASCADE).
+      await lockPorts(client, [Number(id)]);
       const { rows: ports } = await client.query(`SELECT * FROM ports WHERE device_id = $1 ORDER BY port_number`, [id]);
       const connections = await connectionsForDevices(client, [Number(id)]);
       const outlets = await outletsForDevices(client, [Number(id)]);
@@ -477,8 +483,8 @@ const CHILDREN = {
         portMap.set(Number(p.id), newId);
       }
       if ((children.ports || []).length) await restoreSequence(client, "ports");
-      const skipped = await restoreConnections(client, children.connections || [], portMap);
-      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap)));
+      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx);
+      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap, ctx)));
       if ((children.swaps || []).length) {
         const rackId = (await client.query(`SELECT rack_id FROM devices WHERE id = $1`, [recordId])).rows[0].rack_id;
         for (const s of children.swaps) await insertSwap(client, s, { customerId, rackId, deviceId: recordId, portNow: (pid) => portMap.get(Number(pid)) ?? Number(pid) });
@@ -535,7 +541,7 @@ async function insertRow(client, table, row, { keyless = false, onConflict = "" 
 // Kind-Zeile mit ihrer alten id zurück, wenn die frei ist, sonst mit einer neuen (die Kinder
 // selbst sind nie Ziel eines Verweises von außen — außer Ports, deren neue id portMap trägt).
 async function insertKeepingId(client, table, row, opts = {}) {
-  const taken = await client.query(`SELECT 1 FROM ${table} WHERE id = $1`, [row.id]);
+  const taken = row.id == null ? { rows: [] } : await client.query(`SELECT 1 FROM ${table} WHERE id = $1`, [row.id]);
   const data = { ...row };
   if (taken.rows.length > 0) delete data.id;
   return insertRow(client, table, data, opts);
@@ -571,26 +577,36 @@ async function restoreRackDeviceBundle(client, bundle, portMap) {
   return newId;
 }
 
-// Verbindungen zurück, soweit beide Ports existieren und frei sind. Ports aus portMap sind die eben
-// wiederhergestellten; alle anderen (Gegenstelle in einem anderen Schrank) müssen noch da sein.
-// Was nicht geht, wird übersprungen und gezählt — ein Port, der inzwischen neu gesteckt ist, wird
-// nicht still umgesteckt.
-async function restoreConnections(client, connections, portMap) {
+// Ein Kabel oder eine Dose, die mit einem Gerät im Papierkorb lag und gerade nicht zurückkann (Gegenstelle fehlt, Anschluss belegt oder
+// reserviert), bekommt einen eigenen Eintrag – sonst verschwände sie mit dem des Geräts endgültig.
+async function keepInTrash(client, table, row, { customerId, deletedBy }, displayName, children) {
+  const payload = { row, tags: [], relations: [], deviceRelations: [], attachments: [], documentLinks: [], nameField: TABLE_META[table].nameField, displayName, ...(children ? { children } : {}) };
+  await client.query(`INSERT INTO record_trash (customer_id, table_name, record_id, payload, deleted_by) VALUES ($1, $2, $3, $4, $5)`, [customerId, table, row.id, JSON.stringify(payload), deletedBy || ""]);
+}
+
+// Verbindungen zurück, soweit beide Ports existieren, frei und nicht für etwas anderes reserviert sind. Ports aus portMap sind die
+// eben wiederhergestellten; alle anderen (Gegenstelle in einem anderen Schrank) müssen noch da sein. Was nicht geht, bleibt im
+// Papierkorb und wird genannt — ein Port, der inzwischen neu gesteckt ist, wird nicht still umgesteckt.
+async function restoreConnections(client, connections, portMap, ctx) {
   const skipped = [];
   for (const c of connections) {
     const a = portMap.get(Number(c.port_a_id)) ?? Number(c.port_a_id);
     const b = portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
-    const ports = await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
-    if (ports.rows.length !== 2) {
-      skipped.push("Verbindung (Gegenstelle fehlt)");
-      continue;
-    }
+    const row = { ...c, port_a_id: a, port_b_id: b };
+    const keep = async (why) => {
+      const ends = await cableLog.describePorts(client, [a, b]);
+      const name = [a, b].map((id) => cableLog.endText(ends.get(id)) || "Gegenstelle fehlt").join(" ↔ ");
+      await keepInTrash(client, "connections", row, ctx, name);
+      skipped.push(`Verbindung ${name} (${why}, bleibt im Papierkorb)`);
+    };
+    const ports = await client.query(`SELECT id, mark FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
     const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [[a, b]]);
-    if (busy.rows.length > 0) {
-      skipped.push("Verbindung (Port inzwischen belegt)");
-      continue;
-    }
-    await insertKeepingId(client, "connections", { ...c, port_a_id: a, port_b_id: b });
+    // Am wiederhergestellten Gerät selbst zählt die Markierung nicht: so lag das Kabel dort schon vorher.
+    const marked = ports.rows.find((p) => p.mark && ![...portMap.values()].includes(p.id));
+    if (ports.rows.length !== 2) await keep("ein Anschluss fehlt");
+    else if (busy.rows.length > 0) await keep("Port inzwischen belegt");
+    else if (marked) await keep(`Port inzwischen ${marked.mark}`);
+    else await insertKeepingId(client, "connections", row);
   }
   if (connections.length) await restoreSequence(client, "connections");
   return skipped;
@@ -600,7 +616,7 @@ async function restoreConnections(client, connections, portMap) {
 // Ein inzwischen gelöschter Standort fällt weg (die Dose bleibt, ohne Standort).
 // Strecken nur als Ganzes (Review 3, W4): beide Zeilen oder keine – sonst zeigte ein Ende „Strecke zu …“, während am
 // anderen inzwischen eine Dose aufliegt. Fehlt im Payload die Gegen-Zeile, wird sie aus der vorhandenen gespiegelt.
-async function restoreOutlets(client, outlets, portMap) {
+async function restoreOutlets(client, outlets, portMap, ctx) {
   const skipped = [];
   const mapPort = (id) => portMap.get(Number(id)) ?? Number(id);
   const groups = [];
@@ -628,20 +644,30 @@ async function restoreOutlets(client, outlets, portMap) {
       let locationId = first.location_id;
       if (locationId != null && !(await client.query(`SELECT 1 FROM locations WHERE id = $1`, [locationId])).rows.length) locationId = null;
       const inserted = await insertKeepingId(client, "patch_outlets", { ...first, port_id: port, location_id: locationId }, { onConflict: "(port_id) DO NOTHING" });
-      if (!inserted) skipped.push(`Dose ${first.label} (Port hinten inzwischen belegt)`);
+      if (!inserted) {
+        await keepInTrash(client, "patch_outlets", { ...first, port_id: port }, ctx, `Dose ${first.label}`, { peers: [] });
+        skipped.push(`Dose ${first.label} (Port hinten inzwischen belegt, bleibt im Papierkorb)`);
+      }
       continue;
     }
     const a = mapPort(first.port_id);
     const b = mapPort(first.peer_port_id);
     const rows = group.length >= 2 ? group.slice(0, 2) : [first, { ...first, id: undefined, port_id: first.peer_port_id, peer_port_id: first.port_id }];
+    const keep = async (why) => {
+      const [main, peer] = rows.map((r) => ({ ...r, port_id: mapPort(r.port_id), peer_port_id: mapPort(r.peer_port_id) }));
+      const ends = await cableLog.describePorts(client, [a, b]);
+      const name = `Strecke ${[a, b].map((id) => cableLog.endText(ends.get(id)) || "Gegenstelle fehlt").join(" ↔ ")}`;
+      await keepInTrash(client, "patch_outlets", main, ctx, name, { peers: peer.id === undefined ? [] : [peer] });
+      skipped.push(`${name} (${why}, bleibt im Papierkorb)`);
+    };
     const found = await client.query(`SELECT count(*)::int AS n FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
     if (found.rows[0].n !== 2) {
-      skipped.push("Strecke hinten (Gegenstelle fehlt)");
+      await keep("ein Anschluss fehlt");
       continue;
     }
     const busy = await client.query(`SELECT 1 FROM patch_outlets WHERE port_id = ANY($1::int[]) FOR UPDATE`, [[a, b]]);
     if (busy.rows.length) {
-      skipped.push("Strecke hinten (ein Ende ist inzwischen anders belegt – beide Enden bleiben frei)");
+      await keep("ein Ende ist inzwischen anders belegt");
       continue;
     }
     for (const r of rows) {
@@ -666,13 +692,13 @@ async function restoreRelations(client, relations, ownType, oldId, newId, custom
     }
     const aId = isA ? newId : rel.a_id;
     const bId = isA ? rel.b_id : newId;
-    await client.query(
-      `INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label, created_by, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (a_type, a_id, b_type, b_id) DO NOTHING`,
-      [customerId, rel.a_type, aId, rel.b_type, bId, rel.label || "", rel.created_by || "", rel.created_at]
-    );
+    // Mit der alten Kennung, wenn sie frei ist: ein Tausch (rack-swap-routes.js) findet sie beim Zurücknehmen daran wieder.
+    await insertKeepingId(client, "relations", {
+      ...(rel.id ? { id: rel.id } : {}), customer_id: customerId, a_type: rel.a_type, a_id: aId, b_type: rel.b_type, b_id: bId,
+      label: rel.label || "", created_by: rel.created_by || "", created_at: rel.created_at,
+    }, { onConflict: "(a_type, a_id, b_type, b_id) DO NOTHING" });
   }
+  if (relations.length) await restoreSequence(client, "relations");
 }
 
 async function restoreDocumentLinks(client, links, linkType, newId) {
@@ -840,6 +866,15 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
     if (rows.length) {
       throw new TrashConflictError(`Dieses Gerät wurde gegen „${rows[0].new_name}“ getauscht. Zurück kommt es mit allen Kabeln über das neue Gerät im Schrank: „⋯“, dann „Tausch zurücknehmen“.`);
     }
+    // Der Tausch kann mit dem neuen Gerät selbst im Papierkorb liegen.
+    const { rows: gone } = await client.query(
+      `SELECT t.payload #>> '{row,name}' AS name FROM record_trash t
+        WHERE t.table_name = 'devices' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(COALESCE(t.payload #> '{children,swaps}', '[]'::jsonb)) s WHERE s ->> 'status' = 'fertig' AND (s #>> '{undo,trash_id}')::int = $1)
+        LIMIT 1`,
+      [trashId]
+    );
+    if (gone.length) throw new TrashConflictError(`Dieses Gerät wurde gegen „${gone[0].name}“ getauscht, das selbst im Papierkorb liegt. Bitte erst „${gone[0].name}“ zurückholen und dort den Tausch zurücknehmen („⋯“ am Gerät).`);
   }
   if (table === "devices" && row.shelf_id != null) {
     // Tischgerät: Platz auf dem Boden prüfen (gleiche Regeln wie beim Abstellen).
@@ -859,11 +894,10 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
   } else if (table === "devices") {
     // Dieselbe Regel wie beim Einbauen: vorn und hinten auf einer HE geht, solange die Tiefen passen.
     const { rows: others } = await client.query(
-      `SELECT d.id, d.name, d.position_u, d.height_u, d.mount_side, d.depth_mm, d.shelf_id, r.depth_mm AS rack_depth
-         FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.rack_id = $1 AND NOT (d.id = ANY($2::int[]))`,
-      [row.rack_id, ignoreDevices]
+      `SELECT id, name, position_u, height_u, mount_side, depth_mm, shelf_id FROM devices WHERE rack_id = $1 AND NOT (id = ANY($2::int[]))`, [row.rack_id, ignoreDevices]
     );
-    const rackDepth = others.length ? others[0].rack_depth : null;
+    const { height_u: rackHeight, depth_mm: rackDepth } = (await client.query(`SELECT height_u, depth_mm FROM racks WHERE id = $1`, [row.rack_id])).rows[0];
+    if (row.position_u + row.height_u - 1 > rackHeight) throw new TrashConflictError(`Der Schrank ist inzwischen nur noch ${rackHeight} HE hoch, dieses Gerät saß auf HE ${row.position_u}.`);
     const conflict = rackModel.slotConflict(row, others, rackDepth);
     if (conflict) throw new TrashConflictError(`Der Platz im Schrank ist inzwischen belegt. ${rackModel.conflictMessage(conflict, row, rackDepth)} Bitte erst dort Platz schaffen.`);
   }
@@ -1012,7 +1046,7 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [], swapBack 
   }
 
   let skipped = [...preflightNotes];
-  const ctx = { recordId: Number(recordId), customerId: trashRow.customer_id };
+  const ctx = { recordId: Number(recordId), customerId: trashRow.customer_id, deletedBy: trashRow.deleted_by };
   if (CHILDREN[table] && payload.children) skipped.push(...((await CHILDREN[table].restore(client, payload.children, ctx)) || []));
 
   await client.query(`DELETE FROM record_trash WHERE id = $1`, [trashId]);

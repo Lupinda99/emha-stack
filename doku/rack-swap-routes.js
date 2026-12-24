@@ -24,6 +24,7 @@
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
 const assetModel = require("./assets");
+const M = require("./public/racks-model");
 const P = require("./public/racks-patch");
 const S = require("./public/racks-swap");
 const rackShelf = require("./public/racks-shelf");
@@ -68,7 +69,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof DeviceError) res.status(err.status).json({ error: err.message, ...err.extra });
       else if (err instanceof trash.TrashConflictError) res.status(409).json({ error: err.message });
-      else if (err && (err.code === "40P01" || err.code === "23505")) res.status(409).json({ error: "Gerade hat jemand anderes an diesem Gerät gearbeitet. Bitte noch einmal versuchen." });
+      else if (err && ["40P01", "23503", "23505"].includes(err.code)) res.status(409).json({ error: "Gerade hat jemand anderes an diesem Gerät gearbeitet. Bitte noch einmal versuchen." });
       else throw err;
       return null;
     } finally {
@@ -145,12 +146,12 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const items = S.itemsOf(g, oldDev);
     const missing = S.unplaced(items, map, sigs);
     if (missing.length) {
-      const names = missing.map((it) => S.stepsOf(g, oldDev, neu, [{ item: it, to: null }])[0].from);
+      const names = missing.map((it) => M.portDisplay(it.port, oldDev));
       reject(409, `Am alten Gerät hat sich etwas geändert: ${listText(names)} ${names.length === 1 ? "braucht" : "brauchen"} einen Platz. Bitte die Zuordnung ergänzen.`, { outdated: true });
     }
     const checked = S.check(g, oldDev, neu, items, map);
     const bad = checked.filter((x) => x.state === "fehler");
-    if (bad.length) reject(409, bad.slice(0, 3).map((x) => `${S.stepsOf(g, oldDev, neu, [{ item: { ...x.item, busy: true }, to: null }])[0].from}: ${x.text}`).join(" ") + (bad.length > 3 ? " …" : ""));
+    if (bad.length) reject(409, bad.slice(0, 3).map((x) => `${M.portDisplay(x.item.port, oldDev)}: ${x.text}`).join(" ") + (bad.length > 3 ? " …" : ""));
     return { g, neu, checked, steps: S.stepsOf(g, oldDev, neu, checked, done) };
   }
 
@@ -170,15 +171,14 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const { rows: rels } = await client.query(
       `SELECT * FROM relations WHERE (a_type = 'device' AND a_id = $1) OR (b_type = 'device' AND b_id = $1) ORDER BY id`, [fromId]
     );
-    const swap = (type, id) => (type === "device" && id === fromId ? toId : id);
     const relations = [];
     const lostRelations = [];
     for (const r of rels) {
-      await client.query(`DELETE FROM relations WHERE id = $1`, [r.id]);
-      const n = assetModel.normalizePair(r.a_type, swap(r.a_type, r.a_id), r.b_type, swap(r.b_type, r.b_id));
-      const id = n.a_type === n.b_type && n.a_id === n.b_id ? null : await insertRelation(client, customerId, { ...r, ...n });
-      if (id) relations.push(id);
-      else lostRelations.push(r);
+      if (await repoint(client, r, fromId, toId)) relations.push(r.id);
+      else {
+        await client.query(`DELETE FROM relations WHERE id = $1`, [r.id]);
+        lostRelations.push(r);
+      }
     }
     const { rows: docs } = await client.query(
       `INSERT INTO document_links (document_id, entity_type, entity_id, created_at)
@@ -190,20 +190,29 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const { rows: gone } = await client.query(`DELETE FROM document_links WHERE entity_type = 'device' AND entity_id = $1 RETURNING document_id, created_at`, [fromId]);
     return { relations, documents: [...moved], lost_relations: lostRelations, lost_documents: gone.filter((d) => !moved.has(d.document_id)) };
   }
-  async function insertRelation(client, customerId, r) {
-    const { rows } = await client.query(
-      `INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label, created_by, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (a_type, a_id, b_type, b_id) DO NOTHING RETURNING id`,
-      [customerId, r.a_type, r.a_id, r.b_type, r.b_id, r.label, r.created_by, r.created_at]
+  // Eine Verknüpfung von einem Gerät auf ein anderes umhängen; sie behält ihre Kennung, daran findet das Zurücknehmen sie wieder.
+  // false: sie bestand zwischen beiden, oder es gibt sie dort schon.
+  async function repoint(client, r, fromId, toId) {
+    const swap = (type, id) => (type === "device" && id === fromId ? toId : id);
+    const n = assetModel.normalizePair(r.a_type, swap(r.a_type, r.a_id), r.b_type, swap(r.b_type, r.b_id));
+    if (n.a_type === n.b_type && n.a_id === n.b_id) return false;
+    const { rowCount } = await client.query(
+      `UPDATE relations SET a_type = $2, a_id = $3, b_type = $4, b_id = $5
+        WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM relations x WHERE x.a_type = $2 AND x.a_id = $3 AND x.b_type = $4 AND x.b_id = $5 AND x.id <> $1)`,
+      [r.id, n.a_type, n.a_id, n.b_type, n.b_id]
     );
-    return rows.length ? rows[0].id : null;
+    return rowCount > 0;
   }
 
   // Der Tausch selbst, in der Transaktion von `client` nach lockOld. `prep` = geprüfte Angaben (prepareDevice) oder null, wenn das neue
   // Gerät schon eingebaut ist; `planned` = Vorbereitung, die damit erledigt ist. Rückgabe { swapId, deviceId, summary }.
-  async function swapTx(client, { old, planned, target, prep, map, sigs, keepInventory, actor }) {
+  // `ask`: beim Abschließen nachfragen, wenn ein Anschluss am Ziel erst nach dem Vorbereiten reserviert wurde.
+  async function swapTx(client, { old, planned, target, prep, map, sigs, keepInventory, actor, ask = false }) {
     await lockPortsOf(client, [old.id, target.device_id].filter(Boolean));
     const ev = await evaluate(client, { old, target, map, sigs, done: planned ? planned.moves : [] });
+    const seen = new Set((planned ? planned.moves : []).filter((m) => m.held).map((m) => m.port_id));
+    const news = ask ? ev.checked.filter((x) => x.held && !seen.has(x.item.portId)) : [];
+    if (news.length) reject(409, `Seit der Vorbereitung am neuen Gerät reserviert: ${news.map((x) => x.text).join(" ")}`, { needs_confirm: true });
 
     const created = prep ? await insertDevice(client, prep) : null;
     const newId = created ? created.device.id : target.device_id;
@@ -390,7 +399,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       const planned = await lockOld(client, old);
       if (!planned || planned.id !== plan.id) reject(409, "Dieser Tausch wurde gerade von jemand anderem abgeschlossen oder verworfen. Bitte neu laden.");
       if (planKey(planned) !== planKey(plan)) reject(409, "Die Zuordnung wurde gerade geändert. Bitte neu laden.");
-      return swapTx(client, { old, planned, target, prep, ...planMoves(planned), keepInventory: plan.target.keep_inventory !== false, actor });
+      return swapTx(client, { old, planned, target, prep, ...planMoves(planned), keepInventory: plan.target.keep_inventory !== false, actor, ask: !(req.body && req.body.confirm) });
     });
     if (!done) return;
     await logSwap(rackCtx, old, done, actor);
@@ -445,6 +454,8 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       // Was seit dem Tausch am neuen Gerät dazukam, ginge mit ihm verloren – das muss vorher jemand umstecken oder trennen. Ein
       // mitgenommenes Kabel, das dort nur auf einen anderen Anschluss gewandert ist, kommt unten trotzdem zurück.
       if (undo.created) {
+        const { rows: later } = await client.query(`SELECT old_name, new_name FROM device_swaps WHERE device_id = $1 AND id <> $2 AND status = 'fertig' ORDER BY id DESC LIMIT 1`, [swap.device_id, swap.id]);
+        if (later.length) reject(409, `Danach wurde auch „${later[0].old_name}“ gegen dieses Gerät getauscht. Bitte zuerst diesen Tausch zurücknehmen.`);
         const conns = new Set(undo.moves.map((m) => m.conn_id));
         const outlets = new Set(undo.moves.map((m) => m.outlet_id));
         const extra = new Set([
@@ -453,8 +464,8 @@ module.exports = function registerRackSwapRoutes(app, deps) {
         ]);
         if (extra.size) reject(409, `Am neuen Gerät ist seit dem Tausch etwas dazugekommen: ${await namesOf(client, now.ports.map((p) => p.id).filter((id) => extra.has(id)))}. Bitte erst dort trennen oder umstecken.`);
         const written = new Map(undo.ports.map((p) => [p.id, p.set.mark]));
-        const later = now.ports.filter((p) => p.mark === "reserviert" && written.get(p.id) !== "reserviert").map((p) => p.id);
-        if (later.length) notes.push(`Die Reservierung am neuen Gerät (${await namesOf(client, later)}) gilt am alten nicht`);
+        const held = now.ports.filter((p) => p.mark === "reserviert" && written.get(p.id) !== "reserviert").map((p) => p.id);
+        if (held.length) notes.push(`Die Reservierung am neuen Gerät (${await namesOf(client, held)}) gilt am alten nicht`);
       }
 
       // Der Fachboden, der nur für das neue Gerät dazukam, macht mit ihm Platz – außer es steht inzwischen etwas anderes darauf.
@@ -507,14 +518,15 @@ module.exports = function registerRackSwapRoutes(app, deps) {
   // Verknüpfungen und Dokumente, die der Tausch mitgenommen hat, zurück zum alten Gerät (was seither dazukam, bleibt am neuen).
   async function linksBack(client, swap, undo) {
     const { rows: rels } = await client.query(`SELECT * FROM relations WHERE id = ANY($1::int[])`, [undo.relations || []]);
-    for (const r of rels) {
-      const own = (type, id) => (type === "device" && id === swap.device_id ? swap.old_device_id : id);
-      const n = assetModel.normalizePair(r.a_type, own(r.a_type, r.a_id), r.b_type, own(r.b_type, r.b_id));
-      await client.query(`UPDATE relations SET a_type = $2, a_id = $3, b_type = $4, b_id = $5 WHERE id = $1`, [r.id, n.a_type, n.a_id, n.b_type, n.b_id]);
-    }
+    for (const r of rels) await repoint(client, r, swap.device_id, swap.old_device_id);
     await client.query(`UPDATE document_links SET entity_id = $2 WHERE entity_type = 'device' AND entity_id = $1 AND document_id = ANY($3::int[])`, [swap.device_id, swap.old_device_id, undo.documents || []]);
     // Was beim Tausch wegfiel, weil das neue Gerät es schon hatte.
-    for (const r of undo.lost_relations || []) await insertRelation(client, swap.customer_id, r);
+    for (const r of undo.lost_relations || []) {
+      await client.query(
+        `INSERT INTO relations (id, customer_id, a_type, a_id, b_type, b_id, label, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+        [r.id, swap.customer_id, r.a_type, r.a_id, r.b_type, r.b_id, r.label, r.created_by, r.created_at]
+      );
+    }
     for (const d of undo.lost_documents || []) {
       await client.query(
         `INSERT INTO document_links (document_id, entity_type, entity_id, created_at) SELECT id, 'device', $2, $3 FROM documents WHERE id = $1 ON CONFLICT (document_id, entity_type, entity_id) DO NOTHING`,

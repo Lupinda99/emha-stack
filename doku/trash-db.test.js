@@ -861,7 +861,8 @@ if (!enabled) {
     await connect(fernP1, fernP2, "neu gesteckt");
     const r = await json("POST", `/api/trash/${await trashIdOf("racks", s1)}/restore`);
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.skipped, ["Verbindung (Port inzwischen belegt)"]);
+    assert.equal(r.body.skipped.length, 1);
+    assert.match(r.body.skipped[0], /^Verbindung .+ ↔ .+ \(Port inzwischen belegt, bleibt im Papierkorb\)$/);
     const restoreAudit = audit.filter((a) => a.action === "restored").pop();
     assert.match(restoreAudit.detail, /Nicht wiederhergestellt: Verbindung/);
   });

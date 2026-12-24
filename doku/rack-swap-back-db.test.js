@@ -225,6 +225,88 @@ if (!enabled) {
     await assert.rejects(k.restore("devices", lamp), /inzwischen belegt\. .*„Neue Leiste“ \(vorn\)/);
   });
 
+  test("Verknüpfung am alten Gerät übersteht Löschen und Wiederherstellen des neuen und zwei Tausche hintereinander", async () => {
+    const inv = (await k.one(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'Zugang R') RETURNING id`, [k.kunde])).id;
+    const at = async () => (await k.one(`SELECT a_id FROM relations WHERE a_type = 'device' AND b_type = 'general_device' AND b_id = $1`, [inv]))?.a_id;
+    const f = await k.site("R");
+    await k.pool.query(`INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label) VALUES ($1, 'device', $2, 'general_device', $3, 'gehört zu')`, [k.kunde, f.sw, inv]);
+    const one = ok(await swap(f.sw, { target: f.target, moves: await f.all() }), 201);
+    ok(await k.json("DELETE", `/api/devices/${one.device_id}`), 204);
+    // Solange das neue Gerät im Papierkorb liegt, führt der Weg über dieses.
+    await assert.rejects(k.restore("devices", f.sw), /wurde gegen „Neu R“ getauscht, das selbst im Papierkorb liegt\. Bitte erst „Neu R“ zurückholen/);
+    await k.restore("devices", one.device_id);
+    assert.equal(await at(), one.device_id);
+    const moves = await Promise.all([1, 7, 25].map(async (n) => ({ port_id: await k.port(one.device_id, n), to: n })));
+    const two = ok(await swap(one.device_id, { target: { ...f.target, name: "Drittes R", position_u: 9 }, moves }), 201);
+    assert.equal(await at(), two.device_id);
+    await assert.rejects(k.restore("devices", f.sw), /getauscht/);
+    ok(await undo(two.swap_id));
+    ok(await undo(one.swap_id));
+    assert.equal(await at(), f.sw);
+  });
+
+  test("Nach dem Vorbereiten reserviert oder beschriftet: der Abschluss fragt nach einem Platz, statt es zu verlieren", async () => {
+    const f = await k.site("S");
+    const { swap_id: id } = ok(await swap(f.sw, { target: f.target, moves: await f.all(), plan: true }), 201);
+    await mark(f.sw, 12, "reserviert", "Kamera");
+    const no = await finish(id);
+    assert.equal(no.status, 409);
+    assert.match(no.body.error, /Port 12 braucht einen Platz/);
+    ok(await swap(f.sw, { target: f.target, moves: [...(await f.all()), { port_id: await k.port(f.sw, 12), to: 12 }], plan: true }));
+    const neu = ok(await finish(id)).device_id;
+    assert.equal((await portRow(await k.port(neu, 12))).mark_note, "Kamera");
+  });
+
+  test("Anschluss am eingebauten Ziel erst nach dem Vorbereiten reserviert: der Abschluss fragt nach", async () => {
+    const f = await k.site("T");
+    const neu = await k.addDevice(f.rack, { name: "Parallel T", type: "switch", position_u: 8, height_u: 1, port_count: 24, sfp_port_count: 2 });
+    const { swap_id: id } = ok(await swap(f.sw, { target: { device_id: neu }, moves: await f.all(), plan: true }), 201);
+    await mark(neu, 7, "reserviert", "Türklingel");
+    const ask = await finish(id);
+    assert.deepEqual([ask.status, ask.body.needs_confirm], [409, true]);
+    assert.match(ask.body.error, /Seit der Vorbereitung am neuen Gerät reserviert: Port 7 ist reserviert: Türklingel/);
+    ok(await k.json("POST", `/api/device-swaps/${id}/finish`, { confirm: true }));
+    assert.equal((await portRow(await k.port(neu, 7))).mark, "");
+  });
+
+  test("Kabel, das beim Wiederherstellen keine Gegenstelle mehr findet, bleibt als eigener Eintrag im Papierkorb", async () => {
+    const f = await k.site("U");
+    ok(await k.json("DELETE", `/api/devices/${f.sw}`), 204);
+    const t = ok(await swap(f.pf, { target: { name: "PF neu U", type: "patchpanel", position_u: 1, height_u: 1, port_count: 24 }, moves: [] }), 201);
+    const back = await k.restore("devices", f.sw);
+    assert.equal(back.skipped.filter((x) => /Gegenstelle fehlt.* \(ein Anschluss fehlt, bleibt im Papierkorb\)/.test(x)).length, 2, JSON.stringify(back.skipped));
+    await assert.rejects(k.restore("connections", f.c7), /Bitte zuerst das Gerät wiederherstellen/);
+    ok(await undo(t.swap_id));
+    await k.restore("connections", f.c7);
+    assert.deepEqual(await conn(f.c7), { port_a_id: await k.port(f.sw, 7), port_b_id: await k.port(f.pf, 7) });
+    // Gegenstelle inzwischen reserviert: ebenso.
+    ok(await k.json("DELETE", `/api/devices/${f.sw}`), 204);
+    await mark(f.pf, 7, "reserviert", "Drucker");
+    assert.match((await k.restore("devices", f.sw)).skipped.join(), /Port 7.*\(Port inzwischen reserviert, bleibt im Papierkorb\)/);
+  });
+
+  test("Zwei Geräte gegen dasselbe neue getauscht: erst den späteren Tausch zurücknehmen", async () => {
+    const f = await k.site("V");
+    const one = ok(await swap(f.sw, { target: f.target, moves: await f.all() }), 201);
+    const inv = (await k.one(`INSERT INTO general_devices (customer_id, name, linked_device_id) VALUES ($1, 'Core V (Inventar)', $2) RETURNING id`, [k.kunde, String(f.core)])).id;
+    const two = ok(await swap(f.core, { target: { device_id: one.device_id }, moves: [{ port_id: await k.port(f.core, 9), to: null }] }), 201);
+    const no = await undo(one.swap_id);
+    assert.equal(no.status, 409);
+    assert.match(no.body.error, /Danach wurde auch „Core V“ gegen dieses Gerät getauscht/);
+    ok(await undo(two.swap_id));
+    ok(await undo(one.swap_id));
+    assert.equal((await k.one(`SELECT linked_device_id FROM general_devices WHERE id = $1`, [inv])).linked_device_id, String(f.core));
+    assert.ok(await conn(f.up), "der Uplink zwischen beiden ist wieder da");
+  });
+
+  test("Wiederherstellen in einen kleiner gewordenen Schrank wird abgelehnt", async () => {
+    const f = await k.site("W");
+    const low = await k.addDevice(f.rack, { name: "Unten", type: "other", position_u: 12, height_u: 1 });
+    ok(await k.json("DELETE", `/api/devices/${low}`), 204);
+    await k.pool.query(`UPDATE racks SET height_u = 8 WHERE id = $1`, [f.rack]);
+    await assert.rejects(k.restore("devices", low), /nur noch 8 HE hoch, dieses Gerät saß auf HE 12/);
+  });
+
   test("Fachboden als neues Gerät und wegfallende reservierte Anschlüsse werden abgelehnt", async () => {
     const f = await k.site("N");
     assert.match((await swap(f.sw, { target: { name: "Boden", type: "other", position_u: 2, height_u: 1, library_model: "generic-fachboden-1u-400" }, moves: await f.all({ 1: null, 7: null, 25: null }) })).body.error, /Fachboden/);

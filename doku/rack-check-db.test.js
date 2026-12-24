@@ -139,7 +139,8 @@ if (!enabled) {
     const second = (await start(f.rack)).body.check.id;
     await set(second, [{ port_id: p3, r: "ok" }, { port_id: p2, r: "ok" }]);
     const fin = await k.json("POST", `/api/rack-checks/${second}/finish`);
-    assert.deepEqual([fin.body.count.done, fin.body.count.issues], [2, 0], "gezählt wird nur, was diesmal geprüft wurde");
+    assert.deepEqual([fin.body.count.done, fin.body.count.issues, fin.body.carried], [2, 0, 1], "gezählt wird nur, was diesmal geprüft wurde");
+    assert.equal(k.audits.at(-1).detail, "Vor Ort geprüft: 2 Anschlüsse stimmen, keine neue Abweichung, 1 von früher noch offen, 6 nicht geprüft");
     const last = (await get(f.rack)).last;
     assert.deepEqual([last.id, last.results[p1].note, last.results[p1].by, last.results[p2].r], [second, "Etikett fehlt", "anna", "ok"]);
     assert.equal((await head(f.rack)).last.issues, 1);

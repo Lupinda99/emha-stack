@@ -303,8 +303,8 @@ async function finishRackCheck(ws) {
   const open = n.total - n.done;
   if (open && !(await stackDialog.confirm(`${open === 1 ? "Ein Anschluss ist" : `${open} Anschlüsse sind`} noch nicht geprüft.`, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) return;
   try {
-    const { count } = await api(`/api/rack-checks/${rackCheck.check.id}/finish`, { method: "POST", body: "{}" });
-    stackDialog.notice(`Prüfung abgeschlossen: ${C.countText(count)}.`);
+    const { count, carried } = await api(`/api/rack-checks/${rackCheck.check.id}/finish`, { method: "POST", body: "{}" });
+    stackDialog.notice(`Prüfung abgeschlossen: ${C.countText(count, carried)}.`);
   } catch (err) {
     return stackDialog.error(err.message);
   }
