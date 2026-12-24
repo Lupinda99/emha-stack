@@ -201,6 +201,7 @@ function rackSideHtml(ws) {
       <div class="rack-side-list" data-side-list>${rackSideListHtml()}</div>
     </section>
     <div class="rack-side-foot">
+      ${patchUi.on || ws.overview ? "" : rackPortStatusFoldHtml(ws)}
       ${patchUi.on ? "" : rackSidePowerHtml()}
       ${rackSideFoldHtml("zeichen", patchUi.on ? "Zeichen und Filter" : "Zeichen und Bedienung", "", rackSideKeyHtml())}
       ${patchUi.on ? "" : `<a class="rack-side-more" href="#/kunden/${ws.customerId}/verbindungen">Alle Verbindungen des Kunden</a>`}
@@ -267,6 +268,7 @@ function rackSideWire(container) {
   side.querySelectorAll("[data-side-fold]").forEach((d) =>
     d.addEventListener("toggle", () => (d.open ? rackSide.folds.add(d.dataset.sideFold) : rackSide.folds.delete(d.dataset.sideFold)))
   );
+  wireRackPortStatus(side, ws);
   const list = side.querySelector("[data-side-list]");
   list.addEventListener("click", (ev) => {
     // Auf- und Zuklappen am Klick merken, nicht am „toggle“: das käme auch beim Neuschreiben der Liste.

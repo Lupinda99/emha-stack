@@ -109,6 +109,7 @@ function patchMobilePortRowHtml(row, dev, pathIds) {
   if (row.markText && (row.busy || st.state === "frei") && row.markText !== word) lines.push(row.busy ? row.markText : row.markText.replace(/^\w+: /, ""));
   if (st.state === "unpassend" || st.state === "hinweis") lines.push(st.word.replace(/^passt (nicht|mit Hinweis): /, ""));
   if (pathIds.has(row.id)) lines.push("liegt auf dem gezeigten Weg");
+  if (rackPortInUse(row.id)) lines.push("! am Switch aktiv, aber kein Kabel eingetragen");
   const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}${pathIds.has(row.id) ? " · liegt auf dem gezeigten Weg" : ""}`;
   const inner = `<span class="patch-m-nr">${escapeHtml(row.name)}</span>
       <span class="patch-m-main">

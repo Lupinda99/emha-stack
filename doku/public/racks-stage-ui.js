@@ -533,6 +533,9 @@ function rackPortTipHtml(portId) {
     if (rear) lines.push(`<div class="muted">hinten: ${escapeHtml(rear.text)}</div>`);
     if (meState.canWrite && !patchUi.on && !mark) lines.push(`<div class="muted">${pendingPortId === null ? "Klick beginnt ein Kabel" : pendingPortId === portId ? "Startpunkt – noch ein Klick hebt ihn auf" : "Klick verbindet mit dem Startpunkt"}</div>`);
   }
+  // Was der Switch selbst sagt (racks-portstatus-ui.js); ein aktiver Anschluss ohne eingetragenes Kabel fällt auf.
+  const live = rackPortStatusWord(portId);
+  if (live) lines.push(rackPortInUse(portId) ? `<div class="rack-tip-note">! ${live}, aber kein Kabel eingetragen</div>` : `<div class="muted">${live}</div>`);
   if (patchUi.on && (patchUi.pending || patchUi.moving)) {
     const st = patchPortState(portId);
     if (st.state === "unpassend" || st.state === "hinweis") lines.push(`<div class="rack-tip-note">${st.state === "hinweis" ? "! " : "✕ "}${escapeHtml(st.word.replace(/^passt (nicht|mit Hinweis): /, ""))}</div>`);

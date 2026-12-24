@@ -2525,6 +2525,12 @@
 .port-check { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--rack-hole) 70%, transparent); color: color-mix(in srgb, var(--ok-fill) 45%, white); font: var(--fw-bold) max(9px, calc(var(--ph) * 0.6)) / 1 var(--font-sans); pointer-events: none; }
 .port-check.is-issue { background: var(--danger-solid); color: white; }
 
+/* ---- Abgleich mit dem Switch (racks-portstatus-ui.js) ----------------------------------------------------------- */
+.port-status { font-size: var(--fs-sm); }
+.port-status p { margin: 0 0 var(--space-1); }
+.port-status .chips { gap: var(--space-1); margin-bottom: var(--space-2); }
+.port-status .chip { font-family: var(--font-mono); }
+
 /* ---- Dose anschließen (racks-plug-ui.js) ------------------------------------------------------------------------- */
 .op-way { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .op-way .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); }

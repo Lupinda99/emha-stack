@@ -329,7 +329,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
-  const [{ rack, devices, connections, room, swaps, check }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections, room, swaps, check, port_status: portStatus }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
     rackCheck.on ? loadRackCheck(rackId) : null,
@@ -340,6 +340,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
   rackRoomContext = room || null;
   rackSwaps = (swaps || []).map((s) => ({ ...s, rack_id: rack.id }));
   rackCheck.summary = check || null;
+  rackPortStatuses = portStatus || [];
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
   // Sprung auf einen Weg (?weg=<port-id>): die Seite zeigen, auf der dieser Port liegt.
   const wayHit = wayPortId ? findPort(devices, wayPortId) : null;

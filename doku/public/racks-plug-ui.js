@@ -64,7 +64,9 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   };
   const fillPorts = () => {
     const t = list.find((x) => x.device.id === Number(form.device.value));
-    form.port.innerHTML = t ? t.ports.map((p) => `<option value="${p.id}">${escapeHtml([M.portDisplay(p, t.device), p.label].filter(Boolean).join(" · "))}</option>`).join("") : "";
+    // Ein Anschluss, an dem der Switch schon etwas sieht, ist nicht wirklich frei: er bleibt wählbar, vorgeschlagen wird der nächste.
+    const first = t && (t.ports.find((p) => !rackPortInUse(p.id)) || t.ports[0]);
+    form.port.innerHTML = t ? t.ports.map((p) => `<option value="${p.id}"${p === first ? " selected" : ""}>${escapeHtml([M.portDisplay(p, t.device), p.label, rackPortInUse(p.id) ? "am Switch aktiv" : ""].filter(Boolean).join(" · "))}</option>`).join("") : "";
   };
   const fillDevices = () => {
     const keep = Number(form.device.value);

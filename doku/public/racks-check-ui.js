@@ -100,7 +100,7 @@ function rackCheckPortRowHtml(p) {
   const act = (kind, sign, word, on) => `<button type="button" class="btn btn-icon check-act" data-check-set="${kind}" data-port="${p.id}" aria-pressed="${on}" aria-label="${escapeHtml(`${p.display}: ${word}`)}" title="${word}">${sign}</button>`;
   return `<li class="patch-m-row is-port check-row" data-check-row="${p.id}">
       <span class="patch-m-nr">${escapeHtml(p.name)}</span>
-      <span class="patch-m-main"><span class="check-expect">${escapeHtml(p.expect.main)}</span>${p.expect.more ? `<span class="patch-m-sub">${escapeHtml(p.expect.more)}</span>` : ""}${note ? `<span class="patch-m-sub check-note">✕ ${escapeHtml(note)}</span>` : ""}</span>
+      <span class="patch-m-main"><span class="check-expect">${escapeHtml(p.expect.main)}</span>${[p.expect.more, rackPortStatusWord(p.id)].some(Boolean) ? `<span class="patch-m-sub">${escapeHtml([p.expect.more, rackPortStatusWord(p.id)].filter(Boolean).join(" · "))}</span>` : ""}${note ? `<span class="patch-m-sub check-note">✕ ${escapeHtml(note)}</span>` : ""}</span>
       <span class="check-acts">${act("ok", "✓", "Stimmt", r === "ok")}${act("abw", "✕", "Weicht ab …", r === "abw")}</span></li>`;
 }
 
