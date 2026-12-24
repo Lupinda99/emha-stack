@@ -2725,9 +2725,12 @@ Sechs Funktionen auf demselben Datenbestand (Patch-Graph aus `patchData`, `rack-
   `rmm.view`, aus `rmm_snmp_status.data.interfaces` der über `general_devices.linked_device_id` verknüpften Switches. `mapInterfaces` führt die Namen der Hersteller
   auf Portnummern zurück (logische Schnittstellen fallen weg, eigene 10G-Gruppe → SFP, ab 0 gezählte verschoben) und sagt bei Stapeln
   oder unklaren Namen, dass nichts zuzuordnen ist, statt zu raten. Neue Schreibweise: Fall in `racks-portstatus.test.js` ergänzen.
-- **Papierkorb** (`trash.js`): ein getauschtes Gerät kommt nur über „Tausch zurücknehmen“ zurück, solange der Tausch besteht. Gerät und
-  Schrank nehmen ihre Tausche (der Schrank auch Prüfungen) mit und bringen sie wieder; bei einer Kundenübernahme ziehen sie um
-  (`customerIdHolders`). Der Platz wird wie beim Einbauen geprüft (`rackModel.slotConflict`, vorn und hinten getrennt).
+- **Papierkorb** (`trash.js`): ein getauschtes Gerät kommt nur über „Tausch zurücknehmen“ zurück, solange der Tausch besteht – auch wenn das
+  neue selbst im Papierkorb liegt. Gerät und Schrank nehmen ihre Tausche (der Schrank auch Prüfungen) mit und bringen sie wieder; bei einer
+  Kundenübernahme ziehen sie um (`customerIdHolders`). Der Platz wird wie beim Einbauen geprüft (`rackModel.slotConflict`, vorn und hinten
+  getrennt, dazu die Schrankhöhe). Findet ein Kabel, eine Dose oder Strecke beim Wiederherstellen keinen Platz (Gegenstelle fehlt, belegt,
+  reserviert), bekommt sie einen eigenen Eintrag (`keepInTrash`) statt mit dem des Geräts zu verschwinden. Verknüpfungen (`relations`)
+  behalten beim Tauschen und Wiederherstellen ihre Kennung; daran findet das Zurücknehmen sie wieder.
 - **PDF und Ausdrucke**: Schrank-PDF mit Markierungen, Prüfdatum und dem fernen Ende von Kabeln in andere Schränke; Schrankblatt und Ansicht
   mit Prüfdatum im Kopf.
 - **Verlauf**: Handlungen `swapped` und `reviewed` (Worte in `lib/rmm-overview-text.js` und `settings/public/protokoll.js`).

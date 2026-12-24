@@ -785,10 +785,13 @@ Fotos im Papierkorb.
 - **Jetzt tauschen** stellt die Doku sofort um. Über dem Schrank stehen dann **Umsteckliste** und **Zurücknehmen**; später findest
   du beides im Menü „⋯“ des neuen Geräts. Zurücknehmen geht, solange das alte Gerät im Papierkorb liegt, auch wenn am neuen
   Gerät umgesteckt wurde; nur was dort neu dazukam, muss vorher weg. Einzeln aus dem Papierkorb kommt ein getauschtes Gerät nicht.
+  Wurden zwei Geräte gegen dasselbe neue getauscht, nimmst du erst den späteren Tausch zurück. Findet ein Kabel dabei keinen Platz
+  mehr, nennt doku es, und es bleibt als eigener Eintrag im Papierkorb.
 - **Für später vorbereiten** lässt die Doku, wie sie ist, und legt nur die **Umsteckliste** an: je Kabel alter Anschluss, neuer
   Anschluss, Gegenstelle, Farbe, Länge und VLAN. Vor Ort hakst du am Handy ab, auch zu zweit an derselben Liste, oder druckst sie
   aus. **Tausch abschließen** stellt die Doku um. Bis dahin steht am Schrank, dass ein Tausch vorbereitet ist. Die Liste nennt immer
-  die Gegenstelle von heute; steckt am alten Gerät inzwischen ein Kabel mehr oder ein anderes, sagt sie es.
+  die Gegenstelle von heute; steckt am alten Gerät inzwischen ein Kabel mehr oder ein anderes, oder ist dort ein Anschluss neu
+  reserviert oder beschriftet, sagt sie es.
 - **Rechte**: vorbereiten und abhaken geht mit Schreibrecht. Tauschen, abschließen und zurücknehmen brauchen „Einträge in den
   Papierkorb legen“, weil das alte Gerät dorthin geht.
 

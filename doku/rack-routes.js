@@ -1137,6 +1137,10 @@ module.exports = function registerRackRoutes(app, deps) {
           shelfRow ? shelfRow.id : null, shelfRow ? desk.shelf_x_mm : null, desk.width_mm, desk.height_mm, device.id]
       );
       updated = rows[0];
+      if (!updated) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Gerät nicht gefunden" });
+      }
       // Ein Boden zieht seine Tischgeräte mit (HE und Seite).
       if (onShelf.length && (updated.position_u !== device.position_u || updated.mount_side !== device.mount_side)) {
         await client.query(`UPDATE devices SET position_u = $1, mount_side = $2 WHERE shelf_id = $3`, [updated.position_u, updated.mount_side, device.id]);
