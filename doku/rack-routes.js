@@ -459,7 +459,11 @@ module.exports = function registerRackRoutes(app, deps) {
       [deviceIds.length > 0 ? deviceIds : [0]]
     );
 
-    return { rack: rackRes.rows[0], devices, connections: connectionsRes.rows };
+    // Wann zuletzt vor Ort geprüft (rack-check-routes.js) – steht auch auf dem PDF des Schranks.
+    const checked = await pool.query(
+      `SELECT finished_at, finished_by FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1`, [rackId]
+    );
+    return { rack: rackRes.rows[0], devices, connections: connectionsRes.rows, checkedAt: checked.rows[0] ? checked.rows[0].finished_at : null };
   }
 
   // Letzter SNMP-Stand der Switches in einem Schrank: das Schrankgerät ist mit einem Inventargerät verknüpft, das überwacht wird.

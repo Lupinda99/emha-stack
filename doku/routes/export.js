@@ -8,6 +8,7 @@ const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 const rackModel = require("../public/racks-model");
 const rackPatch = require("../public/racks-patch");
+const cableLog = require("../lib/cable-log");
 
 module.exports = function register(app, deps) {
   const { DOMAIN, branding, currentUser, decryptIfAllowed, drawLogos, getPermissions, getRackFullData,
@@ -504,9 +505,11 @@ module.exports = function register(app, deps) {
     const doc = pdfNewDoc();
     doc.stackBranding = await pdfBrandingFor(rack.customer_id);
     const bufferPromise = pdfToBuffer(doc);
-    pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE`);
+    const checked = rackData.checkedAt ? ` · vor Ort geprüft am ${new Date(rackData.checkedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : "";
+    pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE${checked}`);
     const contentWidth = doc.page.width - PDF_MARGIN * 2;
 
+    const shelfName = (id) => (devices.find((x) => x.id === id) || {}).name || "";
     pdfSectionHeading(doc, "Geräte");
     pdfTable(doc, {
       x: PDF_MARGIN,
@@ -524,17 +527,34 @@ module.exports = function register(app, deps) {
             ? `${d.position_u} Boden, ${Math.round(d.shelf_x_mm || 0)} mm`
             : (d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u)) +
             (d.mount_side === "rear" ? " hinten" : ""),
-          d.shelf_id ? `${d.name} (auf Fachboden ${(devices.find((x) => x.id === d.shelf_id) || {}).name || ""})` : d.name,
+          d.shelf_id ? `${d.name} (auf Fachboden „${shelfName(d.shelf_id)}“)` : d.name,
           d.type,
           String(d.port_count || 0) + (d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""),
         ],
       })),
     });
 
+    // Reservierte und defekte Anschlüsse (2026-12-24): wer den Schrank übernimmt, soll sie kennen.
+    const marked = devices.flatMap((d) => d.ports.filter((p) => p.mark).map((p) => ({ cells: [d.name, rackModel.portDisplay(p, d), p.mark, p.mark_note || ""] })));
+    if (marked.length) {
+      pdfSectionHeading(doc, "Reservierte und defekte Anschlüsse");
+      pdfTable(doc, {
+        x: PDF_MARGIN, width: contentWidth,
+        columns: [{ label: "Gerät", weight: 1.4 }, { label: "Anschluss", weight: 0.9 }, { label: "Zustand", weight: 0.8 }, { label: "Wofür / warum", weight: 2 }],
+        rows: marked,
+      });
+    }
+
     pdfSectionHeading(doc, "Verbindungen");
+    // Kabel in einen anderen Schrank: das ferne Ende steht nicht in diesen Geräten, gehört aber genauso auf das Blatt.
+    const far = await cableLog.describePorts(pool, connections.flatMap((c) => [c.port_a_id, c.port_b_id]).filter((id) => !findPortInfo(devices, id)));
+    const endCell = (portId) => {
+      const here = findPortInfo(devices, portId);
+      if (here) return `${here.device.name} · ${rackModel.portDisplay(here.port, here.device)}`;
+      const there = far.get(portId);
+      return there ? `${there.device} · ${there.port} (${there.rack})` : "—";
+    };
     const connRows = connections.map((c) => {
-      const a = findPortInfo(devices, c.port_a_id);
-      const b = findPortInfo(devices, c.port_b_id);
       const vlanInfo = c.trunk
         ? `Trunk · native ${c.vlan || "—"}${c.tagged_vlans ? " · getaggt " + c.tagged_vlans : ""}`
         : c.vlan
@@ -542,8 +562,8 @@ module.exports = function register(app, deps) {
         : "";
       return {
         cells: [
-          a ? `${a.device.name} · ${rackModel.portDisplay(a.port, a.device)}` : "—",
-          b ? `${b.device.name} · ${rackModel.portDisplay(b.port, b.device)}` : "—",
+          endCell(c.port_a_id),
+          endCell(c.port_b_id),
           rackModel.PURPOSE_LABELS[rackModel.effectivePurpose(c)],
           vlanInfo,
           c.speed,

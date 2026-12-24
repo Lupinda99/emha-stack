@@ -90,6 +90,7 @@ function sheet() {
     TYPE_LABELS: { switch: "Switch", other: "Sonstiges" },
     escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
     rackPeerFor: () => null,
+    rackCheckedText: () => "",
   };
   vm.createContext(ctx);
   vm.runInContext(read("public/racks-view-ui.js"), ctx);

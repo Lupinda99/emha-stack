@@ -1086,6 +1086,9 @@ async function seedReconcileForCustomer(db, c, customerId, { now = Date.now(), c
 //
 // Als Daten, damit --dry-run und der Unit-Test dieselben Zahlen sehen wie der Schreiblauf.
 
+// Portzustände eines Switches, wie der Agent sie per SNMP liest; up: Nummern mit Verbindung.
+const switchPorts = (n, up) => Array.from({ length: n }, (_, i) => ({ name: `Gi1/0/${i + 1}`, adminUp: true, operUp: up.includes(i + 1) }));
+
 const SCENARIOS = {
   "Musterbau GmbH": {
     profile: { name: "Zentrale Ulm (Standard)", location: "Zentrale Ulm", uses: 12 },
@@ -1239,6 +1242,8 @@ const SCENARIOS = {
     snmp: [
       { device: "DRU-BUERO-01", poller: "SRV-FILE01", profile: "printer", community: "demo-public", ok: true, data: { sysName: "DRU-BUERO-01", sysDescr: "Demo Farblaser MFP 4000", uptimeSec: 864000, supplies: [{ name: "Schwarz", percent: 64 }, { name: "Cyan", percent: 12 }, { name: "Magenta", percent: 41 }, { name: "Gelb", percent: 38 }] } },
       { device: "SW-CORE-01", poller: "SRV-DC01", profile: "switch", community: "demo-public", ok: true, data: { sysName: "SW-CORE-01", sysDescr: "Demo Switch 48P PoE", uptimeSec: 3456000, interfaces: [{ name: "Gi1/0/1", adminUp: true, operUp: true }, { name: "Gi1/0/2", adminUp: true, operUp: true }, { name: "Gi1/0/24", adminUp: true, operUp: false }, { name: "Te1/1/1", adminUp: true, operUp: true }] } },
+      // Steht im Demo-Schrank als „Switch Büro 1. OG“ (seed-demo.js DEMO_ZUSTAND): an 13 und 14 steckt etwas, das niemand eingetragen hat.
+      { device: "SW-ACC-01", poller: "SRV-DC01", profile: "switch", community: "demo-public", ok: true, data: { sysName: "SW-ACC-01", sysDescr: "Demo Switch 24P PoE", uptimeSec: 3456000, interfaces: switchPorts(26, [1, 2, 3, 4, 5, 6, 8, 13, 14, 23, 24, 25, 26]) } },
     ],
     syncSuggestions: [
       { device: "PC-KRUEGER", field: "os", documented: "Windows 11 Pro", detected: "Windows 11 Pro 24H2 (Build 26100)", kind: "conflict" },

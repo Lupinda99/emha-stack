@@ -1160,6 +1160,7 @@ function dryRunReport(customers) {
   lines.push(bodenDemoLine());
   lines.push(raumDemoLine());
   lines.push(patchDemoLine());
+  lines.push(schrankZustandDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1190,7 +1191,8 @@ bei Bedarf einen Berichtsverlauf für den Vormonat (Datensicherungsläufe, eine 
 installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent),
 und legt einen Bereitschaftsplan samt Alarmregel mit zwei Eskalationsstufen an (einmal, Marke am Kunden).
 Bei Musterbau kommt ein zweiter Schrank mit Geräten vorn und hinten, zwei Steckdosenleisten
-(Kreis A und B) und Kabeln verschiedener Zwecke dazu (einmal, am Schranknamen erkannt).
+(Kreis A und B) und Kabeln verschiedener Zwecke dazu (einmal, am Schranknamen erkannt), darin Dosen,
+reservierte und defekte Anschlüsse und eine abgeschlossene Prüfung vor Ort.
 Die Geräte tragen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, für Hardwarealter in Tabelle und Monatsbericht)
 und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nachgezogen (nur leere Felder).
 
@@ -1636,6 +1638,7 @@ async function run() {
     await runBodenDemo(pool);
     await runRaumDemo(pool);
     await runPatchDemo(pool);
+    await runSchrankZustandDemo(pool);
   } finally {
     await pool.end();
   }
@@ -1964,6 +1967,68 @@ async function runPatchDemo(pool) {
     }
     await client.query("COMMIT");
     console.log(`Patchen angelegt: ${outlets} Dosen, ${cables} Patchkabel${trunk ? ", eine Glasfaser-Strecke" : ""}.`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Reservierte und defekte Anschlüsse und eine abgeschlossene Prüfung vor Ort (2026-12-24) im Demo-Schrank vorn/hinten.
+const DEMO_ZUSTAND = {
+  marks: [
+    { at: ["Patchfeld Büro 1. OG", [10, 11, 12]], mark: "reserviert", note: "Kameras Lagerhalle" },
+    { at: ["Switch Büro 1. OG", [12]], mark: "defekt", note: "Buchse wackelt" },
+  ],
+  issue: { at: ["Switch Management", 2], note: "Kabel hat keine Beschriftung" },
+  // Inventargerät ↔ Schrankgerät: damit zeigt der Schrank den Switch-Abgleich (SNMP-Stand aus seed-demo-rmm.js).
+  link: { inventory: "SW-ACC-01", device: "Switch Büro 1. OG" },
+};
+function schrankZustandDemoLine() {
+  const n = DEMO_ZUSTAND.marks.reduce((s, m) => s + m.at[1].length, 0);
+  return `Im selben Schrank: ${n} markierte Anschlüsse (reserviert, defekt) und eine abgeschlossene Prüfung vor Ort mit einer offenen Abweichung (einmal, wenn dort noch nichts markiert und nie geprüft ist); "${DEMO_ZUSTAND.link.device}" ist mit dem Inventargerät "${DEMO_ZUSTAND.link.inventory}" verknüpft.`;
+}
+
+async function runSchrankZustandDemo(pool) {
+  const rack = await pool.query(
+    `SELECT r.id, r.customer_id FROM racks r JOIN customers c ON c.id = r.customer_id
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL AND r.name = $2
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $3 AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY r.id LIMIT 1`, [MUSTERBAU.name, DEMO_SCHRANK.name, ACTOR]);
+  if (!rack.rows.length) return;
+  const { id: rackId, customer_id: customerId } = rack.rows[0];
+  const ports = (await pool.query(
+    `SELECT p.id, p.port_number, p.mark, d.name, EXISTS (SELECT 1 FROM connections c WHERE c.port_a_id = p.id OR c.port_b_id = p.id) AS busy
+       FROM ports p JOIN devices d ON d.id = p.device_id WHERE d.rack_id = $1`, [rackId])).rows;
+  const checks = await pool.query(`SELECT 1 FROM rack_checks WHERE rack_id = $1 LIMIT 1`, [rackId]);
+  if (checks.rows.length || ports.some((p) => p.mark)) {
+    console.log("Schrank-Zustand: Markierungen oder Prüfungen gibt es schon (unverändert).");
+    return;
+  }
+  const portOf = (name, nr) => ports.find((p) => p.name === name && p.port_number === nr);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE general_devices SET linked_device_id = (SELECT id::text FROM devices WHERE rack_id = $1 AND name = $2 ORDER BY id LIMIT 1)
+        WHERE customer_id = $3 AND name = $4 AND linked_device_id = '' AND EXISTS (SELECT 1 FROM devices WHERE rack_id = $1 AND name = $2)`,
+      [rackId, DEMO_ZUSTAND.link.device, customerId, DEMO_ZUSTAND.link.inventory]);
+    let marked = 0;
+    for (const m of DEMO_ZUSTAND.marks) {
+      const ids = m.at[1].map((nr) => portOf(m.at[0], nr)).filter((p) => p && !p.busy).map((p) => p.id);
+      marked += ids.length;
+      if (ids.length) await client.query(`UPDATE ports SET mark = $2, mark_note = $3 WHERE id = ANY($1::int[])`, [ids, m.mark, m.note]);
+    }
+    const at = new Date(Date.now() - 9 * 24 * 3600 * 1000);
+    const results = Object.fromEntries(ports.map((p) => [p.id, { r: "ok", by: ACTOR, at: at.toISOString() }]));
+    const issue = portOf(...DEMO_ZUSTAND.issue.at);
+    if (issue) results[issue.id] = { r: "abw", note: DEMO_ZUSTAND.issue.note, by: ACTOR, at: at.toISOString() };
+    await client.query(
+      `INSERT INTO rack_checks (customer_id, rack_id, results, started_by, started_at, finished_by, finished_at) VALUES ($1, $2, $3, $4, $5, $4, $5)`,
+      [customerId, rackId, JSON.stringify(results), ACTOR, at]);
+    await client.query("COMMIT");
+    console.log(`Schrank-Zustand angelegt: ${marked} markierte Anschlüsse, eine Prüfung vor Ort.`);
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;

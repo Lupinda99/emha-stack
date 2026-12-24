@@ -73,7 +73,7 @@ function rackSheetHtml(rack, devices, connections) {
   const C = window.dokuRackCables;
   const rows = C.cableRows(devices, connections, typeof rackPeerFor === "function" ? rackPeerFor : null);
   const today = new Date().toLocaleDateString("de-DE");
-  const facts = [`${rack.height_u} HE`, rack.depth_mm ? `${rack.depth_mm} mm tief` : "", `Stand ${today}`].filter(Boolean).join(" · ");
+  const facts = [`${rack.height_u} HE`, rack.depth_mm ? `${rack.depth_mm} mm tief` : "", `Stand ${today}${rackCheckedText()}`].filter(Boolean).join(" · ");
   return `<div class="rack-sheet">
     <h1>Schrankblatt · ${escapeHtml(rack.name)}</h1>
     <div class="pl-head">${escapeHtml(rack.customer_name || "")} · ${facts}</div>

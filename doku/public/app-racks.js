@@ -713,7 +713,6 @@ function renderRackView(rack, devices, connections, templates) {
           ...(meState.canWrite ? [{ label: "Vor Ort prüfen …", href: `#/schrank/${rack.id}?modus=pruefen` }] : []),
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Änderungen in diesem Schrank", href: `#/verlauf/${rack.customer_id}?q=${encodeURIComponent(`"${rack.name}"`)}` },
-          ...(rackRoomContext ? [{ label: `Raum „${rackRoomContext.name}“ öffnen`, href: `#/raum/${rackRoomContext.id}` }] : []),
           ...(meState.canWrite ? [{ label: rackRoomContext ? "Im Raum verschieben …" : "In einen Raum stellen …", id: "rack-room-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
@@ -727,7 +726,7 @@ function renderRackView(rack, devices, connections, templates) {
     <div class="rack-print-header">
       <div>
         <strong>${escapeHtml(rack.customer_name)} · ${escapeHtml(rack.name)}</strong>
-        <div class="muted">${rack.height_u} HE · Stand ${new Date().toLocaleDateString("de-DE")}</div>
+        <div class="muted">${rack.height_u} HE · Stand ${new Date().toLocaleDateString("de-DE")}${rackCheckedText()}</div>
       </div>
       <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code" width="88" height="88">
     </div>

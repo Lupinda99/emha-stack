@@ -256,10 +256,6 @@ function rackCheckPort(portId, ws) {
 
 // --- Beginnen, verlassen, abschließen --------------------------------------------------------------------------------------
 
-function rackCheckEnter(rackId) {
-  window.location.hash = `#/schrank/${rackId}?modus=pruefen`;
-}
-
 // Zurück zur Schrankansicht, die Prüfung bleibt offen.
 function rackCheckLeave(ws, { patch = false } = {}) {
   rackCheck.on = false;
@@ -321,6 +317,9 @@ function renderRackCheckMobile(ws, { crumbs, title }) {
 }
 
 // --- Am Schrank ------------------------------------------------------------------------------------------------------------
+
+// Für die Köpfe der Ausdrucke: „ · vor Ort geprüft 24.12.2026“.
+const rackCheckedText = () => (rackCheck.summary && rackCheck.summary.last ? ` · vor Ort geprüft ${new Date(rackCheck.summary.last.finished_at).toLocaleDateString("de-DE")}` : "");
 
 // Statuszeile: „vor Ort geprüft 24.12.2026 von anna“, dahinter offene Abweichungen.
 function rackCheckStatusHtml() {

@@ -360,7 +360,7 @@ module.exports = function register(app, deps) {
         id
       ),
       pool.query(
-        `SELECT p.id, p.device_id, p.port_number, p.kind
+        `SELECT p.id, p.device_id, p.port_number, p.kind, p.mark
        FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
        WHERE r.customer_id = $1 ORDER BY p.device_id, p.kind, p.port_number`,
         id
@@ -415,7 +415,7 @@ module.exports = function register(app, deps) {
             ? `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, steht auf dem Fachboden in HE ${d.position_u}):\n`
             : `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, HE ${d.position_u}-${d.position_u + d.height_u - 1}):\n`;
           for (const p of ports.rows.filter((p) => p.device_id === d.id)) {
-            text += `      Port ${p.port_number} (port_id=${p.id}, ${p.kind}, ${connectedPortIds.has(p.id) ? "belegt" : "frei"})\n`;
+            text += `      Port ${p.port_number} (port_id=${p.id}, ${p.kind}, ${connectedPortIds.has(p.id) ? "belegt" : p.mark || "frei"})\n`;
           }
         }
       }
@@ -625,7 +625,7 @@ module.exports = function register(app, deps) {
           "beschreibe in Worten, was du tun kannst.\n" +
           // Optionale Angaben einer Übergabe (z. B. Ticket ohne Problemtext) sind kein Grund zur Rückfrage.
           assistantForeign.promptRules(assistantEntries) +
-          "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
+          "- Ist ein belegter, reservierter oder defekter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
           "eindeutig auflösbar, oder passt die Anfrage zu keiner der obigen Aktionen: " +
           '{"understood": false, "message": "<kurze, freundliche Erklärung oder Rückfrage auf Deutsch>"}\n' +
           "- Kannst du eindeutig auflösen: " +
