@@ -2521,6 +2521,10 @@
 .check-act[data-check-set="abw"][aria-pressed="true"] { border-color: var(--danger-solid); background: var(--danger-solid); color: white; }
 .check-word { padding-right: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); text-align: right; line-height: 1.2; }
 .check-word ~ .rack-tag-facts, .rack-elevation.is-tight .check-word { display: none; }
+/* Offene Abweichung: am Handy stehen die Knöpfe unter dem Text statt ihn zusammenzudrücken. */
+.check-issue { flex-wrap: wrap; }
+.check-issue > div:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.check-issue > .actions { margin: 0 0 0 auto; }
 /* Am Anschluss steht statt der Nummer die Antwort; was noch fehlt, bleibt hell. */
 .port.is-checked .port-nr { visibility: hidden; }
 .port-check { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--rack-hole) 70%, transparent); color: color-mix(in srgb, var(--ok-fill) 45%, white); font: var(--fw-bold) max(9px, calc(var(--ph) * 0.6)) / 1 var(--font-sans); pointer-events: none; }

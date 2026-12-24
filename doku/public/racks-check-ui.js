@@ -364,7 +364,7 @@ async function openRackCheckIssues(rackId, ws) {
   let changed = false;
   const draw = () => {
     const list = last ? C.issues(patchUi.graph, last.results) : [];
-    const rows = list.map((x) => `<div class="list-row"><div>
+    const rows = list.map((x) => `<div class="list-row check-issue"><div>
         <div class="name">${escapeHtml([x.device, x.port].filter(Boolean).join(", "))}</div>
         <div class="meta">${escapeHtml(x.note || "ohne Notiz")} · ${escapeHtml(rackPerson(x.by))}, ${new Date(x.at).toLocaleDateString("de-DE")}</div>
         <div class="meta">${x.gone ? "Diesen Anschluss gibt es nicht mehr (Gerät getauscht oder gelöscht)." : `Laut Doku jetzt: ${escapeHtml(x.expect)}`}</div></div>
