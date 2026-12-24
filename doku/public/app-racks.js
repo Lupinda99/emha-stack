@@ -682,7 +682,7 @@ function renderRackView(rack, devices, connections, templates) {
       actions: `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
-          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "rack-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
           { label: "Patchliste dieses Schranks …", id: "rack-patchlist-btn" },
           { label: "Dosenliste des Kunden …", id: "rack-outlets-btn" },
           { group: "Drucken" },
@@ -749,10 +749,11 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("rack-patch-mobile")?.addEventListener("click", () => ws.ctx.setMode(true));
   // Zweiter Schrank daneben (racks-pair-ui.js): Auswahl aus den Schränken des Kunden, Nachbarn im Raum zuerst.
   document.getElementById("rack-pair-btn")?.addEventListener("click", () => openRackPairPicker(rack, [rack.id], [rackViewSide]));
+  document.getElementById("rack-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ws.ctx));
   document.getElementById("rack-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ws.ctx));
   document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));
   document.getElementById("rack-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: [rack.id], title: rack.name }));
-  document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name));
+  document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name, ws.ctx));
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {

@@ -8,7 +8,7 @@
 //      Gegenstelle und ganzer Weg
 // Gesteckt, getrennt und umgesteckt wird über dieselben Funktionen wie am Rechner (racks-patch-ui.js: patchClick,
 // patchShowConnection, patchRun, patchUndo) — also mit denselben Prüfungen, Rechten und demselben „Rückgängig“.
-// Reihe patchen, Viele Kabel, Dosen auflegen und Drucken bleiben am Rechner.
+// Reihe patchen, Viele Kabel und Drucken bleiben am Rechner; „Dose anschließen“ (racks-plug-ui.js) gibt es auch hier.
 //
 // Klassisches Skript; Zeilen kommen aus racks-patch-mobile.js (window.dokuRackPatchMobile). Über 640 px wird nichts
 // davon gezeichnet (app-racks.js renderRackView und racks-pair-ui.js drawRackPair verzweigen nur bei schmalem Bildschirm).
@@ -173,11 +173,14 @@ function renderPatchMobile(container, racks, ctx, headHtml) {
   if (!dev) patchMobile.deviceId = null;
 
   const last = patchUi.undo[patchUi.undo.length - 1];
+  // Nur auf der Geräteliste, solange kein Schritt läuft, und nur, wenn es Dosen gibt.
+  const plug = !dev && !patchUi.pending && !patchUi.moving && !!g && g.outletByPort.size > 0;
   container.innerHTML = `${headHtml}
     <section class="card patch-m no-print" aria-label="Patchen">
       <p class="patch-status patch-m-status" role="status" aria-live="polite">${patchMobileStatusHtml(!!dev, rackName)}</p>
-      ${meState.canWrite && last ? `<div class="cluster patch-m-tools">
-        <button type="button" class="btn btn-secondary" data-patch-undo aria-label="Rückgängig: ${escapeHtml(last.label)}">Rückgängig</button>
+      ${meState.canWrite && (last || plug) ? `<div class="cluster patch-m-tools">
+        ${last ? `<button type="button" class="btn btn-secondary" data-patch-undo aria-label="Rückgängig: ${escapeHtml(last.label)}">Rückgängig</button>` : ""}
+        ${plug ? `<button type="button" class="btn btn-secondary" data-pm-plug>Dose anschließen …</button>` : ""}
       </div>` : ""}
       ${dev ? "" : patchMobileDefaultsHtml()}
       ${patchPathBarHtml()}
@@ -199,6 +202,7 @@ function renderPatchMobile(container, racks, ctx, headHtml) {
   };
   container.querySelectorAll("[data-pm-device]").forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.pmDevice))));
   container.querySelector("[data-pm-back]")?.addEventListener("click", () => show(null));
+  container.querySelector("[data-pm-plug]")?.addEventListener("click", () => openOutletPlugDialog(ctx));
   container.querySelector("[data-pm-marks]")?.addEventListener("click", (ev) => openPortMarksDialog(Number(ev.currentTarget.dataset.pmMarks), ctx));
   container.querySelector("[data-pm-outlets]")?.addEventListener("click", (ev) => openPatchOutletDialog(Number(ev.currentTarget.dataset.pmOutlets), ctx));
   container.querySelectorAll("[data-pm-filter]").forEach((b) =>

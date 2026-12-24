@@ -426,7 +426,7 @@ function wireRoomView(data, ws) {
   document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ctx));
   document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ctx.rackIds, title: room.name }));
   document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: ctx.rackIds, title: room.name }));
-  document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name));
+  document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name, ctx));
   if (roomViewSide === "3d") {
     wireRoom3d(data);
     return;

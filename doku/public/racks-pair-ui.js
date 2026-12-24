@@ -12,6 +12,7 @@ async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
   rack3dClose();
   if (!quiet) {
     rackSelectedCableId = null;
+    rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schränke …");
   }
   const answers = await Promise.all(ids.map((id) => api(`/api/racks/${id}`)));
@@ -83,7 +84,7 @@ function drawRackPair(data) {
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
-          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "pair-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "pair-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "pair-bulk-btn" }] : []),
           { label: "Patchliste dieser Schränke …", id: "pair-patchlist-btn" },
           { group: "Drucken" },
           { label: "Ansicht drucken", id: "pair-print-btn" },
@@ -113,6 +114,7 @@ function drawRackPair(data) {
   });
   const label = names.join(" + ");
   document.getElementById("pair-add-btn")?.addEventListener("click", () => openRackPairPicker(racks[racks.length - 1], ids, sides));
+  document.getElementById("pair-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ws.ctx));
   document.getElementById("pair-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ws.ctx));
   document.getElementById("pair-print-btn")?.addEventListener("click", () => window.print());
   document.getElementById("pair-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ids, title: label }));

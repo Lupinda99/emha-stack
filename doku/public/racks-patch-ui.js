@@ -1116,7 +1116,8 @@ function printPatchCableLabels({ rackIds, title }) {
 }
 
 // Dosenliste je Kunde: suchbar, druckbar, CSV.
-function openPatchOutletListDialog(customerId, customerName) {
+// `ctx` (Schrank- oder Raumansicht): damit lässt sich eine freie Dose gleich aus der Liste anschließen (racks-plug-ui.js).
+function openPatchOutletListDialog(customerId, customerName, ctx = null) {
   const g = patchUi.graph;
   if (!g) return;
   const P = window.dokuRackPatch;
@@ -1128,9 +1129,10 @@ function openPatchOutletListDialog(customerId, customerName) {
       return { o, hit, rack, path: P.pathText(g, P.tracePath(g, o.port_id)) };
     })
     .sort((x, y) => x.o.label.localeCompare(y.o.label, "de", { numeric: true }));
-  const rowsHtml = (list) => list.length
+  const plugBtn = (o) => (ctx && meState.canWrite && !window.dokuRackPlug.outletEnd(g, o).connected ? ` <button type="button" class="btn btn-ghost btn-sm" data-plug-outlet="${o.port_id}">Anschließen …</button>` : "");
+  const rowsHtml = (list, { print = false } = {}) => list.length
     ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Dose</th><th>Raum/Ort</th><th>Standort</th><th>Patchfeld-Port</th><th>Schrank</th><th>Weg</th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td>${escapeHtml(r.o.label)}</td><td>${escapeHtml(r.o.room)}</td><td>${escapeHtml(r.o.location_name || "")}</td><td>${r.hit ? `<a href="#/schrank/${r.hit.device.rack_id}?weg=${r.o.port_id}">${escapeHtml(P.hopPortText(g, r.o.port_id))}</a>` : "—"}</td><td>${escapeHtml(r.rack ? r.rack.name : "")}</td><td class="patch-list-path">${escapeHtml(r.path)}</td></tr>`).join("")}
+      ${list.map((r) => `<tr><td>${escapeHtml(r.o.label)}</td><td>${escapeHtml(r.o.room)}</td><td>${escapeHtml(r.o.location_name || "")}</td><td>${r.hit ? `<a href="#/schrank/${r.hit.device.rack_id}?weg=${r.o.port_id}">${escapeHtml(P.hopPortText(g, r.o.port_id))}</a>` : "—"}</td><td>${escapeHtml(r.rack ? r.rack.name : "")}</td><td class="patch-list-path">${escapeHtml(r.path)}${print ? "" : plugBtn(r.o)}</td></tr>`).join("")}
     </tbody></table></div>`
     : `<p class="muted">Keine passenden Dosen.</p>`;
   openDialog(`
@@ -1147,9 +1149,13 @@ function openPatchOutletListDialog(customerId, customerName) {
     shown = !q ? all : all.filter((r) => [r.o.label, r.o.room, r.o.location_name, r.rack && r.rack.name, r.path, r.o.note].join(" ").toLowerCase().includes(q));
     document.getElementById("ol-rows").innerHTML = rowsHtml(shown);
   });
+  document.getElementById("ol-rows").addEventListener("click", (ev) => {
+    const plug = ev.target.closest("[data-plug-outlet]");
+    if (plug) openOutletPlugDialog(ctx, { outletPortId: Number(plug.dataset.plugOutlet) });
+  });
   document.getElementById("ol-close").addEventListener("click", closeDialog);
   document.getElementById("ol-csv")?.addEventListener("click", () => downloadFile(`/api/customers/${customerId}/outlets.csv`));
   document.getElementById("ol-print")?.addEventListener("click", () =>
-    patchPrint(`<div class="rack-sheet patch-sheet"><header class="rs-head"><div><h1>Dosenliste${customerName ? `: ${escapeHtml(customerName)}` : ""}</h1><p>${shown.length} Dosen · Stand ${new Date().toLocaleDateString("de-DE")}</p></div></header>${rowsHtml(shown)}</div>`)
+    patchPrint(`<div class="rack-sheet patch-sheet"><header class="rs-head"><div><h1>Dosenliste${customerName ? `: ${escapeHtml(customerName)}` : ""}</h1><p>${shown.length} Dosen · Stand ${new Date().toLocaleDateString("de-DE")}</p></div></header>${rowsHtml(shown, { print: true })}</div>`)
   );
 }

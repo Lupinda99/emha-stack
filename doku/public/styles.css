@@ -2477,6 +2477,10 @@
   .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
 }
 
+/* ---- Dose anschließen (racks-plug-ui.js) ------------------------------------------------------------------------- */
+.op-way { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.op-way .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); }
+
 /* ---- Was hängt daran? (racks-impact-ui.js) ----------------------------------------------------------------------- */
 .impact-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: var(--space-3) var(--space-5); margin: var(--space-3) 0; }
 .impact-groups > div:empty { display: none; }
