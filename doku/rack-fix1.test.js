@@ -38,7 +38,7 @@ test("W2 Boden ändern: Höhe, Tiefe und Modell werden gegen jedes Gerät auf de
 
 test("K1 Anlegen: HE und Seite kommen vom frisch gelesenen Boden unter der Sperre", () => {
   const src = read("rack-routes.js");
-  const post = src.slice(src.indexOf('app.post("/api/racks/:id/devices"'), src.indexOf('app.patch("/api/devices/:id"'));
+  const post = src.slice(src.indexOf("async function insertDevice("), src.indexOf('app.post("/api/racks/:id/devices"'));
   assert.match(post, /deskCand\.shelf_x_mm = placed\.x;\s*[^\n]*\n\s*positionU = placed\.shelf\.position_u;\s*extras\.mount_side = placed\.shelf\.mount_side;/);
 });
 
@@ -94,12 +94,13 @@ test("Neuer Boden + Gerät: EINE Anfrage, der Server legt den Boden unter der Sp
   assert.ok(!/shelfRequestBody/.test(ui) && !/Der neue Fachboden ist angelegt/.test(ui), "kein zweistufiger Ablauf mehr");
 
   const src = read("rack-routes.js");
+  const tx = src.slice(src.indexOf("async function insertDevice("), src.indexOf('app.post("/api/racks/:id/devices"'));
   const post = src.slice(src.indexOf('app.post("/api/racks/:id/devices"'), src.indexOf('app.patch("/api/devices/:id"'));
-  const tx = post.slice(post.indexOf('await client.query("BEGIN")'));
-  assert.ok(tx.indexOf("lockedSlotConflict(client, req.params.id, newShelf)") < tx.indexOf("INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,\n                                mount_side, depth_mm, power_w, power_port_count, library_model)"), "Boden unter der Sperre geprüft, dann angelegt");
-  assert.ok(tx.indexOf("deskCand.shelf_id = createdShelf.id") < tx.indexOf("lockedDeskPlacement(client"), "Gerät danach auf dem neuen Boden geprüft");
-  assert.match(post, /res\.status\(201\)\.json\(createdShelf \? \{ device, shelf: createdShelf \} : \{ device \}\)/);
-  assert.match(post, /await client\.query\("ROLLBACK"\);\s*console\.error\("device create error"/, "jeder Fehler rollt Boden und Gerät zusammen zurück");
+  assert.ok(tx.indexOf("lockedSlotConflict(client, rackId, { ...newShelf") > 0 && tx.indexOf("lockedSlotConflict(client, rackId, { ...newShelf") < tx.indexOf("INSERT INTO devices (rack_id, name, type"), "erst unter der Schranksperre prüfen, dann den Boden anlegen");
+  assert.ok(tx.indexOf("deskCand.shelf_id = shelf.id") < tx.indexOf("lockedDeskPlacement(client"), "Gerät danach auf dem neuen Boden geprüft");
+  assert.match(post, /res\.status\(201\)\.json\(shelf \? \{ device, shelf \} : \{ device \}\)/);
+  assert.match(post, /await client\.query\("BEGIN"\);\s*created = await insertDevice\(client, prep\);\s*await client\.query\("COMMIT"\);/);
+  assert.match(post, /await client\.query\("ROLLBACK"\)\.catch\(\(\) => \{\}\);[\s\S]*console\.error\("device create error"/, "jeder Fehler rollt Boden und Gerät zusammen zurück");
 });
 
 test("Ziehen: ein Tischgerät trifft den Boden auf seiner ganzen Höhe (Platte + Freiraum) und eine halbe HE darüber/darunter", () => {

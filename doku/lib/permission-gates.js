@@ -43,6 +43,8 @@ const DELETE_GATED = [
 // zusammengeführten Zeilen in den Papierkorb, braucht also dasselbe Recht wie ein Löschen.
 const DELETE_GATED_OTHER = [
   { method: "POST", pattern: /^customers\/[^/]+\/general-devices\/merge$/ },
+  // Gerät tauschen: das alte Gerät kommt in den Papierkorb, beim Zurücknehmen das neue.
+  { method: "POST", pattern: /^device-swaps\/[^/]+\/(finish|undo)$/ },
 ];
 
 // Sammelrouten, die je nach Rumpf auch entfernen (Review 3 zum Patchen, B1/W1, 2026-12-21). Hier entscheidet der
@@ -58,7 +60,9 @@ function patchRemovesConnection(body) {
 function outletsRemove(body) {
   return !!(body && Array.isArray(body.clear) && body.clear.length > 0);
 }
+//  - Gerät tauschen: sofort ausführen; nur vorbereiten (`plan: true`) darf, wer schreiben darf.
 const DELETE_GATED_BODY = [
+  { method: "POST", pattern: /^devices\/[^/]+\/swap$/, when: (body) => !(body && body.plan === true) },
   { method: "POST", pattern: /^customers\/[^/]+\/patch$/, when: patchRemovesConnection },
   { method: "PUT", pattern: /^customers\/[^/]+\/outlets$/, when: outletsRemove },
 ];

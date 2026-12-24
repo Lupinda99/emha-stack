@@ -183,14 +183,14 @@ function renderPatchMobile(container, racks, ctx, headHtml) {
         ${plug ? `<button type="button" class="btn btn-secondary" data-pm-plug>Dose anschließen …</button>` : ""}
       </div>` : ""}
       ${dev ? "" : patchMobileDefaultsHtml()}
-      ${patchPathBarHtml()}
+      ${rackNoticeBarsHtml(racks.map((r) => r.id))}
       ${dev ? patchMobilePortsHtml(dev) : patchMobileDevicesHtml(racks)}
       ${dev ? patchMobileDefaultsHtml() : ""}
     </section>`;
 
   // Rückgängig, Abbrechen, Fertig und die Vorgaben: dieselbe Verdrahtung wie am Rechner.
   patchWireBar(container, ctx);
-  patchWirePathBar(container, ctx.redraw);
+  wireRackNoticeBars(container, ctx);
   container.querySelector("[data-pm-defaults]")?.addEventListener("toggle", (ev) => {
     patchMobile.defaultsOpen = ev.currentTarget.open;
   });

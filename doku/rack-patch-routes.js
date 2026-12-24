@@ -91,33 +91,38 @@ module.exports = function registerRackPatchRoutes(app, deps) {
 
   // Alle Daten, die Weg, Patchliste, Dosenliste und „Reihe patchen" brauchen – ohne jedes Zugangsdaten-Feld.
   async function patchData(db, customerId) {
-    const [racks, devices, ports, connections, outlets, locations] = await Promise.all([
-      db.query(`SELECT id, name, height_u, depth_mm, room_id, room_row, room_pos, location_id FROM racks WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
-      db.query(
+    // Als Funktionen: ein Client in einer offenen Transaktion (Gerät tauschen) führt nur eine Abfrage nach der anderen aus.
+    const queries = [
+      () => db.query(`SELECT id, name, height_u, depth_mm, room_id, room_row, room_pos, location_id FROM racks WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
+      () => db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
                 d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe,
                 (SELECT g.id FROM general_devices g WHERE g.customer_id = r.customer_id AND g.linked_device_id = d.id::text ORDER BY g.id LIMIT 1) AS inventory_id
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
       ),
-      db.query(
+      () => db.query(
         `SELECT p.id, p.device_id, p.port_number, p.kind, p.label, p.mark, p.mark_note
            FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY p.device_id, p.port_number`,
         [customerId]
       ),
-      db.query(
+      () => db.query(
         `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
           WHERE r.customer_id = $1 ORDER BY c.id`,
         [customerId]
       ),
-      db.query(
+      () => db.query(
         `SELECT o.id, o.port_id, o.label, o.room, o.location_id, COALESCE(l.name, '') AS location_name, o.note, o.peer_port_id
            FROM patch_outlets o LEFT JOIN locations l ON l.id = o.location_id WHERE o.customer_id = $1 ORDER BY o.id`,
         [customerId]
       ),
-      db.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
-    ]);
+      () => db.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
+    ];
+    const answers = [];
+    if (db === pool) answers.push(...(await Promise.all(queries.map((q) => q()))));
+    else for (const q of queries) answers.push(await q());
+    const [racks, devices, ports, connections, outlets, locations] = answers;
     const byDevice = new Map(devices.rows.map((d) => [d.id, { ...d, ports: [] }]));
     for (const p of ports.rows) {
       const d = byDevice.get(p.device_id);

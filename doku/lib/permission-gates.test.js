@@ -31,6 +31,7 @@ const EXEMPT_DELETE = {
   "/api/reboot-requests/:id": "RMM-Recht an der Route",
   "/api/devices/:id/snmp": "RMM-Recht an der Route",
   "/api/rmm/snmp-profiles/:id": "RMM-Recht an der Route (rmm.checks.edit), globaler Katalog statt Doku-Daten; benutzte Profile lehnt die Route ab",
+  "/api/device-swaps/:id": "verwirft nur die Vorbereitung eines Gerätetauschs (rack-swap-routes.js), Gerät und Kabel bleiben, wie sie sind; vorbereiten darf, wer schreiben darf",
   "/api/starter/drafts/:id": "eigener Entwurf des Kunden-Starters (nur der Ersteller), noch keine Doku-Daten",
   "/api/me/favorites/:kind/:ref":"eigener Stern des Benutzers (user-nav-routes.js), keine Doku-Daten; auch Lesende dürfen ihn entfernen",
 };
@@ -162,4 +163,14 @@ test("Middleware: fehlt das Recht, antwortet requirePermission und next() läuft
   assert.deepEqual(asked, ["doku.delete", "doku.export"]);
   mw({ method: "GET", path: "/api/documents/4" }, {}, () => (nextCalled = true));
   assert.equal(nextCalled, true);
+});
+
+test("Gerät tauschen: sofort und abschließen/zurücknehmen brauchen doku.delete, vorbereiten und abhaken nicht", () => {
+  assert.equal(gates.needsDeletePermission("POST", "/api/devices/12/swap", { moves: [] }), true);
+  assert.equal(gates.needsDeletePermission("POST", "/api/devices/12/swap", undefined), true);
+  assert.equal(gates.needsDeletePermission("POST", "/api/devices/12/swap", { plan: "ja" }), true, "nur ein echtes true ist eine Vorbereitung");
+  assert.equal(gates.needsDeletePermission("POST", "/api/devices/12/swap", { plan: true }), false);
+  assert.equal(gates.needsDeletePermission("POST", "/api/device-swaps/3/finish", {}), true);
+  assert.equal(gates.needsDeletePermission("POST", "/api/device-swaps/3/undo", {}), true);
+  assert.equal(gates.needsDeletePermission("PATCH", "/api/device-swaps/3/steps", { port_ids: [1], done: true }), false);
 });

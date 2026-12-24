@@ -47,7 +47,7 @@
     reviewed: "Geprüft", discarded: "Verworfen", msi_downloaded: "Installationspaket geladen", deregistered: "Abgemeldet",
     revoked: "Widerrufen", restored: "Wiederhergestellt", purged: "Endgültig gelöscht", archive: "Archiviert", retired: "Außer Dienst genommen",
     quarantined: "In Quarantäne gesetzt", linked: "Verknüpft", approved: "Freigegeben", declined: "Abgelehnt", deferred: "Zurückgestellt",
-    reset: "Zurückgesetzt", replace: "Ersetzt", reopen: "Wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
+    reset: "Zurückgesetzt", replace: "Ersetzt", swapped: "Getauscht", reopen: "Wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
     "remote-revoke": "Fernsteuerung entzogen", "patch-held": "Update zurückgehalten", "patch-hold-lifted": "Update-Halt aufgehoben",
     "credential-rotated": "Agent-Schlüssel erneuert", "override-set": "Ausnahme gesetzt", "override-removed": "Ausnahme entfernt",
     "reboot-requested": "Neustart angefragt", "reboot-cancelled": "Neustart abgebrochen", "maintenance-started": "Wartung gestartet",

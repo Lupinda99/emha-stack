@@ -3,10 +3,12 @@
 // Klassisches Skript im globalen Bereich der App (wie app-racks.js). Rechenteil in
 // racks-quickadd.js (window.dokuRackQuickAdd), Regeln in racks-model.js (window.dokuRackModel).
 // Aufruf aus app-racks.js: freie HE angeklickt oder mit Enter gewählt → openRackQuickAdd(...).
+// `swap` (Gerät tauschen, racks-swap-ui.js): { device, mounted, onChoose(target) } – derselbe Dialog wählt das neue Gerät, statt
+// einzubauen gibt er dessen Angaben weiter. `devices` enthält das alte dann nicht, sein Platz zählt also als frei.
 // Bedienbar ohne Maus: das Suchfeld hat den Fokus, Enter nimmt den ersten Treffer, Tab erreicht
 // jeden Treffer und jedes Feld, die Vorschau meldet sich über role="status".
 
-async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfId = null }) {
+async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfId = null, swap = null }) {
   const Q = window.dokuRackQuickAdd;
   const M = window.dokuRackModel;
   const SH = window.dokuRackShelf;
@@ -23,6 +25,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     ...shelves.map((d) => `<option value="shelf:${d.id}"${presetShelf && presetShelf.id === d.id ? " selected" : ""}>Auf Fachboden „${escapeHtml(d.name)}“ (HE ${d.position_u}, ${M.SIDE_LABELS[M.sideOf(d)]})</option>`),
     `<option value="new">Auf einen neuen Fachboden ab dieser HE</option>`,
   ].join("");
+  const L = window.dokuRackLibrary;
   let sources = { templates: [], inventory: [], library: window.dokuRackLibrary.OFFERED };
   let loadError = "";
   try {
@@ -30,10 +33,12 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   } catch (err) {
     loadError = err.message;
   }
+  if (swap) sources.mounted = swap.mounted;
   let chosen = null;
 
   openDialog(`
-    <h2>Gerät einbauen</h2>
+    <h2>${swap ? `„${escapeHtml(swap.device.name)}“ tauschen` : "Gerät einbauen"}</h2>
+    ${swap ? `<p class="muted">Schritt 1 von 2: Welches Gerät kommt an seine Stelle? Danach ordnest du die Anschlüsse zu.</p>` : ""}
     <p class="muted" id="qa-target">Ziel: HE ${positionU}, ${M.SIDE_LABELS[side]}</p>
     <form id="qa-form" novalidate>
       <div class="field">
@@ -55,6 +60,15 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
             <label for="qa-type">Typ</label>
             <select id="qa-type" name="type">${typeOptions("other")}</select>
           </div>
+          ${swap ? `<div class="field qa-swap-ports" hidden>
+            <label for="qa-model">Modell aus der Bibliothek <span class="muted">(optional)</span></label>
+            <select id="qa-model"><option value="">— keins, Anschlüsse von Hand —</option>${[true, false]
+              .map((same) => [same ? `Wie das alte: ${TYPE_LABELS[swap.device.type] || swap.device.type}` : "Weitere", L.OFFERED.filter((m) => (m.type === swap.device.type) === same)])
+              .filter(([, list]) => list.length)
+              .map(([label, list]) => `<optgroup label="${escapeHtml(label)}">${list.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>`).join("")}</select>
+          </div>
+          ${[["rj45", "Ports (RJ45)", 512, "port_count"], ["sfp", "SFP-Ports", 64, "sfp_port_count"], ["power", "Stromanschlüsse", 96, "power_port_count"]]
+            .map(([k, label, max, field]) => `<div class="field qa-swap-ports" hidden><label for="qa-n-${k}">${label}</label><input id="qa-n-${k}" type="number" min="0" max="${max}" step="1" data-count="${field}" value="${swap.device[field] || 0}"></div>`).join("")}` : ""}
           <div class="field">
             <label for="qa-place">Platz</label>
             <select id="qa-place" name="place" aria-describedby="qa-place-hint">${placeOptions}</select>
@@ -94,7 +108,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       <div id="qa-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="qa-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary" id="qa-submit" disabled>Einbauen</button>
+        <button type="submit" class="btn btn-primary" id="qa-submit" disabled>${swap ? "Weiter: Anschlüsse zuordnen" : "Einbauen"}</button>
       </div>
     </form>
   `);
@@ -134,15 +148,50 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       : `<p class="muted">Nichts gefunden — Filter lockern oder einen Namen für ein neues Gerät tippen.</p>`;
   }
 
+  // Beim Tausch ohne Bibliotheksmodell (Inventar, freier Name): so viele Anschlüsse wie am alten Gerät, änderbar.
+  const ownPorts = (hit) => !!swap && !!hit && (hit.kind === "inventory" || hit.kind === "manual");
+  function syncOwnPorts() {
+    if (!ownPorts(chosen)) return;
+    const m = L.findModel(document.getElementById("qa-model").value);
+    const counts = m ? L.modelCounts(m) : null;
+    document.querySelectorAll("[data-count]").forEach((el) => {
+      el.disabled = !!m;
+      if (counts) el.value = counts[el.dataset.count];
+      chosen[el.dataset.count] = Math.max(0, parseInt(el.value, 10) || 0);
+    });
+    const from = m || swap.device;
+    Object.assign(chosen, { library_model: m ? m.id : null, poe: !!from.poe, depth_mm: from.depth_mm ?? null, power_w: from.power_w ?? null, mount: m ? m.mount || "rack" : "rack", dims: m ? m.dims || null : null });
+    if (m) heightInput.value = m.height_u;
+  }
+
   function choose(hit) {
-    chosen = hit;
-    choice.hidden = false;
+    chosen = ownPorts(hit) ? { ...hit } : hit;
+    choice.hidden = hit.kind === "mounted";
+    document.querySelectorAll(".qa-swap-ports").forEach((el) => (el.hidden = !ownPorts(hit)));
+    if (hit.kind === "mounted") {
+      renderHits();
+      return updatePreview();
+    }
     document.getElementById("qa-choice-legend").textContent = `Auswahl: ${hit.sub}`;
-    nameInput.value = hit.name;
+    // Ein Ersatzgerät heißt meist wie das alte; ein Gerät aus dem Inventar bringt seinen Namen mit.
+    nameInput.value = swap && (hit.kind === "library" || hit.kind === "template") ? swap.device.name : hit.name;
     typeSelect.value = hit.type;
-    heightInput.value = hit.height_u || 1;
+    heightInput.value = (ownPorts(hit) && swap.device.height_u) || hit.height_u || 1;
+    if (ownPorts(hit)) {
+      typeSelect.value = swap.device.type;
+      syncOwnPorts();
+    }
     wInput.value = hit.dims ? Math.round(hit.dims.w) : "";
     hInput.value = hit.dims ? Math.round(hit.dims.h) : "";
+    // Tischgerät gegen Tischgerät: dieselbe Stelle auf dem Boden; Maße des alten, wenn das neue keine mitbringt.
+    if (swap && window.dokuRackShelf.isDesk(swap.device)) {
+      const old = window.dokuRackShelf.deskDims(swap.device);
+      xInput.value = swap.device.shelf_x_mm ?? "";
+      if (!hit.dims) {
+        wInput.value = Math.round(old.w) || "";
+        hInput.value = Math.round(old.h) || "";
+      }
+    }
     // Reines Tischgerät: Platz auf einen Boden umstellen (vorhandener Boden zuerst, sonst neuer).
     if (Q.standsOnShelf(hit) && placeSelect.value === "rack") placeSelect.value = shelves.length ? `shelf:${shelves[0].id}` : "new";
     if (!Q.canStand(hit) && hit.kind === "library" && placeSelect.value !== "rack") placeSelect.value = "rack";
@@ -174,6 +223,14 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   function updatePreview() {
     const c = current();
     syncPlaceFields(c);
+    if (chosen && chosen.kind === "mounted") {
+      document.getElementById("qa-target").textContent = `Ziel: „${chosen.name}“ bleibt, wo es steckt (HE ${chosen.position_u})`;
+      preview.textContent = `✓ Die Kabel wandern auf freie Anschlüsse von „${chosen.name}“, danach kommt „${swap.device.name}“ in den Papierkorb.`;
+      preview.className = "rack-qa-preview st-text st-ok";
+      submit.disabled = false;
+      windowEl.innerHTML = "";
+      return;
+    }
     document.getElementById("qa-target").textContent = c.shelf
       ? `Ziel: Fachboden „${c.shelf.name}“ (HE ${c.shelf.position_u}, ${M.SIDE_LABELS[c.side]})`
       : `Ziel: HE ${Number.isInteger(c.positionU) ? c.positionU : "?"}, ${M.SIDE_LABELS[c.side]}${c.place === "new" ? ", neuer Fachboden" : ""}`;
@@ -258,10 +315,15 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   });
   [nameInput, posInput, heightInput, xInput, wInput, hInput].forEach((el) => el.addEventListener("input", updatePreview));
   [typeSelect, sideSelect, placeSelect].forEach((el) => el.addEventListener("change", updatePreview));
+  document.querySelectorAll("#qa-model, [data-count]").forEach((el) => el.addEventListener("input", () => {
+    syncOwnPorts();
+    updatePreview();
+  }));
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (!chosen || submit.disabled) return;
+    if (chosen.kind === "mounted") return swap.onChoose({ device_id: chosen.id });
     const c = current();
     const chosenDesk = { ...chosen, width_mm: num(wInput), height_mm: num(hInput) };
     const place = { name: nameInput.value, type: typeSelect.value, positionU: c.positionU, heightU: c.heightU, side: c.side, shelfId: c.shelf ? c.shelf.id : null, shelfX: c.x };
@@ -271,6 +333,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       place.newShelf = Q.newShelfBody({ positionU: c.positionU, heightU: dp.shelfU || 1, side: c.side });
     }
     const body = Q.requestBody(chosenDesk, place);
+    if (swap) return swap.onChoose(body);
     try {
       await api(`/api/racks/${rack.id}/devices`, { method: "POST", body: JSON.stringify(body) });
     } catch (err) {
@@ -281,6 +344,12 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     if (onDone) onDone(c.side);
   });
 
+  if (swap) {
+    // Ein Switch wird meist durch einen Switch ersetzt: die Liste beginnt mit derselben Art, „Alle Arten“ bleibt wählbar.
+    const cat = document.getElementById("qa-f-cat");
+    const same = { ups: "usv" }[swap.device.type] || swap.device.type;
+    if ([...cat.options].some((o) => o.value === same)) cat.value = same;
+  }
   renderHits();
   updatePreview();
   search.focus();

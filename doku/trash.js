@@ -766,7 +766,8 @@ async function restoreSequence(client, table) {
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
 // still falschen Zustands).
 // Gibt Hinweise zurück (Liste), die als „nicht wiederhergestellt“ gemeldet werden.
-async function preflight(client, table, row) {
+// `ignoreDevices`: Geräte, die in derselben Transaktion gleich Platz machen (rack-swap-routes.js, Tausch zurücknehmen).
+async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
   const notes = [];
   if (table === "racks") {
     // Raum (2026-12-20): ohne Raum keine Reihe und kein Platz. Mit Raum ans Ende der Reihe (der alte Platz ist
@@ -800,7 +801,7 @@ async function preflight(client, table, row) {
     );
     if (shelfRes.rows.length === 0) throw new TrashConflictError("Der Fachboden dieses Geräts existiert nicht mehr oder steht in einem anderen Schrank.");
     const others = await client.query(
-      `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1`, [row.shelf_id]
+      `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1 AND NOT (id = ANY($2::int[]))`, [row.shelf_id, ignoreDevices]
     );
     const problem = rackShelf.placementProblem(row, shelfRes.rows[0], others.rows, null);
     if (problem) throw new TrashConflictError(`Der Platz auf dem Fachboden ist inzwischen belegt oder passt nicht mehr: ${problem}`);
@@ -809,10 +810,16 @@ async function preflight(client, table, row) {
     row.mount_side = shelfRes.rows[0].mount_side;
   } else if (table === "devices") {
     const { rows } = await client.query(
-      `SELECT 1 FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
-      [row.rack_id, row.position_u, row.height_u]
+      `SELECT 1 FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u AND NOT (id = ANY($4::int[]))`,
+      [row.rack_id, row.position_u, row.height_u, ignoreDevices]
     );
-    if (rows.length > 0) throw new TrashConflictError("Der Platz im Schrank ist inzwischen belegt. Bitte erst dort Platz schaffen.");
+    if (rows.length > 0) {
+      // Im Tausch ersetzt (rack-swap-routes.js): seine Kabel stecken am neuen Gerät, zurück kommt es nur mit ihnen zusammen.
+      const swap = await client.query(`SELECT new_name FROM device_swaps WHERE old_device_id = $1 AND rack_id = $2 AND status = 'fertig' ORDER BY id DESC LIMIT 1`, [row.id, row.rack_id]);
+      throw new TrashConflictError(swap.rows.length
+        ? `Dieses Gerät wurde gegen „${swap.rows[0].new_name}“ getauscht. Zurück kommt es mit allen Kabeln über das neue Gerät im Schrank: „⋯“, dann „Tausch zurücknehmen“.`
+        : "Der Platz im Schrank ist inzwischen belegt. Bitte erst dort Platz schaffen.");
+    }
   }
   if (table === "connections") {
     const { rows } = await client.query(
@@ -843,7 +850,7 @@ async function preflight(client, table, row) {
 // Wirft TrashNotFoundError (→ 404) wenn der Eintrag fehlt oder sein Kunde inzwischen (soft-)gelöscht
 // ist, TrashConflictError (→ 409) wenn die id inzwischen neu vergeben wurde oder ein Pflichtziel
 // (Standort, Schrank, Port) fehlt.
-async function restoreFromTrash(client, trashId) {
+async function restoreFromTrash(client, trashId, { ignoreDevices = [] } = {}) {
   const { rows } = await client.query(`SELECT * FROM record_trash WHERE id = $1 FOR UPDATE`, [trashId]);
   if (rows.length === 0) throw new TrashNotFoundError("Papierkorb-Eintrag nicht gefunden");
   const trashRow = rows[0];
@@ -897,7 +904,7 @@ async function restoreFromTrash(client, trashId) {
     if (exists.rows.length === 0) row[ref.column] = "";
   }
 
-  const preflightNotes = await preflight(client, table, row);
+  const preflightNotes = await preflight(client, table, row, { ignoreDevices });
 
   await insertRow(client, table, row);
   await restoreSequence(client, table);

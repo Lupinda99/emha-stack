@@ -1062,6 +1062,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   }
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
+    // Umsteckliste eines Tauschs (2026-12-24, racks-swap-ui.js): ?umstecken=<tausch>.
+    if (/^\d+$/.test(query.get("umstecken") || "")) {
+      patchUi.on = false;
+      return dispatchRoute(renderSwapList(parts[1], query.get("umstecken")));
+    }
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
     const seite = query.get("seite");
     // Patchen (2026-12-21, racks-patch-ui.js): ?modus=patchen schaltet den Patch-Modus ein (nur mit Schreibrecht),

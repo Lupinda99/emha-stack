@@ -34,6 +34,8 @@ const roomRules = require("./public/racks-room");
 const registerRackRoomRoutes = require("./rack-room-routes");
 // Patchen und Gebäudeverkabelung (2026-12-21) → rack-patch-routes.js
 const registerRackPatchRoutes = require("./rack-patch-routes");
+// Gerät tauschen (2026-12-24) → rack-swap-routes.js
+const registerRackSwapRoutes = require("./rack-swap-routes");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
@@ -101,6 +103,14 @@ function vlanFrom(raw) {
   return { value: vlan };
 }
 
+// Ablehnung beim Einbauen eines Geräts: HTTP-Status und deutsche Meldung.
+class DeviceError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 module.exports = function registerRackRoutes(app, deps) {
   const {
     pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
@@ -111,6 +121,9 @@ module.exports = function registerRackRoutes(app, deps) {
   const roomRoutes = registerRackRoomRoutes(app, { pool, logAudit, currentUser, resolveLocationId });
   const patchRoutes = registerRackPatchRoutes(app, {
     pool, logAudit, currentUser, vlanFrom, parseVlanList, hasPermission: deps.hasPermission, requirePermission: deps.requirePermission,
+  });
+  const swapRoutes = registerRackSwapRoutes(app, {
+    pool, logAudit, currentUser, requirePermission: deps.requirePermission, prepareDevice, insertDevice, DeviceError, rackCustomerContext, patchData: patchRoutes.patchData,
   });
 
   // --- Ports anlegen ------------------------------------------------------------------------------
@@ -450,6 +463,8 @@ module.exports = function registerRackRoutes(app, deps) {
     if (!data) return res.status(404).json({ error: "Schrank nicht gefunden" });
     // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke links/rechts.
     data.room = data.rack.room_id != null ? await roomRoutes.rackRoomContext(req.params.id) : null;
+    // Vorbereitete und kürzlich ausgeführte Tausche (Umsteckliste, zurücknehmen).
+    data.swaps = await swapRoutes.swapsForRack(data.rack.id);
     res.json(data);
   });
 
@@ -663,223 +678,223 @@ module.exports = function registerRackRoutes(app, deps) {
 
   // --- Devices ------------------------------------------------------------------------------------
 
-  app.post("/api/racks/:id/devices", async (req, res) => {
-    const rackCtx = await rackCustomerContext(req.params.id);
-    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+  // Ein Gerät einbauen in zwei Schritten, die auch „Gerät tauschen“ (rack-swap-routes.js) benutzt: prepareDevice prüft die Angaben
+  // ablehnend, bevor etwas geschrieben wird; insertDevice prüft den Platz unter der Schranksperre noch einmal und legt an.
+  // `replaceId`: dieses Gerät macht gerade Platz und zählt beim Prüfen nicht mit. Beide werfen DeviceError.
+  async function prepareDevice(body, rackId, rackCtx, { replaceId = null } = {}) {
+    const reject = (status, message) => {
+      throw new DeviceError(status, message);
+    };
     const rackHeight = rackCtx.height_u;
+    const name = (body.name || "").trim();
+    const type = body.type;
+    let positionU = parseInt(body.position_u, 10);
+    let heightU = parseInt(body.height_u, 10) || 1;
+    const portCount = parseInt(body.port_count, 10) || 0;
+    const sfpPortCount = parseInt(body.sfp_port_count, 10) || 0;
 
-    const name = (req.body.name || "").trim();
-    const type = req.body.type;
-    let positionU = parseInt(req.body.position_u, 10);
-    let heightU = parseInt(req.body.height_u, 10) || 1;
-    const portCount = parseInt(req.body.port_count, 10) || 0;
-    const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
-    const poe = !!req.body.poe;
-    const knowUrl = safeUrl(req.body.know_url);
-    const powerSource = (req.body.power_source || "").trim();
-
-    if (!name) return res.status(400).json({ error: "Name fehlt" });
-    if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
+    if (!name) reject(400, "Name fehlt");
+    if (!DEVICE_TYPES.includes(type)) reject(400, "Ungültiger Typ");
     const portError = portCountError(portCount, sfpPortCount);
-    if (portError) return res.status(400).json({ error: portError });
-    const extras = rackModel.deviceExtrasFrom(req.body);
-    if (extras.error) return res.status(400).json({ error: extras.error });
-    const libraryModel = rackLibrary.modelIdFrom(req.body);
-    if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
+    if (portError) reject(400, portError);
+    const extras = rackModel.deviceExtrasFrom(body);
+    if (extras.error) reject(400, extras.error);
+    const libraryModel = rackLibrary.modelIdFrom(body);
+    if (libraryModel.error) reject(400, libraryModel.error);
     const model = rackLibrary.findModel(libraryModel.value);
     // Tischgerät auf einem Fachboden (2026-12-20): Lage und Maße statt HE. Der Boden muss im selben Schrank
     // stehen und ein Fachboden sein; HE und Einbauseite übernimmt das Gerät vom Boden.
     // „Neuer Boden + Gerät“ in EINER Transaktion: `new_shelf` { name, position_u, height_u, mount_side } legt den Boden
     // erst unter der Schranksperre an, unmittelbar vor dem Gerät. Scheitert das Gerät, gibt es keinen leeren Boden.
-    const wantsNewShelf = !!req.body.new_shelf && typeof req.body.new_shelf === "object" && !req.body.shelf_id;
-    const desk = rackShelf.deskFieldsFrom(wantsNewShelf ? { ...req.body, shelf_id: 1 } : req.body);
-    if (desk.error) return res.status(400).json({ error: desk.error });
+    const wantsNewShelf = !!body.new_shelf && typeof body.new_shelf === "object" && !body.shelf_id;
+    const desk = rackShelf.deskFieldsFrom(wantsNewShelf ? { ...body, shelf_id: 1 } : body);
+    if (desk.error) reject(400, desk.error);
     let newShelf = null;
     if (wantsNewShelf) {
       desk.shelf_id = null;
-      const nsb = req.body.new_shelf;
+      const nsb = body.new_shelf;
       const nsExtras = rackModel.deviceExtrasFrom({ mount_side: nsb.mount_side });
-      if (nsExtras.error) return res.status(400).json({ error: nsExtras.error });
+      if (nsExtras.error) reject(400, nsExtras.error);
       const nsModel = rackLibrary.modelIdFrom({ library_model: nsb.library_model || DEFAULT_SHELF_MODEL });
-      if (nsModel.error) return res.status(400).json({ error: nsModel.error });
-      if (!rackLibrary.isShelfModel(rackLibrary.findModel(nsModel.value))) return res.status(400).json({ error: "Der neue Boden braucht ein Fachboden-Modell." });
+      if (nsModel.error) reject(400, nsModel.error);
+      if (!rackLibrary.isShelfModel(rackLibrary.findModel(nsModel.value))) reject(400, "Der neue Boden braucht ein Fachboden-Modell.");
       newShelf = {
         name: String(nsb.name || "Fachboden").trim() || "Fachboden", type: "other",
         position_u: parseInt(nsb.position_u, 10), height_u: parseInt(nsb.height_u, 10) || 1,
         mount_side: nsExtras.mount_side, depth_mm: nsExtras.depth_mm, power_w: nsExtras.power_w, library_model: nsModel.value,
       };
-      if (!Number.isInteger(newShelf.position_u) || newShelf.position_u <= 0 || newShelf.height_u <= 0) return res.status(400).json({ error: "Ungültige Position oder Höhe des neuen Fachbodens" });
-      if (newShelf.position_u + newShelf.height_u - 1 > rackHeight) return res.status(400).json({ error: "Der neue Fachboden passt nicht mehr in den Schrank" });
+      if (!Number.isInteger(newShelf.position_u) || newShelf.position_u <= 0 || newShelf.height_u <= 0) reject(400, "Ungültige Position oder Höhe des neuen Fachbodens");
+      if (newShelf.position_u + newShelf.height_u - 1 > rackHeight) reject(400, "Der neue Fachboden passt nicht mehr in den Schrank");
     }
     let shelfRow = null;
     if (desk.shelf_id || newShelf) {
-      if (rackLibrary.isShelfModel(model)) return res.status(400).json({ error: "Ein Fachboden steht nicht auf einem Fachboden." });
+      if (rackLibrary.isShelfModel(model)) reject(400, "Ein Fachboden steht nicht auf einem Fachboden.");
       if (model && !rackLibrary.canStandOnShelf(model)) {
-        return res.status(400).json({ error: `„${model.name}“ ist ein 19-Zoll-Gerät und wird in den Schrank eingebaut, nicht auf einen Fachboden gestellt.` });
+        reject(400, `„${model.name}“ ist ein 19-Zoll-Gerät und wird in den Schrank eingebaut, nicht auf einen Fachboden gestellt.`);
       }
       if (newShelf) {
-        shelfRow = { id: null, rack_id: Number(req.params.id), ...newShelf };
+        shelfRow = { id: null, rack_id: Number(rackId), ...newShelf };
       } else {
-        const { rows: sh } = await pool.query(`SELECT * FROM devices WHERE id = $1 AND rack_id = $2`, [desk.shelf_id, req.params.id]);
-        if (sh.length === 0) return res.status(404).json({ error: "Fachboden nicht gefunden" });
-        if (!rackShelf.isShelf(sh[0])) return res.status(400).json({ error: "Das gewählte Gerät ist kein Fachboden." });
+        const { rows: sh } = await pool.query(`SELECT * FROM devices WHERE id = $1 AND rack_id = $2`, [desk.shelf_id, rackId]);
+        if (sh.length === 0) reject(404, "Fachboden nicht gefunden");
+        if (!rackShelf.isShelf(sh[0])) reject(400, "Das gewählte Gerät ist kein Fachboden.");
         shelfRow = sh[0];
       }
       positionU = shelfRow.position_u;
       heightU = 1;
       extras.mount_side = shelfRow.mount_side;
     } else if (model && !rackLibrary.canMountInRack(model)) {
-      return res.status(400).json({ error: `„${model.name}“ ist ein Tischgerät – bitte auf einen Fachboden stellen.` });
+      reject(400, `„${model.name}“ ist ein Tischgerät – bitte auf einen Fachboden stellen.`);
     }
-    if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+    if (!Number.isInteger(positionU) || positionU <= 0) reject(400, "Ungültige Position");
     // Audit 2026-09-23: "|| 1" fängt nur 0/NaN ab — eine negative Höhe lief bis ins INSERT durch.
-    if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige Höhe" });
-    if (positionU + heightU - 1 > rackHeight) {
-      return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
-    }
-    const cand = { name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm };
-    const deskCand = shelfRow ? { name, shelf_id: shelfRow.id, shelf_x_mm: desk.shelf_x_mm, width_mm: desk.width_mm, height_mm: desk.height_mm, depth_mm: extras.depth_mm, library_model: libraryModel.value } : null;
+    if (!Number.isInteger(heightU) || heightU <= 0) reject(400, "Ungültige Höhe");
+    if (positionU + heightU - 1 > rackHeight) reject(400, "Gerät passt nicht mehr in den Schrank");
+    const cand = { id: replaceId, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm };
+    const deskCand = shelfRow
+      ? { id: replaceId, name, shelf_id: shelfRow.id, shelf_x_mm: desk.shelf_x_mm, width_mm: desk.width_mm, height_mm: desk.height_mm, depth_mm: extras.depth_mm, library_model: libraryModel.value }
+      : null;
     if (newShelf) {
       // Vorprüfung ohne Schreiben: Platz des neuen Bodens im Schrank und das Gerät auf einem leeren Boden dieser Höhe.
-      const conflict = await slotConflictMessage(req.params.id, rackCtx.depth_mm, { name: newShelf.name, position_u: newShelf.position_u, height_u: newShelf.height_u, mount_side: newShelf.mount_side, depth_mm: newShelf.depth_mm });
-      if (conflict) return res.status(409).json({ error: conflict });
+      const conflict = await slotConflictMessage(rackId, rackCtx.depth_mm, { id: replaceId, name: newShelf.name, position_u: newShelf.position_u, height_u: newShelf.height_u, mount_side: newShelf.mount_side, depth_mm: newShelf.depth_mm });
+      if (conflict) reject(409, conflict);
       const problem = rackShelf.placementProblem({ ...deskCand, shelf_x_mm: desk.shelf_x_mm === null ? 0 : desk.shelf_x_mm }, shelfRow, [], rackCtx.depth_mm);
-      if (problem) return res.status(409).json({ error: problem });
+      if (problem) reject(409, problem);
     } else if (!shelfRow) {
       const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
-      if (tooDeep) return res.status(400).json({ error: tooDeep });
-      const conflict = await slotConflictMessage(req.params.id, rackCtx.depth_mm, cand);
-      if (conflict) return res.status(409).json({ error: conflict });
+      if (tooDeep) reject(400, tooDeep);
+      const conflict = await slotConflictMessage(rackId, rackCtx.depth_mm, cand);
+      if (conflict) reject(409, conflict);
     } else if (desk.shelf_x_mm !== null) {
-      const { rows: others } = await pool.query(`SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1`, [shelfRow.id]);
+      const { rows: others } = await pool.query(
+        `SELECT id, name, shelf_x_mm, width_mm, height_mm, depth_mm, library_model FROM devices WHERE shelf_id = $1 AND id <> COALESCE($2::int, 0)`, [shelfRow.id, replaceId]
+      );
       const problem = rackShelf.placementProblem(deskCand, shelfRow, others, rackCtx.depth_mm);
-      if (problem) return res.status(409).json({ error: problem });
+      if (problem) reject(409, problem);
     }
 
     // Schnell-Hinzufügen aus dem Inventar (Stufe 1): das neue Schrankgerät wird in derselben
     // Transaktion mit dem Inventargerät verknüpft. Nur ein noch nicht eingebautes Gerät desselben
     // Kunden — ein fremdes oder unbekanntes ist schlicht „nicht gefunden".
     let inventoryId = null;
-    if (req.body.general_device_id !== undefined && req.body.general_device_id !== null && req.body.general_device_id !== "") {
-      inventoryId = parseInt(req.body.general_device_id, 10);
-      if (!Number.isInteger(inventoryId) || inventoryId <= 0) return res.status(400).json({ error: "Ungültiges Inventargerät" });
+    if (body.general_device_id !== undefined && body.general_device_id !== null && body.general_device_id !== "") {
+      inventoryId = parseInt(body.general_device_id, 10);
+      if (!Number.isInteger(inventoryId) || inventoryId <= 0) reject(400, "Ungültiges Inventargerät");
       const { rows: inv } = await pool.query(
         `SELECT g.id, g.linked_device_id,
                 EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id) AS mounted
            FROM general_devices g WHERE g.id = $1 AND g.customer_id = $2`,
         [inventoryId, rackCtx.customer_id]
       );
-      if (inv.length === 0) return res.status(404).json({ error: "Inventargerät nicht gefunden" });
-      if (inv[0].mounted) return res.status(409).json({ error: "Dieses Inventargerät ist schon in einem Schrank eingebaut." });
+      if (inv.length === 0) reject(404, "Inventargerät nicht gefunden");
+      if (inv[0].mounted) reject(409, "Dieses Inventargerät ist schon in einem Schrank eingebaut.");
+    }
+    return {
+      rackId, rackCtx, name, type, positionU, heightU, portCount, sfpPortCount, extras, desk, libraryModel, model, newShelf, shelfRow, cand, deskCand, inventoryId,
+      poe: !!body.poe, knowUrl: safeUrl(body.know_url), powerSource: (body.power_source || "").trim(),
+    };
+  }
+
+  // In der Transaktion von `client`. Rückgabe { device, shelf } – shelf nur, wenn ein neuer Fachboden dazukam.
+  async function insertDevice(client, prep) {
+    const { rackId, rackCtx, name, type, heightU, portCount, sfpPortCount, extras, desk, libraryModel, model, newShelf, cand, deskCand, inventoryId } = prep;
+    let { positionU } = prep;
+    let shelf = null;
+    if (newShelf) {
+      // Der neue Boden entsteht erst hier, unter der Schranksperre und in derselben Transaktion wie das Gerät.
+      const lateShelf = await lockedSlotConflict(client, rackId, { ...newShelf, id: cand.id });
+      if (lateShelf) throw new DeviceError(409, lateShelf);
+      const shelfRes = await client.query(
+        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
+                              mount_side, depth_mm, power_w, power_port_count, library_model)
+         VALUES ($1, $2, 'other', $3, $4, 0, 0, false, '', '', $5, $6, $7, 0, $8) RETURNING *`,
+        [rackId, newShelf.name, newShelf.position_u, newShelf.height_u, newShelf.mount_side, newShelf.depth_mm, newShelf.power_w, newShelf.library_model]
+      );
+      shelf = shelfRes.rows[0];
+      deskCand.shelf_id = shelf.id;
+    }
+    if (deskCand) {
+      // Unter der Schranksperre: Boden und Nachbarn frisch lesen, Platz prüfen (fehlt die Lage: erster freier).
+      const placed = await lockedDeskPlacement(client, rackId, deskCand);
+      if (placed.problem) throw new DeviceError(409, placed.problem);
+      deskCand.shelf_x_mm = placed.x;
+      // HE und Seite vom frisch gelesenen Boden (er kann seit der Vorprüfung verschoben worden sein).
+      positionU = placed.shelf.position_u;
+      extras.mount_side = placed.shelf.mount_side;
+    } else {
+      const lateConflict = await lockedSlotConflict(client, rackId, cand);
+      if (lateConflict) throw new DeviceError(409, lateConflict);
+    }
+    if (inventoryId) {
+      // Dasselbe für das Inventargerät: Zeile sperren, dann mit frischem Schnappschuss prüfen,
+      // ob es inzwischen ein anderer Einbau verknüpft hat.
+      await client.query(`SELECT id FROM general_devices WHERE id = $1 FOR UPDATE`, [inventoryId]);
+      const { rows: lateInv } = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id) AS mounted
+           FROM general_devices g WHERE g.id = $1 AND g.customer_id = $2`,
+        [inventoryId, rackCtx.customer_id]
+      );
+      if (lateInv.length === 0 || lateInv[0].mounted) throw new DeviceError(409, "Dieses Inventargerät ist schon in einem Schrank eingebaut.");
+    }
+    const deviceRes = await client.query(
+      `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
+                            mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
+      [rackId, name, type, positionU, heightU, portCount, sfpPortCount, prep.poe, prep.knowUrl, prep.powerSource,
+        extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value,
+        deskCand ? deskCand.shelf_id : null, deskCand ? deskCand.shelf_x_mm : null, desk.width_mm, desk.height_mm]
+    );
+    const device = deviceRes.rows[0];
+    await createPorts(client, device.id, {
+      rj45From: 1, rj45To: portCount,
+      sfpFrom: portCount + 1, sfpTo: portCount + sfpPortCount,
+      powerFrom: portCount + sfpPortCount + 1, powerTo: portCount + sfpPortCount + extras.power_port_count,
+    });
+    // Herstellermodell: Sonderanschlüsse anlegen, Namen der Ports übernehmen.
+    if (model) {
+      await insertExtraPorts(client, device.id, rackLibrary.extraPorts(model));
+      await relabelCorePorts(client, device.id, null, model, { rj45: portCount, sfp: sfpPortCount, power: extras.power_port_count });
+    }
+    if (inventoryId) {
+      await client.query(`UPDATE general_devices SET linked_device_id = $1 WHERE id = $2`, [String(device.id), inventoryId]);
+    }
+    return { device, shelf };
+  }
+  const devicePlaceText = (device, shelfRow) => (shelfRow ? rackShelf.placeText(device, shelfRow) : `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`);
+
+  app.post("/api/racks/:id/devices", async (req, res) => {
+    const rackCtx = await rackCustomerContext(req.params.id);
+    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    let prep;
+    try {
+      prep = await prepareDevice(req.body, req.params.id, rackCtx);
+    } catch (err) {
+      if (err instanceof DeviceError) return res.status(err.status).json({ error: err.message });
+      throw err;
     }
 
-    let createdShelf = null;
+    let created;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      if (newShelf) {
-        // Der neue Boden entsteht erst hier, unter der Schranksperre und in derselben Transaktion wie das Gerät.
-        const lateShelf = await lockedSlotConflict(client, req.params.id, newShelf);
-        if (lateShelf) {
-          await client.query("ROLLBACK");
-          return res.status(409).json({ error: lateShelf });
-        }
-        const shelfRes = await client.query(
-          `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-                                mount_side, depth_mm, power_w, power_port_count, library_model)
-           VALUES ($1, $2, 'other', $3, $4, 0, 0, false, '', '', $5, $6, $7, 0, $8) RETURNING *`,
-          [req.params.id, newShelf.name, newShelf.position_u, newShelf.height_u, newShelf.mount_side, newShelf.depth_mm, newShelf.power_w, newShelf.library_model]
-        );
-        createdShelf = shelfRes.rows[0];
-        deskCand.shelf_id = createdShelf.id;
-      }
-      if (deskCand) {
-        // Unter der Schranksperre: Boden und Nachbarn frisch lesen, Platz prüfen (fehlt die Lage: erster freier).
-        const placed = await lockedDeskPlacement(client, req.params.id, deskCand);
-        if (placed.problem) {
-          await client.query("ROLLBACK");
-          return res.status(409).json({ error: placed.problem });
-        }
-        deskCand.shelf_x_mm = placed.x;
-        // HE und Seite vom frisch gelesenen Boden (er kann seit der Vorprüfung verschoben worden sein).
-        positionU = placed.shelf.position_u;
-        extras.mount_side = placed.shelf.mount_side;
-      } else {
-        const lateConflict = await lockedSlotConflict(client, req.params.id, cand);
-        if (lateConflict) {
-          await client.query("ROLLBACK");
-          return res.status(409).json({ error: lateConflict });
-        }
-      }
-      if (inventoryId) {
-        // Dasselbe für das Inventargerät: Zeile sperren, dann mit frischem Schnappschuss prüfen,
-        // ob es inzwischen ein anderer Einbau verknüpft hat.
-        await client.query(`SELECT id FROM general_devices WHERE id = $1 FOR UPDATE`, [inventoryId]);
-        const { rows: lateInv } = await client.query(
-          `SELECT EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id) AS mounted
-             FROM general_devices g WHERE g.id = $1 AND g.customer_id = $2`,
-          [inventoryId, rackCtx.customer_id]
-        );
-        if (lateInv.length === 0 || lateInv[0].mounted) {
-          await client.query("ROLLBACK");
-          return res.status(409).json({ error: "Dieses Inventargerät ist schon in einem Schrank eingebaut." });
-        }
-      }
-      const deviceRes = await client.query(
-        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-                              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
-        [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
-          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value,
-          deskCand ? deskCand.shelf_id : null, deskCand ? deskCand.shelf_x_mm : null, desk.width_mm, desk.height_mm]
-      );
-      const device = deviceRes.rows[0];
-      await createPorts(client, device.id, {
-        rj45From: 1, rj45To: portCount,
-        sfpFrom: portCount + 1, sfpTo: portCount + sfpPortCount,
-        powerFrom: portCount + sfpPortCount + 1, powerTo: portCount + sfpPortCount + extras.power_port_count,
-      });
-      // Herstellermodell: Sonderanschlüsse anlegen, Namen der Ports übernehmen.
-      if (model) {
-        await insertExtraPorts(client, device.id, rackLibrary.extraPorts(model));
-        await relabelCorePorts(client, device.id, null, model, { rj45: portCount, sfp: sfpPortCount, power: extras.power_port_count });
-      }
-      if (inventoryId) {
-        await client.query(`UPDATE general_devices SET linked_device_id = $1 WHERE id = $2`, [String(device.id), inventoryId]);
-      }
+      created = await insertDevice(client, prep);
       await client.query("COMMIT");
-      if (createdShelf) {
-        await logAudit(pool, {
-          customerId: rackCtx.customer_id,
-          customerName: rackCtx.customer_name,
-          entityType: "device",
-          entityName: createdShelf.name,
-          action: "created",
-          detail: viaAssistant(req, cableLog.inRack(rackCtx.rack_name, `${rackModel.SIDE_LABELS[createdShelf.mount_side]}, HE ${createdShelf.position_u} · Fachboden mit dem ersten Gerät angelegt`)),
-          actor: currentUser(req),
-        });
-      }
-      await logAudit(pool, {
-        customerId: rackCtx.customer_id,
-        customerName: rackCtx.customer_name,
-        entityType: "device",
-        entityName: device.name,
-        action: "created",
-        detail: viaAssistant(req, [
-          shelfRow ? rackShelf.placeText(device, shelfRow) : `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`,
-          inventoryId ? "aus dem Inventar eingebaut" : "",
-          cableLog.inRack(rackCtx.rack_name),
-        ].filter(Boolean).join(" · ")),
-        actor: currentUser(req),
-      });
-      res.status(201).json(createdShelf ? { device, shelf: createdShelf } : { device });
     } catch (err) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
+      if (err instanceof DeviceError) return res.status(err.status).json({ error: err.message });
       console.error("device create error", err);
-      res.status(500).json({ error: "Gerät konnte nicht angelegt werden" });
+      return res.status(500).json({ error: "Gerät konnte nicht angelegt werden" });
     } finally {
       client.release();
     }
+    const { device, shelf } = created;
+    const log = (entityName, detail) => logAudit(pool, {
+      customerId: rackCtx.customer_id, customerName: rackCtx.customer_name, entityType: "device", entityName, action: "created",
+      detail: viaAssistant(req, detail), actor: currentUser(req),
+    });
+    if (shelf) await log(shelf.name, cableLog.inRack(rackCtx.rack_name, `${rackModel.SIDE_LABELS[shelf.mount_side]}, HE ${shelf.position_u} · Fachboden mit dem ersten Gerät angelegt`));
+    await log(device.name, [devicePlaceText(device, prep.shelfRow), prep.inventoryId ? "aus dem Inventar eingebaut" : "", cableLog.inRack(rackCtx.rack_name)].filter(Boolean).join(" · "));
+    res.status(201).json(shelf ? { device, shelf } : { device });
   });
 
   // Spec §5.1: bis Runde 3 waren nur Name, Position, Anleitung und Stromquelle änderbar — Typ,

@@ -260,7 +260,15 @@
 .patch-status { margin: 0; }
 .patch-strip .patch-status { flex: 1 1 20rem; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .patch-step { font-weight: var(--fw-semibold); color: var(--accent); }
-.rack-bars .patch-path-bar { margin: var(--space-2) 0 0; }
+/* Hinweise zwischen Leiste und Schrank (Weg, Tausch, „Was hängt daran?“); am Handy stehen sie über den vielen Schaltern. */
+.rack-bars [data-rack-path] { display: grid; gap: var(--space-2); }
+.rack-bars [data-rack-path] > * { margin: 0; }
+.rack-bars [data-rack-path]:not(:empty) { margin-top: var(--space-2); }
+@media (max-width: 640px) {
+  .rack-bars { display: flex; flex-direction: column; }
+  .rack-bars [data-rack-path] { order: -1; }
+  .rack-bars [data-rack-path]:not(:empty) { margin: 0 0 var(--space-3); }
+}
 
 .rack-work {
   --rack-side-w: clamp(280px, 19vw, 360px);
@@ -957,7 +965,7 @@
 }
 .bar-label { display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-track { background: var(--bg); border-radius: var(--radius-pill); height: 8px; overflow: hidden; }
-.bar-fill { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); min-width: 3px; }
+.bar-fill { display: block; width: var(--bar, auto); height: 100%; background: var(--accent); border-radius: var(--radius-pill); min-width: 3px; }
 .bar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 
@@ -2476,6 +2484,24 @@
   .rs-room-cable { fill: none; stroke: var(--text); stroke-width: 0.9; }
   .rs-room-mark { font-size: 6px; text-anchor: middle; font-weight: 700; }
 }
+
+/* ---- Gerät tauschen (racks-swap-ui.js) -------------------------------------------------------------------------- */
+.swap-grid { grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr)); max-height: 19rem; margin-top: 0; }
+.swap-grid .patch-pick > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swap-grid .patch-pick-name.is-long { font-size: var(--fs-xs); }
+.bulk-grid .patch-pick.is-swap-offen, .bulk-grid .patch-pick.is-swap-fehler { border: 2px dashed var(--danger); }
+.bulk-grid .patch-pick:is(.is-swap-offen, .is-swap-fehler) .patch-pick-word { color: var(--danger); font-weight: var(--fw-semibold); }
+.bulk-grid .patch-pick.is-swap-weg { border-style: dotted; color: var(--muted); }
+.bulk-grid .patch-pick.is-swap-weg .patch-pick-name { text-decoration: line-through; }
+.bulk-grid .patch-pick.is-swap-used { background: var(--accent-wash); border-color: var(--accent); }
+.bulk-col h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* Umsteckliste: eine Zeile je Kabel, die ganze Zeile hakt ab. */
+.swap-list-head { display: grid; gap: var(--space-2); margin-bottom: var(--space-3); }
+.swap-list-head p { margin: 0; }
+.swap-list-head .bar-track { background: var(--border); }
+.swap-step { display: flex; align-items: flex-start; gap: var(--space-3); margin: 0; cursor: pointer; font-weight: var(--fw-normal); }
+.swap-way { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
+.swap-step.is-done .swap-way { color: var(--muted); text-decoration: line-through; }
 
 /* ---- Dose anschließen (racks-plug-ui.js) ------------------------------------------------------------------------- */
 .op-way { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }

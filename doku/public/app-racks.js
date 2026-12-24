@@ -329,7 +329,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
-  const [{ rack, devices, connections, room }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections, room, swaps }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
   ]);
@@ -337,6 +337,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke (racks-room-ui.js).
   rackRoomContext = room || null;
+  rackSwaps = (swaps || []).map((s) => ({ ...s, rack_id: rack.id }));
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
   // Sprung auf einen Weg (?weg=<port-id>): die Seite zeigen, auf der dieser Port liegt.
   const wayHit = wayPortId ? findPort(devices, wayPortId) : null;
@@ -479,6 +480,14 @@ function rackStripHtml(ws) {
   </div>`;
 }
 
+// Zeilen zwischen Leiste und Schrank: gezeigter Weg, vorbereiteter oder eben ausgeführter Tausch, „Was hängt daran?“.
+const rackNoticeBarsHtml = (rackIds) => patchPathBarHtml() + rackSwapBarHtml(rackIds) + rackImpactBarHtml();
+function wireRackNoticeBars(container, ctx) {
+  patchWirePathBar(container, ctx.redraw);
+  wireRackSwapBar(container, ctx);
+  wireRackImpactBar(container, ctx);
+}
+
 function rackBarsHtml(ws, { left, in3d = false }) {
   // „VLAN-Farben“ nur, wo es VLANs einzufärben gibt.
   const vlan = usedVlans(ws.connections).length
@@ -492,7 +501,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
       <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackSideToggleHtml()}</div>`}
     </div>
     ${in3d ? "" : `<div data-rack-strip>${rackStripHtml(ws)}</div>`}
-    <div data-rack-path>${patchPathBarHtml()}${rackImpactBarHtml()}</div>
+    <div data-rack-path>${rackNoticeBarsHtml(ws.ctx.rackIds)}</div>
   </div>`;
 }
 
@@ -535,8 +544,7 @@ function rackWorkMount(ws) {
 }
 
 function rackStripWire(ws) {
-  patchWirePathBar(view.querySelector("[data-rack-path]"), ws.ctx.redraw);
-  wireRackImpactBar(view.querySelector("[data-rack-path]"), ws.ctx);
+  wireRackNoticeBars(view.querySelector("[data-rack-path]"), ws.ctx);
   const strip = view.querySelector("[data-rack-strip]");
   if (!strip) return;
   if (patchUi.on) patchWireBar(strip, ws.ctx);
@@ -562,7 +570,7 @@ function rackWorkSync(ws) {
   const strip = view.querySelector("[data-rack-strip]");
   if (strip) strip.innerHTML = rackStripHtml(ws);
   const path = view.querySelector("[data-rack-path]");
-  if (path) path.innerHTML = patchPathBarHtml() + rackImpactBarHtml();
+  if (path) path.innerHTML = rackNoticeBarsHtml(ws.ctx.rackIds);
   rackStripWire(ws);
   rackBarsSync();
   if (rackStage && rackStage.host.isConnected) rackStageState(rackStage);
@@ -600,6 +608,7 @@ function rackDeviceMenuItems(m, device, ws) {
   if (meState.canWrite && window.dokuRackShelf.isShelf(device)) {
     items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: m.side, onDone: rackReload }) });
   }
+  items.push(...rackSwapMenuItems(device, rack, devices, ws));
   if (device.ports.length > 0) items.push({ label: "Was hängt daran? …", onClick: () => openRackImpactDialog(device.id, ws.ctx) });
   if (device.ports.length > 0) items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
   if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
@@ -724,7 +733,7 @@ function renderRackView(rack, devices, connections, templates) {
     };
     rackPatchCtx = ws.ctx;
     patchUi.ctx = null;
-    patchWirePathBar(view.querySelector("[data-rack-path]"), render);
+    wireRackNoticeBars(view.querySelector("[data-rack-path]"), ws.ctx);
     wireRack3d(view, rack, devices, connections, {
       onTo2d: (sel) => rackShowIn2d(sel, rack, devices, connections, templates),
       onTo2dView: () => {

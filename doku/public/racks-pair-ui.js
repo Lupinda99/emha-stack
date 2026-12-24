@@ -31,6 +31,7 @@ async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
   ]);
   if (turn !== routeTurn) return;
   window.opsAssistantContext = { customerId, rackId: ids[0] };
+  rackSwaps = answers.flatMap((a) => (a.swaps || []).map((s) => ({ ...s, rack_id: a.rack.id })));
   const room = answers.every((a) => a.room && a.room.id === answers[0].room?.id) ? answers[0].room : null;
   const data = {
     ids, sides: ids.map((_, i) => (sides[i] === "rear" ? "rear" : "front")), answers, connections, room,

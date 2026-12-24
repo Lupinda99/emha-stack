@@ -394,7 +394,7 @@ const AUDIT_ACTION = {
   reviewed: "geprüft", discarded: "verworfen", msi_downloaded: "Installationspaket geladen", deregistered: "abgemeldet",
   revoked: "widerrufen", restored: "wiederhergestellt", purged: "endgültig gelöscht", archive: "archiviert", retired: "außer Dienst genommen",
   quarantined: "in Quarantäne gesetzt", linked: "verknüpft", approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt",
-  reset: "zurückgesetzt", replace: "ersetzt", reopen: "wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
+  reset: "zurückgesetzt", replace: "ersetzt", swapped: "getauscht", reopen: "wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
   "remote-revoke": "Fernsteuerung entzogen", "patch-held": "zurückgehalten", "patch-hold-lifted": "Halt aufgehoben",
   "credential-rotated": "Agent-Schlüssel erneuert", "override-set": "Ausnahme gesetzt", "override-removed": "Ausnahme entfernt",
   "reboot-requested": "Neustart angefragt", "reboot-cancelled": "Neustart abgebrochen", "maintenance-started": "Wartung gestartet",
@@ -461,7 +461,7 @@ function auditActionHeading(action, entityType) {
 // Abbild im Browser). „deleted“ steht hier für beides, weil der Filter nach dem Schlüssel sucht.
 const AUDIT_FILTER_ENTITIES = ["customer", "rack", "rack_room", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
   "location", "wlan", "note", "tag", "document", "asset", "network_overview"];
-const AUDIT_FILTER_ACTIONS = ["created", "updated", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
+const AUDIT_FILTER_ACTIONS = ["created", "updated", "swapped", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
   "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked", "revoke-agents"];
 function auditFilterOptions() {
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

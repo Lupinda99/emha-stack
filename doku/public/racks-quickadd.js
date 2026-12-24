@@ -35,7 +35,7 @@
   // Art (Filter) eines Gerätetyps der App — für Inventar und Vorlagen ohne Bibliotheksmodell.
   const CATEGORY_OF_TYPE = { switch: "switch", firewall: "firewall", router: "router", server: "server", ups: "usv", patchpanel: "patchpanel" };
   const OWN_VENDOR = "eigene";
-  const KIND_RANK = { inventory: 0, template: 1, library: 2, manual: 3 };
+  const KIND_RANK = { inventory: 0, mounted: 1, template: 2, library: 3, manual: 4 };
 
   // Einträge für die Trefferliste. Inventargeräte zuerst (das sind die echten Geräte des Kunden),
   // dann Vorlagen, dann — wenn `sources.library` übergeben wird — die Modelle der Bibliothek (nur die,
@@ -64,6 +64,14 @@
         category: CATEGORY_OF_TYPE[type] || "",
         vendor: "",
         sub: ["Inventar", g.geraetetyp, g.ip_adresse].filter(Boolean).join(" · "),
+      });
+    }
+    // Gerät tauschen (racks-swap-ui.js): Geräte, die schon im selben Schrank stecken und das alte ersetzen können.
+    for (const d of src.mounted || []) {
+      items.push({
+        kind: "mounted", key: `m${d.id}`, id: d.id, name: d.name, type: d.type, position_u: d.position_u, library_model: d.library_model || null,
+        category: CATEGORY_OF_TYPE[d.type] || "", vendor: "",
+        sub: ["Steckt schon in diesem Schrank", TYPE_WORDS[d.type] || d.type, `HE ${d.position_u}`, `${d.free} freie Anschlüsse`].join(" · "),
       });
     }
     const adopted = new Set();
