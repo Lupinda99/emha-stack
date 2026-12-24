@@ -363,7 +363,7 @@ function rackCheckStatusHtml() {
   const last = rackCheck.summary && rackCheck.summary.last;
   if (!last) return "";
   const n = last.issues;
-  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} ${escapeHtml(rackByPerson(last.finished_by))}${n ? ` · <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
+  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} ${escapeHtml(rackByPerson(last.finished_by))}${n ? ` <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
 }
 
 function rackCheckBarHtml(rackIds) {

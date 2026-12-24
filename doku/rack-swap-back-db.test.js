@@ -264,7 +264,7 @@ if (!enabled) {
     await mark(neu, 7, "reserviert", "Türklingel");
     const ask = await finish(id);
     assert.deepEqual([ask.status, ask.body.needs_confirm], [409, true]);
-    assert.match(ask.body.error, /Seit der Vorbereitung am neuen Gerät reserviert: Port 7 ist reserviert: Türklingel/);
+    assert.equal(ask.body.error, "Am neuen Gerät erst nach der Vorbereitung reserviert: Port 7 (Türklingel). Mit dem Tausch ist die Reservierung eingelöst.");
     ok(await k.json("POST", `/api/device-swaps/${id}/finish`, { confirm: true }));
     assert.equal((await portRow(await k.port(neu, 7))).mark, "");
   });

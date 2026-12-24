@@ -212,7 +212,10 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const ev = await evaluate(client, { old, target, map, sigs, done: planned ? planned.moves : [] });
     const seen = new Set((planned ? planned.moves : []).filter((m) => m.held).map((m) => m.port_id));
     const news = ask ? ev.checked.filter((x) => x.held && !seen.has(x.item.portId)) : [];
-    if (news.length) reject(409, `Seit der Vorbereitung am neuen Gerät reserviert: ${news.map((x) => x.text).join(" ")}`, { needs_confirm: true });
+    if (news.length) {
+      const names = news.map((x) => `${M.portDisplay(x.to, ev.neu)}${x.to.mark_note ? ` (${x.to.mark_note})` : ""}`);
+      reject(409, `Am neuen Gerät erst nach der Vorbereitung reserviert: ${listText(names)}. Mit dem Tausch ${names.length === 1 ? "ist die Reservierung" : "sind die Reservierungen"} eingelöst.`, { needs_confirm: true });
+    }
 
     const created = prep ? await insertDevice(client, prep) : null;
     const newId = created ? created.device.id : target.device_id;
