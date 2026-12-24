@@ -2695,6 +2695,7 @@
 .patch-m-h { margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
 .patch-m-h:focus { outline: none; }
 .patch-m-devhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.patch-m-devhead > .patch-m-h { margin: 0; }
 .patch-m-devhead .btn { min-height: 44px; }
 .patch-m-foreign { flex-basis: 100%; margin: 0; }
 .patch-m-filter { align-self: flex-start; max-width: 100%; }
