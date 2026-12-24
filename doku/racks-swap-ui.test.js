@@ -44,7 +44,7 @@ test("Leiste: vorbereitet mit Stand und Umsteckliste; eben getauscht mit Rückwe
 
 test("Umsteckliste: alter → neuer Anschluss, Gegenstelle, Merkmale; abgehakt mit Person; nicht übernommen heißt abziehen", () => {
   const ui = open(sample());
-  ui.run("meState.user = 'moritz@firma.test'");
+  ui.run("meState.user = 'ben@firma.test'");
   const row = (m) => ui.run("swapStepHtml(__m)", { __m: { port_id: 3, to: 9, from: "Port 7", dest: "Port 9", peer: "PF, Port 7", peer_rack: "Etage", rear: "", facts: "Blau · 1 m", ...m } });
   assert.match(row({}), /swap-way">Port 7 → Port 9</);
   assert.match(row({}), /zu PF, Port 7 \(Schrank Etage\) · Blau · 1 m/);
@@ -52,7 +52,7 @@ test("Umsteckliste: alter → neuer Anschluss, Gegenstelle, Merkmale; abgehakt m
   assert.match(row({ to: null, dest: "" }), /swap-way">Port 7 abziehen</);
   assert.match(row({ peer: "", rear: "Dose 2.01, Büro", facts: "" }), /hinten: Dose 2\.01, Büro/);
   assert.match(row({ done_at: "2026-12-24T09:05:00Z", done_by: "anna@firma.test" }), /is-done.*checked.*✓ anna, 24\.12\./s);
-  assert.match(row({ done_at: "2026-12-24T09:05:00Z", done_by: "moritz@firma.test" }), /✓ du, /);
+  assert.match(row({ done_at: "2026-12-24T09:05:00Z", done_by: "ben@firma.test" }), /✓ du, /);
   const read = open(sample(), { canWrite: false });
   assert.match(read.run("swapStepHtml(__m)", { __m: { port_id: 3, to: 9, from: "a", dest: "b" } }), /disabled/);
 });
