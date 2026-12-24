@@ -243,6 +243,8 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   await client.query(`UPDATE rmm_agents SET link_conflict_device_id = $1 WHERE link_conflict_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_policies SET general_device_id = $1 WHERE scope = 'device' AND general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_snmp_targets SET general_device_id = $1 WHERE general_device_id = ANY($2::int[])`, [keepId, loserIds]);
+  // Kabel, die direkt zu diesem Gerät gehen (Migration 202612241500).
+  await client.query(`UPDATE connections SET end_device_id = $1 WHERE end_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await moveDeviceFlags(client, keepId, loserIds);
   // Alarme mit Ticket behalten die externe ID, unter der tickets sie kennt (Nahtstellen R3, B4):
   // `check:<c>:device:<alt>` hinge sonst nach dem Umhängen an keinem Alarm mehr — die nächste

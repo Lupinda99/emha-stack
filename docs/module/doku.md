@@ -2738,3 +2738,21 @@ Sechs Funktionen auf demselben Datenbestand (Patch-Graph aus `patchData`, `rack-
   „SW:7-PF:7“-Zeilen), `test/rack-sample.js` (Browser-Attrappe).
 - Tests: `racks-marks`, `rack-marks-db`, `racks-swap`, `racks-swap-ui`, `rack-swap-db`, `racks-check`, `rack-check-db`, `racks-impact`,
   `racks-plug`, `racks-portstatus`, `rack-portstatus-db` (je `.test.js`).
+
+## Schrank: Kabel zu einem Gerät außerhalb (2026-12-24)
+
+Ein Kabel vom Switch direkt zu PC, Drucker oder Kamera hat nur einen Anschluss in der Datenbank. Migration
+`202612241500_kabel_geraet_ausserhalb.sql`: `connections.port_b_id` darf leer sein, dann tragen `end_device_id` (Inventar, `ON DELETE SET NULL`),
+`end_name` und `end_room` das andere Ende. Der CHECK `connections_far_end` lässt nur eines von beiden zu; der Anschluss im Schrank ist immer
+`port_a_id`.
+
+- **Rechnen**: `racks-patch.js` `buildGraph` setzt ein gedachtes Gerät (`outside: true`, `rack_id: null`, `type: "outside"`) mit negativer
+  Anschlusskennung ans Ende. Weg, Patchliste, Tausch, Prüfung und „Was hängt daran?“ brauchen deshalb keinen Sonderfall. Dasselbe Inventargerät
+  an mehreren Kabeln ist ein Gerät. Rohdaten aus den Schrank-Routen bekommen dieselbe Kennung über `withOutsideEnds`; Texte liefern
+  `outsideText`, `portText` und `hopPortText` – nie `device.name` und Portnummer selbst zusammensetzen.
+- **Stecken**: `POST /api/customers/:id/patch`, Schritt `connect` mit `end: { device_id | name, room }` statt `port_b_id`; Umstecken, Trennen und
+  Rückgängig wie bei jedem Kabel. Ändern über `PATCH /api/connections/:id` mit `end`.
+- **Namen**: angezeigt wird der heutige Name aus dem Inventar (`cableLog.END_COLUMNS`/`END_JOIN`), `end_name` ist der Stand beim Stecken und bleibt,
+  wenn das Inventargerät gelöscht wird. `trash.js` verknüpft es beim Wiederherstellen wieder, `device-merge.js` hängt es um.
+- **Oberfläche**: `racks-outside-ui.js` (Felder für Anlegen und Ändern). `general-devices-list` liefert dafür Typ, IP, Ort und `in_rack`.
+- Tests: `racks-outside.test.js`, `rack-outside-db.test.js`.

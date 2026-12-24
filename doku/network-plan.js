@@ -172,9 +172,8 @@ function buildTopology(data, opts) {
     rackDeviceNodeId.set(d.id, id);
   }
 
-  // Unverknüpfte general_devices: eigener Knoten. Kann laut Datenmodell nie eine echte
-  // Kabelverbindung haben (connections hängt an ports, ports an devices/Schrankgeräten) — deshalb
-  // von vornherein "nicht verkabelt dokumentiert".
+  // Unverknüpfte general_devices: eigener Knoten. Verkabelt ist er nur, wenn ein Kabel direkt zu ihm geht
+  // (connections.end_device_id, „Gerät außerhalb des Schranks“); das zeigt sich unten an den Kanten.
   for (const g of generalDevices) {
     if (linkedGeneralIds.has(g.id)) continue;
     const cls = classifyDevice(g.geraetetyp);
@@ -205,14 +204,26 @@ function buildTopology(data, opts) {
   // rekursiven Abstieg, der in einem Ring hängen bleiben könnte.
   const edges = [];
   const connectedNodeIds = new Set();
+  // Knoten für ein Gerät außerhalb des Schranks: das Inventargerät, sonst einer mit dem eingetippten Namen am Standort des Schranks.
+  const outsideNode = (c, from) => {
+    if (c.end_device_id != null && (data.generalDevices || []).some((g) => g.id === c.end_device_id)) return nodes.has(`g${c.end_device_id}`) ? `g${c.end_device_id}` : null;
+    const id = `k${c.id}`;
+    const cls = classifyDevice("");
+    nodes.set(id, {
+      id, key: null, kind: "device", name: c.end_name, typeLabel: c.end_room || "nicht im Schrank", icon: cls.icon, layer: cls.layer, ip: "",
+      locationId: from ? from.locationId : null, locationName: from ? from.locationName : "", rackId: null, rackName: "", status: agentStatus(null, now), unwired: false,
+    });
+    return id;
+  };
   for (const c of data.connections || []) {
+    const outside = c.port_b_id === null; // Kabel direkt zu einem Gerät, das in keinem Schrank hängt
     const portA = portById.get(c.port_a_id);
     const portB = portById.get(c.port_b_id);
-    if (!portA || !portB) continue; // eine Seite liegt außerhalb der einbezogenen Standorte
+    if (!portA || (!portB && !outside)) continue; // eine Seite liegt außerhalb der einbezogenen Standorte
     // Stromkabel (Stromanschlüsse, Schrank-Stufe 1) sind kein Netz — sie gehören in die Schrankansicht.
-    if (portA.kind === "power" || portB.kind === "power") continue;
+    if (portA.kind === "power" || (portB && portB.kind === "power")) continue;
     const nodeAId = rackDeviceNodeId.get(portA.device_id);
-    const nodeBId = rackDeviceNodeId.get(portB.device_id);
+    const nodeBId = outside ? outsideNode(c, nodes.get(nodeAId)) : rackDeviceNodeId.get(portB.device_id);
     if (!nodeAId || !nodeBId || nodeAId === nodeBId) continue;
     const vlanInfo = c.trunk
       ? `Trunk${c.vlan ? " · nativ " + c.vlan : ""}${c.tagged_vlans ? " · getaggt " + c.tagged_vlans : ""}`
@@ -225,7 +236,7 @@ function buildTopology(data, opts) {
       to: nodeBId,
       kind: "cable",
       portALabel: portLabel(portA),
-      portBLabel: portLabel(portB),
+      portBLabel: portB ? portLabel(portB) : "",
       vlanInfo,
       speed: c.speed || "",
       cableType: c.cable_type || "",
@@ -236,7 +247,7 @@ function buildTopology(data, opts) {
   }
 
   for (const node of nodes.values()) {
-    if (node.kind === "device" && !connectedNodeIds.has(node.id)) node.unwired = true;
+    if (node.kind === "device") node.unwired = !connectedNodeIds.has(node.id);
   }
 
   // Internet-Knoten je einbezogenem Standort mit mindestens einem verkabelten Gerät ODER einer

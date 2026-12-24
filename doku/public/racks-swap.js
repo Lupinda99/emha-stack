@@ -207,7 +207,7 @@
       const step = {
         port_id: item.portId, to: to ? to.port_number : null,
         from: M.portDisplay(item.port, old), dest: to ? M.portDisplay(to, neu) : "",
-        peer: peer ? `${peer.device.name}, ${M.portDisplay(peer.port, peer.device)}` : "",
+        peer: peer ? P.portText(g, item.peerId) : "",
         peer_rack: peer && peer.device.rack_id !== home ? (g.racks.get(peer.device.rack_id) || { name: "" }).name : "",
         rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig, ...(held ? { held } : {}),
       };

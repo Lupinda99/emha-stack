@@ -329,11 +329,12 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
-  const [{ rack, devices, connections, room, swaps, check }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections: cables, room, swaps, check }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
     rackCheck.on ? loadRackCheck(rackId) : null,
   ]);
+  const connections = window.dokuRackPatch.withOutsideEnds(cables);
   if (turn !== routeTurn) return; // vor dem Nachladen: sonst landen die Kabel dieses Kunden auf der Seite eines anderen
   await loadRackSurroundings(rack.customer_id);
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
@@ -479,6 +480,7 @@ function rackStripHtml(ws) {
     <p class="patch-status" role="status" aria-live="polite"><span class="patch-step">Von</span> <strong>${escapeHtml(start.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(start.port, start.device))}</strong> <span>→ jetzt den zweiten Anschluss anklicken</span></p>
     <div class="cluster">
       <button type="button" class="btn btn-ghost btn-sm" data-strip-cross title="Zweiten Anschluss in einem anderen Schrank wählen">In anderem Schrank …</button>
+      ${rackOutsideButtonHtml(pendingPortId)}
       <button type="button" class="btn btn-ghost btn-sm" data-strip-mark title="Diesen Anschluss reservieren oder als defekt markieren">Markieren …</button>
       <button type="button" class="btn btn-secondary btn-sm" data-strip-cancel title="Esc">Abbrechen</button>
     </div>
@@ -562,6 +564,7 @@ function rackStripWire(ws) {
     rackPendingCancel();
     if (start) openPortMarksDialog(start.device.id, ws.ctx, { portIds: [start.port.id] });
   });
+  if (!patchUi.on) strip.querySelector("[data-rack-outside]")?.addEventListener("click", () => openRackOutsideDialog(pendingPortId, ws.ctx));
   strip.querySelector("[data-strip-cross]")?.addEventListener("click", () => {
     const startId = pendingPortId;
     openRackTargetPicker(ws.customerId, {
@@ -1002,6 +1005,11 @@ async function onPortClick(portId, ws) {
   if (existingConn) {
     const otherId = existingConn.port_a_id === portId ? existingConn.port_b_id : existingConn.port_a_id;
     const other = findPort(devices, otherId);
+    // Gerät, das in keinem Schrank hängt (racks-outside-ui.js): Name und Raum statt Anschluss, hier auch änderbar.
+    const outside = window.dokuRackPatch.isOutside(existingConn);
+    const turn = routeTurn;
+    const outsideItems = outside && meState.canWrite ? await rackOutsideChoices(ws.customerId) : [];
+    if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
     // Steht das andere Ende in einem nicht gezeigten Schrank, kennt `devices` es nicht — der Name kommt
     // dann aus dem Gegenstellen-Index (Spec §5.3), nicht mehr als „anderer Schrank".
     const peer = rackPeerFor(portId) || {};
@@ -1010,7 +1018,9 @@ async function onPortClick(portId, ws) {
     const purpose = RM.effectivePurpose(existingConn);
     const otherText = other
       ? `${escapeHtml(other.device.name)}, ${escapeHtml(RM.portDisplay(other.port, other.device))}`
-      : escapeHtml(rackPeerText(portId) || "anderer Schrank");
+      : outside && existingConn.end_device_id
+        ? `<a href="#/kunden/${ws.customerId}/geraete/${existingConn.end_device_id}">${escapeHtml(rackPeerText(portId))}</a>`
+        : escapeHtml(rackPeerText(portId) || "anderer Schrank");
     const otherLabel = other ? other.port.label || "" : peer.label || "";
     // Beide Seiten sind beschriftbar (Spec §5.2) — auch die in einem anderen Schrank: deren
     // Port-Kennung steht im Gegenstellen-Index.
@@ -1023,6 +1033,7 @@ async function onPortClick(portId, ws) {
       ${
         meState.canWrite
           ? `<form id="p-extra-form">
+               ${outside ? rackOutsideFieldsHtml("pe", outsideItems, existingConn) : ""}
                ${rackConnPurposeFieldsHtml("pe", existingConn, { power: isPower })}
                ${isPower ? "" : rackConnNetFieldsHtml("pe", existingConn)}
                <label for="pe-note">Notiz <span class="muted">(optional)</span></label>
@@ -1091,6 +1102,11 @@ async function onPortClick(portId, ws) {
       if (values.error) return stackDialog.fieldError(errorScope(errEl), values.error);
       values.note = fd.get("note");
       if (!isPower) Object.assign(values, rackConnNetValues(fd));
+      if (outside) {
+        values.end = rackOutsideValues(fd);
+        const { error } = window.dokuRackPatch.outsideEndFrom(values.end);
+        if (error) return stackDialog.fieldError(errorScope(errEl), error);
+      }
       try {
         await api(`/api/connections/${existingConn.id}`, { method: "PATCH", body: JSON.stringify(values) });
       } catch (err) {
@@ -1100,6 +1116,7 @@ async function onPortClick(portId, ws) {
       rackReload();
     });
     wireRackConnNetFields("pe");
+    wireRackOutsideFields("pe");
     // Umstecken: dieses Ende lösen und auf einen anderen Anschluss setzen — derselbe Weg wie im Patch-Modus (das Kabel
     // behält Zweck, VLAN, Farbe und Länge). Der Patch-Modus geht dafür an, der nächste Klick wählt den neuen Anschluss.
     document.getElementById("p-move")?.addEventListener("click", () => {

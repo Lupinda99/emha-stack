@@ -63,10 +63,11 @@ function rackSideSections() {
 
 function rackSideCableHtml(group, k) {
   const C = window.dokuRackCables;
-  const facts = [k.from.label && k.from.label !== k.from.short ? k.from.label : "", ...rackCableFacts(k)].filter(Boolean).join(" · ");
+  const outside = group.kind === "outside"; // Gerät, das in keinem Schrank hängt: sein Raum steht vorn in den Angaben
+  const facts = [outside ? k.to.label : "", k.from.label && k.from.label !== k.from.short ? k.from.label : "", ...rackCableFacts(k)].filter(Boolean).join(" · ");
   const on = k.id === rackSelectedCableId;
   const mark = k.purpose === "daten" ? "" : `<span class="rack-cable-badge ${C.purposeClass(k.purpose)}" aria-hidden="true">${k.mark}</span>`;
-  const label = `${group.a.name} ${k.from.short} nach ${group.b.name} ${k.to.short}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${rackCableFacts(k, { purposeAlways: true }).join(", ")}`;
+  const label = `${group.a.name} ${k.from.short} nach ${outside ? `Gerät außerhalb: ${k.to.short}${k.to.label ? `, ${k.to.label}` : ""}` : `${group.b.name} ${k.to.short}`}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${rackCableFacts(k, { purposeAlways: true }).join(", ")}`;
   return `<li><button type="button" class="rack-link${on ? " is-selected" : ""}" data-conn-id="${k.id}" aria-expanded="${on}" aria-label="${escapeHtml(label)}">
       <span class="rack-link-from">${escapeHtml(k.from.short)}</span><span class="rack-link-arrow" aria-hidden="true">→</span><span class="rack-link-to">${escapeHtml(k.to.short)}</span>
       <span class="rack-link-facts">${mark}${escapeHtml(facts)}</span></button>${on ? rackSideDetailHtml(group, k) : ""}</li>`;
@@ -83,10 +84,15 @@ function rackSideDetailHtml(group, k) {
     return `<div class="rack-link-end"><span><strong>${escapeHtml(dev.name)}</strong> ${escapeHtml(port)}${rackSide.ws.units.length > 1 || !local(side.portId) ? ` <span class="muted">${escapeHtml(dev.rack)}</span>` : ""}</span>
       ${move && local(side.portId) ? `<button type="button" class="btn btn-ghost btn-sm" data-link-move="${side.portId}" title="Dieses Ende lösen und auf einen anderen Anschluss setzen">Umstecken</button>` : ""}</div>`;
   };
+  const far = () => {
+    const inventoryId = g && g.ports.get(k.to.portId)?.device.inventory_id;
+    return `<div class="rack-link-end"><span><strong>${escapeHtml(k.to.short)}</strong> <span class="muted">${escapeHtml([k.to.label, "nicht im Schrank"].filter(Boolean).join(" · "))}</span></span>
+      ${inventoryId ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${rackSide.ws.customerId}/geraete/${inventoryId}">Gerät öffnen</a>` : ""}</div>`;
+  };
   const way = patchPathFor(k.from.portId);
   const longWay = way && (way.path.connIds.length > 1 || way.path.outletPortIds.length);
   return `<div class="rack-link-detail">
-      ${end(group.a, k.from)}${end(group.b, k.to)}
+      ${end(group.a, k.from)}${group.kind === "outside" ? far() : end(group.b, k.to)}
       <p class="muted">${escapeHtml(rackCableFacts(k, { purposeAlways: true }).join(" · "))}</p>
       ${longWay ? `<p class="rack-link-way" data-patch-path-text>${escapeHtml(way.text)}</p>` : ""}
       <div class="cluster">
@@ -114,7 +120,7 @@ function rackSideListHtml() {
         .map(
           (g) => `<details class="fold is-plain rack-pair" data-group="${escapeHtml(g.key)}"${rackSideGroupOpen(g, total) ? " open" : ""}>
             <summary title="${escapeHtml(`${g.a.name} ↔ ${g.b.rack && g.kind === "out" ? `${g.b.rack}: ` : ""}${g.b.name}`)}"><span class="rack-pair-names"><span class="rack-pair-a">${escapeHtml(shortName(g.a.name))}</span><span class="rack-pair-arrow" aria-hidden="true">↔</span><span class="rack-pair-b">${escapeHtml(shortName(g.b.name))}</span></span><span class="chip-count">${g.cables.length}</span></summary>
-            <ul class="rack-links">${g.cables.map((k) => rackSideCableHtml(g, k)).join("")}</ul>
+            <ul class="rack-links${g.kind === "outside" ? " is-outside" : ""}">${g.cables.map((k) => rackSideCableHtml(g, k)).join("")}</ul>
           </details>`
         )
         .join("")}`

@@ -547,7 +547,7 @@ module.exports = function register(app, deps) {
 
     pdfSectionHeading(doc, "Verbindungen");
     // Kabel in einen anderen Schrank: das ferne Ende steht nicht in diesen Geräten, gehört aber genauso auf das Blatt.
-    const far = await cableLog.describePorts(pool, connections.flatMap((c) => [c.port_a_id, c.port_b_id]).filter((id) => !findPortInfo(devices, id)));
+    const far = await cableLog.describePorts(pool, connections.flatMap((c) => [c.port_a_id, c.port_b_id]).filter((id) => id && !findPortInfo(devices, id)));
     const endCell = (portId) => {
       const here = findPortInfo(devices, portId);
       if (here) return `${here.device.name} · ${rackModel.portDisplay(here.port, here.device)}`;
@@ -563,7 +563,7 @@ module.exports = function register(app, deps) {
       return {
         cells: [
           endCell(c.port_a_id),
-          endCell(c.port_b_id),
+          c.port_b_id ? endCell(c.port_b_id) : `${rackPatch.outsideText(c)}, nicht im Schrank`,
           rackModel.PURPOSE_LABELS[rackModel.effectivePurpose(c)],
           vlanInfo,
           c.speed,

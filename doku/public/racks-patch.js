@@ -8,6 +8,8 @@
 //   patch_outlets          was HINTEN an einem Patchfeld-Port aufgelegt ist: Dose (label, room, location_id, note) oder
 //                          Strecke zu einem Port eines anderen Patchfelds (peer_port_id, je Ende eine Zeile)
 //   ports.mark, mark_note  reserviert oder defekt, mit Grund (Migration 202612240900_schrank_tausch_pruefung.sql)
+//   connections.end_…      Kabel direkt zu einem Gerät, das in keinem Schrank hängt: kein zweiter Anschluss, sondern Gerät und Raum
+//                          (Migration 202612241500_kabel_geraet_ausserhalb.sql, unten „Gerät außerhalb des Schranks“)
 // Ein Patchfeld-Port gilt als durchgehend: wer vorn ankommt, geht hinten weiter (und umgekehrt). Daraus ergibt sich der
 // Weg „Dose 2.14 → PF1/14 → SW1/14" über beliebig viele Patchfelder.
 "use strict";
@@ -34,7 +36,7 @@
   const COLOR_IDS = COLORS.map((c) => c.id);
   const colorLabel = (id) => (COLORS.find((c) => c.id === id) || { label: "" }).label;
 
-  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000 };
+  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000, endName: 200, endRoom: 120 };
 
   const str = (v) => (v === null || v === undefined ? "" : String(v));
 
@@ -238,6 +240,31 @@
     return out;
   }
 
+  // ------------------------------------------------------------------ Gerät außerhalb des Schranks
+
+  // Ein Kabel zu PC, Drucker oder Kamera hat nur einen Anschluss. Damit Weg, Prüfung, Tausch und „Was hängt daran?“ damit rechnen wie
+  // mit jedem anderen, steht am anderen Ende ein gedachter Anschluss an einem gedachten Gerät (buildGraph). Seine Kennung ist negativ,
+  // also nie eine echte, und liegt weit unter denen eines geplanten Geräts (racks-swap.js plannedDevice).
+  const OUTSIDE_PORT = 1e9;
+  const OUTSIDE_INVENTORY = 1e10;
+  const isOutside = (conn) => !!conn && (conn.port_b_id === null || conn.port_b_id < 0);
+  const withOutsideEnds = (connections) => (connections || []).map((c) => (c.port_b_id === null ? { ...c, port_b_id: -OUTSIDE_PORT - c.id } : c));
+  // „PC Empfang (Büro 2)“
+  const outsideText = (conn) => `${conn.end_name}${conn.end_room ? ` (${conn.end_room})` : ""}`;
+
+  // Angaben zum Gerät außerhalb aus dem Rumpf prüfen: { device_id (Inventar) oder name, room }. Rückgabe { error } oder die Felder.
+  function outsideEndFrom(raw) {
+    const e = raw && typeof raw === "object" ? raw : {};
+    const name = str(e.name).trim();
+    const room = str(e.room).trim();
+    const id = str(e.device_id).trim() === "" ? null : Number(e.device_id);
+    if (id !== null && (!Number.isInteger(id) || id < 1 || id > MAX_ID)) return { error: "Ungültiges Gerät." };
+    if (id === null && !name) return { error: "Bitte ein Gerät wählen oder einen Namen eintragen." };
+    if (name.length > LIMITS.endName) return { error: `Der Name darf höchstens ${LIMITS.endName} Zeichen haben.` };
+    if (room.length > LIMITS.endRoom) return { error: `Raum/Ort darf höchstens ${LIMITS.endRoom} Zeichen haben.` };
+    return { end_device_id: id, end_name: name, end_room: room };
+  }
+
   // ------------------------------------------------------------------ Weg verfolgen
 
   // Graph aus den Kundendaten (GET /api/customers/:id/patch): racks [{id,name,…}], devices [{id,name,type,rack_id,
@@ -254,7 +281,17 @@
     }
     const connByPort = new Map();
     const conns = new Map();
-    for (const c of d.connections || []) {
+    for (const c of withOutsideEnds(d.connections)) {
+      if (isOutside(c)) {
+        // Hängt ein Inventargerät an mehreren Kabeln, ist es trotzdem nur ein Gerät.
+        const id = c.end_device_id ? -OUTSIDE_INVENTORY - c.end_device_id : c.port_b_id;
+        if (!devices.has(id)) devices.set(id, { id, name: c.end_name, type: "outside", outside: true, rack_id: null, inventory_id: c.end_device_id || null, ports: [] });
+        const dev = devices.get(id);
+        const here = ports.get(c.port_a_id);
+        const port = { id: c.port_b_id, port_number: dev.ports.length + 1, kind: here ? here.port.kind : "rj45", label: "", room: c.end_room || "" };
+        dev.ports.push(port);
+        ports.set(port.id, { port, device: dev });
+      }
       conns.set(c.id, c);
       connByPort.set(c.port_a_id, c);
       connByPort.set(c.port_b_id, c);
@@ -301,7 +338,7 @@
     }
   }
 
-  // Der ganze Weg durch einen Port: Schritte von einem Ende zum anderen, Dose (falls vorhanden) zuerst.
+  // Der ganze Weg durch einen Port: Schritte von einem Ende zum anderen, Dose bzw. Gerät außerhalb des Schranks zuerst.
   // Rückgabe { hops: [{ type: 'port', portId } | { type: 'outlet', outlet }], connIds, outletPortIds, crossesPatch }.
   function tracePath(g, startPortId) {
     if (!g.ports.has(startPortId)) return { hops: [], connIds: [], outletPortIds: [], crossesPatch: false };
@@ -314,19 +351,27 @@
     if (isPatch(g, startPortId)) walk(g, startPortId, "front", seen, back, connB); // über die Rückseite hinaus
     let hops = [...back.reverse(), { type: "port", portId: startPortId }, ...fwd];
     const connIds = [...connB.reverse(), ...connF];
-    // Dose an den Anfang; sonst ein Patchfeld-freies Ende (das aktive Gerät) ans Ende.
-    if (hops[hops.length - 1].type === "outlet" && hops[0].type !== "outlet") hops = hops.reverse();
-    else if (hops[0].type !== "outlet" && hops.length > 1 && !isPatch(g, hops[0].portId) && isPatch(g, hops[1].portId) && isPatch(g, hops[hops.length - 1].portId)) hops = hops.reverse();
+    // Dose oder Gerät außerhalb an den Anfang; sonst ein Patchfeld-freies Ende (das aktive Gerät) ans Ende.
+    const afar = (h) => h.type === "outlet" || !!g.ports.get(h.portId)?.device.outside;
+    if (afar(hops[hops.length - 1]) && !afar(hops[0])) hops = hops.reverse();
+    else if (!afar(hops[0]) && hops.length > 1 && !isPatch(g, hops[0].portId) && isPatch(g, hops[1].portId) && isPatch(g, hops[hops.length - 1].portId)) hops = hops.reverse();
     const outletPortIds = hops.filter((h) => h.type === "outlet").map((h) => h.portId);
     const crossesPatch = hops.some((h) => h.type === "port" && isPatch(g, h.portId));
     return { hops, connIds, outletPortIds, crossesPatch };
   }
 
-  // Kurzname eines Ports im Weg: „Gerät/Port" (Port wie am Gerät: Nummer oder Name).
+  // Kurzname eines Ports im Weg: „Gerät/Port" (Port wie am Gerät: Nummer oder Name), außerhalb des Schranks „Gerät (Raum)“.
+  const outsideHop = (hit) => outsideText({ end_name: hit.device.name, end_room: hit.port.room });
   function hopPortText(g, portId) {
     const hit = g.ports.get(portId);
     if (!hit) return "?";
-    return `${hit.device.name}/${M.portShort(hit.port, hit.device)}`;
+    return hit.device.outside ? outsideHop(hit) : `${hit.device.name}/${M.portShort(hit.port, hit.device)}`;
+  }
+  // Ausgeschrieben: „SW1, Port 7“.
+  function portText(g, portId) {
+    const hit = g.ports.get(portId);
+    if (!hit) return "?";
+    return hit.device.outside ? outsideHop(hit) : `${hit.device.name}, ${M.portDisplay(hit.port, hit.device)}`;
   }
 
   function outletText(o) {
@@ -439,7 +484,7 @@
   const api = {
     COLORS, COLOR_IDS, LIMITS, MARKS, MARK_LABELS, markOf, markText, markFieldsFrom, isOpen, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
-    outletText, patchRows, labelRows, csvCell, isPatch,
+    outletText, patchRows, labelRows, csvCell, isPatch, isOutside, withOutsideEnds, outsideText, outsideEndFrom, portText,
   };
   if (NODE) module.exports = api;
   else root.dokuRackPatch = api;

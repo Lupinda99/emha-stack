@@ -740,6 +740,20 @@ stecken** legt das Kabel an; Zweck, Farbe, Kabelart und Länge kommen aus „Nä
 zeigt ihren Weg. Reservierte und defekte Anschlüsse schlägt doku nicht vor, auch keinen, an dem laut
 [Switch-Abgleich](kapitel:kunden-dokumentieren#schraenke-und-netzwerkplan) schon etwas steckt.
 
+## Gerät außerhalb des Schranks anschließen
+
+Geht ein Kabel vom Switch direkt zu einem PC, Drucker, Access Point oder einer Kamera, die nicht im Schrank hängen: freien Anschluss
+anklicken, dann in der Zeile, die erscheint, **Gerät außerhalb …**. Schneller geht es mit **Rechtsklick** auf den Anschluss ›
+**Gerät außerhalb anschließen …**, am Handy ist es die erste Zeile unter „Ziel: Gerät wählen“. Das Gerät wählst du aus dem Inventar oder
+tippst einen Namen ein, dazu Raum, VLAN, Zweck, Farbe und Länge wie bei jedem Kabel.
+
+- **Der Anschluss ist danach belegt** und zeigt, wohin es geht. **Bearbeiten …** ändert Gerät, Raum und Angaben, **Umstecken** setzt
+  das Kabel auf einen anderen Anschluss, **Trennen** legt es in den Papierkorb.
+- **Zu finden** sind diese Kabel in der Kabelübersicht unter „Geräte außerhalb“, in Patchliste, Kabelliste und Schrank-PDF, im
+  Netzwerkplan und bei „Was hängt daran?“. Auf der Seite des Geräts steht unter „Schrank“, an welchem Anschluss es hängt.
+- **Mit Patchfeld und Dose dazwischen** trägst du es wie bisher ein: hinten am Patchfeld die Dose, vorn das Kabel zum Switch. Am
+  Patchfeld gibt es „Gerät außerhalb …“ deshalb nicht.
+
 ## Anschlüsse markieren
 
 Ein Anschluss lässt sich **reservieren** (für etwas, das noch kommt) oder als **defekt** markieren, beides mit Grund („Kamera

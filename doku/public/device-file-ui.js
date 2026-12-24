@@ -461,11 +461,15 @@ async function loadRackLinkCard(customerId, key, d) {
     return;
   }
   const linked = data && data.linked;
+  // Hängt nicht im Schrank, steckt aber direkt an einem Anschluss dort (racks-outside-ui.js).
+  const plugged = ((data && data.plugged) || [])
+    .map((c) => `<p>Angeschlossen an <a href="#/schrank/${c.rackId}?weg=${c.portId}">${escapeHtml([c.device, c.port].join(", "))}</a> <span class="muted">${escapeHtml([c.rack, c.vlan ? `VLAN ${c.vlan}` : "", c.room].filter(Boolean).join(" · "))}</span></p>`)
+    .join("");
   if (!linked) {
-    el.innerHTML = `<p class="muted">Nicht mit einem Schrankgerät verknüpft.</p>`;
+    el.innerHTML = plugged || `<p class="muted">Nicht mit einem Schrankgerät verknüpft.</p>`;
     return;
   }
-  el.innerHTML = `
+  el.innerHTML = `${plugged}
     <p>Im Schrank: <a href="#/schrank/${linked.rackId}">${escapeHtml(linked.rackName)}</a>
        ${heRangeText(linked.positionU, linked.heightU)}</p>
     ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dfl-unlink-btn">Verknüpfung lösen</button>` : ""}

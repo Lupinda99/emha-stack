@@ -84,8 +84,14 @@ function patchMobileDevicesHtml(racks) {
         ${rows.length ? `<ul class="patch-m-list">${rows.map(patchMobileDeviceRowHtml).join("")}</ul>` : `<p class="muted">In diesem Schrank hat kein Gerät Anschlüsse.</p>`}`;
     })
     .join("");
+  // Das Ziel kann auch draußen stehen (racks-outside-ui.js); beim Umstecken bleibt das andere Ende, wo es ist.
+  const outside = patchUi.pending && rackOutsideAllowed(patchUi.pending.portId)
+    ? `<ul class="patch-m-list"><li><button type="button" class="patch-m-row" data-rack-outside>
+      <span class="patch-m-main"><span class="patch-m-name">Gerät außerhalb des Schranks …</span><span class="patch-m-sub">PC, Drucker, Kamera: Kabel geht direkt dorthin</span></span>
+      <span class="patch-m-go" aria-hidden="true">›</span></button></li></ul>`
+    : "";
   return `<h2 class="patch-m-h" tabindex="-1" data-pm-focus>${picking ? "Ziel: Gerät wählen" : many ? "Geräte" : "Geräte in diesem Schrank"}</h2>
-    ${own}
+    ${outside}${own}
     ${others
       .map(
         (r) => `<details class="fold is-plain patch-m-other">

@@ -97,8 +97,8 @@ test("Menü am Anschluss: frei, belegt, markiert, Patchfeld – ohne Löschrecht
   const s = marked();
   const labels = (ui, p) => [...ui.run("rackPortMenuItems(__id, { ctx: {} }).map((x) => x.label)", { __id: p.id })];
   const ui = open(s);
-  assert.deepEqual(labels(ui, s.sw.ports[0]), ["Kabel hier beginnen", "Reservieren …", "Als defekt markieren …"]);
-  assert.deepEqual(labels(ui, s.sw.ports[1]), ["Kabel hier beginnen", "Markierung ändern …", "Markierung aufheben"]);
+  assert.deepEqual(labels(ui, s.sw.ports[0]), ["Kabel hier beginnen", "Gerät außerhalb anschließen …", "Reservieren …", "Als defekt markieren …"]);
+  assert.deepEqual(labels(ui, s.sw.ports[1]), ["Kabel hier beginnen", "Gerät außerhalb anschließen …", "Markierung ändern …", "Markierung aufheben"]);
   assert.deepEqual(labels(ui, s.sw.ports[2]), ["Markierung ändern …", "Markierung aufheben"], "an einem defekten beginnt kein Kabel");
   assert.deepEqual(labels(ui, s.pf.ports[0]), ["Verbindung bearbeiten …", "Umstecken", "Als defekt markieren …", "Dosen und Rückseite …"]);
   ui.run("can = () => false");

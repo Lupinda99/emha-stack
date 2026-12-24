@@ -40,7 +40,7 @@ async function loadTopologyData(pool, customerId) {
       [customerId]
     ),
     pool.query(
-      `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan, c.cable_type, c.speed, c.note, c.trunk, c.tagged_vlans
+      `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan, c.cable_type, c.speed, c.note, c.trunk, c.tagged_vlans, c.end_device_id, c.end_name, c.end_room
          FROM connections c
          JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
         WHERE ra.customer_id = $1`,

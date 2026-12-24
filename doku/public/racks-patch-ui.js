@@ -107,7 +107,7 @@ function patchPortText(portId) {
   const hit = g && g.ports.get(portId);
   if (!hit) return "?";
   const rack = g.racks.get(hit.device.rack_id);
-  return `${rack ? `${rack.name} › ` : ""}${hit.device.name}, ${window.dokuRackModel.portDisplay(hit.port, hit.device)}`;
+  return `${rack ? `${rack.name} › ` : ""}${window.dokuRackPatch.portText(g, portId)}`;
 }
 
 function patchPortInfo(portId) {
@@ -349,10 +349,10 @@ const patchDefaultsText = () => {
 // Die schmale Zeile über dem Schrank: was gerade dran ist, was zuletzt geschah, zurück und fertig. Ist die Kabelübersicht
 // ausgeblendet, stehen hier auch die Angaben fürs nächste Kabel (Klick blendet sie ein). `rackIds` = gezeigte Schränke.
 function patchStripHtml(rackIds) {
-  const step = (word, portId, next) => `<span class="patch-step">${word}</span> <strong>${escapeHtml(patchShownText(portId, rackIds))}</strong> <span>${next}</span> <button type="button" class="btn btn-ghost btn-sm" data-patch-cancel title="Esc">Abbrechen</button>`;
+  const step = (word, portId, next, more = "") => `<span class="patch-step">${word}</span> <strong>${escapeHtml(patchShownText(portId, rackIds))}</strong> <span>${next}</span> ${more}<button type="button" class="btn btn-ghost btn-sm" data-patch-cancel title="Esc">Abbrechen</button>`;
   let status = `<span class="patch-step">Patchen</span> <span>Ersten Anschluss anklicken, dann den zweiten – das Kabel ist gesteckt.</span>`;
   if (patchUi.moving) status = step("Umstecken", patchUi.moving.fromPortId, "→ jetzt den neuen Anschluss anklicken");
-  else if (patchUi.pending) status = step("Von", patchUi.pending.portId, "→ jetzt den zweiten Anschluss anklicken");
+  else if (patchUi.pending) status = step("Von", patchUi.pending.portId, "→ jetzt den zweiten Anschluss anklicken", rackOutsideButtonHtml(patchUi.pending.portId));
   else if (patchUi.status) status = `<span>${escapeHtml(patchStatusText(rackIds))}</span>`;
   const last = patchUi.undo[patchUi.undo.length - 1];
   return `<div class="patch-strip" role="group" aria-label="Patch-Modus">
@@ -411,6 +411,7 @@ function patchWireBar(container, ctx) {
   container.querySelector("[data-patch-bulk]")?.addEventListener("click", () => openPatchBulkDialog(ctx));
   container.querySelector("[data-patch-off]")?.addEventListener("click", () => ctx.setMode(false));
   container.querySelector("[data-patch-cancel]")?.addEventListener("click", () => patchCancel(ctx));
+  container.querySelector("[data-rack-outside]")?.addEventListener("click", () => openRackOutsideDialog(patchUi.pending.portId, ctx));
 }
 
 function patchCancel(ctx) {
@@ -701,7 +702,7 @@ function patchPortOptions(deviceId, selectedId) {
 function openPatchRowDialog(ctx) {
   const g = patchUi.graph;
   if (!g) return;
-  const all = [...g.devices.values()].filter((d) => (d.ports || []).length);
+  const all = [...g.devices.values()].filter((d) => (d.ports || []).length && !d.outside);
   const here = (d) => !ctx.rackIds || ctx.rackIds.includes(d.rack_id);
   const panel = all.find((d) => here(d) && d.type === "patchpanel") || all[0];
   const sw = all.find((d) => here(d) && d.type === "switch") || all.find((d) => d !== panel) || panel;

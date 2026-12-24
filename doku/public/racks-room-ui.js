@@ -80,6 +80,7 @@ async function renderRoomView(roomId, { side, quiet = false } = {}) {
   }
   const data = await api(`/api/rack-rooms/${roomId}`);
   if (turn !== routeTurn) return;
+  data.connections = window.dokuRackPatch.withOutsideEnds(data.connections);
   await loadRackSurroundings(data.room.customer_id);
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   window.opsAssistantContext = { customerId: data.room.customer_id };

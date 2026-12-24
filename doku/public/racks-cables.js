@@ -156,8 +156,11 @@
     return c.vlan ? `VLAN ${c.vlan}` : "";
   }
 
+  // Kabel zu einem Gerät, das in keinem Schrank hängt (racks-patch.js „Gerät außerhalb des Schranks“): „PC Empfang (Büro 2)“.
+  const outsideName = (peer) => `${peer.device}${peer.room ? ` (${peer.room})` : ""}`;
+
   // Kabelliste eines Schranks. `peerFor(localPortId)` liefert die Gegenstelle in einem anderen
-  // Schrank ({ rack, device, port }) — in der Oberfläche rackPeerFor aus rack-tools.js.
+  // Schrank ({ rack, device, port }) oder außerhalb ({ outside, device, room }) — in der Oberfläche rackPeerFor aus rack-tools.js.
   // Sortiert nach Gerät (HE, vorn vor hinten) und Portnummer des Endes in diesem Schrank.
   function cableRows(devices, connections, peerFor) {
     const byPort = new Map();
@@ -190,9 +193,9 @@
       if (b) to = end(b);
       else {
         const peer = peerFor ? peerFor(localId) : null;
-        const peerPort = peer ? peer.portText || `Port ${peer.port}` : "";
-        const text = peer ? `${peer.rack} / ${peer.device}, ${peerPort}` : "anderer Schrank";
-        to = { text, device: peer ? `${peer.rack} / ${peer.device}` : "anderer Schrank", port: peerPort, side: null, inRack: false };
+        const peerPort = peer && !peer.outside ? peer.portText || `Port ${peer.port}` : "";
+        const device = !peer ? "anderer Schrank" : peer.outside ? outsideName(peer) : `${peer.rack} / ${peer.device}`;
+        to = { text: [device, peerPort].filter(Boolean).join(", "), device, port: peerPort, side: null, inRack: false };
       }
       const purpose = M.effectivePurpose(c);
       rows.push({
@@ -217,8 +220,9 @@
   // Kabelübersicht: Kabel nach Gerätepaaren. units = gezeigte Schränke von links nach rechts [{ rack: { id, name }, devices }],
   // peerFor(localPortId) = Gegenstelle in einem nicht gezeigten Schrank ({ rack, device, port, portText, label }).
   // Leserichtung je Paar: Patchfeld zuerst (von dort wird gesteckt), sonst das weiter links/oben eingebaute Gerät.
-  // Rückgabe: Abschnitte { key: 'between' | 'rack:<id>' | 'out:<Zielschrank>', title, count, groups }, leere fehlen; nach
-  // außen je Zielschrank einer. Eine Gruppe trägt kind 'between' | 'rack' | 'out'.
+  // Rückgabe: Abschnitte { key: 'between' | 'rack:<id>' | 'outside' | 'out:<Zielschrank>', title, count, groups }, leere fehlen; nach
+  // außen je Zielschrank einer. Eine Gruppe trägt kind 'between' | 'rack' | 'outside' | 'out'. 'outside' = Kabel zu Geräten, die in
+  // keinem Schrank hängen: je Schrankgerät eine Gruppe, das Gerät außerhalb steht in der Zeile (to.short, sein Raum in to.label).
   function cableGroups(units, connections, peerFor) {
     const list = units || [];
     const byPort = new Map();
@@ -239,24 +243,28 @@
       if (!a && !b) continue;
       if (!a || (b && cmp(rank(b), rank(a)) < 0)) [a, b] = [b, a];
       const peer = !b && peerFor ? peerFor(a.p.id) : null;
-      const kind = !b ? "out" : a.unit === b.unit ? "rack" : "between";
+      const outside = !!peer && !!peer.outside;
+      const kind = outside ? "outside" : !b ? "out" : a.unit === b.unit ? "rack" : "between";
       const section = kind === "rack" ? `rack:${list[a.unit].rack.id}` : kind === "out" ? `out:${peer ? peer.rack : ""}` : kind;
-      const key = `${section}|${a.d.id}|${b ? b.d.id : peer ? `${peer.rack}/${peer.device}` : "?"}`;
+      const key = `${section}|${a.d.id}|${b ? b.d.id : outside ? "" : peer ? `${peer.rack}/${peer.device}` : "?"}`;
       if (!groups.has(key)) {
         groups.set(key, {
           key, section, kind, order: [place(a), b ? place(b) : [Infinity]],
           a: { deviceId: a.d.id, name: a.d.name, rack: list[a.unit].rack.name },
-          b: b ? { deviceId: b.d.id, name: b.d.name, rack: list[b.unit].rack.name } : { deviceId: null, name: peer ? peer.device : "anderer Schrank", rack: peer ? peer.rack : "" },
+          b: b ? { deviceId: b.d.id, name: b.d.name, rack: list[b.unit].rack.name }
+            : outside ? { deviceId: null, name: "außerhalb", rack: "" }
+              : { deviceId: null, name: peer ? peer.device : "anderer Schrank", rack: peer ? peer.rack : "" },
           cables: [],
         });
       }
       const purpose = M.effectivePurpose(c);
-      const peerText = peer ? peer.portText || `Port ${peer.port}` : "";
+      const peerText = peer && !outside ? peer.portText || `Port ${peer.port}` : "";
       groups.get(key).cables.push({
         id: c.id, purpose, purposeLabel: M.PURPOSE_LABELS[purpose], mark: M.PURPOSE_MARKS[purpose], nr: a.p.port_number,
         from: { portId: a.p.id, short: M.portShort(a.p, a.d), label: a.p.label || "" },
         to: b
           ? { portId: b.p.id, short: M.portShort(b.p, b.d), label: b.p.label || "" }
+          : outside ? { portId: c.port_b_id, short: peer.device, label: peer.room || "" }
           : { portId: peer?.id || null, short: peerText.replace(/^Port (?=\d+$)/, "") || "?", label: peer?.label || "" },
         cableType: c.cable_type || "", color: c.cable_color || "", length: lengthText(c.length_cm), vlan: vlanText(c), speed: c.speed || "", note: c.note || "",
       });
@@ -268,6 +276,7 @@
     const sections = [
       { key: "between", title: "Zwischen den Schränken" },
       ...list.map((u) => ({ key: `rack:${u.rack.id}`, title: single ? "In diesem Schrank" : `In ${u.rack.name}` })),
+      { key: "outside", title: "Geräte außerhalb" },
       ...outside.map((rack) => ({ key: `out:${rack}`, title: rack ? `Nach ${rack}` : "Zu einem anderen Schrank" })),
     ];
     return sections

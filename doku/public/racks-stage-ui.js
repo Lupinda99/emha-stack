@@ -483,6 +483,7 @@ function rackStubText(stage, localId, otherId) {
   const here = findPort(stage.ws.devices, otherId);
   if (here) return `${stage.unitOf(here.device.id).side === "front" ? "hinten" : "vorn"}: ${shortName(here.device.name)}, ${window.dokuRackModel.portDisplay(here.port, here.device)}`;
   const peer = rackPeerFor(localId);
+  if (peer?.outside) return rackPeerText(localId);
   return peer ? `${peer.rack}: ${shortName(peer.device)}, ${peer.portText || `Port ${peer.port}`}` : "anderer Schrank";
 }
 
@@ -537,7 +538,8 @@ function rackPortTipHtml(portId) {
     const otherId = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
     const other = g.ports.get(otherId);
     const rack = other && other.device.rack_id !== hit.device.rack_id ? g.racks.get(other.device.rack_id) : null;
-    if (other) lines.push(`<div class="rack-tip-to">→ <strong>${escapeHtml(other.device.name)}</strong> ${escapeHtml(M.portDisplay(other.port, other.device))}${rack ? ` <span class="muted">in ${escapeHtml(rack.name)}</span>` : ""}</div>`);
+    if (other?.device.outside) lines.push(`<div class="rack-tip-to">→ <strong>${escapeHtml(other.device.name)}</strong> <span class="muted">${escapeHtml([other.port.room, "nicht im Schrank"].filter(Boolean).join(" · "))}</span></div>`);
+    else if (other) lines.push(`<div class="rack-tip-to">→ <strong>${escapeHtml(other.device.name)}</strong> ${escapeHtml(M.portDisplay(other.port, other.device))}${rack ? ` <span class="muted">in ${escapeHtml(rack.name)}</span>` : ""}</div>`);
     const facts = rackCableFacts({ purpose: M.effectivePurpose(c), vlan: window.dokuRackCables.vlanText(c), speed: c.speed, cableType: c.cable_type, length: window.dokuRackCables.lengthText(c.length_cm), color: c.cable_color, note: c.note }, { purposeAlways: true });
     lines.push(`<div class="muted">${escapeHtml(facts.join(" · "))}</div>`);
     // Führt der Weg weiter (Dose, Strecke, zweites Kabel), steht er ganz da.

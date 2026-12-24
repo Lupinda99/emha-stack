@@ -162,7 +162,10 @@ function rackPortMenuItems(portId, ws) {
   if (conn) {
     items.push({ label: "Verbindung bearbeiten …", onClick: () => ctx.openDetails(portId) });
     if (patchMayDelete()) items.push({ label: "Umstecken", onClick: () => patchStartMove(conn, portId, ctx) });
-  } else if (mark !== "defekt") items.push({ label: "Kabel hier beginnen", onClick: () => ctx.beginCable(portId) });
+  } else if (mark !== "defekt") {
+    items.push({ label: "Kabel hier beginnen", onClick: () => ctx.beginCable(portId) });
+    if (rackOutsideAllowed(portId)) items.push({ label: "Gerät außerhalb anschließen …", onClick: () => openRackOutsideDialog(portId, ctx) });
+  }
   if (mark) {
     items.push({ label: "Markierung ändern …", onClick: marks(null) });
     items.push({ label: "Markierung aufheben", onClick: () => savePortMarks(hit.device.id, [portId], "", "", ctx).catch((err) => stackDialog.error(err.message)) });

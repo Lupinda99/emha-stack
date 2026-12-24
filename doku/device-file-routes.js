@@ -32,6 +32,7 @@ const { appName } = require("@emha/stack-core/app-names");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
+const cableLog = require("./lib/cable-log");
 // „Alle Kunden?" mit Meldung im Probebetrieb (Review W1 Nr. 8).
 const { unrestricted } = require("./lib/rmm-scope");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
@@ -841,7 +842,18 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
       req.params.id,
     ]);
     const linkedId = gdRes.rows[0] && gdRes.rows[0].linked_device_id;
-    if (!linkedId) return res.json({ linked: null });
+    // Kabel, die von einem Schrank direkt zu diesem Gerät gehen („Gerät außerhalb anschließen“, public/racks-outside-ui.js).
+    const { rows: cables } = gdRes.rows[0]
+      ? await pool.query(
+        `SELECT c.id, c.port_a_id, c.vlan, c.end_room, r.id AS rack_id FROM connections c
+           JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+          WHERE c.end_device_id = $1 AND r.customer_id = $2 ORDER BY c.id`,
+        [Number(m[1]), req.params.id]
+      )
+      : { rows: [] };
+    const ends = await cableLog.describePorts(pool, cables.map((c) => c.port_a_id));
+    const plugged = cables.map((c) => ({ ...ends.get(c.port_a_id), portId: c.port_a_id, rackId: c.rack_id, room: c.end_room, vlan: c.vlan }));
+    if (!linkedId) return res.json({ linked: null, plugged });
     const rackRes = await pool.query(
       `SELECT d.id, d.name, d.position_u, d.height_u, d.know_url, r.id AS rack_id, r.name AS rack_name
          FROM devices d JOIN racks r ON r.id = d.rack_id
@@ -849,8 +861,9 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
       [linkedId]
     );
     const row = rackRes.rows[0];
-    if (!row) return res.json({ linked: null });
+    if (!row) return res.json({ linked: null, plugged });
     res.json({
+      plugged,
       linked: {
         key: `r${row.id}`,
         deviceId: row.id,

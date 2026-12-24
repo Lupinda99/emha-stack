@@ -45,6 +45,7 @@ if (!enabled) {
       await old.pool.query(`INSERT INTO devices (rack_id, name, type, position_u) VALUES ($1, $2, 'switch', $3)`, [rack.rows[0].id, `SW-${i}`, i]);
     }
     await applyMigration(old.pool, "062");
+    await applyMigration(old.pool, "202612241500"); // connections.end_device_id: das hängt die Gerätezusammenführung unten mit um
     db = old;
   });
   after(async () => {

@@ -244,7 +244,7 @@
     const hit = g.ports.get(portId);
     if (!hit) return "?";
     const rack = g.racks.get(hit.device.rack_id);
-    return `${rack ? `${rack.name} › ` : ""}${hit.device.name}, ${M.portDisplay(hit.port, hit.device)}`;
+    return `${rack ? `${rack.name} › ` : ""}${P.portText(g, portId)}`;
   }
 
   // Zweck für ein Kabel zwischen diesen Arten: Strom nur zwischen Stromanschlüssen (wie im Patch-Modus).

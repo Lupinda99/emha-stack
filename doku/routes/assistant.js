@@ -366,7 +366,7 @@ module.exports = function register(app, deps) {
         id
       ),
       pool.query(
-        `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan
+        `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan, c.end_name, c.end_room
        FROM connections c
        JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
        WHERE ra.customer_id = $1`,
@@ -423,7 +423,7 @@ module.exports = function register(app, deps) {
     if (connections.rows.length > 0) {
       text += "\nBestehende Verbindungen:\n";
       for (const c of connections.rows) {
-        text += `  connection_id=${c.id}: port_a_id=${c.port_a_id} <-> port_b_id=${c.port_b_id}${c.vlan ? ", VLAN " + c.vlan : ""}\n`;
+        text += `  connection_id=${c.id}: port_a_id=${c.port_a_id} <-> ${c.port_b_id ? `port_b_id=${c.port_b_id}` : `Gerät außerhalb des Schranks "${c.end_name}"${c.end_room ? ` (${c.end_room})` : ""}`}${c.vlan ? ", VLAN " + c.vlan : ""}\n`;
       }
     }
     return text;

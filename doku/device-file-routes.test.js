@@ -547,17 +547,18 @@ test("device-file/:key/rack-link: nur general_devices-Schlüssel (g<id>), sonst 
 });
 
 test("device-file/:key/rack-link: general_devices ohne Verknüpfung liefert { linked: null }", async () => {
-  const pool = fakePool([[/FROM general_devices/, [{ linked_device_id: "" }]]]);
+  const pool = fakePool([[/FROM general_devices/, [{ linked_device_id: "" }]], [/FROM connections/, []]]);
   const app = fakeApp();
   register(app, { pool });
   const res = mockRes();
   await app.routes.get["/api/customers/:id/device-file/:key/rack-link"]({ params: { id: "7", key: "g2" } }, res);
-  assert.deepEqual(res.body, { linked: null });
+  assert.deepEqual(res.body, { linked: null, plugged: [] });
 });
 
 test("device-file/:key/rack-link: verknüpftes Schrankgerät liefert Schrank/HE/know_url", async () => {
   const pool = fakePool([
     [/FROM general_devices/, [{ linked_device_id: "9" }]],
+    [/FROM connections/, []],
     [/FROM devices d JOIN racks/, [{ id: 9, name: "FW-01", position_u: 3, height_u: 1, know_url: "https://know.test/fw", rack_id: 1, rack_name: "Serverschrank" }]],
   ]);
   const app = fakeApp();

@@ -11,6 +11,7 @@
 "use strict";
 
 const trash = require("./trash");
+const cableLog = require("./lib/cable-log");
 const R = require("./public/racks-room");
 
 class RoomError extends Error {
@@ -160,8 +161,8 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     )).rows : [];
     const connections = deviceIds.length ? (await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note,
-              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color
-         FROM connections conn
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color, ${cableLog.END_COLUMNS("conn")}
+         FROM connections conn ${cableLog.END_JOIN("conn")}
         WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))
            OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))`,
       [deviceIds]

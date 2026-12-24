@@ -23,7 +23,7 @@ async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
     return;
   }
   // Kabel zwischen zwei gezeigten Schränken stehen in beiden Antworten.
-  const connections = [...new Map(answers.flatMap((a) => a.connections).map((c) => [c.id, c])).values()];
+  const connections = window.dokuRackPatch.withOutsideEnds([...new Map(answers.flatMap((a) => a.connections).map((c) => [c.id, c])).values()]);
   const [info] = await Promise.all([
     // Standorte und übrige Schränke für „In einen Raum legen“; fehlt die Antwort, fehlt nur dieser Eintrag.
     api(`/api/customers/${customerId}`).catch(() => ({ racks: [], locations: [] })),

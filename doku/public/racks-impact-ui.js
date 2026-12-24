@@ -27,7 +27,7 @@ async function rackHostedOn(result) {
 function rackImpactGroupsHtml(r) {
   const I = window.dokuRackImpact;
   const own = patchUi.graph.devices.get(r.device.id)?.rack_id;
-  const line = (x) => `<li><strong>${escapeHtml(x.name)}</strong> <span class="muted">${escapeHtml([TYPE_LABELS[x.type] || x.type, x.via, x.rackId === own ? "" : `Schrank ${x.rack}`].filter(Boolean).join(" · "))}</span></li>`;
+  const line = (x) => `<li><strong>${escapeHtml(x.name)}</strong> <span class="muted">${escapeHtml([x.type === "outside" ? "nicht im Schrank" : TYPE_LABELS[x.type] || x.type, x.via, x.rack && x.rackId !== own ? `Schrank ${x.rack}` : ""].filter(Boolean).join(" · "))}</span></li>`;
   const group = (title, n, body) => (n ? `<section><h3>${title} <span class="chip-count">${n}</span></h3>${body}</section>` : "");
   const list = (rows) => `<ul class="impact-list">${rows.map(line).join("")}</ul>`;
   const leaves = I.leafGroups(r.leaves).map((x) => `<li><strong>${escapeHtml(x.title)}</strong> <span class="muted">${escapeHtml(x.items.join(", "))}</span></li>`);

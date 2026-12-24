@@ -534,11 +534,15 @@ module.exports = function register(app, deps) {
   // rack elevation) — used to populate the "Server/Gerät"-Dropdown on a user entry
   // (it_users.linked_general_device_id) without fetching/decrypting every device's full row (which
   // the plain GET /api/customers/:id/general-devices route above already does, for the record-list
-  // table itself).
+  // table itself). Typ, IP und Ort dazu: „Gerät außerhalb anschließen“ (public/racks-outside-ui.js) unterscheidet damit Geräte
+  // gleichen Namens; in_rack = steckt selbst in einem Schrank.
   app.get("/api/customers/:id/general-devices-list", async (req, res) => {
-    const { rows } = await pool.query(`SELECT id, name FROM general_devices WHERE customer_id = $1 ORDER BY name`, [
-      req.params.id,
-    ]);
+    const { rows } = await pool.query(
+      `SELECT g.id, g.name, g.geraetetyp, g.ip_adresse, g.standort, COALESCE(l.name, '') AS location_name,
+              EXISTS (SELECT 1 FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.id::text = g.linked_device_id AND r.customer_id = g.customer_id) AS in_rack
+         FROM general_devices g LEFT JOIN locations l ON l.id = g.location_id WHERE g.customer_id = $1 ORDER BY g.name`,
+      [req.params.id]
+    );
     res.json({ items: rows });
   });
 

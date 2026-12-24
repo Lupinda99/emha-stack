@@ -46,11 +46,21 @@ const intOf = (v) => {
 const portListText = (names) => (names.length > 6 ? `${names.slice(0, 5).join(", ")} … (${names.length} Anschlüsse)` : names.join(", "));
 
 const CONN_FIELDS = ["port_a_id", "port_b_id", "vlan", "cable_type", "speed", "note", "trunk", "tagged_vlans", "purpose", "length_cm", "cable_color"];
+const END_FIELDS = ["end_device_id", "end_name", "end_room"]; // Gerät außerhalb des Schranks statt port_b_id
+
+// Angaben zu einem Gerät außerhalb des Schranks (racks-patch.js outsideEndFrom) gegen das Inventar des Kunden auflösen. Ein genannter
+// Name gilt, wenn es das Inventargerät nicht mehr gibt (Rückgängig); ohne Namen ist es ein 404 – unbekannt und fremd gleich.
+async function resolveOutsideEnd(db, customerId, end) {
+  if (!end.end_device_id) return end;
+  const { rows } = await db.query(`SELECT name FROM general_devices WHERE id = $1 AND customer_id = $2 FOR KEY SHARE`, [end.end_device_id, customerId]);
+  if (!rows.length && !end.end_name) throw new PatchError(404, "Dieses Gerät gibt es im Inventar nicht (mehr).");
+  return rows.length ? { ...end, end_name: (rows[0].name || end.end_name || "Gerät ohne Namen").slice(0, P.LIMITS.endName) } : { ...end, end_device_id: null };
+}
 
 // --- Rückgängig-Nachweis --------------------------------------------------------------------------------------------
 const UNDO_KEY = crypto.randomBytes(32);
 const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const connState = (c) => crypto.createHash("sha256").update(JSON.stringify(CONN_FIELDS.map((f) => (c[f] === undefined ? null : c[f])))).digest("base64url");
+const connState = (c) => crypto.createHash("sha256").update(JSON.stringify([...CONN_FIELDS, ...END_FIELDS].map((f) => (c[f] === undefined ? null : c[f])))).digest("base64url");
 const sign = (data) => crypto.createHmac("sha256", UNDO_KEY).update(data).digest("base64url");
 function undoToken(kind, conn, actor, session) {
   if (!session) return undefined;
@@ -107,8 +117,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         [customerId]
       ),
       () => db.query(
-        `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note
+        `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note,
+                ${cableLog.END_COLUMNS("c")}
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+           ${cableLog.END_JOIN("c")}
           WHERE r.customer_id = $1 ORDER BY c.id`,
         [customerId]
       ),
@@ -193,15 +205,18 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const at = `Schritt ${i + 1}: `;
     if (o.op === "connect") {
       const a = intOf(o.port_a_id);
-      const b = intOf(o.port_b_id);
-      if (!a || !b) throw new PatchError(400, `${at}Ungültige Ports.`);
+      // Statt eines zweiten Anschlusses: `end` = Gerät, das in keinem Schrank hängt.
+      const end = o.end ? P.outsideEndFrom(o.end) : null;
+      const b = end ? null : intOf(o.port_b_id);
+      if (!a || (!b && !end)) throw new PatchError(400, `${at}Ungültige Ports.`);
+      if (end && end.error) throw new PatchError(400, at + end.error);
       const defaults = P.cableDefaultsFrom(o);
       if (defaults.error) throw new PatchError(400, at + defaults.error);
       const vlanRes = vlanFrom(o.vlan);
       if (vlanRes.error) throw new PatchError(400, `${at}${vlanRes.error}.`);
       const text = (v, max) => String(v || "").trim().slice(0, max);
       return {
-        op: "connect", a, b, raw: o, vlan: vlanRes.value, ...defaults,
+        op: "connect", a, b, end, raw: o, vlan: vlanRes.value, ...defaults,
         speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? parseVlanList(o.tagged_vlans).slice(0, 500) : "",
         // Anschlüsse, deren Reservierung die Oberfläche schon genannt hat („Kabel stecken“ am reservierten Anschluss): nicht noch einmal fragen.
         reserved: (Array.isArray(o.reserved) ? o.reserved : []).slice(0, 2).map(intOf).filter(Boolean),
@@ -267,17 +282,20 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         if (o.op === "move") portIds.push(o.from, o.to);
       }
       for (const c of connRows) portIds.push(c.port_a_id, c.port_b_id);
-      const ports = await lockPorts(client, customerId, portIds);
+      const ports = await lockPorts(client, customerId, portIds.filter(Boolean));
+      for (const o of ops) if (o.end) o.end = await resolveOutsideEnd(client, customerId, o.end);
       // Verbindungen nach der Sperre frisch lesen (zwischen erstem Lesen und Sperre getrennt?).
       const { rows: fresh } = await client.query(
         `SELECT * FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[]) OR id = ANY($2::int[])`,
         [[...ports.keys()], connIds]
       );
       const conns = new Map(fresh.map((c) => [c.id, c]));
+      // Geräte außerhalb des Schranks: das Ende ohne Anschluss, für Meldungen und Verlauf.
+      const outside = await cableLog.outsideEnds(client, fresh);
       const busy = new Map();
       for (const c of fresh) {
         busy.set(c.port_a_id, c.id);
-        busy.set(c.port_b_id, c.id);
+        if (c.port_b_id) busy.set(c.port_b_id, c.id);
       }
       const portOf = (id) => {
         const p = ports.get(id);
@@ -290,8 +308,12 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         const c = conns.get(cid);
         const other = c ? (c.port_a_id === id ? c.port_b_id : c.port_a_id) : null;
         const o = other ? ports.get(other) : null;
-        return `${ports.get(id).text} ist schon belegt${o ? ` (→ ${o.text})` : ""}.`;
+        const to = o ? o.text : outside.has(cid) ? cableLog.endText(outside.get(cid)) : "";
+        return `${ports.get(id).text} ist schon belegt${to ? ` (→ ${to})` : ""}.`;
       };
+      // Gerät außerhalb: passt an jeden Anschluss, belegt nur diesen einen.
+      const farSide = (p) => ({ portId: null, deviceId: null, kind: p.kind, patch: false, customerId: p.customer_id, busy: "" });
+      const textOf = (c, id) => (id ? ports.get(id).text : cableLog.endText(outside.get(c.id)));
       const info = (p) => ({
         portId: p.id, deviceId: p.device_id, kind: p.kind, patch: p.type === "patchpanel", customerId: p.customer_id, text: p.text, mark: p.mark, markNote: p.mark_note,
       });
@@ -303,10 +325,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         const at = ops.length > 1 ? `Schritt ${i + 1}: ` : "";
         if (o.op === "connect") {
           const pa = portOf(o.a);
-          const pb = portOf(o.b);
+          const pb = o.b ? portOf(o.b) : null;
           const end = (p) => ({ ...info(p), busy: busyText(p.id), ...(p.mark === "reserviert" && o.reserved.includes(p.id) ? { mark: "" } : {}) });
-          const res = P.checkConnect(end(pa), end(pb));
-          const extras = rackModel.connectionExtrasFrom(o.raw, {}, [pa.kind, pb.kind]);
+          const res = P.checkConnect(end(pa), pb ? end(pb) : farSide(pa));
+          const extras = rackModel.connectionExtrasFrom(o.raw, {}, [pa.kind, (pb || pa).kind]);
           // Sagt die Prüfung schon, was nicht geht (z. B. Strom an Daten), nicht noch einmal mit anderen Worten (Live-Prüfung 2026-12-21).
           if (extras.error) { if (!res.errors.length) res.errors.push(extras.error); }
           else Object.assign(o, extras);
@@ -314,13 +336,13 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           res.warnings.forEach((t) => warnings.push(at + t));
           if (!res.errors.length) {
             busy.set(o.a, -1 - i);
-            busy.set(o.b, -1 - i);
+            if (o.b) busy.set(o.b, -1 - i);
           }
         } else {
           const c = conns.get(o.id);
           if (!c) throw new PatchError(404, "Verbindung nicht gefunden (inzwischen getrennt?). Bitte neu laden.");
           // Zwischen erstem Lesen und Sperre umgesteckt: der neue Port ist nicht gesperrt (K5).
-          if (!ports.has(c.port_a_id) || !ports.has(c.port_b_id)) {
+          if (!ports.has(c.port_a_id) || (c.port_b_id && !ports.has(c.port_b_id))) {
             throw new PatchError(409, "Die Verbindung wurde gerade umgesteckt. Bitte neu laden.");
           }
           if (busy.get(c.port_a_id) !== c.id) {
@@ -328,7 +350,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
             return;
           }
           portOf(c.port_a_id);
-          portOf(c.port_b_id);
+          if (c.port_b_id) portOf(c.port_b_id);
           // Rückgängig (W3): nur mit gültigem Nachweis aus dieser Sitzung und nur, solange die Verbindung unverändert ist.
           if (o.token) {
             const t = readUndoToken(o.token);
@@ -338,7 +360,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
               return;
             }
             if (t.a !== c.port_a_id || t.b !== c.port_b_id || t.h !== connState(c)) {
-              problems.push(`${at}Die Verbindung ${ports.get(c.port_a_id).text} ↔ ${ports.get(c.port_b_id).text} wurde inzwischen geändert (umgesteckt oder bearbeitet, siehe Verlauf). Rückgängig würde diese Änderung überschreiben und ist deshalb gesperrt.`);
+              problems.push(`${at}Die Verbindung ${textOf(c, c.port_a_id)} ↔ ${textOf(c, c.port_b_id)} wurde inzwischen geändert (umgesteckt oder bearbeitet, siehe Verlauf). Rückgängig würde diese Änderung überschreiben und ist deshalb gesperrt.`);
               return;
             }
             o.undoOk = true;
@@ -353,10 +375,9 @@ module.exports = function registerRackPatchRoutes(app, deps) {
             return;
           }
           const keep = c.port_a_id === o.from ? c.port_b_id : c.port_a_id;
-          const pk = portOf(keep);
           const pt = portOf(o.to);
           // Das stehende Ende steckt schon: seine Markierung zählt hier nicht.
-          const res = P.checkConnect({ ...info(pk), busy: "", mark: "" }, { ...info(pt), busy: busyText(o.to) });
+          const res = P.checkConnect({ ...(keep ? info(portOf(keep)) : farSide(portOf(o.from))), busy: "", mark: "" }, { ...info(pt), busy: busyText(o.to) });
           res.errors.forEach((t) => problems.push(at + t));
           res.warnings.forEach((t) => warnings.push(at + t));
           busy.delete(o.from);
@@ -374,12 +395,14 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       results = [];
       undo = [];
       // Name mit Anschluss, Detail mit Schrank: so sagt der Verlauf hinterher, was wo gesteckt war.
-      const pairName = (a, b) => cableLog.cableName(ports.get(a).end, ports.get(b).end);
-      const detail = (a, b, more) => cableLog.cableDetail(ports.get(a).end, ports.get(b).end, more);
+      // `far` = Kabel ohne zweiten Anschluss: das Gerät außerhalb.
+      const endOf = (id, far) => (id ? ports.get(id).end : far);
+      const pairName = (a, b, far) => cableLog.cableName(endOf(a), endOf(b, far));
+      const detail = (a, b, more, far) => cableLog.cableDetail(endOf(a), endOf(b, far), more);
       // Ein Kabel an einem reservierten Anschluss löst die Reservierung ein. Rückgabe { text, marks }: Zusatz für den Verlauf und
       // was ein Rückgängig wieder einträgt.
       const redeem = async (...ids) => {
-        const hit = ids.map((id) => ports.get(id)).filter((p) => p.mark === "reserviert");
+        const hit = ids.filter(Boolean).map((id) => ports.get(id)).filter((p) => p.mark === "reserviert");
         if (!hit.length) return { text: "", marks: undefined };
         await client.query(`UPDATE ports SET mark = '', mark_note = '' WHERE id = ANY($1::int[])`, [hit.map((p) => p.id)]);
         const marks = hit.map((p) => ({ port_id: p.id, note: p.mark_note }));
@@ -395,28 +418,33 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       };
       for (const o of ops) {
         if (o.op === "connect") {
+          const e = o.end || { end_device_id: null, end_name: "", end_room: "" };
           const { rows } = await client.query(
-            `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-            [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color]
+            `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color,
+                                      end_device_id, end_name, end_room)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+            [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color, e.end_device_id, e.end_name, e.end_room]
           );
+          const far = o.end ? cableLog.outsideEnd(e) : null;
           results.push({ op: "connect", connection: rows[0] });
           const kept = await redeem(o.a, o.b);
           undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session), marks: kept.marks });
-          audits.push({ entityName: pairName(o.a, o.b), action: "created", detail: detail(o.a, o.b, [label, kept.text].filter(Boolean).join(" · ")) });
+          audits.push({ entityName: pairName(o.a, o.b, far), action: "created", detail: detail(o.a, o.b, [label, kept.text].filter(Boolean).join(" · "), far) });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
+          const far = outside.get(c.id);
           // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
           await trash.moveToTrash(client, {
-            table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id),
+            table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id, far),
           });
           const fresh = !!o.undoOk;
           await reserveAgain(o, [c.port_a_id, c.port_b_id]);
           results.push({ op: "disconnect", id: c.id });
           const back = { op: "connect" };
           for (const f of CONN_FIELDS) back[f] = c[f];
+          if (!c.port_b_id) back.end = { device_id: c.end_device_id, name: c.end_name, room: c.end_room };
           undo.unshift(back);
-          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id), action: "deleted", detail: detail(c.port_a_id, c.port_b_id, fresh ? "Rückgängig gemacht" : "") });
+          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id, far), action: "deleted", detail: detail(c.port_a_id, c.port_b_id, fresh ? "Rückgängig gemacht" : "", far) });
         } else {
           const c = o.conn;
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
@@ -425,7 +453,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           await reserveAgain(o, [o.from]);
           const kept = await redeem(o.to);
           undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session), marks: kept.marks });
-          audits.push({ entityName: pairName(o.keep, o.to), action: "updated", detail: detail(o.keep, o.to, [`Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`, kept.text].filter(Boolean).join(" · ")) });
+          const far = outside.get(c.id);
+          // Ein Gerät außerhalb steht immer hinten, sein Anschluss im Schrank vorn.
+          const [x, y] = o.keep ? [o.keep, o.to] : [o.to, null];
+          audits.push({ entityName: pairName(x, y, far), action: "updated", detail: detail(x, y, [`Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`, kept.text].filter(Boolean).join(" · "), far) });
         }
       }
       await client.query("COMMIT");
@@ -701,7 +732,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     res.send("\ufeff" + lines.join("\r\n") + "\r\n");
   });
 
-  return { patchData };
+  return { patchData, resolveOutsideEnd };
 };
 
 // Nur für Tests ohne Datenbank (Rückgängig-Nachweis, Kennungen).

@@ -32,6 +32,27 @@ async function describePorts(db, portIds) {
   return new Map(rows.map((r) => [r.id, { device: r.device_name, port: names.get(r.id), rack: r.rack_name }]));
 }
 
+// Kabel zu einem Gerät, das in keinem Schrank hängt (connections.port_b_id leer, Migration 202612241500): Name und Raum statt Anschluss.
+// SQL-Bausteine für das ferne Ende – ein Inventargerät heißt, wie es heute heißt. `c` = Alias von connections.
+const END_JOIN = (c) => `LEFT JOIN general_devices eg ON eg.id = ${c}.end_device_id`;
+const END_COLUMNS = (c) => `${c}.end_device_id, COALESCE(NULLIF(eg.name, ''), ${c}.end_name) AS end_name, ${c}.end_room`;
+const outsideEnd = (conn) => ({ device: conn.end_name, port: conn.end_room ? `(${conn.end_room})` : "", rack: "" });
+
+// Ferne Enden solcher Kabel: Map connection_id → { device, port, rack }.
+async function outsideEnds(db, conns) {
+  const list = conns.filter((c) => !c.port_b_id);
+  const ids = [...new Set(list.map((c) => c.end_device_id).filter(Boolean))];
+  const { rows } = ids.length ? await db.query(`SELECT id, name FROM general_devices WHERE id = ANY($1::int[]) AND name <> ''`, [ids]) : { rows: [] };
+  const names = new Map(rows.map((g) => [g.id, g.name]));
+  return new Map(list.map((c) => [c.id, outsideEnd({ ...c, end_name: names.get(c.end_device_id) || c.end_name })]));
+}
+
+// Beide Enden eines Kabels (Zeile aus connections): [a, b].
+async function describeCable(db, conn) {
+  const [ports, outside] = [await describePorts(db, [conn.port_a_id, conn.port_b_id]), await outsideEnds(db, [conn])];
+  return [ports.get(conn.port_a_id), outside.get(conn.id) || ports.get(conn.port_b_id)];
+}
+
 // Ein Ende: „B Port 7“; leer, wenn es den Port inzwischen nicht mehr gibt.
 const endText = (e) => (e ? [e.device, e.port].filter(Boolean).join(" ") : "");
 // „B Port 7 ↔ Aruba 1960 PoE Port 21“
@@ -47,4 +68,4 @@ const cableDetail = (a, b, more) => [more, cablePlace(a, b)].filter(Boolean).joi
 // diesem Schrank“ (Suche im Verlauf) die Einträge.
 const inRack = (rackName, more) => [more, rackName ? `Schrank ${rackName}` : ""].filter(Boolean).join(" · ");
 
-module.exports = { portNames, describePorts, endText, cableName, cablePlace, cableDetail, inRack };
+module.exports = { portNames, describePorts, END_JOIN, END_COLUMNS, outsideEnd, outsideEnds, describeCable, endText, cableName, cablePlace, cableDetail, inRack };

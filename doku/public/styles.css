@@ -654,8 +654,11 @@
 .rack-link { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 28px; padding: 2px var(--space-2); border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .rack-link:hover, .rack-link.is-hover, .rack-link:focus-visible { background: var(--accent-wash-strong); }
 .rack-link.is-selected { background: var(--accent-wash-strong); font-weight: var(--fw-medium); }
+/* Geräte außerhalb: rechts steht ein Name statt einer Portnummer. */
+.rack-links.is-outside { grid-template-columns: minmax(1.75rem, max-content) auto fit-content(65%) minmax(0, 1fr); }
 .rack-link-from, .rack-link-to { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
 .rack-link-from { text-align: right; }
+.is-outside .rack-link-to { min-width: 0; overflow: hidden; font-family: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .rack-link-arrow { padding-inline: var(--space-1-5); color: var(--muted); }
 .rack-link-facts { min-width: 0; overflow: hidden; padding-left: var(--space-3); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); text-overflow: ellipsis; white-space: nowrap; }
 .rack-link-detail { grid-column: 1 / -1; margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-left: 3px solid var(--warn-fill); font-size: var(--fs-sm); }

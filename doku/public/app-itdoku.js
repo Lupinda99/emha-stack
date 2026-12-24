@@ -156,10 +156,7 @@ async function renderConnections(customerId, opts = {}) {
             <td>${escapeHtml(c.device_a_name)}</td>
             <td class="mono">${escapeHtml(connPortText(c, "a"))}</td>
             <td>${escapeHtml(c.port_a_label || "")}</td>
-            <td>${escapeHtml(c.rack_b_name)}</td>
-            <td>${escapeHtml(c.device_b_name)}</td>
-            <td class="mono">${escapeHtml(connPortText(c, "b"))}</td>
-            <td>${escapeHtml(c.port_b_label || "")}</td>
+            ${connFarCells(c).map((text, i) => `<td${i === 2 ? ' class="mono"' : ""}>${escapeHtml(text)}</td>`).join("")}
             <td>${
               c.trunk
                 ? `<span class="vlan-tag">Trunk ${c.vlan || "—"}</span>${

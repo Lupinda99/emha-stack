@@ -129,11 +129,12 @@ const TABLE_META = {
       { column: "shelf_id", table: "devices", nullable: true, message: "Der Fachboden dieses Geräts liegt im Papierkorb oder fehlt. Bitte zuerst den Fachboden wiederherstellen." },
     ],
   },
+  // Kabel zu einem Gerät außerhalb des Schranks haben nur einen Anschluss (port_b_id leer); fehlt inzwischen das Inventargerät, bleibt der Name.
   connections: {
-    nameField: null, relationType: null, taggable: null, fkRefs: [], textRefs: [],
+    nameField: null, relationType: null, taggable: null, fkRefs: [{ column: "end_device_id", table: "general_devices" }], textRefs: [],
     requiredRefs: [
       { column: "port_a_id", table: "ports", message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
-      { column: "port_b_id", table: "ports", message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
+      { column: "port_b_id", table: "ports", nullable: true, message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
     ],
   },
   // Gebäudeverkabelung (Review 3, W1, 2026-12-21): eine abgenommene Dose oder Strecke hinten am Patchfeld. Eine Strecke
@@ -294,6 +295,20 @@ async function outletsForDevices(client, deviceIds) {
 // nicht per Fremdschlüssel mitgeht (Kanten, Dokument-Links, Anhang-Zeilen der Kinder); was per
 // CASCADE verschwindet, wird nur eingesammelt. `restore` läuft NACH dem Einfügen der Hauptzeile.
 const CHILDREN = {
+  // Kabel, die direkt zu diesem Inventargerät gehen (connections.end_device_id wird beim Löschen leer), finden es danach wieder.
+  general_devices: {
+    async collect(client, id) {
+      const { rows } = await client.query(`SELECT id FROM connections WHERE end_device_id = $1 ORDER BY id`, [id]);
+      return { cables: rows.map((r) => r.id) };
+    },
+    async restore(client, children, { recordId }) {
+      const ids = (children.cables || []).map(Number);
+      if (ids.length) await client.query(`UPDATE connections SET end_device_id = $1 WHERE id = ANY($2::int[]) AND port_b_id IS NULL AND end_device_id IS NULL`, [recordId, ids]);
+      return [];
+    },
+    counts: (children) => ({ cables: (children.cables || []).length }),
+  },
+
   locations: {
     async collect(client, id) {
       const [overview, wlans, rmmPolicies] = await Promise.all([
@@ -591,19 +606,24 @@ async function restoreConnections(client, connections, portMap, ctx) {
   const skipped = [];
   for (const c of connections) {
     const a = portMap.get(Number(c.port_a_id)) ?? Number(c.port_a_id);
-    const b = portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
+    const b = c.port_b_id == null ? null : portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
     const row = { ...c, port_a_id: a, port_b_id: b };
+    // Gerät außerhalb des Schranks: inzwischen gelöscht oder bei einem anderen Kunden → es bleibt beim Namen.
+    if (row.end_device_id != null) {
+      const { rows } = await client.query(`SELECT 1 FROM general_devices WHERE id = $1 AND customer_id = $2`, [row.end_device_id, ctx.customerId]);
+      if (!rows.length) row.end_device_id = null;
+    }
+    const wanted = [a, b].filter((id) => id !== null);
     const keep = async (why) => {
-      const ends = await cableLog.describePorts(client, [a, b]);
-      const name = [a, b].map((id) => cableLog.endText(ends.get(id)) || "Gegenstelle fehlt").join(" ↔ ");
+      const name = (await cableLog.describeCable(client, row)).map((end) => cableLog.endText(end) || "Gegenstelle fehlt").join(" ↔ ");
       await keepInTrash(client, "connections", row, ctx, name);
       skipped.push(`Verbindung ${name} (${why}, bleibt im Papierkorb)`);
     };
-    const ports = await client.query(`SELECT id, mark FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
-    const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [[a, b]]);
+    const ports = await client.query(`SELECT id, mark FROM ports WHERE id = ANY($1::int[])`, [wanted]);
+    const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [wanted]);
     // Eine Reservierung kam erst nach dem Löschen (sie geht nur an freien Anschlüssen). „Defekt“ kann schon vorher dagestanden haben.
     const held = ports.rows.some((p) => p.mark === "reserviert");
-    if (ports.rows.length !== 2) await keep("ein Anschluss fehlt");
+    if (ports.rows.length !== wanted.length) await keep("ein Anschluss fehlt");
     else if (busy.rows.length > 0) await keep("Port inzwischen belegt");
     else if (held) await keep("Port inzwischen reserviert");
     else await insertKeepingId(client, "connections", row);
@@ -1189,10 +1209,8 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
   // diesem Schrank“ auch das Zurückholen findet. Fehlt die Angabe, fehlt sie nur im Verlauf.
   async function rackPlace({ table_name: table, record_id: id }) {
     if (table === "connections") {
-      const { rows: [c] } = await pool.query(`SELECT port_a_id, port_b_id FROM connections WHERE id = $1`, [id]);
-      if (!c) return "";
-      const ends = await cableLog.describePorts(pool, [c.port_a_id, c.port_b_id]);
-      return cableLog.cablePlace(ends.get(c.port_a_id), ends.get(c.port_b_id));
+      const { rows: [c] } = await pool.query(`SELECT id, port_a_id, port_b_id, end_device_id, end_name, end_room FROM connections WHERE id = $1`, [id]);
+      return c ? cableLog.cablePlace(...(await cableLog.describeCable(pool, c))) : "";
     }
     const from = {
       devices: `devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = $1`,

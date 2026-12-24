@@ -94,6 +94,8 @@ const CONNECTION_FIELD_LABELS = {
   cable_type: "Kabeltyp",
   note: "Notiz",
   cable_color: "Kabelfarbe",
+  end_name: "Gerät",
+  end_room: "Raum/Ort",
 };
 
 // Gemeinsame Prüfung für VLAN-Angaben (Anlegen und Ändern einer Verbindung).
@@ -452,8 +454,8 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const connectionsRes = await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
-              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color
-       FROM connections conn
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color, ${cableLog.END_COLUMNS("conn")}
+       FROM connections conn ${cableLog.END_JOIN("conn")}
        WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1))
           OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1))`,
       [deviceIds.length > 0 ? deviceIds : [0]]
@@ -1035,12 +1037,12 @@ module.exports = function registerRackRoutes(app, deps) {
         const nrs = belegt.map((r) => r.port_number);
         // Mit Gegenstelle: „An FON 1 hängt noch ein Kabel zu „RC100“ (LAN 1)“ — Namen wie am Gerät (Modell), nicht Nummern.
         const { rows: ends } = await pool.query(
-          `SELECT p.id, pd.name AS peer_device, pp.port_number AS peer_number, pp.kind AS peer_kind, pd.library_model AS peer_model, pp.label AS peer_label,
+          `SELECT p.id, ${cableLog.END_COLUMNS("c")}, pd.name AS peer_device, pp.port_number AS peer_number, pp.kind AS peer_kind, pd.library_model AS peer_model, pp.label AS peer_label,
                   (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal
              FROM ports p
-             JOIN connections c ON c.port_a_id = p.id OR c.port_b_id = p.id
-             JOIN ports pp ON pp.id = CASE WHEN c.port_a_id = p.id THEN c.port_b_id ELSE c.port_a_id END
-             JOIN devices pd ON pd.id = pp.device_id
+             JOIN connections c ON c.port_a_id = p.id OR c.port_b_id = p.id ${cableLog.END_JOIN("c")}
+             LEFT JOIN ports pp ON pp.id = CASE WHEN c.port_a_id = p.id THEN c.port_b_id ELSE c.port_a_id END
+             LEFT JOIN devices pd ON pd.id = pp.device_id
             WHERE p.id = ANY($1)
             ORDER BY p.port_number`,
           [dropped.map((p) => p.id)]
@@ -1050,8 +1052,10 @@ module.exports = function registerRackRoutes(app, deps) {
         const withLabel = (text, label) => (label && label !== text ? `${text} „${label}“` : text);
         const parts = ends.map((e) => {
           const own = existingPorts.find((x) => x.id === e.id);
+          const name = withLabel(rackModel.portDisplay(own, self), own && own.label);
+          if (!e.peer_device) return { own: name, peer: `„${rackPatch.outsideText(e)}“` };
           const peer = rackModel.peerPortText(e.peer_kind, e.peer_number, e.peer_ordinal, e.peer_model);
-          return { own: withLabel(rackModel.portDisplay(own, self), own && own.label), peer: `„${e.peer_device}“ (${withLabel(peer, e.peer_label)})` };
+          return { own: name, peer: `„${e.peer_device}“ (${withLabel(peer, e.peer_label)})` };
         });
         const modelChange = libraryModel.value !== device.library_model;
         const head = modelChange ? "Modell kann nicht gewechselt werden" : "Anschlüsse lassen sich nicht verringern";
@@ -1444,12 +1448,12 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const { rows } = await pool.query(
       `SELECT p.id, p.port_number AS nr, p.kind, p.label, p.mark, p.mark_note,
-              conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm, conn.cable_color,
+              conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm, conn.cable_color, ${cableLog.END_COLUMNS("conn")},
               pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind, pd.library_model AS peer_model,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal,
               pd.name AS peer_device, pr.name AS peer_rack
          FROM ports p
-         LEFT JOIN connections conn ON conn.port_a_id = p.id OR conn.port_b_id = p.id
+         LEFT JOIN connections conn ON conn.port_a_id = p.id OR conn.port_b_id = p.id ${cableLog.END_JOIN("conn")}
          LEFT JOIN ports pp ON pp.id = CASE WHEN conn.port_a_id = p.id THEN conn.port_b_id ELSE conn.port_a_id END
          LEFT JOIN devices pd ON pd.id = pp.device_id
          LEFT JOIN racks pr ON pr.id = pd.rack_id
@@ -1469,13 +1473,15 @@ module.exports = function registerRackRoutes(app, deps) {
         label: p.label,
         mark: p.mark,
         mark_note: p.mark_note,
-        peer: p.peer_port === null || p.peer_port === undefined
+        peer: p.end_name
+          ? { outside: true, device: p.end_name, room: p.end_room }
+          : p.peer_port === null || p.peer_port === undefined
           ? null
           : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, kind: p.peer_kind, ordinal: p.peer_ordinal, label: p.peer_label, model: p.peer_model },
         vlan: p.vlan === undefined ? null : p.vlan,
         speed: p.speed || "",
         cable_type: p.cable_type || "",
-        purpose: p.peer_port === null || p.peer_port === undefined ? "" : rackModel.effectivePurpose(p),
+        purpose: !p.end_name && (p.peer_port === null || p.peer_port === undefined) ? "" : rackModel.effectivePurpose(p),
         length_cm: p.length_cm === undefined ? null : p.length_cm,
         cable_color: p.cable_color || "",
       })),
@@ -1683,7 +1689,7 @@ module.exports = function registerRackRoutes(app, deps) {
          FROM connections conn
          JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id
          JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
-         JOIN ports pb ON pb.id = conn.port_b_id
+         LEFT JOIN ports pb ON pb.id = conn.port_b_id
         WHERE conn.id = $1`,
       [req.params.id]
     );
@@ -1691,7 +1697,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const before = found[0];
     const b = req.body || {};
 
-    const extras = rackModel.connectionExtrasFrom(b, before, [before.kind_a, before.kind_b]);
+    const extras = rackModel.connectionExtrasFrom(b, before, [before.kind_a, before.kind_b || before.kind_a]);
     if (extras.error) return res.status(400).json({ error: extras.error });
     const colorRes = rackPatch.cableDefaultsFrom({ cable_color: b.cable_color === undefined ? before.cable_color : b.cable_color });
     if (colorRes.error) return res.status(400).json({ error: colorRes.error });
@@ -1704,6 +1710,18 @@ module.exports = function registerRackRoutes(app, deps) {
     const trunk = b.trunk === undefined ? before.trunk : !!b.trunk;
     let taggedVlans = b.tagged_vlans === undefined ? before.tagged_vlans : parseVlanList(b.tagged_vlans);
     if (!trunk) taggedVlans = "";
+    // Gerät außerhalb des Schranks (racks-patch.js): wohin das Kabel geht, ist hier nur Text und Verweis und lässt sich ändern.
+    let end = before;
+    if (b.end !== undefined && before.port_b_id === null) {
+      end = rackPatch.outsideEndFrom(b.end);
+      if (end.error) return res.status(400).json({ error: end.error });
+      try {
+        end = await patchRoutes.resolveOutsideEnd(pool, before.customer_id, end);
+      } catch (err) {
+        if (!err.status) throw err;
+        return res.status(err.status).json({ error: err.message });
+      }
+    }
     const text = (key, max) => (b[key] === undefined ? before[key] : String(b[key] || "").trim().slice(0, max));
     const next = {
       purpose: extras.purpose,
@@ -1715,18 +1733,19 @@ module.exports = function registerRackRoutes(app, deps) {
       cable_type: text("cable_type", 100),
       note: text("note", 2000),
       cable_color: colorRes.cable_color,
+      end_name: end.end_name,
+      end_room: end.end_room,
     };
 
     const { rows } = await pool.query(
       `UPDATE connections SET purpose = $1, length_cm = $2, vlan = $3, trunk = $4, tagged_vlans = $5,
-                              speed = $6, cable_type = $7, note = $8, cable_color = $9
+                              speed = $6, cable_type = $7, note = $8, cable_color = $9, end_device_id = $11, end_name = $12, end_room = $13
         WHERE id = $10 RETURNING *`,
-      [next.purpose, next.length_cm, next.vlan, next.trunk, next.tagged_vlans, next.speed, next.cable_type, next.note, next.cable_color, before.id]
+      [next.purpose, next.length_cm, next.vlan, next.trunk, next.tagged_vlans, next.speed, next.cable_type, next.note, next.cable_color, before.id, end.end_device_id, next.end_name, next.end_room]
     );
     const changed = Object.keys(CONNECTION_FIELD_LABELS).filter((f) => String(before[f] ?? "") !== String(next[f] ?? ""));
     if (changed.length > 0) {
-      const ends = await cableLog.describePorts(pool, [before.port_a_id, before.port_b_id]);
-      const [endA, endB] = [ends.get(before.port_a_id), ends.get(before.port_b_id)];
+      const [endA, endB] = await cableLog.describeCable(pool, rows[0]);
       await logAudit(pool, {
         customerId: before.customer_id,
         customerName: before.customer_name,
@@ -1742,7 +1761,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
   app.delete("/api/connections/:id", async (req, res) => {
     const ctxRes = await pool.query(
-      `SELECT conn.port_a_id, conn.port_b_id, r.customer_id, c.name AS customer_name
+      `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.end_device_id, conn.end_name, conn.end_room, r.customer_id, c.name AS customer_name
        FROM connections conn
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
        WHERE conn.id = $1`,
@@ -1754,8 +1773,7 @@ module.exports = function registerRackRoutes(app, deps) {
     if (ctxRes.rows.length === 0) return res.status(404).json({ error: "Verbindung nicht gefunden" });
     {
       const ctx = ctxRes.rows[0];
-      const ends = await cableLog.describePorts(pool, [ctx.port_a_id, ctx.port_b_id]);
-      const [a, b] = [ends.get(ctx.port_a_id), ends.get(ctx.port_b_id)];
+      const [a, b] = await cableLog.describeCable(pool, ctx);
       await trash.moveToTrashTx(pool, {
         table: "connections", id: req.params.id, customerId: ctx.customer_id, actor: currentUser(req),
         displayName: cableLog.cableName(a, b),
@@ -1782,10 +1800,11 @@ module.exports = function registerRackRoutes(app, deps) {
               da.id AS device_a_id, da.name AS device_a_name, da.library_model AS device_a_model, ra.id AS rack_a_id, ra.name AS rack_a_name,
               pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label, pb.kind AS port_b_kind,
               (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pb.device_id AND px.kind = pb.kind AND px.port_number <= pb.port_number) AS port_b_ordinal,
-              db.id AS device_b_id, db.name AS device_b_name, db.library_model AS device_b_model, rb.id AS rack_b_id, rb.name AS rack_b_name
-       FROM connections conn
+              db.id AS device_b_id, db.name AS device_b_name, db.library_model AS device_b_model, rb.id AS rack_b_id, rb.name AS rack_b_name,
+              ${cableLog.END_COLUMNS("conn")}
+       FROM connections conn ${cableLog.END_JOIN("conn")}
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
-       JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id JOIN racks rb ON rb.id = db.rack_id
+       LEFT JOIN ports pb ON pb.id = conn.port_b_id LEFT JOIN devices db ON db.id = pb.device_id LEFT JOIN racks rb ON rb.id = db.rack_id
        WHERE ra.customer_id = $1
        ORDER BY conn.created_at DESC`,
       [req.params.id]

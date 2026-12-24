@@ -38,6 +38,11 @@ let rackPeerIndex = new Map();
 function buildRackPeerIndex(connections) {
   rackPeerIndex = new Map();
   for (const c of connections || []) {
+    // Kabel zu einem Gerät, das in keinem Schrank hängt: kein Anschluss am anderen Ende, sondern Name und Raum.
+    if (window.dokuRackPatch.isOutside(c)) {
+      rackPeerIndex.set(c.port_a_id, { id: null, outside: true, rack: "", device: c.end_name, room: c.end_room, label: "" });
+      continue;
+    }
     rackPeerIndex.set(c.port_a_id, {
       id: c.port_b_id,
       rack: c.rack_b_name,
@@ -67,6 +72,7 @@ function rackPeerFor(portId) {
 function rackPeerText(portId) {
   const peer = rackPeerFor(portId);
   if (!peer) return "";
+  if (peer.outside) return window.dokuRackPatch.outsideText({ end_name: peer.device, end_room: peer.room });
   const text = peer.portText || `Port ${peer.port}`;
   return `${peer.rack} / ${peer.device}, ${text}${peer.label && peer.label !== text ? ` (${peer.label})` : ""}`;
 }
@@ -333,6 +339,7 @@ async function openRackTargetPicker(customerId, opts) {
 
 // Gegenstelle einer Patchlisten-Zeile: Schrank / Gerät, Anschluss (Name am Gerät), Beschriftung nur wenn sie etwas Eigenes sagt.
 function patchPeerText(peer) {
+  if (peer.outside) return window.dokuRackPatch.outsideText({ end_name: peer.device, end_room: peer.room });
   const text = window.dokuRackModel.peerPortText(peer.kind, peer.port, peer.ordinal, peer.model);
   return `${peer.rack} / ${peer.device}, ${text}${peer.label && peer.label !== text ? " (" + peer.label + ")" : ""}`;
 }
@@ -442,6 +449,13 @@ function connPortText(c, side) {
   return window.dokuRackModel.peerPortText(c[`port_${side}_kind`], c[`port_${side}_number`], c[`port_${side}_ordinal`], c[`device_${side}_model`]);
 }
 
+// Schrank, Gerät, Port und Beschriftung am anderen Ende; bei einem Gerät außerhalb der Schränke steht statt der Beschriftung sein Raum.
+function connFarCells(c) {
+  return window.dokuRackPatch.isOutside(c)
+    ? ["außerhalb", c.end_name, "", c.end_room || ""]
+    : [c.rack_b_name, c.device_b_name, connPortText(c, "b"), c.port_b_label || ""];
+}
+
 function connectionsCsvText(connections) {
   const header = [
     "Schrank A", "Gerät A", "Port A", "Beschriftung A",
@@ -453,7 +467,7 @@ function connectionsCsvText(connections) {
     lines.push(
       [
         c.rack_a_name, c.device_a_name, connPortText(c, "a"), c.port_a_label || "",
-        c.rack_b_name, c.device_b_name, connPortText(c, "b"), c.port_b_label || "",
+        ...connFarCells(c),
         connectionVlanText(c), c.speed || "", c.cable_type || "", c.note || "",
       ]
         .map(rackCsvCell)
