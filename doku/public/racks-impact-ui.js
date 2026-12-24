@@ -3,6 +3,7 @@
 // Zeichnung, „Text kopieren“ gibt es zum Weitergeben. Gerechnet wird in racks-impact.js, gespeichert wird nichts.
 
 let rackImpactId = null; // Gerät, dessen Ausfall die Zeichnung gerade zeigt
+let rackImpactHosted = []; // was laut Inventar darauf läuft (Dialog → Zeile über dem Schrank)
 
 const rackImpactNow = () => (rackImpactId === null || !patchUi.graph ? null : window.dokuRackImpact.impactOf(patchUi.graph, rackImpactId));
 
@@ -60,17 +61,25 @@ function openRackImpactDialog(deviceId, ctx) {
   document.getElementById("ri-copy").addEventListener("click", (ev) => stackCopy(ev.currentTarget, I.impactText(r, hosted), { announce: "Liste kopiert", iconSize: 14 }));
   document.getElementById("ri-show")?.addEventListener("click", () => {
     rackImpactId = deviceId;
+    rackImpactHosted = hosted;
     closeDialog();
     ctx.redraw();
     view.querySelector("[data-impact-clear]")?.focus({ preventScroll: true });
   });
-  const slot = dialogContent.querySelector("[data-impact-hosted]");
-  rackHostedOn(r).then((list) => {
+  rackImpactAddHosted(dialogContent, r, (list) => {
     hosted = list;
-    if (list.length && slot.isConnected) {
-      dialogContent.querySelector("[data-impact-sum]").textContent = `${I.summary(r, hosted)}.`;
-      slot.innerHTML = `<section><h3>✕ Läuft darauf <span class="chip-count">${list.length}</span></h3><ul class="impact-list">${list.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></section>`;
-    }
+    dialogContent.querySelector("[data-impact-sum]").textContent = `${I.summary(r, hosted)}.`;
+  });
+}
+
+// Gruppe „Läuft darauf“ nachtragen, sobald das Inventar geantwortet hat; `found` nur, wenn es etwas gibt und der Dialog noch steht.
+function rackImpactAddHosted(container, r, found) {
+  const slot = container.querySelector("[data-impact-hosted]");
+  if (!slot) return;
+  rackHostedOn(r).then((list) => {
+    if (!list.length || !slot.isConnected) return;
+    slot.innerHTML = `<section><h3>✕ Läuft darauf <span class="chip-count">${list.length}</span></h3><ul class="impact-list">${list.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></section>`;
+    found(list);
   });
 }
 
@@ -81,7 +90,7 @@ function rackImpactBarHtml() {
   const r = rackImpactNow();
   if (!r) return "";
   return `<div class="hint-bar st-warn no-print">
-    <span class="hint-bar-text"><strong>Fällt „${escapeHtml(r.device.name)}“ aus:</strong> ${escapeHtml(window.dokuRackImpact.summary(r))} <span class="muted">· im Schrank markiert</span></span>
+    <span class="hint-bar-text"><strong>Fällt „${escapeHtml(r.device.name)}“ aus:</strong> ${escapeHtml(window.dokuRackImpact.summary(r, rackImpactHosted))} <span class="muted">· im Schrank markiert</span></span>
     <button type="button" class="btn btn-secondary btn-sm" data-impact-list>Liste</button>
     <button type="button" class="btn btn-ghost btn-sm" data-impact-clear>Ausblenden</button>
   </div>`;

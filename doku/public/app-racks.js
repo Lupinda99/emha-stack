@@ -334,6 +334,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     api("/api/device-templates"),
     rackCheck.on ? loadRackCheck(rackId) : null,
   ]);
+  if (turn !== routeTurn) return; // vor dem Nachladen: sonst landen die Kabel dieses Kunden auf der Seite eines anderen
   await loadRackSurroundings(rack.customer_id);
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   // Raum (2026-12-20): Brotkrumen Kunde › Raum › Schrank und Nachbarschränke (racks-room-ui.js).
@@ -452,14 +453,15 @@ function rackWorkCtx(ws, { reload, render, hash }) {
   return ctx;
 }
 
-// Neu zeichnen, ohne dass etwas springt: Bildlauf der Seite, der Kabelübersicht und der Fläche, Fokus am Anschluss.
+// Neu zeichnen, ohne dass etwas springt: Bildlauf der Seite, der Kabelübersicht bzw. Prüfliste und der Fläche, Fokus am Anschluss.
+const RACK_LISTS = "[data-side-list], [data-check-list]";
 function rackKeepPlace(render) {
   const pageTop = window.scrollY;
-  const listTop = view.querySelector("[data-side-list]")?.scrollTop || 0;
+  const listTop = view.querySelector(RACK_LISTS)?.scrollTop || 0;
   const stageLeft = view.querySelector(".rack-stage")?.scrollLeft || 0;
   const port = document.activeElement?.closest?.(".rack-stage .port")?.dataset.portId;
   render();
-  const list = view.querySelector("[data-side-list]");
+  const list = view.querySelector(RACK_LISTS);
   if (list) list.scrollTop = listTop;
   const stage = view.querySelector(".rack-stage");
   if (stage) stage.scrollLeft = stageLeft;
@@ -745,11 +747,12 @@ function renderRackView(rack, devices, connections, templates) {
     ws.ctx.beginCable = (id) => {
       const hit = findPort(devices, id);
       if (!hit) return;
-      pendingPortId = id;
+      if (!patchUi.on) pendingPortId = id;
       rackView3d = false;
       rackViewSide = window.dokuRackLibrary.portRackFace(hit.device, hit.port);
-      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, false));
+      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, patchUi.on));
       render();
+      if (patchUi.on) return patchBegin(id, rackPatchCtx, { reservedOk: true });
       view.querySelector(`.rack-stage .port[data-port-id="${id}"]`)?.focus();
     };
     rackPatchCtx = ws.ctx;

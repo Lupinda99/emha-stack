@@ -16,18 +16,36 @@ const rackCheck = {
 const rackCheckResults = () => (rackCheck.check && rackCheck.check.results) || {};
 
 async function loadRackCheck(rackId) {
+  const turn = routeTurn;
   const { open } = await api(`/api/racks/${rackId}/check`);
-  rackCheck.check = open;
+  if (turn === routeTurn) rackCheck.check = open;
 }
 
-// Ergebnisse speichern: [{ port_id, r, note }]. Die erste Antwort beginnt die Prüfung. openOnly: was inzwischen jemand anders
-// beantwortet hat, bleibt stehen (und kommt mit der Antwort in die Liste).
+// Ergebnisse speichern: [{ port_id, r, note }]. Die erste Antwort beginnt die Prüfung. Hat dort inzwischen jemand anders geantwortet,
+// bleibt dessen Antwort stehen und wird gezeigt – beim zweiten Mal gilt die eigene. openOnly („Rest stimmt“): dasselbe ohne Hinweis.
 async function saveRackCheck(ws, results, { openOnly = false } = {}) {
   const rackId = ws.units[0].rack.id;
   try {
     if (!rackCheck.check) ({ check: rackCheck.check } = await api(`/api/racks/${rackId}/check`, { method: "POST", body: "{}" }));
-    const res = await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "PATCH", body: JSON.stringify({ results, open_only: openOnly }) });
+    const known = rackCheckResults();
+    const res = await api(`/api/rack-checks/${rackCheck.check.id}`, {
+      method: "PATCH", body: JSON.stringify({ results: results.map((x) => ({ ...x, seen: (known[x.port_id] && known[x.port_id].at) || "" })), open_only: openOnly }),
+    });
     rackCheck.check.results = res.results; // auch, was andere inzwischen beantwortet haben
+    const C = window.dokuRackCheck;
+    // Die Zeile „Prüfung vor Ort läuft“ soll auch ohne Neuladen stimmen, wenn man die Prüfung unterbricht.
+    rackCheck.summary = {
+      last: null, ...rackCheck.summary,
+      open: { id: rackCheck.check.id, started_by: rackCheck.check.started_by, started_at: rackCheck.check.started_at, ...C.countResults(res.results, ws.devices.flatMap((d) => d.ports.map((p) => p.id))) },
+    };
+    const other = (res.kept || []).map((id) => res.results[id]).filter(Boolean)[0];
+    if (res.kept && res.kept.length) {
+      rackCheckSync(ws);
+      stackDialog.warn(other
+        ? `${rackPerson(other.by) === "du" ? "Du hast" : `${rackPerson(other.by)} hat`} hier gerade geantwortet: ${other.r === "ok" ? "stimmt" : `weicht ab${other.note ? ` – ${other.note}` : ""}`}. Soll deine Antwort gelten, noch einmal antippen.`
+        : "Diese Antwort wurde gerade zurückgenommen. Bitte noch einmal antippen.");
+      return false;
+    }
   } catch (err) {
     stackDialog.error(err.message);
     // Hat jemand anders abgeschlossen oder ein Gerät getauscht, hilft nur der frische Stand.
@@ -68,9 +86,10 @@ function openRackCheckIssue(portId, ws) {
   });
   document.getElementById("rc-cancel").addEventListener("click", closeDialog);
   const keep = async (fix) => {
+    const next = rackCheckNext(portId);
     if (!(await saveRackCheck(ws, [{ port_id: portId, r: "abw", note: form.note.value }]))) return;
     closeDialog();
-    if (!fix) return;
+    if (!fix) return rackCheckFocus(portId, next);
     // Berichtigt wird mit den gewohnten Werkzeugen: belegt → Verbindung (umstecken, trennen, ändern), frei → Patchen von hier aus.
     if (busy) return ws.ctx.openDetails(portId);
     rackCheckLeave(ws, { patch: true });
@@ -179,12 +198,15 @@ function rackCheckShow(deviceId, ws) {
 async function rackCheckSet(portId, kind, ws) {
   if (kind === "abw") return openRackCheckIssue(portId, ws);
   const now = rackCheckResults()[portId];
-  const row = view.querySelector(`[data-check-row="${portId}"]`);
-  const next = (row?.nextElementSibling || row?.previousElementSibling)?.dataset.checkRow;
+  const next = rackCheckNext(portId);
   await saveRackCheck(ws, [{ port_id: portId, r: now && now.r === "ok" ? null : "ok" }]);
   rackCheckFocus(portId, next);
 }
-// Fokus zurück an den Anschluss; ist seine Zeile weg („Nur ungeprüfte“), an den nächsten.
+// Fokus zurück an den Anschluss; ist seine Zeile weg („Nur ungeprüfte“), an den nächsten (vor dem Speichern gemerkt).
+function rackCheckNext(portId) {
+  const row = view.querySelector(`[data-check-row="${portId}"]`);
+  return (row?.nextElementSibling || row?.previousElementSibling)?.dataset.checkRow;
+}
 function rackCheckFocus(portId, next) {
   const button = (id) => id && view.querySelector(`[data-check-set="ok"][data-port="${id}"]`);
   (button(portId) || button(next) || view.querySelector("[data-check-focus]"))?.focus({ preventScroll: true });

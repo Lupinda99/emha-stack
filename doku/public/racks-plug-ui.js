@@ -62,7 +62,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     results.innerHTML = rows.length
       ? rows.slice(0, MAX_ROWS).map((r) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.outlet.port_id === r.outlet.port_id ? " is-selected" : ""}" data-outlet="${r.outlet.port_id}" aria-pressed="${!!chosen && chosen.outlet.port_id === r.outlet.port_id}">
           <span class="name">${escapeHtml(P.outletText(r.outlet))}</span>
-          <span class="meta">${r.connected ? `angeschlossen → ${escapeHtml(r.at)}` : r.blocked ? `endet an ${escapeHtml(r.at)}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("") +
+          <span class="meta">${r.connected ? `angeschlossen → ${escapeHtml(r.at)}` : r.blocked ? `${r.other ? "verbunden mit" : "endet an"} ${escapeHtml(r.at)}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("") +
         (rows.length > MAX_ROWS ? `<p class="muted">Und ${rows.length - MAX_ROWS} weitere – bitte die Suche eingrenzen.</p>` : "")
       : `<p class="muted">Keine Dose gefunden.</p>`;
   };
@@ -75,8 +75,10 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   const fillDevices = () => {
     const keep = handPicked;
     list = freeEnd() ? D.targets(g, chosen.portId, { poe: form.poe.checked }) : [];
+    // Der nächste Switch, an dem wirklich etwas frei ist – sind laut Switch-Abgleich alle seine Anschlüsse aktiv, der übernächste.
+    const best = list.find((x) => x.device.id === keep) || list.find((x) => x.ports.some((p) => !rackPortInUse(p.id))) || list[0];
     form.device.innerHTML = list
-      .map(({ device, ports, where }) => `<option value="${device.id}"${device.id === keep ? " selected" : ""}>${escapeHtml([device.name, `${ports.length} frei`, device.poe ? "PoE" : "", where && `${where}: ${(g.racks.get(device.rack_id) || {}).name || ""}`].filter(Boolean).join(" · "))}</option>`)
+      .map(({ device, ports, where }) => `<option value="${device.id}"${best && device.id === best.device.id ? " selected" : ""}>${escapeHtml([device.name, `${ports.length} frei`, device.poe ? "PoE" : "", where && `${where}: ${(g.racks.get(device.rack_id) || {}).name || ""}`].filter(Boolean).join(" · "))}</option>`)
       .join("");
     fillPorts();
   };
@@ -87,6 +89,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     go.disabled = !open || !toId;
     if (!chosen) preview.innerHTML = "";
     else if (chosen.connected) preview.innerHTML = `<p>${escapeHtml(`Dose ${chosen.outlet.label}`)} ist schon angeschlossen: <span class="patch-path-text">${escapeHtml(P.pathText(g, P.tracePath(g, chosen.outlet.port_id)))}</span></p>`;
+    else if (chosen.other) preview.innerHTML = `<p>! Diese Dose ist am Patchfeld mit ${escapeHtml(chosen.at)} verbunden, nicht mit einem Switch. Für einen Switch-Anschluss bitte erst dieses Kabel trennen oder umstecken.</p>`;
     else if (chosen.blocked) preview.innerHTML = `<p>! Das Kabel dieser Dose endet an ${escapeHtml(chosen.at)}, und hinter diesem Anschluss ist nichts eingetragen. Bitte dort die Strecke ergänzen („⋯“ am Patchfeld, „Dosen und Rückseite …“) oder das Kabel umstecken.</p>`;
     else if (!toId) preview.innerHTML = `<p class="form-error">! Kein freier Anschluss${form.poe.checked ? " an einem Switch mit PoE" : ""} gefunden. ${form.poe.checked ? "PoE ist je Gerät eingetragen (Gerät bearbeiten)." : "Reservierte und defekte Anschlüsse zählen nicht."}</p>`;
     else {

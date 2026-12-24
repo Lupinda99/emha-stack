@@ -106,6 +106,19 @@ if (!enabled) {
     assert.deepEqual([k.audits.at(-1).action, k.audits.at(-1).detail], ["updated", "Prüfung vor Ort verworfen: 4 Anschlüsse stimmen, keine Abweichung, 4 nicht geprüft"]);
   });
 
+  test("Jemand anders war schneller: seine Antwort bleibt, bis man sie gesehen hat; „erledigt“ von zweien ist kein Fehler", async () => {
+    const id = (await start(f.rack)).body.check.id;
+    const [p1, p2] = await f.ports(f.sw);
+    const ben = await set(id, [{ port_id: p1, r: "abw", note: "Port tot" }], { "x-user": "ben" });
+    const mine = await set(id, [{ port_id: p1, r: "ok", seen: "" }, { port_id: p2, r: "ok", seen: "" }], { "x-user": "anna" });
+    assert.deepEqual([mine.body.kept, mine.body.results[p1].note, mine.body.results[p2].r], [[p1], "Port tot", "ok"]);
+    const again = await set(id, [{ port_id: p1, r: "abw", note: "Port tot, Licht aus", seen: ben.body.results[p1].at }], { "x-user": "anna" });
+    assert.deepEqual([again.body.kept, again.body.results[p1].by], [[], "anna"]);
+    await k.json("POST", `/api/rack-checks/${id}/finish`);
+    const both = await Promise.all([set(id, [{ port_id: p1, r: "ok" }]), set(id, [{ port_id: p1, r: "ok" }])]);
+    assert.deepEqual(both.map((r) => r.status), [200, 200]);
+  });
+
   test("Gerät getauscht: seine offene Abweichung nennt weiter, wo sie war, und lässt sich abhaken", async () => {
     const site = await k.site("Umzug");
     const port = await k.port(site.sw, 5);

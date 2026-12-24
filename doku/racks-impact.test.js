@@ -173,6 +173,32 @@ test("Eingang der USV: eine Leiste speist sie, der Server hängt an beiden – j
   assert.deepEqual(names(at(n, "Leiste").noPower), ["SRV", "USV"], "ohne Leiste läuft auch die USV irgendwann leer");
 });
 
+test("Beschriftung „Firewall Eingang“ ist ein Steckplatz, kein Stromeingang; „Netz-Eingang“ und „Eingang 2“ sind einer", () => {
+  const site = (label) => net({ devices: { USV: ["ups", 0, 0, 4], Leiste: ["other", 0, 0, 8], FW: ["firewall", 4, 0, 1] }, cables: ["USV:S1-Leiste:S1", "Leiste:S2-FW:S1"], labels: { "Leiste:S2": label } });
+  for (const label of ["Firewall Eingang", "AP Eingangsbereich", "Input Rack 2"]) assert.deepEqual(names(at(site(label), "USV").noPower), ["FW", "Leiste"], label);
+  // Am Eingang der USV kommt der Strom herein: dann versorgt die Leiste sie, nicht umgekehrt.
+  const fed = (label) => net({ devices: { USV: ["ups", 0, 0, 4], Leiste: ["other", 0, 0, 8] }, cables: ["USV:S1-Leiste:S1"], labels: { "USV:S1": label } });
+  for (const label of ["Netz-Eingang", "Eingang 2", "AC-Eingang", "Einspeisung"]) assert.deepEqual([names(at(fed(label), "USV").noPower), names(at(fed(label), "Leiste").noPower)], [[], ["USV"]], label);
+});
+
+test("Stromrichtung zwischen Leisten: auch über ein Kabel am Eingang; nicht durch Geräte mit zwei Netzteilen", () => {
+  const chain = net({ devices: { USV: ["ups", 0, 0, 4], L1: ["other", 0, 0, 8], L2: ["other", 0, 0, 8], SRV: ["server", 0, 0, 1] }, cables: ["USV:S1-L1:S1", "L1:S2-L2:S1", "L2:S2-SRV:S1"], labels: { "L1:S1": "Eingang" } });
+  assert.deepEqual(names(at(chain, "USV").noPower), ["L1", "L2", "SRV"]);
+  const wall = net({ devices: { USV: ["ups", 0, 0, 4], A: ["other", 0, 0, 8], B: ["other", 0, 0, 8], B2: ["other", 0, 0, 8], SRV: ["server", 0, 0, 2] }, cables: ["USV:S1-A:S1", "A:S2-SRV:S1", "B:S2-B2:S1", "B2:S2-SRV:S2"] });
+  assert.deepEqual(at(wall, "B").labelled, ["Stromkabel zu B2, Richtung nicht erkennbar"], "über den Server kommt kein Strom in die Leiste");
+  assert.deepEqual(at(wall, "B2").stays.map((x) => [x.name, x.via]), [["SRV", "Strom über A"]]);
+});
+
+test("Gerät hinter einem Medienkonverter fällt aus: der Konverter ist keine Nachricht; die Überschrift verschweigt Hinweise nicht", () => {
+  const n = net({ devices: { FW: ["firewall", 4], SW: ["switch", 8], MK: ["other", 2], DR: ["other", 1] }, cables: ["FW:1-SW:8", "SW:1-MK:1", "MK:2-DR:1"] });
+  assert.deepEqual([at(n, "DR").stays, at(n, "DR").none], [[], true]);
+  const u = net({ devices: { USV: ["ups", 0, 0, 4], A: ["other", 0, 0, 8], SRV: ["server", 0, 0, 2], S1: ["switch", 4], S2: ["switch", 4] }, cables: ["USV:S1-SRV:S1", "A:S1-SRV:S2"] });
+  for (const s of ["S1", "S2"]) u.dev(s).power_source = "USV, Ausgang 2";
+  assert.equal(I.summary(at(u, "USV")), "Nichts fällt sicher mit aus, ein Gerät läuft über einen zweiten Weg weiter, 2 Geräte nennen es als Stromquelle, ohne Kabel");
+  u.dev("S2").power_source = "USV 2, Ausgang 1";
+  assert.equal(at(u, "USV").named, 1, "„USV 2“ ist ein anderes Gerät");
+});
+
 test("Nicht sicher eingetragen: Stromquelle als Text, Stromkabel ohne erkennbare Richtung; „USV 1“ ist nicht „USV 10“", () => {
   const n = net({ devices: { "USV 1": ["ups", 0, 0, 4], "USV 10": ["ups", 0, 0, 4], SRV: ["server", 1], NAS: ["server", 1], SW: ["switch", 4, 0, 1] }, cables: ["USV 1:S1-SW:S1"] });
   n.dev("SRV").power_source = "USV 1, Ausgang 2";
@@ -180,7 +206,7 @@ test("Nicht sicher eingetragen: Stromquelle als Text, Stromkabel ohne erkennbare
   n.dev("SW").power_source = "USV 1";
   assert.deepEqual(at(n, "USV 1").labelled, ["Strom für SRV: „USV 1, Ausgang 2“"], "der Switch steht schon unter „ohne Strom“");
   assert.deepEqual(at(n, "USV 10").labelled, ["Strom für NAS: „usv 10“"]);
-  assert.deepEqual([I.summary(at(n, "USV 10")), at(n, "USV 10").none], ["Kein Kabel eingetragen, aber ein Gerät nennt es als Stromquelle", false]);
+  assert.deepEqual([I.summary(at(n, "USV 10")), at(n, "USV 10").none], ["Ein Gerät nennt es als Stromquelle, ohne Kabel", false]);
   const loose = net({ devices: { L1: ["other", 0, 0, 8], L2: ["other", 0, 0, 8] }, cables: ["L1:S2-L2:S1"] });
   assert.deepEqual(at(loose, "L1").labelled, ["Stromkabel zu L2, Richtung nicht erkennbar"]);
   assert.equal(I.summary(at(loose, "L1")), "Nichts sicher eingetragen, nur Hinweise");

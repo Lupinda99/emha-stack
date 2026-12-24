@@ -18,7 +18,10 @@
 
   const isRouter = (d) => d.type === "firewall" || d.type === "router";
   const isNet = (port) => !port.kind || ["rj45", "sfp", "fiber"].includes(port.kind);
-  const isInput = ({ port, device }) => /eingang|einspeisung|\binput\b/i.test(`${M.modelPortName(port, device) || ""} ${port.label || ""}`);
+  // Ein Stromeingang heißt so: laut Modell („AC-Eingang“) oder als ganze Beschriftung – „Firewall Eingang“ ist dagegen ein Steckplatz
+  // mit einem Gerät daran.
+  const INPUT = /^(?:ac|dc|strom|netz|haupt)?[\s.-]*(?:eingang|einspeisung|input)(?:\s*\d+)?$/i;
+  const isInput = ({ port, device }) => [M.modelPortName(port, device), port.label].some((t) => INPUT.test(String(t || "").trim()));
   const byName = (a, b) => String(a.name).localeCompare(String(b.name), "de", { numeric: true }) || a.id - b.id;
   const push = (map, key, value) => (map.has(key) ? map.get(key).push(value) : map.set(key, [value]));
 
@@ -123,14 +126,14 @@
     for (const [a, b] of [...links, ...known]) for (const d of [a, b]) count.set(d.id, (count.get(d.id) || 0) + 1);
     const dataPorts = (d) => (d.port_count || 0) + (d.sfp_port_count || 0);
     const level = (d) => (d.type === "ups" ? 2 : d.power_port_count > 2 || (d.type === "other" && !dataPorts(d) && count.get(d.id) > 1) ? 1 : 0);
-    const far = new Map(links.flat().filter((d) => d.type === "ups").map((d) => [d.id, 0]));
+    // Abstand zur nächsten USV, nur über USV und Leisten: durch ein Gerät mit zwei Netzteilen kommt kein Strom.
+    const far = new Map([...links, ...known].flat().filter((d) => d.type === "ups").map((d) => [d.id, 0]));
+    const flows = [...known, ...links, ...links.map(([a, b]) => [b, a])].filter(([x, y]) => level(x) && level(y));
     for (let grew = true; grew; ) {
       grew = false;
-      for (const [a, b] of links) for (const [x, y] of [[a, b], [b, a]]) {
-        if (far.has(x.id) && !far.has(y.id)) {
-          far.set(y.id, far.get(x.id) + 1);
-          grew = true;
-        }
+      for (const [x, y] of flows) if ((far.get(x.id) ?? Infinity) + 1 < (far.get(y.id) ?? Infinity)) {
+        far.set(y.id, far.get(x.id) + 1);
+        grew = true;
       }
     }
     const feeds = new Map();
@@ -194,7 +197,8 @@
       for (const e of edges) {
         if (!off.has(e.a) && !off.has(e.b) && !cut(e, off)) continue;
         for (const [id, other] of [[e.a, e.b], [e.b, e.a]]) {
-          if (!off.has(id) && usable(e, id) && (dist(id) >= dist(other) || !pass.includes(g.devices.get(id).type))) attached.add(id);
+          const passes = (x) => pass.includes(g.devices.get(x).type);
+          if (!off.has(id) && usable(e, id) && (dist(id) >= dist(other) || (passes(other) && !passes(id)))) attached.add(id);
         }
       }
       for (const id of ids) {
@@ -286,13 +290,18 @@
     return res;
   }
 
-  // Nennt ein Text dieses Gerät? „USV 1, Ausgang 2“ nennt „USV 1“, nicht „USV“ aus „USV-Raum“ und nicht „USV 10“.
+  // Nennt ein Text dieses Gerät? „USV 1, Ausgang 2“ nennt „USV 1“, aber weder „USV 10“ noch ein Gerät, das nur „USV“ heißt; „USV-Raum“
+  // nennt keine USV.
   function mentions(text, name) {
     const t = String(text || "").toLowerCase();
     const n = String(name || "").trim().toLowerCase();
     if (!t || n.length < 2) return false;
     const word = (ch) => !!ch && /[\p{L}\p{N}]/u.test(ch);
-    for (let at = t.indexOf(n); at >= 0; at = t.indexOf(n, at + 1)) if (!word(t[at - 1]) && !word(t[at + n.length]) && (/\d/.test(n) || t[at + n.length] !== "-")) return true;
+    for (let at = t.indexOf(n); at >= 0; at = t.indexOf(n, at + 1)) {
+      const rest = t.slice(at + n.length);
+      if (word(t[at - 1]) || word(rest[0])) continue;
+      if (/[\s\d]/.test(n) || !/^(?:-|\s*\d)/.test(rest)) return true;
+    }
     return false;
   }
 
@@ -316,10 +325,10 @@
     if (r.noInternet.length) out.push(`${count(r.noInternet.length, "Gerät", "Geräte")} ohne Internet`);
     if (r.noPower.length) out.push(`${count(r.noPower.length, "Gerät", "Geräte")} ohne Strom`);
     if (hosted.length) out.push(`${count(hosted.length, "Gerät läuft", "Geräte laufen")} darauf`);
+    if (!out.length && r.stays.length) out.push(`nichts fällt ${r.named ? "sicher " : ""}mit aus, ${count(r.stays.length, "Gerät läuft", "Geräte laufen")} über einen zweiten Weg weiter`);
+    if (r.named) out.push(`${count(r.named, "Gerät nennt", "Geräte nennen")} es als Stromquelle, ohne Kabel`);
     const text = out.join(", ");
     if (text) return text.charAt(0).toUpperCase() + text.slice(1);
-    if (r.stays.length) return `Nichts fällt mit aus, ${count(r.stays.length, "Gerät läuft", "Geräte laufen")} über einen zweiten Weg weiter`;
-    if (r.named) return `Kein Kabel eingetragen, aber ${count(r.named, "Gerät nennt", "Geräte nennen")} es als Stromquelle`;
     return r.labelled.length ? "Nichts sicher eingetragen, nur Hinweise" : "Nach der Doku hängt kein anderes Gerät daran";
   }
 

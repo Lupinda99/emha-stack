@@ -8,12 +8,15 @@
 
   // Wohin eine Dose führt: { portId, connected, blocked }. Hängt sie schon an einem Gerät, ist portId dessen Anschluss. Sonst der
   // Patchfeld-Anschluss, an dem vorn das nächste Kabel hineingehört – auch hinter einer Strecke in einen anderen Verteiler.
-  // blocked: der Weg endet vorn an einem Patchfeld-Anschluss, hinter dem nichts eingetragen ist; dort steckt schon das Kabel.
+  // blocked: der Weg endet vorn an einem Patchfeld-Anschluss, an dem schon das Kabel steckt – dahinter ist nichts eingetragen oder
+  // liegt eine andere Dose auf (other).
   function outletEnd(g, outlet) {
-    const hops = P.tracePath(g, outlet.port_id).hops.filter((h) => h.type === "port");
-    const portId = hops.length ? hops[hops.length - 1].portId : outlet.port_id;
+    const { hops } = P.tracePath(g, outlet.port_id);
+    const ports = hops.filter((h) => h.type === "port");
+    const portId = ports.length ? ports[ports.length - 1].portId : outlet.port_id;
     const connected = !P.isPatch(g, portId);
-    return { portId, connected, blocked: !connected && g.connByPort.has(portId) };
+    const other = hops.map((h) => (h.type === "outlet" ? h.outlet : null)).find((o) => o && o.port_id !== outlet.port_id) || null;
+    return { portId, connected, blocked: !connected && g.connByPort.has(portId), other };
   }
 
   // Dosen des Kunden zur Auswahl: freie zuerst, dann die angeschlossenen, je nach Bezeichnung. `query` sucht in Bezeichnung,
@@ -24,7 +27,7 @@
       .filter((o) => !o.peer_port_id && g.ports.has(o.port_id))
       .map((o) => {
         const end = outletEnd(g, o);
-        return { outlet: o, ...end, at: P.hopPortText(g, end.portId), panel: P.hopPortText(g, o.port_id) };
+        return { outlet: o, ...end, at: end.other ? P.outletText(end.other) : P.hopPortText(g, end.portId), panel: P.hopPortText(g, o.port_id) };
       })
       .filter((r) => {
         const hay = [r.outlet.label, r.outlet.room, r.outlet.location_name, r.outlet.note, r.panel].join(" ").toLowerCase();

@@ -2713,7 +2713,8 @@ Sechs Funktionen auf demselben Datenbestand (Patch-Graph aus `patchData`, `rack-
   Adresse der Liste: `#/schrank/<id>?umstecken=<tausch>`.
 - **Vor Ort prüfen** (`racks-check.js`, `racks-check-ui.js`, `rack-check-routes.js`, Tabelle `rack_checks`): `#/schrank/<id>?modus=pruefen`, am Handy
   die Liste allein. Antworten liegen als `results` (jsonb, je Port `{ r: ok | abw, note, by, at }`) an der Prüfung und werden serverseitig
-  je Port zusammengeführt, damit zwei Leute gleichzeitig prüfen können (`open_only` bei „Rest stimmt“, zurück kommen alle Antworten).
+  je Port zusammengeführt, damit zwei Leute gleichzeitig prüfen können: zurück kommen alle Antworten, `open_only` („Rest stimmt“) lässt
+  Beantwortetes stehen, `seen` (Zeitpunkt der gesehenen Antwort) schützt die eines Kollegen, bis man sie gesehen hat (`kept`).
   Höchstens eine offene je Schrank, die letzten fünf bleiben. Die Prüfung ändert nie Kabel; offene Abweichungen stehen am Schrank,
   bis sie abgehakt sind, und ziehen beim Abschluss einer späteren Teilprüfung mit.
 - **Was hängt daran?** (`racks-impact.js`, `racks-impact-ui.js`, ohne Server): Strom über eingetragene Stromkabel (die Freitext-Stromquelle steht

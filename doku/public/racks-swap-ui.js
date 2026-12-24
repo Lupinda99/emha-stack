@@ -105,7 +105,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = nul
       <button type="button" class="btn btn-ghost btn-sm" data-swap-reset>Zurück zum Vorschlag</button>
     </div>
     <details class="fold is-plain" data-swap-list><summary>Alle Anschlüsse als Liste <span class="fold-count">${items.length}</span></summary><div class="fold-body" data-swap-rows></div></details>` : `<p>An „${escapeHtml(old.name)}“ steckt nichts, es gibt nichts umzustecken.</p>`}
-    ${impact && !impact.none ? `<details class="fold is-plain"><summary>Während des Umbaus: ${escapeHtml(I.summary(impact))}</summary><div class="fold-body">${rackImpactGroupsHtml(impact)}</div></details>` : ""}
+    ${impact ? `<details class="fold is-plain" data-swap-impact${impact.none ? " hidden" : ""}><summary>Während des Umbaus: <span>${escapeHtml(I.summary(impact))}</span></summary><div class="fold-body">${rackImpactGroupsHtml(impact)}</div></details>` : ""}
     ${inventory ? `<label class="check"><input type="checkbox" data-swap-inventory${target.keep_inventory === false ? "" : " checked"}> Inventareintrag „${escapeHtml(inventory.name)}“${inventory.ip_adresse ? ` (${escapeHtml(inventory.ip_adresse)})` : ""} gehört danach zum neuen Gerät – Seriennummer und MAC dort noch anpassen</label>` : ""}
     <p class="muted text-sm">Zweck, VLAN, Farbe, Länge und Notiz jedes Kabels kommen mit, ebenso eigene Beschriftungen, Reservierungen, Verknüpfungen und Dokumente. „${escapeHtml(old.name)}“ liegt danach mit seinen Fotos im Papierkorb.</p>
     ${mayNow ? "" : `<p class="muted text-sm">Zum Tauschen fehlt das Recht „Einträge in den Papierkorb legen“. Vorbereiten geht.</p>`}
@@ -117,6 +117,10 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = nul
       ${mayNow ? `<button type="button" class="btn btn-primary" id="sw-go">Jetzt tauschen</button>` : ""}
     </div>`, { wide: true });
   const q = (sel) => dialogContent.querySelector(sel);
+  if (impact) rackImpactAddHosted(dialogContent, impact, (hosted) => {
+    q("[data-swap-impact]").hidden = false;
+    q("[data-swap-impact] > summary > span").textContent = I.summary(impact, hosted);
+  });
   const rows = () => S.check(g, old, neu, items, st.map);
   const itemText = (it) => [M.portDisplay(it.port, old), it.peer && `→ ${it.peer}`, it.rear && it.rear.text, it.facts, it.label && `„${it.label}“`, it.reserved && `reserviert: ${it.reserved}`].filter(Boolean).join(" · ");
   const WORD = { offen: "offen", weg: "entfällt", fehler: "prüfen" };
@@ -263,7 +267,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = nul
       // Am alten Gerät steckt inzwischen etwas anderes: frischen Stand holen, die bisherige Zuordnung bleibt, der Rest ist offen.
       if (err.data && err.data.outdated) {
         const fresh = await patchLoadGraph(rack.customer_id).catch(() => null);
-        if (fresh && fresh.devices.has(device.id)) return openSwapMap({ device, rack, devices, ws, target, map: st.map, sigs: new Map(items.map((it) => [it.portId, it.sig])), plan, error: err.message });
+        if (fresh && fresh.devices.has(device.id)) return openSwapMap({ device, rack, devices, ws, target: { ...target, keep_inventory: q("[data-swap-inventory]")?.checked }, map: st.map, sigs: new Map(items.map((it) => [it.portId, it.sig])), plan, error: err.message });
       }
       draw();
       stackDialog.fieldError(errorScope(document.getElementById("sw-error")), err.message);

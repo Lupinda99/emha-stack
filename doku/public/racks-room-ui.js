@@ -79,6 +79,7 @@ async function renderRoomView(roomId, { side, quiet = false } = {}) {
     rackCanvasOpen(`raum:${roomId}`);
   }
   const data = await api(`/api/rack-rooms/${roomId}`);
+  if (turn !== routeTurn) return;
   await loadRackSurroundings(data.room.customer_id);
   if (turn !== routeTurn) return; // inzwischen ist eine andere Seite offen
   window.opsAssistantContext = { customerId: data.room.customer_id };
