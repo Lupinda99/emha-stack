@@ -96,7 +96,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       () => db.query(`SELECT id, name, height_u, depth_mm, room_id, room_row, room_pos, location_id FROM racks WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
       () => db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
-                d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe,
+                d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe, d.power_source,
                 (SELECT g.id FROM general_devices g WHERE g.customer_id = r.customer_id AND g.linked_device_id = d.id::text ORDER BY g.id LIMIT 1) AS inventory_id
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
@@ -138,10 +138,28 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     return rows[0] ? rows[0].name : null;
   }
 
+  // Letzter SNMP-Stand der Switches: das Schrankgerät ist mit einem Inventargerät verknüpft, das ein Agent abfragt
+  // (public/racks-portstatus.js).
+  async function portStatus(customerId) {
+    const { rows } = await pool.query(
+      `SELECT d.id AS device_id, s.collected_at, s.ok, s.data -> 'interfaces' AS interfaces
+         FROM devices d JOIN racks r ON r.id = d.rack_id
+         JOIN general_devices g ON g.customer_id = r.customer_id AND g.linked_device_id = d.id::text
+         JOIN rmm_snmp_targets t ON t.general_device_id = g.id AND t.enabled AND t.profile = 'switch'
+         JOIN rmm_snmp_status s ON s.target_id = t.id
+        WHERE r.customer_id = $1 AND (NOT s.ok OR jsonb_typeof(s.data -> 'interfaces') = 'array') ORDER BY d.rack_id, d.position_u, d.id`,
+      [customerId]
+    );
+    return rows;
+  }
+
   app.get("/api/customers/:id/patch", async (req, res) => {
     const customerId = intOf(req.params.id);
     if (!customerId || !(await customerName(customerId))) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    res.json(await patchData(pool, customerId));
+    const data = await patchData(pool, customerId);
+    // Portzustände nur für Leute, die das RMM sehen dürfen.
+    if (hasPermission(req, "rmm.view")) data.port_status = await portStatus(customerId);
+    res.json(data);
   });
 
   // Ports dieses Kunden sperren und beschreiben (Gerät, Art, Patchfeld); Name wie am Gerät für Meldungen. Fremde Ports

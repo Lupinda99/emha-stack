@@ -1,5 +1,5 @@
-// Abgleich mit dem Switch gegen eine Wegwerf-Datenbank (2026-12-24): der Schrank liefert den letzten SNMP-Stand seiner Switches –
-// nur mit dem Recht, RMM zu sehen, nur für verknüpfte, überwachte Switches. Läuft nur mit TEST_DB=1.
+// Abgleich mit dem Switch gegen eine Wegwerf-Datenbank (2026-12-24): mit den Kabeln eines Kunden kommt der letzte SNMP-Stand seiner
+// Switches – nur mit dem Recht, RMM zu sehen, nur für verknüpfte, überwachte Switches. Läuft nur mit TEST_DB=1.
 "use strict";
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -18,7 +18,7 @@ if (!enabled) {
     const t = (await k.one(`INSERT INTO rmm_snmp_targets (customer_id, general_device_id, host, community_enc, profile, enabled) VALUES ($1, $2, '10.0.0.1', 'x', $3, $4) RETURNING id`, [customer, inv, profile, on])).id;
     if (status) await k.pool.query(`INSERT INTO rmm_snmp_status (target_id, ok, data) VALUES ($1, $2, $3)`, [t, status.ok, JSON.stringify(status.data || {})]);
   };
-  const get = async (headers) => (await k.json("GET", `/api/racks/${f.rack}`, undefined, headers)).body.port_status;
+  const get = async (headers) => (await k.json("GET", `/api/customers/${k.kunde}/patch`, undefined, headers)).body.port_status;
 
   before(async () => {
     k = await rackDb();
@@ -38,9 +38,9 @@ if (!enabled) {
   });
   after(() => k && k.close());
 
-  test("Stand der überwachten Switches dieses Schranks, auch der, der nicht antwortet; Drucker, abgeschaltete und fremde nicht", async () => {
+  test("Stand aller überwachten Switches des Kunden, auch der, der nicht antwortet; Drucker und abgeschaltete nicht", async () => {
     const list = await get();
-    assert.deepEqual(list.map((s) => [s.device_id, s.ok]), [[f.a, true], [f.b, false]]);
+    assert.deepEqual(list.map((s) => [s.device_id, s.ok]), [[f.a, true], [f.b, false], [f.x, true]], "auch der Switch auf der Etage: „Dose anschließen“ schlägt ihn vor");
     assert.deepEqual(list[0].interfaces, interfaces);
     assert.ok(list[0].collected_at);
     assert.equal(JSON.stringify(list).includes("community"), false);
@@ -52,6 +52,6 @@ if (!enabled) {
 
   test("Eine Verknüpfung aus einem anderen Kunden zählt nicht", async () => {
     await watch("Fremd", f.c, { customer: k.fremd });
-    assert.deepEqual((await get()).map((s) => s.device_id), [f.a, f.b]);
+    assert.deepEqual((await get()).map((s) => s.device_id), [f.a, f.b, f.x]);
   });
 }

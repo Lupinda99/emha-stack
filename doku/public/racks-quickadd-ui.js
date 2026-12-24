@@ -72,7 +72,8 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
               .map(([label, list]) => `<optgroup label="${escapeHtml(label)}">${list.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>`).join("")}</select>
           </div>
           ${[["rj45", "Ports (RJ45)", 512, "port_count"], ["sfp", "SFP-Ports", 64, "sfp_port_count"], ["power", "Stromanschlüsse", 96, "power_port_count"]]
-            .map(([k, label, max, field]) => `<div class="field qa-swap-ports" hidden><label for="qa-n-${k}">${label}</label><input id="qa-n-${k}" type="number" min="0" max="${max}" step="1" data-count="${field}" value="${swap.device[field] || 0}"></div>`).join("")}` : ""}
+            .map(([k, label, max, field]) => `<div class="field qa-swap-ports" hidden><label for="qa-n-${k}">${label}</label><input id="qa-n-${k}" type="number" min="0" max="${max}" step="1" data-count="${field}" value="${swap.device[field] || 0}"></div>`).join("")}
+          <div class="field qa-swap-ports" hidden><label class="check"><input type="checkbox" id="qa-poe"${swap.device.poe ? " checked" : ""}> Liefert PoE</label></div>` : ""}
           <div class="field">
             <label for="qa-place">Platz</label>
             <select id="qa-place" name="place" aria-describedby="qa-place-hint">${placeOptions}</select>
@@ -170,8 +171,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       if (counts) el.value = counts[el.dataset.count];
       chosen[el.dataset.count] = Math.max(0, parseInt(el.value, 10) || 0);
     });
-    const from = m || swap.device;
-    Object.assign(chosen, { library_model: m ? m.id : null, poe: !!from.poe, depth_mm: from.depth_mm ?? null, power_w: from.power_w ?? null, mount: m ? m.mount || "rack" : "rack", dims: m ? m.dims || null : null });
+    // Ohne Modell stehen Anschlüsse und PoE zum Ändern da; Leistung und Tiefe des alten Geräts wären geraten und bleiben leer.
+    const poe = document.getElementById("qa-poe");
+    poe.disabled = !!m;
+    if (m) poe.checked = !!m.poe;
+    Object.assign(chosen, { library_model: m ? m.id : null, poe: poe.checked, depth_mm: m ? m.depth_mm : null, power_w: m ? m.power_w : null, mount: m ? m.mount || "rack" : "rack", dims: m ? m.dims || null : null });
     if (m) heightInput.value = m.height_u;
   }
 
@@ -336,7 +340,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   });
   [nameInput, posInput, heightInput, xInput, wInput, hInput].forEach((el) => el.addEventListener("input", updatePreview));
   [typeSelect, sideSelect, placeSelect].forEach((el) => el.addEventListener("change", updatePreview));
-  document.querySelectorAll("#qa-model, [data-count]").forEach((el) => el.addEventListener("input", () => {
+  document.querySelectorAll("#qa-model, #qa-poe, [data-count]").forEach((el) => el.addEventListener("input", () => {
     syncOwnPorts();
     updatePreview();
   }));

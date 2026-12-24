@@ -36,8 +36,8 @@ test("Was laut Doku da ist: Gegenstelle zuerst, dann was man am Kabel sieht, dan
 
 test("Abweichungen: nach Gerät und Anschluss; verschwundene Anschlüsse bleiben mit ihrer Notiz am Ende", () => {
   const n = small();
-  const list = C.issues(n.g, { [n.port("SW:2")]: { r: "abw", note: "geht woanders hin", by: "anna" }, [n.port("PF:1")]: { r: "abw" }, [n.port("SW:1")]: { r: "ok" }, 9999: { r: "abw", note: "weg" } });
-  assert.deepEqual(list.map((x) => [x.device, x.port, x.note, x.gone]), [["PF", "Port 1", "", false], ["SW", "Port 2", "geht woanders hin", false], ["", "Anschluss gibt es nicht mehr", "weg", true]]);
+  const list = C.issues(n.g, { [n.port("SW:2")]: { r: "abw", note: "geht woanders hin", by: "anna" }, [n.port("PF:1")]: { r: "abw" }, [n.port("SW:1")]: { r: "ok" }, 9999: { r: "abw", note: "weg", name: "SW alt Port 5" }, 9998: { r: "abw" } });
+  assert.deepEqual(list.map((x) => [x.device, x.port, x.note, x.gone]), [["PF", "Port 1", "", false], ["SW", "Port 2", "geht woanders hin", false], ["", "Anschluss", "", true], ["SW alt Port 5", "", "weg", true]], "ein getauschtes Gerät steht mit dem Namen von damals da");
   assert.notDeepEqual(C.suggestions(true), C.suggestions(false));
 });
 
@@ -78,6 +78,22 @@ test("Kopf und Leiste am Schrank: zuletzt geprüft mit offenen Abweichungen, lau
   assert.equal(ui.run("rackCheckBarHtml([1, 2])"), "", "nebeneinander wird nicht geprüft");
   const read = open(sample(), { canWrite: false });
   assert.equal(read.run("rackCheck.summary = __s; rackCheckBarHtml([1])", { __s: running }), "");
+});
+
+test("Trunk: Prüfliste und Umsteckliste nennen ihn wie die Kabelübersicht, nicht als „VLAN 1“", () => {
+  const s = sample();
+  Object.assign(s.connections[1], { trunk: true, vlan: 1, tagged_vlans: "10,20" });
+  const g = require("./public/racks-patch.js").buildGraph(s.graph);
+  assert.match(C.expected(g, s.sw.ports[23].id), /Trunk · nativ 1 · getaggt 10,20/);
+  assert.match(require("./public/racks-swap.js").itemsOf(g, g.devices.get(s.sw.id)).find((it) => it.conn.id === 2).facts, /^Uplink · Trunk · nativ 1 · getaggt 10,20$/);
+});
+
+test("Bei der Prüfung gibt es keinen 3D-Reiter, und ein Kabel anklicken wählt nichts aus", () => {
+  const { s, ui } = checking();
+  assert.match(ui.run("rackSideSwitchHtml(__d, 'front', false)", { __d: s.one.devices }), /data-rack-side="3d"/);
+  assert.doesNotMatch(ui.run("rackSideSwitchHtml(__d, 'front', false, { no3d: true })", { __d: s.one.devices }), /data-rack-side="3d"/);
+  ui.run("rackSelectedCableId = null; rackSelectCable(1)");
+  assert.equal(ui.run("rackSelectedCableId"), null);
 });
 
 test("Im Prüf-Modus steht die Liste an der Stelle der Kabelübersicht, die Adresse behält den Modus beim Seitenwechsel", () => {

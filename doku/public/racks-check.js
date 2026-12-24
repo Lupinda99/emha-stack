@@ -9,6 +9,7 @@
   const NODE = typeof module !== "undefined" && module.exports;
   const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
   const P = NODE ? require("./racks-patch.js") : root.dokuRackPatch;
+  const CABLES = NODE ? require("./racks-cables.js") : root.dokuRackCables;
 
   const MAX_NOTE = 300;
 
@@ -50,9 +51,7 @@
     const other = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
     const peer = g.ports.get(other);
     const rack = peer && peer.device.rack_id !== hit.device.rack_id ? (g.racks.get(peer.device.rack_id) || {}).name : "";
-    const cm = c.length_cm;
-    const length = !Number.isInteger(cm) ? "" : cm < 100 ? `${cm} cm` : `${String(cm / 100).replace(".", ",")} m`;
-    return { main: `→ ${P.hopPortText(g, other)}${rack ? ` (${rack})` : ""}`, more: join([P.colorLabel(c.cable_color), length, c.vlan ? `VLAN ${c.vlan}` : "", ...extra, mark]) };
+    return { main: `→ ${P.hopPortText(g, other)}${rack ? ` (${rack})` : ""}`, more: join([P.colorLabel(c.cable_color), CABLES.lengthText(c.length_cm), CABLES.vlanText(c), ...extra, mark]) };
   }
   // Dasselbe in einer Zeile.
   const expected = (g, portId) => Object.values(expectedParts(g, portId)).filter(Boolean).join(" · ");
@@ -77,7 +76,7 @@
       const hit = g.ports.get(Number(id));
       return {
         portId: Number(id), note: x.note || "", by: x.by, at: x.at, gone: !hit,
-        device: hit ? hit.device.name : "", port: hit ? M.portDisplay(hit.port, hit.device) : "Anschluss gibt es nicht mehr", nr: hit ? hit.port.port_number : 0, expect: hit ? expected(g, Number(id)) : "",
+        device: hit ? hit.device.name : x.name || "", port: hit ? M.portDisplay(hit.port, hit.device) : x.name ? "" : "Anschluss", nr: hit ? hit.port.port_number : 0, expect: hit ? expected(g, Number(id)) : "",
       };
     }).sort((a, b) => a.gone - b.gone || a.device.localeCompare(b.device, "de", { numeric: true }) || a.nr - b.nr);
   }

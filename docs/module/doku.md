@@ -2706,23 +2706,27 @@ Sechs Funktionen auf demselben Datenbestand (Patch-Graph aus `patchData`, `rack-
   beiden Seiten dasselbe, `stepsOf` schreibt die Umsteckliste als Text (das alte Gerät gibt es danach nicht mehr). `POST /api/devices/:id/swap` mit
   `plan: true` legt nur den Plan an (Schreibrecht), sonst wird in einer Transaktion getauscht: neues Gerät anlegen (`prepareDevice` und
   `insertDevice` aus `rack-routes.js`, das alte zählt nicht als belegt), Kabel, Dosen, Texte und Verknüpfungen umhängen, altes Gerät in den
-  Papierkorb. `undo` in der Zeile hält fest, was wohin gewandert ist. Ausführen, abschließen und zurücknehmen brauchen `doku.delete`
+  Papierkorb. `undo` in der Zeile hält fest, was wohin gewandert ist. `sig` je Anschluss (Kennung von Kabel und Dose beim Zuordnen):
+  steckt dort inzwischen etwas anderes, gilt „nicht übernehmen“ nicht mehr (`unplaced`, 409 mit `outdated`). Sperrreihenfolge überall
+  Schrank → altes Gerät → Tauschzeile → Anschlüsse (`lockOld`), wie beim Löschen eines Geräts. Ausführen, abschließen und zurücknehmen brauchen `doku.delete`
   (`lib/permission-gates.js`). `same_place`: folgt dem alten Gerät, wenn es bis zum Abschluss umzieht. Je Gerät höchstens ein Plan (Index).
   Adresse der Liste: `#/schrank/<id>?umstecken=<tausch>`.
 - **Vor Ort prüfen** (`racks-check.js`, `racks-check-ui.js`, `rack-check-routes.js`, Tabelle `rack_checks`): `#/schrank/<id>?modus=pruefen`, am Handy
   die Liste allein. Antworten liegen als `results` (jsonb, je Port `{ r: ok | abw, note, by, at }`) an der Prüfung und werden serverseitig
-  je Port zusammengeführt, damit zwei Leute gleichzeitig prüfen können. Höchstens eine offene je Schrank, die letzten fünf bleiben. Die
-  Prüfung ändert nie Kabel; offene Abweichungen stehen am Schrank, bis sie abgehakt sind.
+  je Port zusammengeführt, damit zwei Leute gleichzeitig prüfen können (`open_only` bei „Rest stimmt“, zurück kommen alle Antworten).
+  Höchstens eine offene je Schrank, die letzten fünf bleiben. Die Prüfung ändert nie Kabel; offene Abweichungen stehen am Schrank,
+  bis sie abgehakt sind, und ziehen beim Abschluss einer späteren Teilprüfung mit.
 - **Was hängt daran?** (`racks-impact.js`, `racks-impact-ui.js`, ohne Server): Strom über eingetragene Stromkabel (die Freitext-Stromquelle steht
   getrennt als „nur beschriftet“), Netz als Suche vom Übergang ins Internet (Router, Firewall) aus. Management, HA/Cluster und Storage tragen kein Netz, außer das Gerät hat sonst kein Datenkabel.
 - **Dose anschließen** (`racks-plug.js`, `racks-plug-ui.js`): `outletRows`, `targets` (eigener Schrank, Raum, Rest), `plannedPath`; gesteckt wird mit
   `patchRun` wie im Patch-Modus.
-- **Switch-Abgleich** (`racks-portstatus.js`, `racks-portstatus-ui.js`): `GET /api/racks/:id` liefert `port_status` nur mit `rmm.view`, aus
-  `rmm_snmp_status.data.interfaces` der über `general_devices.linked_device_id` verknüpften Switches. `mapInterfaces` führt die Namen der Hersteller
+- **Switch-Abgleich** (`racks-portstatus.js`, `racks-portstatus-ui.js`): `GET /api/customers/:id/patch` liefert `port_status` nur mit
+  `rmm.view`, aus `rmm_snmp_status.data.interfaces` der über `general_devices.linked_device_id` verknüpften Switches. `mapInterfaces` führt die Namen der Hersteller
   auf Portnummern zurück (logische Schnittstellen fallen weg, eigene 10G-Gruppe → SFP, ab 0 gezählte verschoben) und sagt bei Stapeln
   oder unklaren Namen, dass nichts zuzuordnen ist, statt zu raten. Neue Schreibweise: Fall in `racks-portstatus.test.js` ergänzen.
-- **Papierkorb** (`trash.js`): ein getauschtes Gerät kommt nur über „Tausch zurücknehmen“ zurück, solange der Tausch besteht; ein Schrank
-  nimmt Pläne und Prüfungen mit.
+- **Papierkorb** (`trash.js`): ein getauschtes Gerät kommt nur über „Tausch zurücknehmen“ zurück, solange der Tausch besteht. Gerät und
+  Schrank nehmen ihre Tausche (der Schrank auch Prüfungen) mit und bringen sie wieder; bei einer Kundenübernahme ziehen sie um
+  (`customerIdHolders`). Der Platz wird wie beim Einbauen geprüft (`rackModel.slotConflict`, vorn und hinten getrennt).
 - **PDF und Ausdrucke**: Schrank-PDF mit Markierungen, Prüfdatum und dem fernen Ende von Kabeln in andere Schränke; Schrankblatt und Ansicht
   mit Prüfdatum im Kopf.
 - **Verlauf**: Handlungen `swapped` und `reviewed` (Worte in `lib/rmm-overview-text.js` und `settings/public/protokoll.js`).

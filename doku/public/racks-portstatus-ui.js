@@ -1,9 +1,9 @@
 // racks-portstatus-ui.js — Abgleich mit dem Switch (2026-12-24): fragt ein Agent am Standort den Switch per SNMP ab, steht rechts
-// neben dem Schrank, an welchen Anschlüssen etwas steckt, das nicht eingetragen ist. Der Stand kommt mit dem Schrank
-// (GET /api/racks/:id → port_status, nur mit dem Recht, RMM zu sehen); Voraussetzung ist die Verknüpfung des Schrankgeräts mit
-// seinem Inventargerät. Zuordnung und Vergleich: racks-portstatus.js.
+// neben dem Schrank, an welchen Anschlüssen etwas steckt, das nicht eingetragen ist. Der Stand kommt mit den Kabeln des Kunden
+// (GET /api/customers/:id/patch → port_status, nur mit dem Recht, RMM zu sehen); Voraussetzung ist die Verknüpfung des Schrankgeräts
+// mit seinem Inventargerät. Zuordnung und Vergleich: racks-portstatus.js.
 
-let rackPortStatuses = []; // [{ device_id, collected_at, ok, interfaces }] der gezeigten Schränke
+let rackPortStatuses = []; // [{ device_id, collected_at, ok, interfaces }] aller Switches des Kunden (racks-patch-ui.js patchLoadGraph)
 
 // „am Switch aktiv“ für Hinweis, Prüfliste und Anschlusslisten; leer ohne Meldung.
 function rackPortStatusWord(portId) {
@@ -19,7 +19,8 @@ function rackPortStatusFoldHtml(ws) {
   const S = window.dokuRackPortStatus;
   const list = rackPortStatuses.filter((s) => ws.devices.some((d) => d.id === s.device_id)).map((s) => S.compare(g, s.device_id, s)).filter(Boolean);
   if (!list.length) return "";
-  const open = list.reduce((n, r) => n + r.open.length, 0);
+  const sum = (key) => list.reduce((n, r) => n + r[key].length, 0);
+  const [open, off] = [sum("open"), sum("off")];
   const known = list.some((r) => r.known);
   const ports = (rows) => rows.map((x) => `<button type="button" class="chip" data-status-port="${x.portId}" title="Im Schrank zeigen">${escapeHtml(x.name)}${x.mark ? ` (${x.mark})` : ""}</button>`).join("");
   const group = (title, rows) => (rows.length ? `<p>${title}</p><div class="chips">${ports(rows)}</div>` : "");
@@ -33,7 +34,7 @@ function rackPortStatusFoldHtml(ws) {
         <p class="muted">${r.open.length + r.off.length + r.idle.length ? `${r.same} weitere stimmen überein.` : `✓ Alle ${r.same} gemeldeten Anschlüsse stimmen überein.`}</p>`}
       <p class="muted text-sm">${old(r.at) ? "! veraltet, " : ""}Stand ${escapeHtml(new Date(r.at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</p>
     </section>`).join("");
-  return rackSideFoldHtml("abgleich", "Switch-Abgleich", open ? `! ${open} nicht eingetragen` : known ? "✓" : "", body);
+  return rackSideFoldHtml("abgleich", "Switch-Abgleich", open ? `! ${open} nicht eingetragen` : off ? `! ${off} abgeschaltet` : known ? "✓" : "", body);
 }
 
 // Klick auf einen Anschluss in der Liste: im Schrank ins Bild holen und kurz hervorheben.

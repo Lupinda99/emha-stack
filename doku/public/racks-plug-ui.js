@@ -53,13 +53,17 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   let rows = [];
   let chosen = null; // Zeile aus outletRows
   let list = []; // mögliche Switches dazu
+  let handPicked = null; // von Hand gewählter Switch zu dieser Dose
+  const MAX_ROWS = 60;
+  const freeEnd = () => !!chosen && !chosen.connected && !chosen.blocked;
 
   const drawRows = () => {
     rows = D.outletRows(g, search.value);
     results.innerHTML = rows.length
-      ? rows.slice(0, 60).map((r) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.outlet.port_id === r.outlet.port_id ? " is-selected" : ""}" data-outlet="${r.outlet.port_id}" aria-pressed="${!!chosen && chosen.outlet.port_id === r.outlet.port_id}">
+      ? rows.slice(0, MAX_ROWS).map((r) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.outlet.port_id === r.outlet.port_id ? " is-selected" : ""}" data-outlet="${r.outlet.port_id}" aria-pressed="${!!chosen && chosen.outlet.port_id === r.outlet.port_id}">
           <span class="name">${escapeHtml(P.outletText(r.outlet))}</span>
-          <span class="meta">${r.connected ? `angeschlossen → ${escapeHtml(r.at)}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("")
+          <span class="meta">${r.connected ? `angeschlossen → ${escapeHtml(r.at)}` : r.blocked ? `endet an ${escapeHtml(r.at)}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("") +
+        (rows.length > MAX_ROWS ? `<p class="muted">Und ${rows.length - MAX_ROWS} weitere – bitte die Suche eingrenzen.</p>` : "")
       : `<p class="muted">Keine Dose gefunden.</p>`;
   };
   const fillPorts = () => {
@@ -69,20 +73,21 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     form.port.innerHTML = t ? t.ports.map((p) => `<option value="${p.id}"${p === first ? " selected" : ""}>${escapeHtml([M.portDisplay(p, t.device), p.label, rackPortInUse(p.id) ? "am Switch aktiv" : ""].filter(Boolean).join(" · "))}</option>`).join("") : "";
   };
   const fillDevices = () => {
-    const keep = Number(form.device.value);
-    list = chosen && !chosen.connected ? D.targets(g, chosen.portId, { poe: form.poe.checked }) : [];
+    const keep = handPicked;
+    list = freeEnd() ? D.targets(g, chosen.portId, { poe: form.poe.checked }) : [];
     form.device.innerHTML = list
       .map(({ device, ports, where }) => `<option value="${device.id}"${device.id === keep ? " selected" : ""}>${escapeHtml([device.name, `${ports.length} frei`, device.poe ? "PoE" : "", where && `${where}: ${(g.racks.get(device.rack_id) || {}).name || ""}`].filter(Boolean).join(" · "))}</option>`)
       .join("");
     fillPorts();
   };
   const draw = () => {
-    const open = !!chosen && !chosen.connected;
+    const open = freeEnd();
     choice.hidden = !open;
     const toId = Number(form.port.value) || null;
     go.disabled = !open || !toId;
     if (!chosen) preview.innerHTML = "";
     else if (chosen.connected) preview.innerHTML = `<p>${escapeHtml(`Dose ${chosen.outlet.label}`)} ist schon angeschlossen: <span class="patch-path-text">${escapeHtml(P.pathText(g, P.tracePath(g, chosen.outlet.port_id)))}</span></p>`;
+    else if (chosen.blocked) preview.innerHTML = `<p>! Das Kabel dieser Dose endet an ${escapeHtml(chosen.at)}, und hinter diesem Anschluss ist nichts eingetragen. Bitte dort die Strecke ergänzen („⋯“ am Patchfeld, „Dosen und Rückseite …“) oder das Kabel umstecken.</p>`;
     else if (!toId) preview.innerHTML = `<p class="form-error">! Kein freier Anschluss${form.poe.checked ? " an einem Switch mit PoE" : ""} gefunden. ${form.poe.checked ? "PoE ist je Gerät eingetragen (Gerät bearbeiten)." : "Reservierte und defekte Anschlüsse zählen nicht."}</p>`;
     else {
       const op = patchConnectOp(chosen.portId, toId);
@@ -95,6 +100,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   };
   const choose = (portId) => {
     chosen = rows.find((r) => r.outlet.port_id === portId) || null;
+    handPicked = null;
     drawRows();
     fillDevices();
     draw();
@@ -108,15 +114,18 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   // Enter nimmt den ersten Treffer; bleibt beim Tippen genau eine Dose übrig, ist sie schon gewählt.
   search.addEventListener("input", () => {
     drawRows();
-    if (rows.length === 1) choose(rows[0].outlet.port_id);
+    if (rows.length === 1) return choose(rows[0].outlet.port_id);
+    // Was nicht mehr unter den Treffern ist, bleibt nicht heimlich gewählt.
+    if (chosen && !rows.some((r) => r.outlet.port_id === chosen.outlet.port_id)) choose(null);
   });
   search.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter" || (chosen && !go.disabled)) return;
     ev.preventDefault();
-    const first = rows.find((r) => !r.connected) || rows[0];
+    const first = rows.find((r) => !r.connected && !r.blocked) || rows[0];
     if (first) choose(first.outlet.port_id);
   });
   form.device.addEventListener("change", () => {
+    handPicked = Number(form.device.value);
     fillPorts();
     draw();
   });

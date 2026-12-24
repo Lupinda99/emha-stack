@@ -27,10 +27,7 @@ async function saveRackCheck(ws, results, { openOnly = false } = {}) {
   try {
     if (!rackCheck.check) ({ check: rackCheck.check } = await api(`/api/racks/${rackId}/check`, { method: "POST", body: "{}" }));
     const res = await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "PATCH", body: JSON.stringify({ results, open_only: openOnly }) });
-    for (const [id, x] of Object.entries(res.results)) {
-      if (x) rackCheck.check.results[id] = x;
-      else delete rackCheck.check.results[id];
-    }
+    rackCheck.check.results = res.results; // auch, was andere inzwischen beantwortet haben
   } catch (err) {
     stackDialog.error(err.message);
     // Hat jemand anders abgeschlossen oder ein Gerät getauscht, hilft nur der frische Stand.
@@ -58,7 +55,7 @@ function openRackCheckIssue(portId, ws) {
       <p class="muted text-sm">Gemerkte Abweichungen stehen nach der Prüfung am Schrank, bis sie erledigt sind.</p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rc-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-secondary" value="fix">Merken und gleich berichtigen …</button>
+        <button type="button" class="btn btn-secondary" id="rc-fix">Merken und gleich berichtigen …</button>
         <button type="submit" class="btn btn-primary">Merken</button>
       </div>
     </form>`);
@@ -70,9 +67,7 @@ function openRackCheckIssue(portId, ws) {
     form.note.focus();
   });
   document.getElementById("rc-cancel").addEventListener("click", closeDialog);
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const fix = ev.submitter && ev.submitter.value === "fix";
+  const keep = async (fix) => {
     if (!(await saveRackCheck(ws, [{ port_id: portId, r: "abw", note: form.note.value }]))) return;
     closeDialog();
     if (!fix) return;
@@ -80,7 +75,12 @@ function openRackCheckIssue(portId, ws) {
     if (busy) return ws.ctx.openDetails(portId);
     rackCheckLeave(ws, { patch: true });
     patchBegin(portId, rackPatchCtx, { reservedOk: true });
+  };
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    keep(false);
   });
+  document.getElementById("rc-fix").addEventListener("click", () => keep(true));
   form.note.focus();
 }
 
@@ -179,8 +179,15 @@ function rackCheckShow(deviceId, ws) {
 async function rackCheckSet(portId, kind, ws) {
   if (kind === "abw") return openRackCheckIssue(portId, ws);
   const now = rackCheckResults()[portId];
+  const row = view.querySelector(`[data-check-row="${portId}"]`);
+  const next = (row?.nextElementSibling || row?.previousElementSibling)?.dataset.checkRow;
   await saveRackCheck(ws, [{ port_id: portId, r: now && now.r === "ok" ? null : "ok" }]);
-  view.querySelector(`[data-check-set="ok"][data-port="${portId}"]`)?.focus({ preventScroll: true });
+  rackCheckFocus(portId, next);
+}
+// Fokus zurück an den Anschluss; ist seine Zeile weg („Nur ungeprüfte“), an den nächsten.
+function rackCheckFocus(portId, next) {
+  const button = (id) => id && view.querySelector(`[data-check-set="ok"][data-port="${id}"]`);
+  (button(portId) || button(next) || view.querySelector("[data-check-focus]"))?.focus({ preventScroll: true });
 }
 
 // Liste und Zeichnung nachziehen, ohne dass etwas springt.
@@ -359,31 +366,32 @@ async function openRackCheckIssues(rackId, ws) {
     const list = last ? C.issues(patchUi.graph, last.results) : [];
     const rows = list.map((x) => `<div class="list-row"><div>
         <div class="name">${escapeHtml([x.device, x.port].filter(Boolean).join(", "))}</div>
-        <div class="meta">${escapeHtml(x.note || "ohne Notiz")} · ${escapeHtml(rackPerson(x.by))}</div>
-        ${x.gone ? "" : `<div class="meta">Laut Doku jetzt: ${escapeHtml(x.expect)}</div>`}</div>
-      <div class="actions">${x.gone ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-issue-open="${x.portId}">${meState.canWrite ? "Berichtigen …" : "Ansehen …"}</button>`}${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-issue-done="${x.portId}">Erledigt</button>` : ""}</div></div>`);
+        <div class="meta">${escapeHtml(x.note || "ohne Notiz")} · ${escapeHtml(rackPerson(x.by))}, ${new Date(x.at).toLocaleDateString("de-DE")}</div>
+        <div class="meta">${x.gone ? "Diesen Anschluss gibt es nicht mehr (Gerät getauscht oder gelöscht)." : `Laut Doku jetzt: ${escapeHtml(x.expect)}`}</div></div>
+      <div class="actions">${x.gone ? "" : `${meState.canWrite || patchUi.graph.connByPort.has(x.portId) ? `<button type="button" class="btn btn-ghost btn-sm" data-issue-open="${x.portId}">${meState.canWrite ? "Berichtigen …" : "Ansehen …"}</button>` : ""}`}${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-issue-done="${x.portId}">Erledigt</button>` : ""}</div></div>`);
     dialogContent.querySelector("[data-issues]").innerHTML = rows.length ? `<div class="list">${rows.join("")}</div>` : `<p>✓ Alle Abweichungen sind erledigt.</p>`;
   };
   openDialog(`
     <h2>Abweichungen aus der Prüfung</h2>
-    <p class="muted">Gefunden am ${last ? new Date(last.finished_at).toLocaleDateString("de-DE") : ""} vor Ort. Erledigt ist eine, wenn Doku und Schrank wieder übereinstimmen.</p>
+    <p class="muted">Vor Ort gefunden und noch offen. Erledigt ist eine, wenn Doku und Schrank wieder übereinstimmen.</p>
     <div data-issues></div>
-    <div class="actions"><button type="button" class="btn btn-primary" id="ri-done">Fertig</button></div>`, { wide: true });
+    <div class="actions"><button type="button" class="btn btn-primary" id="ri-done">Fertig</button></div>`, { wide: true, onClose: () => changed && ws.ctx.reload() });
   draw();
   dialogContent.querySelector("[data-issues]").addEventListener("click", async (ev) => {
     const open = ev.target.closest("[data-issue-open]");
     const done = ev.target.closest("[data-issue-done]");
     if (open) {
       const id = Number(open.dataset.issueOpen);
+      const busy = patchUi.graph.connByPort.has(id);
       closeDialog();
-      if (patchUi.graph.connByPort.has(id) || !meState.canWrite) return ws.ctx.openDetails(id);
+      if (busy || !meState.canWrite) return ws.ctx.openDetails(id);
       return ws.ctx.beginCable(id);
     }
     if (!done) return;
     done.disabled = true;
     try {
       const res = await api(`/api/rack-checks/${last.id}`, { method: "PATCH", body: JSON.stringify({ results: [{ port_id: Number(done.dataset.issueDone), r: "ok" }] }) });
-      Object.assign(last.results, res.results);
+      last.results = res.results;
       changed = true;
       draw();
     } catch (err) {
@@ -391,8 +399,5 @@ async function openRackCheckIssues(rackId, ws) {
       stackDialog.error(err.message);
     }
   });
-  document.getElementById("ri-done").addEventListener("click", () => {
-    closeDialog();
-    if (changed) ws.ctx.reload();
-  });
+  document.getElementById("ri-done").addEventListener("click", closeDialog);
 }

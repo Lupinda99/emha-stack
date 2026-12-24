@@ -207,6 +207,20 @@ test("Umsteckliste: ein Schritt je Kabel, mit Gegenstelle und Merkmalen; Haken b
   assert.deepEqual(other.map((s) => !!s.done_at), [true, false, false, false, false], "anderes Kabel: ebenso");
 });
 
+test("Gegenseite inzwischen umgesteckt oder anders beschriftet: die Liste nennt, was heute gilt – ein anderes Kabel bleibt, wie geplant", () => {
+  const n = office();
+  const old = n.dev("SW");
+  const neu = plan({ port_count: 24, sfp_port_count: 2, power_port_count: 1 });
+  const items = S.itemsOf(n.g, old);
+  const steps = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, S.suggest(n.g, old, neu, items))).map((s, i) => (i ? s : { ...s, done_at: "2026-12-24T10:00:00Z" }));
+  const c = n.g.connByPort.get(n.port("SW:1"));
+  Object.assign(c, { port_b_id: n.port("PF:9"), note: "neu gelegt" });
+  n.g.connByPort.set(n.port("SW:7"), { id: 90, port_a_id: n.port("SW:7"), port_b_id: n.port("PF:12"), purpose: "" });
+  const fresh = S.freshSteps(n.g, old, steps);
+  assert.deepEqual([fresh[0].peer, fresh[0].facts, fresh[0].dest, !!fresh[0].done_at], ["PF, Port 9", "neu gelegt", "Port 1", true]);
+  assert.equal(fresh[1].peer, "PF, Port 7", "dafür gibt es den Hinweis „jetzt anders belegt“");
+});
+
 test("Seit der Vorbereitung geändert: neue und verschwundene Kabel werden genannt", () => {
   const n = office();
   const old = n.dev("SW");

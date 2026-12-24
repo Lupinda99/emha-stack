@@ -329,7 +329,7 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
     rackImpactId = null;
     view.innerHTML = loadingHtml("Lädt Schrank …");
   }
-  const [{ rack, devices, connections, room, swaps, check, port_status: portStatus }, { templates }] = await Promise.all([
+  const [{ rack, devices, connections, room, swaps, check }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),
     rackCheck.on ? loadRackCheck(rackId) : null,
@@ -340,7 +340,6 @@ async function renderRackEditor(rackId, { openDeviceId = null, side, view3d, way
   rackRoomContext = room || null;
   rackSwaps = (swaps || []).map((s) => ({ ...s, rack_id: rack.id }));
   rackCheck.summary = check || null;
-  rackPortStatuses = portStatus || [];
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
   // Sprung auf einen Weg (?weg=<port-id>): die Seite zeigen, auf der dieser Port liegt.
   const wayHit = wayPortId ? findPort(devices, wayPortId) : null;
@@ -425,7 +424,8 @@ function rackWorkCtx(ws, { reload, render, hash }) {
     redraw: whileHere(() => rackWorkSync(ws)),
     setMode: (on) => {
       patchUi.on = on;
-      if (!on) {
+      if (on) rackCheck.on = false; // die Prüfung bleibt offen, „Weiter prüfen“ steht über dem Schrank
+      else {
         patchUi.pending = null;
         patchUi.moving = null;
       }
@@ -622,7 +622,7 @@ function rackDeviceMenuItems(m, device, ws) {
   if (meState.canWrite && device.ports.length > 0) items.push({ label: "Anschlüsse markieren …", onClick: () => openPortMarksDialog(device.id, ws.ctx) });
   if (device.inventory) items.push({ label: "Inventar öffnen", href: `#/kunden/${rack.customer_id}/geraete/${device.inventory.id}` });
   items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
-  if (meState.canWrite) items.push({ label: "Gerät löschen", danger: true, onClick: () => deleteRackDevice(device, devices) });
+  if (patchMayDelete()) items.push({ label: "Gerät löschen", danger: true, onClick: () => deleteRackDevice(device, devices) });
   return items;
 }
 
@@ -721,7 +721,7 @@ function renderRackView(rack, devices, connections, templates) {
         ${meState.canWrite && !rackView3d && !patching ? `<button type="button" class="btn btn-secondary" id="rack-patch-toggle">Patchen</button>` : ""}
         ${meState.canWrite && !patching ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     ${rackView3d || checking ? "" : `<p class="patch-m-entry no-print"><button type="button" class="btn btn-secondary" id="rack-patch-mobile">${meState.canWrite ? "Patchen: Anschlüsse als Liste" : "Anschlüsse als Liste"}</button></p>`}
-    ${rackBarsHtml(ws, { left: rackSideSwitchHtml(devices, side, rackView3d), in3d: rackView3d })}
+    ${rackBarsHtml(ws, { left: rackSideSwitchHtml(devices, side, rackView3d, { no3d: checking }), in3d: rackView3d })}
     ${rackView3d ? "" : rackEmptyHintHtml(devices)}
     <div class="rack-print-header">
       <div>
@@ -740,6 +740,17 @@ function renderRackView(rack, devices, connections, templates) {
     ws.ctx.setMode = (on) => {
       if (on) rackView3d = false;
       setMode(on);
+    };
+    // Kabel stecken geht nur in 2D: dorthin, auf die Seite des Anschlusses.
+    ws.ctx.beginCable = (id) => {
+      const hit = findPort(devices, id);
+      if (!hit) return;
+      pendingPortId = id;
+      rackView3d = false;
+      rackViewSide = window.dokuRackLibrary.portRackFace(hit.device, hit.port);
+      history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, false));
+      render();
+      view.querySelector(`.rack-stage .port[data-port-id="${id}"]`)?.focus();
     };
     rackPatchCtx = ws.ctx;
     patchUi.ctx = null;
@@ -1272,8 +1283,8 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     const fd = new FormData(ev.target);
     const extras = rackConnPurposeValues(fd);
     if (extras.error) return stackDialog.fieldError(errorScope(document.getElementById("conn-error")), extras.error);
-    try {
-      await api("/api/connections", {
+    const send = (confirm) =>
+      api("/api/connections", {
         method: "POST",
         body: JSON.stringify({
           port_a_id: aId,
@@ -1287,9 +1298,18 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
           note: fd.get("note"),
           trunk: !aPower && fd.get("trunk") === "on",
           tagged_vlans: aPower ? "" : fd.get("tagged_vlans"),
-          confirm: reserved.length > 0,
+          confirm,
         }),
       });
+    try {
+      try {
+        await send(reserved.length > 0);
+      } catch (err) {
+        // Seit dem Öffnen der Seite hat jemand den Anschluss reserviert.
+        if (!err.data || !err.data.needs_confirm) throw err;
+        if (!(await stackDialog.confirm(`${err.message} Mit dem Stecken ist die Reservierung eingelöst.`, { title: "Trotzdem stecken?", confirmLabel: "Stecken", danger: false }))) return;
+        await send(true);
+      }
       closeDialog();
       rackReload();
     } catch (err) {

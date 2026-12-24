@@ -154,7 +154,7 @@ function drawRoomView(data) {
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
-          ...(meState.canWrite ? [{ label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "room-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }] : []),
           { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
           { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
           { group: "Drucken" },
@@ -423,6 +423,7 @@ function wireRoomView(data, ws) {
   );
   patchWirePathBar(view.querySelector("[data-rack-path]"), ctx.redraw);
   patchHighlightPath(view);
+  document.getElementById("room-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ctx));
   document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ctx));
   document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ctx.rackIds, title: room.name }));
   document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: ctx.rackIds, title: room.name }));

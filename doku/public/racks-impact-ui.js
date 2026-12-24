@@ -8,10 +8,11 @@ const rackImpactNow = () => (rackImpactId === null || !patchUi.graph ? null : wi
 
 // Was laut Inventar auf den betroffenen Geräten läuft oder an ihnen hängt (Verknüpfungen „hostet“, „versorgt“, „läuft auf“,
 // „hängt an“), z. B. virtuelle Maschinen. Rückgabe [Text]; ohne Inventar leer.
+const RACK_HOSTED_MAX = 40; // so viele Geräte werden abgefragt, der Dialog nennt den Rest
 async function rackHostedOn(result) {
   const IN = ["läuft auf", "hängt an"];
   const OUT = ["hostet", "versorgt"];
-  const lists = await Promise.all(result.inventory.slice(0, 12).map(({ deviceId, inventoryId }) =>
+  const lists = await Promise.all(result.inventory.slice(0, RACK_HOSTED_MAX).map(({ deviceId, inventoryId }) =>
     api(`/api/general-devices/${inventoryId}/relations`)
       .then((res) => (res.items || []).filter((r) => (r.direction === "out" ? OUT : IN).includes(r.label))
         .map((r) => ({ id: r.device_id, text: `${r.device_name}${r.geraetetyp ? ` (${r.geraetetyp})` : ""}`, on: deviceId })))
@@ -36,7 +37,7 @@ function rackImpactGroupsHtml(r) {
     ${group("✕ Dosen und Anschlüsse ohne Netz", r.leaves.length, `<ul class="impact-list">${leaves.join("")}</ul>`)}
     <div data-impact-hosted></div>
     ${group("✓ Läuft weiter", r.stays.length, list(r.stays))}
-    ${group("Nur beschriftet, ohne eingetragenes Kabel", r.labelled.length, `<ul class="impact-list">${r.labelled.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`)}
+    ${group("? Nicht sicher eingetragen", r.labelled.length, `<ul class="impact-list">${r.labelled.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`)}
   </div>`;
 }
 
@@ -47,13 +48,13 @@ function openRackImpactDialog(deviceId, ctx) {
   let hosted = [];
   openDialog(`
     <h2>Was hängt daran?</h2>
-    <p>Fällt „${escapeHtml(r.device.name)}“ aus – Neustart, Tausch, kein Strom: <strong>${escapeHtml(I.summary(r))}.</strong></p>
+    <p>Fällt „${escapeHtml(r.device.name)}“ aus – Neustart, Tausch, kein Strom: <strong data-impact-sum>${escapeHtml(I.summary(r))}.</strong></p>
     ${rackImpactGroupsHtml(r)}
-    <p class="muted text-sm">Gezählt wird, was in der Doku steht: Kabel, Stromkabel, Dosen und Verknüpfungen im Inventar.</p>
+    <p class="muted text-sm">Gezählt wird, was in der Doku steht: Kabel, Stromkabel, Dosen und Verknüpfungen im Inventar.${r.inventory.length > RACK_HOSTED_MAX ? ` Verknüpfungen von ${r.inventory.length - RACK_HOSTED_MAX} weiteren Geräten sind hier nicht geprüft.` : ""}</p>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="ri-close">Schließen</button>
       <button type="button" class="btn btn-ghost" id="ri-copy">Text kopieren</button>
-      ${r.none ? "" : `<button type="button" class="btn btn-secondary" id="ri-show">Im Schrank zeigen</button>`}
+      ${[r.noPower, r.offline, r.noInternet, r.stays].some((x) => x.length) ? `<button type="button" class="btn btn-secondary" id="ri-show">Im Schrank zeigen</button>` : ""}
     </div>`, { wide: true });
   document.getElementById("ri-close").addEventListener("click", closeDialog);
   document.getElementById("ri-copy").addEventListener("click", (ev) => stackCopy(ev.currentTarget, I.impactText(r, hosted), { announce: "Liste kopiert", iconSize: 14 }));
@@ -67,6 +68,7 @@ function openRackImpactDialog(deviceId, ctx) {
   rackHostedOn(r).then((list) => {
     hosted = list;
     if (list.length && slot.isConnected) {
+      dialogContent.querySelector("[data-impact-sum]").textContent = `${I.summary(r, hosted)}.`;
       slot.innerHTML = `<section><h3>✕ Läuft darauf <span class="chip-count">${list.length}</span></h3><ul class="impact-list">${list.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></section>`;
     }
   });

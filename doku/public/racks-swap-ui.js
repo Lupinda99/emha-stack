@@ -166,8 +166,10 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = nul
       q("[data-swap-rows]").innerHTML = rowsHtml(checked);
       const sel = st.sel && checked.find((x) => x.item.portId === st.sel);
       q("[data-swap-status]").textContent = st.note || (sel ? `${itemText(sel.item)}${sel.text ? ` — ${sel.text}` : ""} — jetzt seinen Platz am neuen Gerät wählen.` : "Einen Anschluss des alten Geräts wählen, um seinen Platz zu ändern.");
-      q("[data-swap-drop]").disabled = !sel;
-      q("[data-swap-drop]").textContent = sel && sel.state === "weg" ? "Doch übernehmen" : "Nicht übernehmen";
+      // Eine bloße Beschriftung ohne passenden Platz lässt sich nur von Hand zuordnen.
+      const back = !!sel && sel.state === "weg";
+      q("[data-swap-drop]").disabled = !sel || (back && !sel.item.busy && !Number.isInteger(start.get(st.sel)));
+      q("[data-swap-drop]").textContent = back ? "Doch übernehmen" : "Nicht übernehmen";
       q("[data-swap-fill]").disabled = !sum.open;
     }
     for (const id of ["sw-plan", "sw-go"]) {
@@ -344,13 +346,19 @@ async function renderSwapList(rackId, swapId) {
   window.opsAssistantContext = { customerId: swap.customer_id, rackId: swap.rack_id };
   // Hat sich am alten Gerät seit der Vorbereitung etwas geändert? Dafür braucht es den aktuellen Stand der Kabel.
   let drift = null;
+  let fresh = (moves) => moves;
   if (swap.status === "geplant") {
     const g = await patchLoadGraph(swap.customer_id);
     if (turn !== routeTurn) return;
     const old = g.devices.get(swap.device_id);
-    if (old) drift = window.dokuRackSwap.planDrift(g, old, swap.moves);
+    if (old) {
+      drift = window.dokuRackSwap.planDrift(g, old, swap.moves);
+      // Wurde die Gegenseite inzwischen umgesteckt oder anders beschriftet, nennt die Liste, was jetzt gilt.
+      fresh = (moves) => window.dokuRackSwap.freshSteps(g, old, moves);
+      swap.moves = fresh(swap.moves);
+    }
   }
-  drawSwapList(swap, drift);
+  drawSwapList(swap, drift, fresh);
 }
 
 function swapStepHtml(m) {
@@ -369,7 +377,7 @@ const rackProgressHtml = (done, total) => `<div class="bar-track" role="progress
 const rackPerson = (user) => (user && user === meState.user ? "du" : String(user || "").split("@")[0] || "unbekannt");
 const rackByPerson = (user) => (rackPerson(user) === "du" ? "von dir" : `von ${rackPerson(user)}`);
 
-function drawSwapList(swap, drift) {
+function drawSwapList(swap, drift, fresh) {
   const planned = swap.status === "geplant";
   const total = swap.moves.length;
   const done = swap.moves.filter((m) => m.done_at).length;
@@ -406,7 +414,7 @@ function drawSwapList(swap, drift) {
     </section>
     ${planned && meState.canWrite ? `<p class="no-print"><button type="button" class="btn btn-ghost" id="swl-discard">Vorbereitung verwerfen</button></p>` : ""}`;
 
-  const again = () => drawSwapList(swap, drift);
+  const again = () => drawSwapList(swap, drift, fresh);
   view.querySelectorAll("[data-swap-sort]").forEach((b) => b.addEventListener("click", () => {
     swapList.sort = b.dataset.swapSort;
     again();
@@ -425,7 +433,7 @@ function drawSwapList(swap, drift) {
     try {
       const res = await api(`/api/device-swaps/${swap.id}/steps`, { method: "PATCH", body: JSON.stringify({ port_ids: [id], done: box.checked }) });
       if (turn !== routeTurn) return;
-      swap.moves = res.moves;
+      swap.moves = fresh(res.moves);
       const at = window.scrollY;
       again();
       window.scrollTo(0, at);

@@ -97,6 +97,9 @@ test("Falte neben dem Schrank: zählt, was nicht eingetragen ist, und zeigt die 
   assert.match(html, /22 weitere stimmen überein/);
   assert.doesNotMatch(html, /veraltet/);
   assert.equal(screen(() => []).fold(), "", "ohne Daten keine Falte");
+  // Alles eingetragen, aber ein Anschluss ist am Switch abgeschaltet: kein Häkchen.
+  const shut = (s) => [{ ...live(s)[0], interfaces: range(24, (i) => ({ name: `${i}`, adminUp: i !== 5, operUp: false })) }];
+  assert.match(screen(shut).fold(), /fold-count">! 1 abgeschaltet</);
   assert.match(screen((x) => [{ ...live(x)[0], collected_at: "2020-01-01T00:00:00Z" }]).fold(), /! veraltet, Stand/);
   assert.match(screen((x) => [{ ...live(x)[0], ok: false }]).fold(), /! Der Switch hat zuletzt nicht geantwortet/);
 });

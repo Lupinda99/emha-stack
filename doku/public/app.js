@@ -745,7 +745,7 @@ let dialogContent = null;
 let dialogOpener = null;
 
 // wide: breiter Formulardialog (.dialog-card.is-form aus tokens.css) — Checks und Richtlinien.
-function openDialog(html, { wide = false } = {}) {
+function openDialog(html, { wide = false, onClose = null } = {}) {
   const opener = dialogOverlay ? dialogOpener : document.activeElement;
   if (dialogOverlay) dialogOverlay.close("replace", { force: true });
   // Einige Dialoge bringen ihre eigene .dialog-card mit (Wiederherstellungs-Skripte): deren Inhalt und
@@ -763,10 +763,12 @@ function openDialog(html, { wide = false } = {}) {
     className,
     returnFocusTo: opener,
     onClose: () => {
-      if (dialogOverlay !== dlg) return;
-      dialogOverlay = null;
-      dialogContent = null;
-      dialogOpener = null;
+      if (dialogOverlay === dlg) {
+        dialogOverlay = null;
+        dialogContent = null;
+        dialogOpener = null;
+      }
+      onClose?.(); // egal wie: Knopf, Esc, Klick daneben
     },
   });
   dialogOverlay = dlg;

@@ -33,7 +33,6 @@ async function renderRackPair(ids, { sides = [], quiet = false } = {}) {
   window.opsAssistantContext = { customerId, rackId: ids[0] };
   rackCheck.on = false;
   rackCheck.summary = null;
-  rackPortStatuses = answers.flatMap((a) => a.port_status || []);
   rackSwaps = answers.flatMap((a) => (a.swaps || []).map((s) => ({ ...s, rack_id: a.rack.id })));
   const room = answers.every((a) => a.room && a.room.id === answers[0].room?.id) ? answers[0].room : null;
   const data = {

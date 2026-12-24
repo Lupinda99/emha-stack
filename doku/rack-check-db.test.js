@@ -43,7 +43,7 @@ if (!enabled) {
     await Promise.all([set(id, [{ port_id: p3, r: "ok" }]), set(id, [{ port_id: (await f.ports(f.pf))[0], r: "ok" }])]);
     assert.equal(Object.keys((await get(f.rack)).open.results).length, 4);
     const back = await set(id, [{ port_id: p3, r: null }]);
-    assert.deepEqual(back.body.results, { [p3]: null });
+    assert.deepEqual([Object.keys(back.body.results).length, back.body.results[p3]], [3, undefined], "zurück kommen alle Antworten, auch die der anderen");
     const h = await head(f.rack);
     assert.deepEqual([h.open.total, h.open.done, h.open.ok, h.open.issues, h.open.started_by, h.last], [8, 3, 2, 1, "anna", null]);
   });
@@ -104,6 +104,18 @@ if (!enabled) {
     assert.equal((await get(f.rack)).open.results[ports[1]].r, "ok");
     assert.equal((await k.json("DELETE", `/api/rack-checks/${id}`)).status, 204);
     assert.deepEqual([k.audits.at(-1).action, k.audits.at(-1).detail], ["updated", "Prüfung vor Ort verworfen: 4 Anschlüsse stimmen, keine Abweichung, 4 nicht geprüft"]);
+  });
+
+  test("Gerät getauscht: seine offene Abweichung nennt weiter, wo sie war, und lässt sich abhaken", async () => {
+    const site = await k.site("Umzug");
+    const port = await k.port(site.sw, 5);
+    const id = (await start(site.rack)).body.check.id;
+    await set(id, [{ port_id: port, r: "abw", note: "Buchse lose" }]);
+    await k.json("POST", `/api/rack-checks/${id}/finish`);
+    assert.equal((await k.json("POST", `/api/devices/${site.sw}/swap`, { target: site.target, moves: await site.all() })).status, 201);
+    assert.equal((await get(site.rack)).last.results[port].name, "SW Umzug Port 5");
+    assert.equal((await set(id, [{ port_id: port, r: "ok" }])).status, 200);
+    assert.equal(k.audits.at(-1).detail, "Abweichung erledigt: SW Umzug Port 5 – Buchse lose");
   });
 
   test("Teilprüfung: Abweichungen von vorher, die diesmal niemand angesehen hat, bleiben am Schrank offen", async () => {

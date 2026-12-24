@@ -4,8 +4,9 @@
 //   GET    /api/racks/:id/check          laufende Prüfung und die letzte abgeschlossene, je mit allen Ergebnissen
 //   POST   /api/racks/:id/check          Prüfung beginnen (läuft schon eine, kommt diese zurück)
 //   PATCH  /api/rack-checks/:id          { results: [{ port_id, r: 'ok' | 'abw' | null, note }], open_only } – jedes Antippen wird
-//                                        sofort gespeichert; open_only („Rest stimmt“) lässt stehen, was schon beantwortet ist; an
-//                                        einer abgeschlossenen nur: Abweichung erledigt (r: 'ok')
+//                                        sofort gespeichert, zurück kommen alle Antworten, auch die der anderen; open_only („Rest
+//                                        stimmt“) lässt stehen, was schon beantwortet ist; an einer abgeschlossenen nur: Abweichung
+//                                        erledigt (r: 'ok')
 //   POST   /api/rack-checks/:id/finish   abschließen; am Schrank steht danach, wann und von wem geprüft wurde. Offene Abweichungen der
 //                                        vorigen Prüfung, die diesmal niemand angesehen hat, bleiben offen
 //   DELETE /api/rack-checks/:id          laufende Prüfung verwerfen
@@ -97,37 +98,34 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
       if (!rows.length) throw new CheckError(404, "Diese Prüfung gibt es nicht (mehr). Bitte neu laden.");
       const check = rows[0];
       const own = new Set(await portIdsOf(client, check.rack_id));
+      // Eine Abweichung merkt sich, wo sie war: wird das Gerät getauscht, gibt es den Anschluss nicht mehr.
+      const places = await cableLog.describePorts(client, changes.filter((c) => c.r === "abw").map((c) => c.portId));
       const at = new Date().toISOString();
-      const changed = {};
       const fixed = [];
       for (const { portId, r, note } of changes) {
         const before = check.results[portId];
         if (check.finished_at) {
           // Abgeschlossen: nur noch eine offene Abweichung erledigen, auch wenn es den Anschluss inzwischen nicht mehr gibt.
           if (!before || before.r !== "abw" || r !== "ok") throw new CheckError(409, "Diese Prüfung ist abgeschlossen. Bitte eine neue beginnen.");
-          fixed.push({ portId, note: before.note });
-          changed[portId] = check.results[portId] = { r: "ok", by: actor, at, fixed: before.note || "erledigt" };
+          fixed.push({ portId, note: before.note, name: before.name });
+          check.results[portId] = { r: "ok", by: actor, at, fixed: before.note || "erledigt" };
           continue;
         }
         if (!own.has(portId)) throw new CheckError(404, "Anschluss nicht gefunden (Gerät inzwischen getauscht oder gelöscht?). Bitte neu laden.");
-        if (req.body.open_only === true && before) {
-          changed[portId] = before;
-          continue;
-        }
+        if (req.body.open_only === true && before) continue;
         if (r === null) delete check.results[portId];
-        else check.results[portId] = { r, by: actor, at, ...(note ? { note } : {}) };
-        changed[portId] = r === null ? null : check.results[portId];
+        else check.results[portId] = { r, by: actor, at, ...(note ? { note } : {}), ...(r === "abw" ? { name: cableLog.endText(places.get(portId)) } : {}) };
       }
       await client.query(`UPDATE rack_checks SET results = $2 WHERE id = $1`, [check.id, JSON.stringify(check.results)]);
       const ends = fixed.length ? await cableLog.describePorts(client, fixed.map((x) => x.portId)) : new Map();
-      return { check, changed, fixed: fixed.map((x) => [cableLog.endText(ends.get(x.portId)), x.note].filter(Boolean).join(" – ")) };
+      return { check, fixed: fixed.map((x) => [cableLog.endText(ends.get(x.portId)) || x.name, x.note].filter(Boolean).join(" – ")) };
     });
     if (!out) return;
     if (out.fixed.length) {
       const rackCtx = await rackCustomerContext(out.check.rack_id);
       if (rackCtx) await log(rackCtx, `Abweichung erledigt: ${out.fixed.slice(0, 4).join("; ") || "Anschluss gelöscht"}${out.fixed.length > 4 ? ` … (${out.fixed.length})` : ""}`, "updated", actor);
     }
-    res.json({ results: out.changed });
+    res.json({ results: out.check.results });
   });
 
   app.post("/api/rack-checks/:id/finish", async (req, res) => {

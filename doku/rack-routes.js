@@ -466,20 +466,6 @@ module.exports = function registerRackRoutes(app, deps) {
     return { rack: rackRes.rows[0], devices, connections: connectionsRes.rows, checkedAt: checked.rows[0] ? checked.rows[0].finished_at : null };
   }
 
-  // Letzter SNMP-Stand der Switches in einem Schrank: das Schrankgerät ist mit einem Inventargerät verknüpft, das überwacht wird.
-  async function portStatusForRack(rackId) {
-    const { rows } = await pool.query(
-      `SELECT d.id AS device_id, s.collected_at, s.ok, s.data -> 'interfaces' AS interfaces
-         FROM devices d JOIN racks r ON r.id = d.rack_id
-         JOIN general_devices g ON g.customer_id = r.customer_id AND g.linked_device_id = d.id::text
-         JOIN rmm_snmp_targets t ON t.general_device_id = g.id AND t.enabled AND t.profile = 'switch'
-         JOIN rmm_snmp_status s ON s.target_id = t.id
-        WHERE d.rack_id = $1 AND (NOT s.ok OR jsonb_typeof(s.data -> 'interfaces') = 'array') ORDER BY d.position_u, d.id`,
-      [rackId]
-    );
-    return rows;
-  }
-
   app.get("/api/racks/:id", async (req, res) => {
     const data = await getRackFullData(req.params.id);
     if (!data) return res.status(404).json({ error: "Schrank nicht gefunden" });
@@ -489,8 +475,6 @@ module.exports = function registerRackRoutes(app, deps) {
     data.swaps = await swapRoutes.swapsForRack(data.rack.id);
     // Laufende und letzte Prüfung vor Ort.
     data.check = await checkRoutes.checkSummary(data.rack.id);
-    // Portzustände, die ein Agent per SNMP vom Switch liest (public/racks-portstatus.js) – nur für Leute, die das RMM sehen dürfen.
-    if (typeof deps.hasPermission === "function" && deps.hasPermission(req, "rmm.view")) data.port_status = await portStatusForRack(data.rack.id);
     res.json(data);
   });
 

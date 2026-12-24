@@ -13,6 +13,7 @@
 (function (root) {
   const NODE = typeof module !== "undefined" && module.exports;
   const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
+  const CABLES = NODE ? require("./racks-cables.js") : root.dokuRackCables;
   const LIB = NODE ? require("./racks-library.js") : root.dokuRackLibrary;
   const P = NODE ? require("./racks-patch.js") : root.dokuRackPatch;
 
@@ -76,13 +77,12 @@
       return {
         portId: port.id, port, conn, rear, label, reserved, peerId,
         peer: peerId ? P.hopPortText(g, peerId) : "",
-        facts: conn ? [purpose === "daten" ? "" : M.PURPOSE_LABELS[purpose], P.colorLabel(conn.cable_color), conn.vlan ? `VLAN ${conn.vlan}` : "", lengthText(conn.length_cm), text(conn.note)].filter(Boolean).join(" · ") : "",
+        facts: conn ? [purpose === "daten" ? "" : M.PURPOSE_LABELS[purpose], P.colorLabel(conn.cable_color), CABLES.vlanText(conn), CABLES.lengthText(conn.length_cm), text(conn.note)].filter(Boolean).join(" · ") : "",
         busy: !!conn || !!rear, rearPeerId: (outlet && outlet.peer_port_id) || null,
         sig: [conn ? `k${conn.id}` : "", outlet ? `d${outlet.id}` : ""].filter(Boolean).join("+"),
       };
     }).filter((it) => it.busy || it.label || it.reserved);
   }
-  const lengthText = (cm) => (!Number.isInteger(cm) ? "" : cm < 100 ? `${cm} cm` : `${String(cm / 100).replace(".", ",")} m`);
 
   // ------------------------------------------------------------------ Vorschlag
 
@@ -216,6 +216,15 @@
     });
   }
 
+  // Gespeicherte Schritte mit den Angaben von heute: steckt noch dasselbe Kabel, gelten seine jetzige Gegenstelle, Farbe und Notiz.
+  function freshSteps(g, old, steps) {
+    const now = new Map(stepsOf(g, old, null, itemsOf(g, old).map((item) => ({ item, to: null }))).map((s) => [s.port_id, s]));
+    return steps.map((s) => {
+      const n = now.get(s.port_id);
+      return n && n.sig === s.sig ? { ...s, peer: n.peer, peer_rack: n.peer_rack, rear: n.rear, facts: n.facts } : s;
+    });
+  }
+
   // Was sich am alten Gerät geändert hat, seit die Liste entstand: neue Kabel ohne Platz, solche, die nicht mehr stecken, und
   // Anschlüsse, an denen inzwischen etwas anderes steckt.
   function planDrift(g, old, steps) {
@@ -241,7 +250,7 @@
     });
   }
 
-  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, heldPorts, suggest, fillRest, check, summary, stepsOf, planDrift, unplaced };
+  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, heldPorts, suggest, fillRest, check, summary, stepsOf, freshSteps, planDrift, unplaced };
   if (NODE) module.exports = api;
   else root.dokuRackSwap = api;
 })(typeof window !== "undefined" ? window : globalThis);

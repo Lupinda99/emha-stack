@@ -95,6 +95,7 @@ async function patchLoadGraph(customerId) {
   patchUi.customerId = customerId;
   patchUi.data = data;
   patchUi.graph = graph;
+  rackPortStatuses = data.port_status || [];
   // Ein vorgemerkter Port, den es nicht mehr gibt oder der inzwischen belegt ist, fällt weg.
   if (patchUi.pending && (!patchUi.graph.ports.has(patchUi.pending.portId) || patchUi.graph.connByPort.has(patchUi.pending.portId))) patchUi.pending = null;
   if (patchUi.moving && !patchUi.graph.conns.has(patchUi.moving.connId)) patchUi.moving = null;
@@ -500,6 +501,7 @@ async function patchUndo(ctx) {
 // Startpunkt eines neuen Kabels. `reservedOk`: der Anschluss ist reserviert, und genau dieses Kabel soll hinein (racks-marks-ui.js).
 function patchBegin(portId, ctx, { reservedOk = false } = {}) {
   patchUi.pending = { portId, text: patchPortText(portId), reservedOk };
+  patchUi.moving = null; // ein angefangenes Umstecken ist damit abgebrochen
   patchUi.status = "";
   ctx.redraw();
   ctx.focusPort?.(portId);

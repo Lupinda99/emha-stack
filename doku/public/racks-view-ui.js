@@ -44,7 +44,8 @@ function wireRackSkip(container) {
 
 // Umschalter Vorderansicht/Rückansicht/3D (.segmented aus tokens.css). Die Zahl nennt,
 // wie viele Geräte auf der Seite eingebaut sind.
-function rackSideSwitchHtml(devices, side, mode3d) {
+// `no3d`: bei der Prüfung vor Ort – geprüft wird an der Zeichnung.
+function rackSideSwitchHtml(devices, side, mode3d, { no3d = false } = {}) {
   const M = window.dokuRackModel;
   const count = (s) => devices.filter((d) => M.sideOf(d) === s).length;
   const btn = (s, label) => {
@@ -53,7 +54,7 @@ function rackSideSwitchHtml(devices, side, mode3d) {
   };
   // Dritter Reiter: 3D (Stufe 3) — eine Ansicht derselben Daten, bearbeitet wird in 2D.
   const btn3d = `<button type="button" class="seg-btn${mode3d ? " is-active" : ""}" aria-pressed="${!!mode3d}" data-rack-side="3d" title="Schrank räumlich ansehen">3D</button>`;
-  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorn")}${btn("rear", "Hinten")}${btn3d}</div>`;
+  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorn")}${btn("rear", "Hinten")}${no3d ? "" : btn3d}</div>`;
 }
 
 // Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten bzw. ?seite=3d), ohne den Schrank neu zu laden

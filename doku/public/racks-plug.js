@@ -6,12 +6,14 @@
   const NODE = typeof module !== "undefined" && module.exports;
   const P = NODE ? require("./racks-patch.js") : root.dokuRackPatch;
 
-  // Wohin eine Dose führt: { portId, connected }. Hängt sie schon an einem Gerät, ist portId dessen Anschluss. Sonst der
+  // Wohin eine Dose führt: { portId, connected, blocked }. Hängt sie schon an einem Gerät, ist portId dessen Anschluss. Sonst der
   // Patchfeld-Anschluss, an dem vorn das nächste Kabel hineingehört – auch hinter einer Strecke in einen anderen Verteiler.
+  // blocked: der Weg endet vorn an einem Patchfeld-Anschluss, hinter dem nichts eingetragen ist; dort steckt schon das Kabel.
   function outletEnd(g, outlet) {
     const hops = P.tracePath(g, outlet.port_id).hops.filter((h) => h.type === "port");
     const portId = hops.length ? hops[hops.length - 1].portId : outlet.port_id;
-    return { portId, connected: !P.isPatch(g, portId) };
+    const connected = !P.isPatch(g, portId);
+    return { portId, connected, blocked: !connected && g.connByPort.has(portId) };
   }
 
   // Dosen des Kunden zur Auswahl: freie zuerst, dann die angeschlossenen, je nach Bezeichnung. `query` sucht in Bezeichnung,
@@ -28,7 +30,7 @@
         const hay = [r.outlet.label, r.outlet.room, r.outlet.location_name, r.outlet.note, r.panel].join(" ").toLowerCase();
         return words.every((w) => hay.includes(w));
       })
-      .sort((a, b) => a.connected - b.connected || String(a.outlet.label).localeCompare(String(b.outlet.label), "de", { numeric: true }) || a.outlet.port_id - b.outlet.port_id);
+      .sort((a, b) => (a.connected || a.blocked) - (b.connected || b.blocked) || String(a.outlet.label).localeCompare(String(b.outlet.label), "de", { numeric: true }) || a.outlet.port_id - b.outlet.port_id);
   }
 
   // Geräte mit freien Anschlüssen der passenden Art, das nächstgelegene zuerst: gleicher Schrank (nach Abstand in HE), gleicher

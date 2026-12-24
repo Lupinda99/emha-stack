@@ -486,6 +486,7 @@ function rackStubText(stage, localId, otherId) {
 // Ein Kabel wählen (Kabelübersicht, Linie, Anschluss) oder die Auswahl aufheben: die Ansicht hebt beide Enden hervor und
 // zeichnet dieses Kabel ein (ws.onSelect), die Zeile der Kabelübersicht klappt auf (racks-side-ui.js).
 function rackSelectCable(connId, { scroll = false } = {}) {
+  if (rackCheck.on) return; // bei der Prüfung vor Ort steht rechts die Prüfliste, nicht die Kabelübersicht
   rackSelectedCableId = connId;
   if (!view.querySelector("#rack-side")) return;
   rackSide.ws.onSelect(connId, { scroll });

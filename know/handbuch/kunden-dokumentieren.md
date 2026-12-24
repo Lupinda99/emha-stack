@@ -640,8 +640,8 @@ Schrank. **Fertig** beendet den Modus.
   freien Anschluss antippen, dann das Zielgerät (auch in einem anderen Schrank des Kunden) und dort einen freien
   Anschluss. Ein belegter Anschluss zeigt Gegenstelle und Weg mit **Trennen** und **Umstecken**; **Rückgängig**
   steht über der Liste, die Vorgaben für neue Kabel zum Aufklappen darunter. Ohne Schreibrecht heißt der Knopf
-  **Anschlüsse als Liste** und zeigt dasselbe zum Nachschlagen. Reihe patchen, Viele Kabel, Dosen auflegen und
-  Drucken gibt es nur in der Zeichnung; **Fertig** führt dorthin zurück.
+  **Anschlüsse als Liste** und zeigt dasselbe zum Nachschlagen. Über den Anschlüssen eines Patchfelds liegen Dosen
+  und Rückseite. Reihe patchen, Viele Kabel und Drucken gibt es nur in der Zeichnung; **Fertig** führt dorthin zurück.
 - **Zustände**: Nach dem ersten Klick ist der Startpunkt dunkel mit kräftigem Rahmen, passende Anschlüsse haben einen
   kräftigen Rand, solche mit Hinweis (z. B. RJ45 auf SFP) einen gestrichelten, unpassende treten zurück. Das Wort dazu
   steht im Hinweis beim Zeigen, für Vorleser am Anschluss und unter **Zeichen und Filter**; dort blenden **nur freie**
@@ -737,7 +737,8 @@ dass du ihren Anschluss am Patchfeld kennen musst: Dose oder Raum eintippen, dok
 nächsten freien Switch-Anschluss vor, Switches im selben Schrank zuerst. **Nur Switches mit PoE** grenzt für Kamera, Access Point
 oder Telefon ein (PoE ist je Gerät eingetragen), ein VLAN gibst du gleich mit an. Der ganze Weg steht als Vorschau da, **Kabel
 stecken** legt das Kabel an; Zweck, Farbe, Kabelart und Länge kommen aus „Nächstes Kabel“. Eine Dose, die schon angeschlossen ist,
-zeigt ihren Weg. Reservierte und defekte Anschlüsse schlägt doku nicht vor.
+zeigt ihren Weg. Reservierte und defekte Anschlüsse schlägt doku nicht vor, auch keinen, an dem laut
+[Switch-Abgleich](kapitel:kunden-dokumentieren#schraenke-und-netzwerkplan) schon etwas steckt.
 
 ## Anschlüsse markieren
 
@@ -758,11 +759,12 @@ auffüllen“ und das nächste Paar lassen ihn aus.
 
 Vor einem Neustart oder Umbau zeigt „⋯“ am Gerät › **Was hängt daran? …**, was mit ausfällt: Geräte **ohne Strom**, **ohne Netz**
 und **ohne Internet**, Dosen nach Raum, virtuelle Maschinen laut Inventar – und was **weiterläuft**, etwa ein Server mit zweitem
-Netzteil oder zweitem Uplink. **Im Schrank zeigen** markiert die Geräte in der Zeichnung mit Rahmen und Wort, bis du es
+Netzteil oder zweitem Uplink. Was nur als Text dasteht (beschrifteter Anschluss ohne Kabel, „Stromquelle: USV 1“), ist eigens als
+**nicht sicher eingetragen** aufgeführt. **Im Schrank zeigen** markiert die Geräte in der Zeichnung mit Rahmen und Wort, bis du es
 ausblendest; **Text kopieren** gibt die Liste zum Weitergeben, zum Beispiel für die Ankündigung beim Kunden.
 
 Gerechnet wird mit dem, was in der Doku steht. Kabel mit dem Zweck Management, HA/Cluster und Storage halten kein Gerät „am Netz“,
-wenn es auch Datenkabel hat. Mehrere Wege erkennt doku nur, wenn sie eingetragen sind.
+wenn es auch Datenkabel hat; USB- und Konsolenkabel sind kein Netz. Mehrere Wege erkennt doku nur, wenn sie eingetragen sind.
 
 ## Gerät tauschen
 
@@ -781,11 +783,12 @@ Stromquelle, Anleitung, Verknüpfungen, Dokumente und (abwählbar) der Inventare
 Fotos im Papierkorb.
 
 - **Jetzt tauschen** stellt die Doku sofort um. Über dem Schrank stehen dann **Umsteckliste** und **Zurücknehmen**; später findest
-  du beides im Menü „⋯“ des neuen Geräts. Zurücknehmen geht, solange das alte Gerät im Papierkorb liegt.
+  du beides im Menü „⋯“ des neuen Geräts. Zurücknehmen geht, solange das alte Gerät im Papierkorb liegt, auch wenn am neuen
+  Gerät umgesteckt wurde; nur was dort neu dazukam, muss vorher weg. Einzeln aus dem Papierkorb kommt ein getauschtes Gerät nicht.
 - **Für später vorbereiten** lässt die Doku, wie sie ist, und legt nur die **Umsteckliste** an: je Kabel alter Anschluss, neuer
   Anschluss, Gegenstelle, Farbe, Länge und VLAN. Vor Ort hakst du am Handy ab, auch zu zweit an derselben Liste, oder druckst sie
-  aus. **Tausch abschließen** stellt die Doku um. Bis dahin steht am Schrank, dass ein Tausch vorbereitet ist; hat sich inzwischen
-  etwas am alten Gerät geändert, sagt es die Liste.
+  aus. **Tausch abschließen** stellt die Doku um. Bis dahin steht am Schrank, dass ein Tausch vorbereitet ist. Die Liste nennt immer
+  die Gegenstelle von heute; steckt am alten Gerät inzwischen ein Kabel mehr oder ein anderes, sagt sie es.
 - **Rechte**: vorbereiten und abhaken geht mit Schreibrecht. Tauschen, abschließen und zurücknehmen brauchen „Einträge in den
   Papierkorb legen“, weil das alte Gerät dorthin geht.
 
@@ -798,7 +801,7 @@ der Rest eines Geräts, bestätigt **Rest stimmt** alles auf einmal.
 - **Merken und gleich berichtigen …** öffnet die Verbindung bzw. beginnt am freien Anschluss ein Kabel. Alles andere bleibt nach der
   Prüfung unter dem Namen des Schranks stehen (**! 2 Abweichungen**); ein Klick zeigt die Liste zum Berichtigen und Abhaken.
 - **Später weiter** unterbricht: über dem Schrank steht dann der Stand mit **Weiter prüfen**, auch für Kollegen. Je Schrank läuft
-  höchstens eine Prüfung.
+  höchstens eine Prüfung, an der mehrere gleichzeitig arbeiten können; **Rest stimmt** ändert nie, was schon beantwortet ist.
 - Nach **Prüfung abschließen** steht unter dem Namen des Schranks, wann und von wem er zuletzt geprüft wurde, ebenso auf
   Schrankblatt, Ansicht und Schrank-PDF. Aufgehoben werden die letzten fünf Prüfungen je Schrank.
 

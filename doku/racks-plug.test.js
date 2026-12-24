@@ -27,14 +27,19 @@ test("Dosen: freie zuerst, darin nach Bezeichnung (3.2 vor 3.10); Suche in Bezei
 test("Ende einer Dose: am Gerät, am eigenen Patchfeld oder hinter Kabel und Strecke im anderen Verteiler", () => {
   const n = house();
   const end = (g, ref) => D.outletEnd(g, g.outletByPort.get(n.port(ref)));
-  assert.deepEqual(end(n.g, "PF:1"), { portId: n.port("SW:1"), connected: true });
-  assert.deepEqual(end(n.g, "PF:2"), { portId: n.port("PF:2"), connected: false });
+  assert.deepEqual(end(n.g, "PF:1"), { portId: n.port("SW:1"), connected: true, blocked: false });
+  assert.deepEqual(end(n.g, "PF:2"), { portId: n.port("PF:2"), connected: false, blocked: false });
   // Vorn von PFE/1 auf PFE/12 gesteckt: die Strecke bringt sie auf PF/12, dort gehört das nächste Kabel hinein.
   const c = { id: 99, port_a_id: n.port("PFE:1"), port_b_id: n.port("PFE:12"), purpose: "" };
   n.g.conns.set(99, c);
   n.g.connByPort.set(c.port_a_id, c).set(c.port_b_id, c);
-  assert.deepEqual(end(n.g, "PFE:1"), { portId: n.port("PF:12"), connected: false });
+  assert.deepEqual(end(n.g, "PFE:1"), { portId: n.port("PF:12"), connected: false, blocked: false });
   assert.equal(D.plannedPath(n.g, n.g.outletByPort.get(n.port("PFE:1")), n.port("SW:2")), "Dose 3.10 (Lager) → PFE/1 → PFE/12 → [Haupt] PF/12 → SW/2");
+});
+
+test("Das Kabel einer Dose endet an einem Patchfeld, hinter dem nichts eingetragen ist: nicht frei, steht hinter den freien", () => {
+  const n = net({ devices: { "PFA": ["patchpanel", 4], "PFB": ["patchpanel", 4], SW: ["switch", 4] }, cables: ["PFA:1-PFB:4"], outlets: { "PFA:1": ["1.01", ""], "PFA:2": ["1.02", ""] } });
+  assert.deepEqual(D.outletRows(n.g).map((r) => [r.outlet.label, r.connected, r.blocked, r.at]), [["1.02", false, false, "PFA/2"], ["1.01", false, true, "PFB/4"]]);
 });
 
 test("Vorschlag: Switch im selben Schrank, dann im selben Raum, dann woanders; Router nur, wenn es keinen Switch gibt", () => {

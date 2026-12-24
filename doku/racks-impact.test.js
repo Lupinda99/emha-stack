@@ -20,8 +20,7 @@ test("Switch fällt aus: wer nur an ihm hängt, ist ohne Netz; zwei Wege halten;
   const r = at(ring(), "SW1");
   assert.deepEqual(names(r.offline), ["SRV"]);
   assert.equal(r.offline[0].via, "Port 1");
-  assert.deepEqual(names(r.stays), ["NAS"], "SW2 hängt selbst an der Firewall und braucht keinen Umweg");
-  assert.equal(r.stays[0].via, "Netz über SW2");
+  assert.deepEqual(r.stays.map((x) => [x.name, x.via]), [["NAS", "Netz über SW2"], ["SW2", "Netz über FW"]], "wer ein Kabel dorthin hat, fehlt nie");
   assert.deepEqual(r.leaves.map((l) => l.text), ["Dose 1.01", "Dose 1.02"]);
   assert.deepEqual(I.leafGroups(r.leaves), [{ title: "Büro 1", items: ["Dose 1.01"] }, { title: "Flur", items: ["Dose 1.02 (Access Point)"] }]);
   assert.equal(I.summary(r), "Ein Gerät und 2 Dosen ohne Netz");
@@ -46,7 +45,8 @@ test("Router vor der Firewall: fällt einer der beiden aus, fehlt allen dahinter
   assert.deepEqual([at(n, "FW").offline.length, at(n, "FB").offline.length], [0, 0]);
   const two = net({ devices: { ...devices, FB2: ["router", 4] }, cables: [...cables, "FB2:1-FW:3"] });
   const r = at(two, "FB");
-  assert.deepEqual([r.noInternet.length, r.offline.length, r.none], [0, 0, true]);
+  assert.deepEqual([r.noInternet.length, r.offline.length, r.none], [0, 0, false]);
+  assert.equal(I.summary(r), "Nichts fällt mit aus, ein Gerät läuft über einen zweiten Weg weiter");
 });
 
 test("Management, HA und Storage tragen kein Gerät, das ein richtiges Netzkabel hat; hat es keines, zählen sie", () => {
@@ -138,12 +138,52 @@ test("Zwei Leisten hintereinander: die näher an der USV versorgt die andere; oh
 test("Text zum Weitergeben nennt nur, was es gibt", () => {
   const text = I.impactText(at(ring(), "SW1"), ["DC01 (Virtuelle Maschine)"]);
   assert.equal(text, [
-    "Fällt „SW1“ aus: Ein Gerät und 2 Dosen ohne Netz.", "",
+    "Fällt „SW1“ aus: Ein Gerät und 2 Dosen ohne Netz, ein Gerät läuft darauf.", "",
     "Ohne Netz:", "- SRV – Port 1", "",
     "Dosen und Anschlüsse ohne Netz:", "- Büro 1: Dose 1.01", "- Flur: Dose 1.02 (Access Point)", "",
     "Läuft darauf:", "- DC01 (Virtuelle Maschine)", "",
-    "Läuft weiter:", "- NAS – Netz über SW2",
+    "Läuft weiter:", "- NAS – Netz über SW2", "- SW2 – Netz über FW",
   ].join("\n"));
+});
+
+test("Server an zwei Switches, die Firewall nur an einem: fällt der andere aus, läuft der Server weiter und steht da", () => {
+  const n = net({ devices: { FW: ["firewall", 4], SW1: ["switch", 8], SW2: ["switch", 8], SRV: ["server", 2] }, cables: ["FW:1-SW2:8", "SW1:1-SRV:1", "SW2:1-SRV:2"] });
+  assert.deepEqual(at(n, "SW1").stays.map((x) => [x.name, x.via]), [["SRV", "Netz über SW2"]]);
+  // Der Switch, von dem SW1 selbst sein Netz bekommt, ist dagegen keine Nachricht.
+  const up = net({ devices: { FW: ["firewall", 4], SW2: ["switch", 8], SW1: ["switch", 8], PC: ["server", 1] }, cables: ["FW:1-SW2:8", "SW2:1-SW1:8", "SW1:1-PC:1"] });
+  assert.deepEqual([names(at(up, "SW1").offline), at(up, "SW1").stays], [["PC"], []]);
+});
+
+test("Nur ein einziges Kabel, keine Mitte zu erkennen: das Gerät am anderen Ende ist abgeschnitten und wird genannt", () => {
+  const n = net({ devices: { SW: ["switch", 8], SRV: ["server", 2] }, cables: ["SW:1-SRV:1"] });
+  assert.deepEqual(at(n, "SW").offline.map((x) => [x.name, x.via]), [["SRV", "Port 1"]]);
+});
+
+test("USB- und Konsolenkabel sind kein Netz", () => {
+  const n = net({ devices: { FW: ["firewall", 4], SW1: ["switch", 8], SW2: ["switch", 8], NAS: ["server", 2], USV: ["ups", 2] }, cables: ["FW:1-SW1:8", "FW:2-SW2:8", "SW1:1-NAS:1", "USV:1-SW2:1", "NAS:2-USV:2"] });
+  n.dev("NAS").ports[1].kind = "usb";
+  n.dev("USV").ports[1].kind = "usb";
+  assert.deepEqual(names(at(n, "SW1").offline), ["NAS"], "über das USB-Kabel zur USV kommt kein Netz");
+  assert.deepEqual([at(n, "NAS").none, names(at(n, "NAS").offline)], [true, []]);
+});
+
+test("Eingang der USV: eine Leiste speist sie, der Server hängt an beiden – jede Seite für sich darf ausfallen", () => {
+  const n = net({ devices: { Leiste: ["other", 0, 0, 8], USV: ["ups", 0, 0, 5], SRV: ["server", 0, 0, 2] }, cables: ["Leiste:S1-USV:S5", "USV:S1-SRV:S1", "Leiste:S2-SRV:S2"], labels: { "USV:S5": "AC-Eingang" } });
+  assert.deepEqual([at(n, "USV").noPower, at(n, "USV").stays.map((x) => [x.name, x.via])], [[], [["SRV", "Strom über Leiste"]]]);
+  assert.deepEqual(names(at(n, "Leiste").noPower), ["SRV", "USV"], "ohne Leiste läuft auch die USV irgendwann leer");
+});
+
+test("Nicht sicher eingetragen: Stromquelle als Text, Stromkabel ohne erkennbare Richtung; „USV 1“ ist nicht „USV 10“", () => {
+  const n = net({ devices: { "USV 1": ["ups", 0, 0, 4], "USV 10": ["ups", 0, 0, 4], SRV: ["server", 1], NAS: ["server", 1], SW: ["switch", 4, 0, 1] }, cables: ["USV 1:S1-SW:S1"] });
+  n.dev("SRV").power_source = "USV 1, Ausgang 2";
+  n.dev("NAS").power_source = "usv 10";
+  n.dev("SW").power_source = "USV 1";
+  assert.deepEqual(at(n, "USV 1").labelled, ["Strom für SRV: „USV 1, Ausgang 2“"], "der Switch steht schon unter „ohne Strom“");
+  assert.deepEqual(at(n, "USV 10").labelled, ["Strom für NAS: „usv 10“"]);
+  assert.deepEqual([I.summary(at(n, "USV 10")), at(n, "USV 10").none], ["Kein Kabel eingetragen, aber ein Gerät nennt es als Stromquelle", false]);
+  const loose = net({ devices: { L1: ["other", 0, 0, 8], L2: ["other", 0, 0, 8] }, cables: ["L1:S2-L2:S1"] });
+  assert.deepEqual(at(loose, "L1").labelled, ["Stromkabel zu L2, Richtung nicht erkennbar"]);
+  assert.equal(I.summary(at(loose, "L1")), "Nichts sicher eingetragen, nur Hinweise");
 });
 
 test("Unbekanntes Gerät, Gerät ohne Kabel", () => {
@@ -163,7 +203,7 @@ test("Dialog: Zustand als Zeichen und Wort, Geräte mit Art und Anschluss, Dosen
   assert.match(html, /<strong>SRV<\/strong> <span class="muted">Server · Port 1<\/span>/);
   assert.match(html, /<strong>Büro 1<\/strong> <span class="muted">Dose 1\.01<\/span>/);
   assert.match(html, /✓ Läuft weiter/);
-  assert.doesNotMatch(html, /Ohne Strom|Ohne Internet|Nur beschriftet/, "leere Gruppen fehlen ganz");
+  assert.doesNotMatch(html, /Ohne Strom|Ohne Internet|Nicht sicher/, "leere Gruppen fehlen ganz");
   assert.equal(ui.run("rackImpactBarHtml()"), "", "nur solange der Ausfall markiert ist");
   const bar = ui.run("rackImpactId = __id; rackImpactBarHtml()", { __id: n.id("SW1") });
   assert.match(bar, /Fällt „SW1“ aus:<\/strong> Ein Gerät und 2 Dosen ohne Netz/);
