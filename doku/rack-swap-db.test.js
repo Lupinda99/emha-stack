@@ -252,6 +252,18 @@ if (!enabled) {
     assert.deepEqual([await link(newInv), await link(oldInv)], [String(r.body.device_id), String(f.sw)]);
   });
 
+  test("Inventar erst nach der Vorbereitung verknüpft: es kommt trotzdem mit; ausdrücklich abgewählt bleibt es beim alten Gerät", async () => {
+    for (const [name, keep, moves] of [["P", undefined, true], ["Q", false, false]]) {
+      const f = await setup(name);
+      const plan = await swap(f.sw, { target: f.target, moves: await f.all(), plan: true, keep_inventory: keep });
+      assert.equal(plan.status, 201, JSON.stringify(plan.body));
+      const inv = (await k.one(`INSERT INTO general_devices (customer_id, name, linked_device_id) VALUES ($1, $2, $3) RETURNING id`, [k.kunde, `Inventar ${name}`, String(f.sw)])).id;
+      const r = await k.json("POST", `/api/device-swaps/${plan.body.swap_id}/finish`);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await k.one(`SELECT linked_device_id FROM general_devices WHERE id = $1`, [inv])).linked_device_id, String(moves ? r.body.device_id : f.sw), name);
+    }
+  });
+
   test("Größeres Gerät, Tischgerät auf Fachboden: Platz des alten zählt als frei, fremder nicht", async () => {
     const f = await setup("K");
     const big = await swap(f.sw, { target: { ...f.target, height_u: 2 }, moves: await f.all() });

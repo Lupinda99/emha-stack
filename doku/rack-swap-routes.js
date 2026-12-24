@@ -265,7 +265,8 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       rackCtx = await rackCustomerContext(old.rack_id);
       target = targetFrom(body.target);
       map = movesFrom(body.moves);
-      keepInventory = !!body.keep_inventory && !target.general_device_id;
+      // Kommt mit, solange niemand widerspricht – auch, wenn das alte Gerät erst nach der Vorbereitung verknüpft wurde.
+      keepInventory = body.keep_inventory !== false && !target.general_device_id;
       // Anleitung und Stromquelle gehören zum Platz im Schrank: sie bleiben, wenn nichts anderes angegeben ist.
       if (!target.device_id) {
         target = { know_url: old.know_url, power_source: old.power_source, ...target };
@@ -362,7 +363,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const done = await inTx(res, async (client) => {
       const { rows } = await client.query(`SELECT moves FROM device_swaps WHERE id = $1 AND status = 'geplant' FOR UPDATE`, [plan.id]);
       if (!rows.length) reject(409, "Dieser Tausch wurde gerade von jemand anderem abgeschlossen oder verworfen. Bitte neu laden.");
-      return swapTx(client, { old, target, prep, map, keepInventory: !!plan.target.keep_inventory, actor, done: rows[0].moves });
+      return swapTx(client, { old, target, prep, map, keepInventory: plan.target.keep_inventory !== false, actor, done: rows[0].moves });
     });
     if (!done) return;
     await logSwap(rackCtx, old, done, actor);

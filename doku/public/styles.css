@@ -345,6 +345,7 @@
   cursor: pointer;
 }
 .rack-tag:has(.rack-tag-row + .rack-tag-row) .device-name { font-size: var(--fs-xs); }
+.rack-tag:has(> .check-word, > .impact-word) .device-name { -webkit-line-clamp: var(--lines-word); }
 .device-name.is-cut { padding-right: 0.95em; }
 .rack-tag-row.is-sub .device-name { -webkit-line-clamp: 1; font-weight: var(--fw-normal); color: var(--muted); }
 .device-name.device-handle { cursor: grab; }
@@ -2489,7 +2490,7 @@
 .swap-grid { grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr)); max-height: 19rem; margin-top: 0; }
 .swap-grid .patch-pick > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .swap-grid .patch-pick-name.is-long { font-size: var(--fs-xs); }
-.bulk-grid .patch-pick.is-swap-offen, .bulk-grid .patch-pick.is-swap-fehler { border: 2px dashed var(--danger); }
+.bulk-grid .patch-pick.is-swap-offen, .bulk-grid .patch-pick.is-swap-fehler { border: 2px dashed var(--danger); padding-inline: 2px; }
 .bulk-grid .patch-pick:is(.is-swap-offen, .is-swap-fehler) .patch-pick-word { color: var(--danger); font-weight: var(--fw-semibold); }
 .bulk-grid .patch-pick.is-swap-weg { border-style: dotted; color: var(--muted); }
 .bulk-grid .patch-pick.is-swap-weg .patch-pick-name { text-decoration: line-through; }
@@ -2519,7 +2520,7 @@
 .check-act[data-check-set="ok"][aria-pressed="true"] { border-color: var(--ok-fill); background: var(--ok-fill); color: var(--card); }
 .check-act[data-check-set="abw"][aria-pressed="true"] { border-color: var(--danger-solid); background: var(--danger-solid); color: white; }
 .check-word { padding-right: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); text-align: right; line-height: 1.2; }
-.check-word ~ .rack-tag-facts { display: none; }
+.check-word ~ .rack-tag-facts, .rack-elevation.is-tight .check-word { display: none; }
 /* Am Anschluss steht statt der Nummer die Antwort; was noch fehlt, bleibt hell. */
 .port.is-checked .port-nr { visibility: hidden; }
 .port-check { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--rack-hole) 70%, transparent); color: color-mix(in srgb, var(--ok-fill) 45%, white); font: var(--fw-bold) max(9px, calc(var(--ph) * 0.6)) / 1 var(--font-sans); pointer-events: none; }

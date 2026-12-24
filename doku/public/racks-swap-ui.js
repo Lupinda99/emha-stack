@@ -238,7 +238,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
     const moves = items.filter((it) => it.busy || Number.isInteger(st.map.get(it.portId))).map((it) => ({ port_id: it.portId, to: st.map.get(it.portId) === S.DROP ? null : st.map.get(it.portId) }));
     try {
       const res = await api(`/api/devices/${device.id}/swap`, {
-        method: "POST", body: JSON.stringify({ target: spec, moves, plan: asPlan, keep_inventory: !!q("[data-swap-inventory]")?.checked }),
+        method: "POST", body: JSON.stringify({ target: spec, moves, plan: asPlan, keep_inventory: q("[data-swap-inventory]")?.checked }),
       });
       closeDialog();
       const list = `#/schrank/${rack.id}?umstecken=${res.swap_id}`;
@@ -274,8 +274,9 @@ function rackSwapBarHtml(rackIds) {
       <a class="btn btn-secondary btn-sm" href="${rackSwapHref(s, s.rack_id)}">Umsteckliste</a>
     </div>`);
   const just = shown.find((s) => s.id === rackSwapJust && s.status === "fertig");
+  const left = just ? just.steps - just.steps_done : 0;
   if (just) bars.push(`<div class="hint-bar no-print" role="status">
-      <span class="hint-bar-text"><strong>Getauscht:</strong> „${escapeHtml(just.old_name)}“ gegen „${escapeHtml(just.new_name)}“ <span class="muted">· ${just.steps === 1 ? "ein Anschluss" : `${just.steps} Anschlüsse`}, das alte Gerät liegt im Papierkorb</span></span>
+      <span class="hint-bar-text"><strong>Getauscht:</strong> „${escapeHtml(just.old_name)}“ gegen „${escapeHtml(just.new_name)}“ <span class="muted">· ${!just.steps ? "" : left ? `noch ${left === 1 ? "ein" : left} Kabel umzustecken, ` : "alles umgesteckt, "}das alte Gerät liegt im Papierkorb</span></span>
       ${just.steps ? `<a class="btn btn-secondary btn-sm" href="${rackSwapHref(just, just.rack_id)}">Umsteckliste</a>` : ""}
       ${just.can_undo && patchMayDelete() ? `<button type="button" class="btn btn-ghost btn-sm" data-swap-undo="${just.id}">Zurücknehmen</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" data-swap-hide>Ausblenden</button>
@@ -356,6 +357,7 @@ const rackProgressHtml = (done, total) => `<div class="bar-track" role="progress
 
 // Wer es war: „du“ oder der Teil vor dem @ – für eine kurze Zeile genügt das.
 const rackPerson = (user) => (user && user === meState.user ? "du" : String(user || "").split("@")[0] || "unbekannt");
+const rackByPerson = (user) => (rackPerson(user) === "du" ? "von dir" : `von ${rackPerson(user)}`);
 
 function drawSwapList(swap, drift) {
   const planned = swap.status === "geplant";
@@ -367,12 +369,13 @@ function drawSwapList(swap, drift) {
   setHeaderPath([swap.customer_name, `#/kunden/${swap.customer_id}`], swap.rack_name);
   view.innerHTML = `
     ${pageHeadHtml({
-      crumbs: [["Kunden", "#/kunden"], [swap.customer_name, `#/kunden/${swap.customer_id}`], [swap.rack_name, `#/schrank/${swap.rack_id}`], "Umsteckliste"],
+      crumbs: [["Kunden", "#/kunden"], [swap.customer_name, `#/kunden/${swap.customer_id}`], ["Schränke", `#/kunden/${swap.customer_id}/it-doku?tab=racks`], [swap.rack_name, `#/schrank/${swap.rack_id}`], "Umsteckliste"],
       title: "Umsteckliste",
-      statusHtml: `<span>„${escapeHtml(swap.old_name)}“ gegen „${escapeHtml(swap.new_name)}“</span><span>${planned ? "vorbereitet" : "getauscht"} von ${escapeHtml(rackPerson(planned ? swap.created_by : swap.done_by))} am ${new Date(planned ? swap.created_at : swap.done_at).toLocaleDateString("de-DE")}</span>`,
-      intro: planned
-        ? "Vor Ort abhaken, was umgesteckt ist. Das alte Gerät bleibt in der Doku, bis der Tausch abgeschlossen ist."
-        : "Der Tausch ist eingetragen, der Schrank zeigt schon das neue Gerät. Hier steht, was wohin gehört.",
+      statusHtml: `<span>„${escapeHtml(swap.old_name)}“ gegen „${escapeHtml(swap.new_name)}“</span><span>${planned ? "vorbereitet" : "getauscht"} ${escapeHtml(rackByPerson(planned ? swap.created_by : swap.done_by))} am ${new Date(planned ? swap.created_at : swap.done_at).toLocaleDateString("de-DE")}</span>`,
+      intro: !planned ? "Der Tausch ist eingetragen, der Schrank zeigt schon das neue Gerät. Hier steht, was wohin gehört."
+        : !meState.canWrite ? "Welches Kabel wohin kommt. Das alte Gerät bleibt in der Doku, bis der Tausch abgeschlossen ist."
+        : patchMayDelete() ? "Vor Ort abhaken, was umgesteckt ist. Das alte Gerät bleibt in der Doku, bis der Tausch abgeschlossen ist."
+        : "Vor Ort abhaken, was umgesteckt ist. Abschließen braucht das Recht „Einträge in den Papierkorb legen“ – dorthin geht das alte Gerät.",
       actionsCls: "no-print",
       actions: `<a class="btn btn-ghost" href="#/schrank/${swap.rack_id}">Zum Schrank</a>
         <button type="button" class="btn btn-secondary" id="swl-print">Drucken</button>

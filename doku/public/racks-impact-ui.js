@@ -103,8 +103,9 @@ function rackImpactMark(inner) {
     inner.querySelectorAll(`.device[data-device-id="${id}"]`).forEach((el) => el.setAttribute("data-impact", state));
     const row = inner.querySelector(`.rack-tag-row[data-device-id="${id}"]`);
     if (!row) return;
-    // Schild mit mehreren Geräten (Fachboden): kein Platz für eine eigene Zeile, das Zeichen steht vor dem Namen.
-    if (row.parentElement.querySelectorAll(".rack-tag-row").length > 1) {
+    // Schild mit mehreren Geräten (Fachboden) oder sehr kleine Zeichnung: kein Platz für eine eigene Zeile, das Zeichen steht
+    // vor dem Namen.
+    if (row.closest(".is-tight") || row.parentElement.querySelectorAll(".rack-tag-row").length > 1) {
       row.querySelector(".device-name").insertAdjacentHTML("afterbegin", `<span class="impact-word is-${state}" title="${word}">${sign}<span class="sr-only"> ${word}:</span> </span>`);
     } else row.insertAdjacentHTML("afterend", `<div class="impact-word is-${state}">${sign} ${word}</div>`);
   };

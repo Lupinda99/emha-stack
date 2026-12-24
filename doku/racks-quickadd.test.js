@@ -47,6 +47,14 @@ test("candidates: Inventar zuerst, Suche über Name/Art/Zusatz, Anfang vor Enth�
   assert.equal(m.port_count, 24);
 });
 
+test("Filter „NAS“ findet auch Geräte aus Inventar und Schrank, die für die App Server sind", () => {
+  const src = { ...sources, mounted: [{ id: 5, name: "Backup", type: "server", library_model: "synology-ds224p", position_u: 4, free: 1 }, { id: 6, name: "HV-01", type: "server", position_u: 6, free: 3 }] };
+  assert.deepEqual(Q.candidates(src, "", 30, { category: "nas" }).map((c) => c.key), ["g10", "m5"]);
+  assert.deepEqual(Q.candidates(src, "", 30, { category: "server" }).map((c) => c.key), ["m6", "t3"]);
+  assert.deepEqual(["NAS-03 Büro", "nas01", "QNAP TS-253", "Kasnasser", "HV-01"].map((n) => Q.categoryOf("server", n)), ["nas", "nas", "nas", "server", "server"]);
+  assert.equal(Q.categoryOf("switch", "NAS-Switch"), "switch", "nur Server können ein NAS sein");
+});
+
 test("previewAt: passt, ragt hinaus, belegt, vorn + hinten mit Tiefe", () => {
   const devices = [
     { id: 1, name: "Server A", position_u: 5, height_u: 2, mount_side: "front", depth_mm: 700 },

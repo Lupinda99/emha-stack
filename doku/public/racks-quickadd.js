@@ -34,6 +34,8 @@
 
   // Art (Filter) eines Gerätetyps der App — für Inventar und Vorlagen ohne Bibliotheksmodell.
   const CATEGORY_OF_TYPE = { switch: "switch", firewall: "firewall", router: "router", server: "server", ups: "usv", patchpanel: "patchpanel" };
+  // Für die App ist ein NAS ein Server, im Filter aber eine eigene Art – ohne Bibliotheksmodell verrät es der Name.
+  const categoryOf = (type, text) => (type === "server" && /\bnas(?![a-z])|synology|diskstation|qnap/i.test(text || "") ? "nas" : CATEGORY_OF_TYPE[type] || "");
   const OWN_VENDOR = "eigene";
   const KIND_RANK = { inventory: 0, mounted: 1, template: 2, library: 3, manual: 4 };
 
@@ -61,17 +63,18 @@
         sfp_port_count: 0,
         poe: false,
         library_model: null,
-        category: CATEGORY_OF_TYPE[type] || "",
+        category: categoryOf(type, `${g.geraetetyp || ""} ${g.name || ""}`),
         vendor: "",
         sub: ["Inventar", g.geraetetyp, g.ip_adresse].filter(Boolean).join(" · "),
       });
     }
     // Gerät tauschen (racks-swap-ui.js): Geräte, die schon im selben Schrank stecken und das alte ersetzen können.
     for (const d of src.mounted || []) {
+      const lib = LIB && LIB.findModel(d.library_model);
       items.push({
         kind: "mounted", key: `m${d.id}`, id: d.id, name: d.name, type: d.type, position_u: d.position_u, library_model: d.library_model || null,
-        category: CATEGORY_OF_TYPE[d.type] || "", vendor: "",
-        sub: ["Steckt schon in diesem Schrank", TYPE_WORDS[d.type] || d.type, `HE ${d.position_u}`, `${d.free} freie Anschlüsse`].join(" · "),
+        category: lib ? lib.category : categoryOf(d.type, d.name), vendor: "",
+        sub: ["Steckt schon in diesem Schrank", TYPE_WORDS[d.type] || d.type, `HE ${d.position_u}`, d.free === 1 ? "1 freier Anschluss" : `${d.free} freie Anschlüsse`].join(" · "),
       });
     }
     const adopted = new Set();
@@ -94,7 +97,7 @@
         library_model: lib ? lib.id : null,
         mount: lib ? lib.mount || "rack" : "rack",
         dims: lib ? lib.dims || null : null,
-        category: lib ? lib.category : CATEGORY_OF_TYPE[t.type] || "",
+        category: lib ? lib.category : categoryOf(t.type, t.name),
         vendor: lib ? lib.vendor : "",
         sub: ["Vorlage", TYPE_WORDS[t.type] || t.type, heOf(t.height_u || 1), t.power_w != null ? `${t.power_w} W` : ""].filter(Boolean).join(" · "),
       });
@@ -278,7 +281,7 @@
     return body;
   }
 
-  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, standsOnShelf, canStand, deskPreviewAt, shelfRequestBody, newShelfBody, SHELF_MODEL, TYPE_WORDS, OWN_VENDOR };
+  const api = { guessType, categoryOf, candidates, manualCandidate, previewAt, previewRows, requestBody, standsOnShelf, canStand, deskPreviewAt, shelfRequestBody, newShelfBody, SHELF_MODEL, TYPE_WORDS, OWN_VENDOR };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackQuickAdd = api;
 })(typeof window !== "undefined" ? window : globalThis);

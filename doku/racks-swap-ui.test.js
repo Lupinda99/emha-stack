@@ -34,8 +34,10 @@ test("Leiste: vorbereitet mit Stand und Umsteckliste; eben getauscht mit Rückwe
   assert.equal(bar([swap()], null, [2]), "");
   const done = swap({ status: "fertig", can_undo: true });
   assert.equal(bar([done], null), "", "später steht der Tausch nur noch im Menü des Geräts");
-  assert.match(bar([done], 7), /Getauscht:.*5 Anschlüsse.*data-swap-undo="7">Zurücknehmen.*data-swap-hide/s);
-  assert.doesNotMatch(bar([{ ...done, steps: 0 }], 7), /Umsteckliste/);
+  assert.match(bar([done], 7), /Getauscht:.*noch 3 Kabel umzustecken.*data-swap-undo="7">Zurücknehmen.*data-swap-hide/s);
+  assert.match(bar([{ ...done, steps_done: 4 }], 7), /noch ein Kabel umzustecken/);
+  assert.match(bar([{ ...done, steps_done: 5 }], 7), /alles umgesteckt/);
+  assert.doesNotMatch(bar([{ ...done, steps: 0, steps_done: 0 }], 7), /Umsteckliste|umgesteckt/);
   ui.run("can = () => false");
   assert.doesNotMatch(bar([done], 7), /data-swap-undo/);
 });

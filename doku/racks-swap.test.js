@@ -122,6 +122,20 @@ test("Neues Gerät steckt schon im Schrank: belegte und defekte Anschlüsse sind
   assert.equal(S.check(n.g, old, neu, items, new Map(map).set(n.port("ALT:8"), 5))[2].state, "fehler");
 });
 
+test("Schon eingebautes Gerät mit Strom: das Netzkabel des alten bleibt übrig; ohne Strom oder mit freiem Netzteil zieht es um", () => {
+  const site = (cables, power = 1) => net({ devices: { SW: ["switch", 8, 0, 1], NEU: ["switch", 8, 0, power], PF: ["patchpanel", 8], PDU: ["other", 0, 0, 8] }, cables: ["SW:1-PF:1", "SW:S1-PDU:S1", ...cables] });
+  const n = site(["NEU:S1-PDU:S2"]);
+  assert.deepEqual(proposal(n, "SW", n.dev("NEU")), { "Port 1": "Port 1", "Strom 1": "weg" });
+  const old = n.dev("SW");
+  const items = S.itemsOf(n.g, old);
+  assert.match(S.check(n.g, old, n.dev("NEU"), items, S.suggest(n.g, old, n.dev("NEU"))).find((x) => x.state === "weg").text, /hat schon Strom/);
+  const bare = site([]);
+  assert.equal(proposal(bare, "SW", bare.dev("NEU"))["Strom 1"], "Strom 1");
+  // Gar kein Stromanschluss am neuen: das bleibt offen, statt still zu entfallen.
+  const none = site([], 0);
+  assert.equal(proposal(none, "SW", none.dev("NEU"))["Strom 1"], "offen");
+});
+
 test("Patchfeld: Kabel vorn und Dose hinten wandern zusammen; auf ein Gerät, das kein Patchfeld ist, kommt keine Dose", () => {
   const n = net({ devices: { PF: ["patchpanel", 12], SW: ["switch", 12] }, cables: ["PF:1-SW:1"], outlets: { "PF:1": ["2.01", "Büro"], "PF:2": ["2.02", "Büro"] } });
   const old = n.dev("PF");

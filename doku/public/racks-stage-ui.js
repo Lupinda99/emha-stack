@@ -145,6 +145,17 @@ function rackTagFactsHtml(m, d, { ghost }) {
   return facts.join(" · ");
 }
 
+// Worte an den Namensschildern („ohne Netz“, „3/24 geprüft“). Danach die gekürzten Namen: rechtsbündig ragte das „…“ aus dem
+// Schild, dort bekommt es eigenen Platz (styles.css .is-cut) – ein Wort darunter nimmt dem Namen eine Zeile.
+function rackStageWords(inner) {
+  rackImpactMark(inner);
+  rackCheckMark(inner);
+  const names = [...inner.querySelectorAll(".device-name")];
+  names.forEach((el) => el.classList.remove("is-cut"));
+  const cut = names.map((el) => el.scrollHeight > el.clientHeight + 2);
+  names.forEach((el, i) => el.classList.toggle("is-cut", cut[i]));
+}
+
 function rackTagRowHtml(d, { sub = false } = {}) {
   const drag = meState.canWrite && !patchUi.on && !rackCheck.on;
   const cls = drag ? "device-handle" : meState.canWrite ? "" : "is-static";
@@ -176,7 +187,9 @@ function rackTagsHtml(m, { u, tagW }) {
     else if (small) lines = 2;
     else if (u < 28) lines = Math.floor(px / 11);
     else lines = Math.max(1, Math.floor((px - (facts ? 14 : 0)) / 16));
-    return `<div class="rack-tag${ghost ? " is-ghost" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--type-color:var(--type-${d.type})">
+    // Steht ein Wort unter dem Namen (Prüfung vor Ort, „Was hängt daran?“), gibt der Name ihm eine Zeile ab.
+    const beside = Math.min(3, Math.max(1, Math.floor((px - 15) / 16)));
+    return `<div class="rack-tag${ghost ? " is-ghost" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--lines-word:${beside};--type-color:var(--type-${d.type})">
       ${onShelf.map((x) => rackTagRowHtml(x)).join("")}${rackTagRowHtml(d, { sub: onShelf.length > 0 })}
       <div class="rack-tag-facts${facts ? "" : " is-extra"}">${rackTagFactsHtml(m, d, { ghost })}</div>
     </div>`;
@@ -296,13 +309,10 @@ function rackStageMount(host, ws) {
     // Köpfe nebeneinander: passt einer nicht in eine Zeile, bekommen alle zwei — die Schränke bleiben oben bündig.
     inner.classList.remove("has-tall-heads");
     inner.classList.toggle("has-tall-heads", [...inner.querySelectorAll(".rack-unit-head h2")].some((el) => el.scrollWidth > el.clientWidth + 1));
-    // Gekürzte Namen: rechtsbündig ragte das „…“ aus dem Schild, dort bekommt es eigenen Platz (styles.css .is-cut).
-    inner.querySelectorAll(".device-name").forEach((el) => el.classList.toggle("is-cut", el.scrollHeight > el.clientHeight + 2));
     patchDecorate(inner);
     rackStageWires(stage);
     patchHighlightPath(inner);
-    rackImpactMark(inner);
-    rackCheckMark(inner);
+    rackStageWords(inner);
     rackStageZoomSync(stage);
     // „Ansicht drucken“: 42 HE bzw. zwei Schränke passen auf ein A4-Blatt hochkant.
     host.style.setProperty("--rack-print", S.printZoom({ units: units.length, unitW: geo.tagW + sp.ruler + geo.faceW + 2 * sp.pad, gap: sp.gap, height: inner.offsetHeight }));
@@ -331,8 +341,7 @@ function rackStageState(stage) {
   patchDecorate(inner);
   rackStageWires(stage);
   patchHighlightPath(inner);
-  rackImpactMark(inner);
-  rackCheckMark(inner);
+  rackStageWords(inner);
 }
 
 // Größe des Fensters (und Ein-/Ausblenden der Kabelübersicht): nur die Fläche neu zeichnen, nicht die Seite.
@@ -531,7 +540,7 @@ function rackPortTipHtml(portId) {
   } else {
     const rear = patchRearOf(portId);
     if (rear) lines.push(`<div class="muted">hinten: ${escapeHtml(rear.text)}</div>`);
-    if (meState.canWrite && !patchUi.on && !mark) lines.push(`<div class="muted">${pendingPortId === null ? "Klick beginnt ein Kabel" : pendingPortId === portId ? "Startpunkt – noch ein Klick hebt ihn auf" : "Klick verbindet mit dem Startpunkt"}</div>`);
+    if (meState.canWrite && !patchUi.on && !rackCheck.on && !mark) lines.push(`<div class="muted">${pendingPortId === null ? "Klick beginnt ein Kabel" : pendingPortId === portId ? "Startpunkt – noch ein Klick hebt ihn auf" : "Klick verbindet mit dem Startpunkt"}</div>`);
   }
   // Was der Switch selbst sagt (racks-portstatus-ui.js); ein aktiver Anschluss ohne eingetragenes Kabel fällt auf.
   const live = rackPortStatusWord(portId);

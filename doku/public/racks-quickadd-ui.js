@@ -133,11 +133,18 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
 
   function renderHits() {
     const q = search.value.trim();
-    hits = Q.candidates(sources, q, 60, rackLibraryFilterValue("qa-f"));
+    const filter = rackLibraryFilterValue("qa-f");
+    hits = Q.candidates(sources, q, 60, filter);
+    // Verdeckt der Filter, was gesucht wird (ein NAS steht nicht unter „Server“), steht das da – ein Klick sucht überall.
+    const hidden = q && !hits.length && (filter.category || filter.vendor) ? Q.candidates(sources, q, 60).length : 0;
     // Ein eigener Name ist immer möglich — als letzter Treffer, damit Enter zuerst Vorhandenes nimmt.
     if (q && !hits.some((h) => h.name.toLowerCase() === q.toLowerCase())) hits.push(Q.manualCandidate(q));
+    const wider = hidden ? `<button type="button" class="list-row rack-qa-hit" data-wider>
+        <span class="name">In allen Arten und Herstellern suchen</span>
+        <span class="meta">Mit diesem Filter nichts gefunden, sonst ${hidden === 1 ? "ein" : hidden} Treffer</span>
+      </button>` : "";
     results.innerHTML = hits.length
-      ? hits
+      ? wider + hits
           .map(
             (h, i) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.key === h.key ? " is-selected" : ""}" data-hit="${i}" aria-pressed="${chosen && chosen.key === h.key ? "true" : "false"}">
               <span class="name">${escapeHtml(h.name)}</span>
@@ -197,6 +204,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     if (!Q.canStand(hit) && hit.kind === "library" && placeSelect.value !== "rack") placeSelect.value = "rack";
     renderHits();
     updatePreview();
+    // Ist das neue Tischgerät breiter und passt an der alten Stelle nicht, zählt der erste freie Platz auf dem Boden.
+    if (swap && submit.disabled && xInput.value !== "") {
+      xInput.value = "";
+      updatePreview();
+    }
   }
 
   function current() {
@@ -284,6 +296,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   }
 
   results.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-wider]")) {
+      ["qa-f-cat", "qa-f-vendor"].forEach((id) => (document.getElementById(id).value = ""));
+      renderHits();
+      return search.focus();
+    }
     const btn = ev.target.closest("[data-hit]");
     if (btn) choose(hits[Number(btn.dataset.hit)]);
   });
@@ -347,7 +364,8 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   if (swap) {
     // Ein Switch wird meist durch einen Switch ersetzt: die Liste beginnt mit derselben Art, „Alle Arten“ bleibt wählbar.
     const cat = document.getElementById("qa-f-cat");
-    const same = { ups: "usv" }[swap.device.type] || swap.device.type;
+    const model = L.findModel(swap.device.library_model);
+    const same = model ? model.category : Q.categoryOf(swap.device.type, swap.device.name);
     if ([...cat.options].some((o) => o.value === same)) cat.value = same;
   }
   renderHits();

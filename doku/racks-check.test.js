@@ -68,7 +68,7 @@ test("Kopf und Leiste am Schrank: zuletzt geprüft mit offenen Abweichungen, lau
   ui.run("meState.user = 'anna@firma.test'");
   const at = "2026-12-20T09:00:00Z";
   const status = (last) => ui.run("rackCheck.on = false; rackCheck.summary = { open: null, last: __l }; rackCheckStatusHtml()", { __l: last });
-  assert.match(status({ finished_at: at, finished_by: "anna@firma.test", issues: 0 }), /vor Ort geprüft 20\.12\.2026 von du<\/span>$/);
+  assert.match(status({ finished_at: at, finished_by: "anna@firma.test", issues: 0 }), /vor Ort geprüft 20\.12\.2026 von dir<\/span>$/);
   assert.match(status({ finished_at: at, finished_by: "ben@firma.test", issues: 2 }), /von ben · <button[^>]*id="rack-check-issues">! 2 Abweichungen offen/);
   assert.equal(ui.run("rackCheck.summary = null; rackCheckStatusHtml()"), "", "nie geprüft: der Kopf sagt nichts");
   const running = { open: { id: 1, done: 3, total: 8, issues: 1, started_by: "ben@firma.test", started_at: at }, last: null };

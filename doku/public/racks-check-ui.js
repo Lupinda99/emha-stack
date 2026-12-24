@@ -316,6 +316,13 @@ function renderRackCheckMobile(ws, { crumbs, title }) {
   wireRackCheckList(view, ws);
 }
 
+// Gerät gedreht oder Fenster über die Handy-Grenze gezogen: die laufende Prüfung wechselt zwischen Liste und Zeichnung.
+if (window.matchMedia) {
+  window.matchMedia(PATCH_MOBILE_QUERY).addEventListener("change", () => {
+    if (rackCheck.on && view.querySelector("[data-check-list]") && !document.querySelector(".overlay .dialog-card, dialog[open]")) rackPatchCtx.render();
+  });
+}
+
 // --- Am Schrank ------------------------------------------------------------------------------------------------------------
 
 // Für die Köpfe der Ausdrucke: „ · vor Ort geprüft 24.12.2026“.
@@ -326,14 +333,14 @@ function rackCheckStatusHtml() {
   const last = rackCheck.summary && rackCheck.summary.last;
   if (!last) return "";
   const n = last.issues;
-  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} von ${escapeHtml(rackPerson(last.finished_by))}${n ? ` · <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
+  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} ${escapeHtml(rackByPerson(last.finished_by))}${n ? ` · <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
 }
 
 function rackCheckBarHtml(rackIds) {
   const open = !rackCheck.on && rackIds.length === 1 && rackCheck.summary && rackCheck.summary.open;
   if (!open || !meState.canWrite) return "";
   return `<div class="hint-bar no-print">
-    <span class="hint-bar-text"><strong>Prüfung vor Ort läuft:</strong> ${open.done} von ${open.total} Anschlüssen geprüft${open.issues ? `, ${open.issues} ${open.issues === 1 ? "Abweichung" : "Abweichungen"}` : ""} <span class="muted">· begonnen von ${escapeHtml(rackPerson(open.started_by))} am ${new Date(open.started_at).toLocaleDateString("de-DE")}</span></span>
+    <span class="hint-bar-text"><strong>Prüfung vor Ort läuft:</strong> ${open.done} von ${open.total} Anschlüssen geprüft${open.issues ? `, ${open.issues} ${open.issues === 1 ? "Abweichung" : "Abweichungen"}` : ""} <span class="muted">· begonnen ${escapeHtml(rackByPerson(open.started_by))} am ${new Date(open.started_at).toLocaleDateString("de-DE")}</span></span>
     <a class="btn btn-secondary btn-sm" href="#/schrank/${rackIds[0]}?modus=pruefen">Weiter prüfen</a></div>`;
 }
 

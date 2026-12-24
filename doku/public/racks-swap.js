@@ -87,6 +87,9 @@
     return new Set(((neu && neu.ports) || []).filter((p) => p.id > 0 && (g.connByPort.has(p.id) || g.outletByPort.has(p.id) || P.markOf(p) === "defekt")).map((p) => p.port_number));
   }
 
+  // Ein Gerät, das schon im Schrank steckt, hat meist auch schon Strom: das Netzkabel des alten bleibt dann übrig.
+  const powered = (g, neu) => neu.id > 0 && neu.ports.some((p) => kindOf(p) === "power" && g.connByPort.has(p.id));
+
   // Gleicher Name am Gerät („LAN 1“, „WAN“ auch zu „WAN1“), sonst gleiche Art und gleiche Zählung („Port 7“ → 7, „SFP 1“ → SFP 1,
   // „Strom 2“ → Strom 2). Was so keinen Platz findet, bleibt offen – bei bloßer Beschriftung entfällt es.
   function suggest(g, old, neu, items = itemsOf(g, old)) {
@@ -114,7 +117,7 @@
       const kind = kindOf(it.port);
       const p = sameKind(neu, kind)[sameKind(old, kind).findIndex((x) => x.id === it.portId)];
       if (p && free.has(p.port_number)) take(it, p);
-      else map.set(it.portId, it.busy ? null : DROP);
+      else map.set(it.portId, it.busy && !(kind === "power" && powered(g, neu)) ? null : DROP);
     }
     // Ein Kabel zwischen altem und neuem Gerät (beide stecken schon im Schrank) hat danach keine zwei Enden mehr.
     for (const it of items) if (it.peerId && neu.ports.some((p) => p.id === it.peerId)) map.set(it.portId, DROP);
@@ -148,7 +151,7 @@
       const v = map.has(item.portId) ? map.get(item.portId) : null;
       const row = (state, msg = "", to = null) => ({ item, to, state, text: msg });
       const self = item.peerId && neu.ports.some((p) => p.id === item.peerId);
-      if (v === DROP) return row("weg", self ? "Verbindet altes und neues Gerät – entfällt." : "");
+      if (v === DROP) return row("weg", self ? "Verbindet altes und neues Gerät – entfällt." : item.busy && kindOf(item.port) === "power" && powered(g, neu) ? "Das neue Gerät hat schon Strom." : "");
       if (v === null) return row("offen", "Noch kein Platz.");
       const to = byNr.get(v);
       if (!to) return row("fehler", "Diesen Anschluss gibt es am neuen Gerät nicht.");
