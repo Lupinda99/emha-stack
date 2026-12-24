@@ -601,11 +601,11 @@ async function restoreConnections(client, connections, portMap, ctx) {
     };
     const ports = await client.query(`SELECT id, mark FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
     const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [[a, b]]);
-    // Am wiederhergestellten Gerät selbst zählt die Markierung nicht: so lag das Kabel dort schon vorher.
-    const marked = ports.rows.find((p) => p.mark && ![...portMap.values()].includes(p.id));
+    // Eine Reservierung kam erst nach dem Löschen (sie geht nur an freien Anschlüssen). „Defekt“ kann schon vorher dagestanden haben.
+    const held = ports.rows.some((p) => p.mark === "reserviert");
     if (ports.rows.length !== 2) await keep("ein Anschluss fehlt");
     else if (busy.rows.length > 0) await keep("Port inzwischen belegt");
-    else if (marked) await keep(`Port inzwischen ${marked.mark}`);
+    else if (held) await keep("Port inzwischen reserviert");
     else await insertKeepingId(client, "connections", row);
   }
   if (connections.length) await restoreSequence(client, "connections");

@@ -283,6 +283,11 @@ if (!enabled) {
     ok(await k.json("DELETE", `/api/devices/${f.sw}`), 204);
     await mark(f.pf, 7, "reserviert", "Drucker");
     assert.match((await k.restore("devices", f.sw)).skipped.join(), /Port 7.*\(Port inzwischen reserviert, bleibt im Papierkorb\)/);
+    // Ein Kabel an einem defekten Anschluss gab es dagegen schon vorher: es kommt mit.
+    await mark(f.pf, 1, "defekt", "wackelt");
+    ok(await k.json("DELETE", `/api/devices/${f.sw}`), 204);
+    assert.deepEqual((await k.restore("devices", f.sw)).skipped, []);
+    assert.ok(await conn(f.c1));
   });
 
   test("Zwei Geräte gegen dasselbe neue getauscht: erst den späteren Tausch zurücknehmen", async () => {
