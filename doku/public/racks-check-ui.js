@@ -20,12 +20,13 @@ async function loadRackCheck(rackId) {
   rackCheck.check = open;
 }
 
-// Ergebnisse speichern: [{ port_id, r, note }]. Die erste Antwort beginnt die Prüfung.
-async function saveRackCheck(ws, results) {
+// Ergebnisse speichern: [{ port_id, r, note }]. Die erste Antwort beginnt die Prüfung. openOnly: was inzwischen jemand anders
+// beantwortet hat, bleibt stehen (und kommt mit der Antwort in die Liste).
+async function saveRackCheck(ws, results, { openOnly = false } = {}) {
   const rackId = ws.units[0].rack.id;
   try {
     if (!rackCheck.check) ({ check: rackCheck.check } = await api(`/api/racks/${rackId}/check`, { method: "POST", body: "{}" }));
-    const res = await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "PATCH", body: JSON.stringify({ results }) });
+    const res = await api(`/api/rack-checks/${rackCheck.check.id}`, { method: "PATCH", body: JSON.stringify({ results, open_only: openOnly }) });
     for (const [id, x] of Object.entries(res.results)) {
       if (x) rackCheck.check.results[id] = x;
       else delete rackCheck.check.results[id];
@@ -147,7 +148,7 @@ function wireRackCheckList(container, ws) {
     if (rest) {
       rest.disabled = true;
       const open = window.dokuRackCheck.portRows(patchUi.graph, rackCheck.deviceId, rackCheckResults()).filter((p) => !p.result);
-      if (!(await saveRackCheck(ws, open.map((p) => ({ port_id: p.id, r: "ok" }))))) rest.disabled = false;
+      if (!(await saveRackCheck(ws, open.map((p) => ({ port_id: p.id, r: "ok" })), { openOnly: true }))) rest.disabled = false;
       else list.querySelector("[data-check-focus]")?.focus({ preventScroll: true });
       return;
     }

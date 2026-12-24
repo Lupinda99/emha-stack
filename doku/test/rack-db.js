@@ -2,6 +2,8 @@
 // Schrank-Routen gegen eine Wegwerf-Datenbank (nur mit TEST_DB=1, sonst siehe test-db.js): Express-App mit rack-routes.js und den
 // Papierkorb-Routen, ein Kunde mit zwei Schränken, ein fremder Kunde. Kopfzeilen: x-user = Benutzer, x-no-delete = ohne doku.delete.
 //   const kit = await rackDb(); await kit.json("POST", "/api/…", body); kit.audits; await kit.close();
+//   kit.site(name) = eigener Schrank mit Patchfeld, altem Switch und Core-Switch für die Tausch-Tests; kit.restore(tabelle, id) holt
+//   den jüngsten Papierkorb-Eintrag eines Datensatzes zurück.
 const assert = require("node:assert/strict");
 const { freshDb } = require("../test-db");
 
@@ -75,8 +77,40 @@ async function rackDb() {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     return r.body.results[0].connection.id;
   };
+  const restore = async (table, recordId) => {
+    const { id } = await one(`SELECT max(id) AS id FROM record_trash WHERE table_name = $1 AND record_id = $2`, [table, recordId]);
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await trash.restoreFromTrash(client, id);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  };
+  async function site(name) {
+    const rack = await addRack(kunde, name);
+    const pf = await addDevice(rack, { name: `PF ${name}`, type: "patchpanel", position_u: 1, height_u: 1, port_count: 24 });
+    const sw = await addDevice(rack, { name: `SW ${name}`, type: "switch", position_u: 2, height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 1, power_source: "USV 1", know_url: "https://know.test/sw" });
+    const core = await addDevice(rack, { name: `Core ${name}`, type: "switch", position_u: 5, height_u: 1, port_count: 8, sfp_port_count: 2 });
+    const c1 = await connect(await port(pf, 1), await port(sw, 1), { vlan: 10, cable_color: "blau", length_cm: 100, note: "Büro" });
+    const c7 = await connect(await port(sw, 7), await port(pf, 7));
+    const up = await connect(await port(sw, 25), await port(core, 9), { purpose: "uplink" });
+    // Zuordnung der drei Kabel auf gleiche Nummern; over = { alt: neu | null | undefined }.
+    const moves = async (over = {}) => {
+      const out = [];
+      for (const [nr, to] of Object.entries({ 1: 1, 7: 7, 25: 25, ...over })) if (to !== undefined) out.push({ port_id: await port(sw, Number(nr)), to });
+      return out;
+    };
+    const target = { name: `Neu ${name}`, type: "switch", position_u: 2, height_u: 1, port_count: 24, sfp_port_count: 4, power_port_count: 1, poe: true };
+    return { rack, pf, sw, core, c1, c7, up, all: moves, target };
+  }
   return {
-    db, pool: db.pool, audits, json, one, all, addRack, addDevice, port, connect, kunde, fremd, trash,
+    db, pool: db.pool, audits, json, one, all, addRack, addDevice, port, connect, restore, site, kunde, fremd, trash,
     async close() {
       await new Promise((r) => server.close(r));
       await db.drop();

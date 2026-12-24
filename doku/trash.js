@@ -54,6 +54,8 @@ const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
 const cableLog = require("./lib/cable-log");
+const rackModel = require("./public/racks-model");
+const rackPatch = require("./public/racks-patch");
 const rackShelf = require("./public/racks-shelf");
 const R = require("./public/racks-room");
 
@@ -441,15 +443,11 @@ const CHILDREN = {
       const portNow = (pid) => portMap.get(Number(pid)) ?? Number(pid);
       for (const c of children.checks || []) {
         const results = Object.fromEntries(Object.entries(c.results || {}).map(([pid, x]) => [portNow(pid), x]));
-        await insertKeepingId(client, "rack_checks", { ...c, rack_id: recordId, results: JSON.stringify(results) });
+        await insertKeepingId(client, "rack_checks", { ...c, customer_id: customerId, rack_id: recordId, results: JSON.stringify(results) });
       }
       for (const s of children.swaps || []) {
         const deviceId = idMap.get(Number(s.device_id));
-        if (!deviceId) continue;
-        const moves = (s.moves || []).map((m) => ({ ...m, port_id: portNow(m.port_id) }));
-        await insertKeepingId(client, "device_swaps", {
-          ...s, rack_id: recordId, device_id: deviceId, target: JSON.stringify(s.target || {}), moves: JSON.stringify(moves), undo: s.undo ? JSON.stringify(s.undo) : null,
-        });
+        if (deviceId) await insertSwap(client, s, { customerId, rackId: recordId, deviceId, portNow });
       }
       if ((children.checks || []).length) await restoreSequence(client, "rack_checks");
       if ((children.swaps || []).length) await restoreSequence(client, "device_swaps");
@@ -467,17 +465,26 @@ const CHILDREN = {
       const { rows: ports } = await client.query(`SELECT * FROM ports WHERE device_id = $1 ORDER BY port_number`, [id]);
       const connections = await connectionsForDevices(client, [Number(id)]);
       const outlets = await outletsForDevices(client, [Number(id)]);
-      return { ports, connections, outlets };
+      // Tausche an diesem Gerät (rack-swap-routes.js) gehen per CASCADE mit ihm; der Weg zurück zu seinem Vorgänger soll das überleben.
+      const swaps = (await client.query(`SELECT * FROM device_swaps WHERE device_id = $1 ORDER BY id`, [id])).rows;
+      return { ports, connections, outlets, swaps };
     },
-    async restore(client, children, { recordId }) {
-      const portMap = new Map();
+    async restore(client, children, ctx) {
+      const { recordId, customerId } = ctx;
+      const portMap = (ctx.portMap = new Map());
       for (const p of children.ports || []) {
         const newId = await insertKeepingId(client, "ports", { ...p, device_id: recordId });
         portMap.set(Number(p.id), newId);
       }
       if ((children.ports || []).length) await restoreSequence(client, "ports");
       const skipped = await restoreConnections(client, children.connections || [], portMap);
-      return skipped.concat(await restoreOutlets(client, children.outlets || [], portMap));
+      skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap)));
+      if ((children.swaps || []).length) {
+        const rackId = (await client.query(`SELECT rack_id FROM devices WHERE id = $1`, [recordId])).rows[0].rack_id;
+        for (const s of children.swaps) await insertSwap(client, s, { customerId, rackId, deviceId: recordId, portNow: (pid) => portMap.get(Number(pid)) ?? Number(pid) });
+        await restoreSequence(client, "device_swaps");
+      }
+      return skipped;
     },
     counts(children) {
       return { ports: (children.ports || []).length, connections: (children.connections || []).length, outlets: (children.outlets || []).length };
@@ -532,6 +539,20 @@ async function insertKeepingId(client, table, row, opts = {}) {
   const data = { ...row };
   if (taken.rows.length > 0) delete data.id;
   return insertRow(client, table, data, opts);
+}
+
+// Ein Tausch (rack-swap-routes.js) nennt Anschlüsse mit ihrer Kennung; hat einer beim Wiederherstellen eine neue bekommen, zieht sie mit.
+async function insertSwap(client, s, { customerId, rackId, deviceId, portNow }) {
+  const ported = (list) => (list || []).map((m) => ({ ...m, port_id: portNow(m.port_id) }));
+  const undo = s.undo && {
+    ...s.undo,
+    moves: (s.undo.moves || []).map((m) => ({ ...m, from: portNow(m.from), to: portNow(m.to) })),
+    ports: (s.undo.ports || []).map((p) => ({ ...p, id: portNow(p.id) })),
+  };
+  await insertKeepingId(client, "device_swaps", {
+    ...s, customer_id: customerId, rack_id: rackId, device_id: deviceId, target: JSON.stringify(s.target || {}),
+    moves: JSON.stringify(ported(s.moves)), texts: JSON.stringify(ported(s.texts)), undo: undo ? JSON.stringify(undo) : null,
+  });
 }
 
 async function restoreRackDeviceBundle(client, bundle, portMap) {
@@ -786,8 +807,8 @@ async function restoreSequence(client, table) {
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
 // still falschen Zustands).
 // Gibt Hinweise zurück (Liste), die als „nicht wiederhergestellt“ gemeldet werden.
-// `ignoreDevices`: Geräte, die in derselben Transaktion gleich Platz machen (rack-swap-routes.js, Tausch zurücknehmen).
-async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
+// `swapBack`: der Aufrufer nimmt einen Tausch zurück (rack-swap-routes.js); `ignoreDevices` machen in derselben Transaktion gleich Platz.
+async function preflight(client, table, row, { ignoreDevices = [], swapBack = false, trashId = 0 } = {}) {
   const notes = [];
   if (table === "racks") {
     // Raum (2026-12-20): ohne Raum keine Reihe und kein Platz. Mit Raum ans Ende der Reihe (der alte Platz ist
@@ -813,6 +834,13 @@ async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
       }
     }
   }
+  if (table === "devices" && !swapBack) {
+    // Im Tausch ersetzt (rack-swap-routes.js): seine Kabel stecken am neuen Gerät, zurück kommt es nur mit ihnen zusammen.
+    const { rows } = await client.query(`SELECT new_name FROM device_swaps WHERE status = 'fertig' AND (undo ->> 'trash_id')::int = $1`, [trashId]);
+    if (rows.length) {
+      throw new TrashConflictError(`Dieses Gerät wurde gegen „${rows[0].new_name}“ getauscht. Zurück kommt es mit allen Kabeln über das neue Gerät im Schrank: „⋯“, dann „Tausch zurücknehmen“.`);
+    }
+  }
   if (table === "devices" && row.shelf_id != null) {
     // Tischgerät: Platz auf dem Boden prüfen (gleiche Regeln wie beim Abstellen).
     // Der Boden muss im selben Schrank stehen (Abwehr in der Tiefe) und selbst ein Boden sein, kein Tischgerät.
@@ -829,17 +857,15 @@ async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
     row.position_u = shelfRes.rows[0].position_u;
     row.mount_side = shelfRes.rows[0].mount_side;
   } else if (table === "devices") {
-    const { rows } = await client.query(
-      `SELECT 1 FROM devices WHERE rack_id = $1 AND shelf_id IS NULL AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u AND NOT (id = ANY($4::int[]))`,
-      [row.rack_id, row.position_u, row.height_u, ignoreDevices]
+    // Dieselbe Regel wie beim Einbauen: vorn und hinten auf einer HE geht, solange die Tiefen passen.
+    const { rows: others } = await client.query(
+      `SELECT d.id, d.name, d.position_u, d.height_u, d.mount_side, d.depth_mm, d.shelf_id, r.depth_mm AS rack_depth
+         FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.rack_id = $1 AND NOT (d.id = ANY($2::int[]))`,
+      [row.rack_id, ignoreDevices]
     );
-    if (rows.length > 0) {
-      // Im Tausch ersetzt (rack-swap-routes.js): seine Kabel stecken am neuen Gerät, zurück kommt es nur mit ihnen zusammen.
-      const swap = await client.query(`SELECT new_name FROM device_swaps WHERE old_device_id = $1 AND rack_id = $2 AND status = 'fertig' ORDER BY id DESC LIMIT 1`, [row.id, row.rack_id]);
-      throw new TrashConflictError(swap.rows.length
-        ? `Dieses Gerät wurde gegen „${swap.rows[0].new_name}“ getauscht. Zurück kommt es mit allen Kabeln über das neue Gerät im Schrank: „⋯“, dann „Tausch zurücknehmen“.`
-        : "Der Platz im Schrank ist inzwischen belegt. Bitte erst dort Platz schaffen.");
-    }
+    const rackDepth = others.length ? others[0].rack_depth : null;
+    const conflict = rackModel.slotConflict(row, others, rackDepth);
+    if (conflict) throw new TrashConflictError(`Der Platz im Schrank ist inzwischen belegt. ${rackModel.conflictMessage(conflict, row, rackDepth)} Bitte erst dort Platz schaffen.`);
   }
   if (table === "connections") {
     const { rows } = await client.query(
@@ -847,6 +873,8 @@ async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
       [[row.port_a_id, row.port_b_id]]
     );
     if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
+    const { rows: marked } = await client.query(`SELECT mark, mark_note FROM ports WHERE id = ANY($1::int[]) AND mark <> '' ORDER BY id`, [[row.port_a_id, row.port_b_id]]);
+    if (marked.length) throw new TrashConflictError(`Ein Anschluss dieser Verbindung ist inzwischen ${rackPatch.markText(marked[0])}. Bitte erst die Markierung aufheben.`);
   }
   if (table === "patch_outlets") {
     // Nie still überschreiben, Strecken nur als Ganzes (Review 3, W4).
@@ -870,7 +898,7 @@ async function preflight(client, table, row, { ignoreDevices = [] } = {}) {
 // Wirft TrashNotFoundError (→ 404) wenn der Eintrag fehlt oder sein Kunde inzwischen (soft-)gelöscht
 // ist, TrashConflictError (→ 409) wenn die id inzwischen neu vergeben wurde oder ein Pflichtziel
 // (Standort, Schrank, Port) fehlt.
-async function restoreFromTrash(client, trashId, { ignoreDevices = [] } = {}) {
+async function restoreFromTrash(client, trashId, { ignoreDevices = [], swapBack = false } = {}) {
   const { rows } = await client.query(`SELECT * FROM record_trash WHERE id = $1 FOR UPDATE`, [trashId]);
   if (rows.length === 0) throw new TrashNotFoundError("Papierkorb-Eintrag nicht gefunden");
   const trashRow = rows[0];
@@ -924,7 +952,7 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [] } = {}) {
     if (exists.rows.length === 0) row[ref.column] = "";
   }
 
-  const preflightNotes = await preflight(client, table, row, { ignoreDevices });
+  const preflightNotes = await preflight(client, table, row, { ignoreDevices, swapBack, trashId });
 
   await insertRow(client, table, row);
   await restoreSequence(client, table);
@@ -984,9 +1012,8 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [] } = {}) {
   }
 
   let skipped = [...preflightNotes];
-  if (CHILDREN[table] && payload.children) {
-    skipped.push(...((await CHILDREN[table].restore(client, payload.children, { recordId: Number(recordId), customerId: trashRow.customer_id })) || []));
-  }
+  const ctx = { recordId: Number(recordId), customerId: trashRow.customer_id };
+  if (CHILDREN[table] && payload.children) skipped.push(...((await CHILDREN[table].restore(client, payload.children, ctx)) || []));
 
   await client.query(`DELETE FROM record_trash WHERE id = $1`, [trashId]);
 
@@ -997,6 +1024,7 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [] } = {}) {
     customerName,
     name: payload.displayName || (nameField ? row[nameField] : "") || "",
     skipped,
+    portMap: ctx.portMap, // Gerät: alte → neue Kennung seiner Anschlüsse
   };
 }
 
@@ -1065,6 +1093,8 @@ function customerIdHolders(payload) {
   // Dosen/Strecken (Gebäudeverkabelung) tragen eine eigene customer_id – als Kind eines Geräts/Schranks oder als Gegen-Zeile.
   for (const o of children.outlets || []) out.push(o);
   for (const o of children.peers || []) out.push(o);
+  // Prüfungen vor Ort und Tausche (Schrank bzw. Gerät) ebenso.
+  for (const o of [...(children.checks || []), ...(children.swaps || [])]) out.push(o);
   return out;
 }
 

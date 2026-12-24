@@ -11,27 +11,11 @@ if (!enabled) {
 } else {
   const { rackDb } = require("./test/rack-db");
   let k;
-  const NEW = { name: "SW-NEU", type: "switch", height_u: 1, port_count: 24, sfp_port_count: 4, power_port_count: 1, poe: true };
   const swap = (id, body, headers) => k.json("POST", `/api/devices/${id}/swap`, body, headers);
   const conn = (id) => k.one(`SELECT * FROM connections WHERE id = $1`, [id]);
   const portRow = (id) => k.one(`SELECT * FROM ports WHERE id = $1`, [id]);
   const get = async (id) => (await k.json("GET", `/api/device-swaps/${id}`)).body?.swap;
-  // Ein Schrank für sich: Patchfeld, alter Switch, zweiter Switch. Zurück: Kennungen und Hilfen.
-  async function setup(name) {
-    const rack = await k.addRack(k.kunde, name);
-    const pf = await k.addDevice(rack, { name: `PF ${name}`, type: "patchpanel", position_u: 1, height_u: 1, port_count: 24 });
-    const sw = await k.addDevice(rack, { name: `SW ${name}`, type: "switch", position_u: 2, height_u: 1, port_count: 24, sfp_port_count: 2, power_port_count: 1, power_source: "USV 1", know_url: "https://know.test/sw" });
-    const core = await k.addDevice(rack, { name: `Core ${name}`, type: "switch", position_u: 5, height_u: 1, port_count: 8, sfp_port_count: 2 });
-    const c1 = await k.connect(await k.port(pf, 1), await k.port(sw, 1), { vlan: 10, cable_color: "blau", length_cm: 100, note: "Büro" });
-    const c7 = await k.connect(await k.port(sw, 7), await k.port(pf, 7));
-    const up = await k.connect(await k.port(sw, 25), await k.port(core, 9), { purpose: "uplink" });
-    const all = async (over = {}) => {
-      const out = [];
-      for (const [nr, to] of Object.entries({ 1: 1, 7: 7, 25: 25, ...over })) if (to !== undefined) out.push({ port_id: await k.port(sw, Number(nr)), to });
-      return out;
-    };
-    return { rack, pf, sw, core, c1, c7, up, all, target: { ...NEW, name: `Neu ${name}`, position_u: 2 } };
-  }
+  const setup = (name) => k.site(name);
 
   before(async () => {
     k = await rackDb();
@@ -122,7 +106,7 @@ if (!enabled) {
     const missing = await swap(f.sw, { target: f.target, moves: moves.slice(0, 2) });
     assert.equal(missing.status, 409);
     assert.equal(missing.body.outdated, true);
-    assert.match(missing.body.error, /SFP 1 hat noch keinen Platz/);
+    assert.match(missing.body.error, /SFP 1 braucht einen Platz/);
     const twice = moves.map((m) => ({ ...m, to: m.to === 7 ? 1 : m.to }));
     assert.match((await swap(f.sw, { target: f.target, moves: twice })).body.error, /Doppelt vergeben/);
     const nowhere = moves.map((m) => ({ ...m, to: m.to === 7 ? 500 : m.to }));
@@ -172,7 +156,7 @@ if (!enabled) {
     await k.connect(await k.port(f.sw, 3), await k.port(f.pf, 3));
     const no = await k.json("POST", `/api/device-swaps/${id}/finish`);
     assert.equal(no.status, 409);
-    assert.match(no.body.error, /Port 3 hat noch keinen Platz/);
+    assert.match(no.body.error, /Port 3 braucht einen Platz/);
     assert.equal((await get(id)).status, "geplant");
     assert.equal((await k.json("DELETE", `/api/device-swaps/${id}`)).status, 204);
     assert.equal((await k.json("GET", `/api/device-swaps/${id}`)).status, 404);

@@ -3,9 +3,11 @@
 //
 //   GET    /api/racks/:id/check          laufende Prüfung und die letzte abgeschlossene, je mit allen Ergebnissen
 //   POST   /api/racks/:id/check          Prüfung beginnen (läuft schon eine, kommt diese zurück)
-//   PATCH  /api/rack-checks/:id          { results: [{ port_id, r: 'ok' | 'abw' | null, note }] } – jedes Antippen wird sofort
-//                                        gespeichert; an einer abgeschlossenen nur: Abweichung erledigt (r: 'ok')
-//   POST   /api/rack-checks/:id/finish   abschließen; am Schrank steht danach, wann und von wem geprüft wurde
+//   PATCH  /api/rack-checks/:id          { results: [{ port_id, r: 'ok' | 'abw' | null, note }], open_only } – jedes Antippen wird
+//                                        sofort gespeichert; open_only („Rest stimmt“) lässt stehen, was schon beantwortet ist; an
+//                                        einer abgeschlossenen nur: Abweichung erledigt (r: 'ok')
+//   POST   /api/rack-checks/:id/finish   abschließen; am Schrank steht danach, wann und von wem geprüft wurde. Offene Abweichungen der
+//                                        vorigen Prüfung, die diesmal niemand angesehen hat, bleiben offen
 //   DELETE /api/rack-checks/:id          laufende Prüfung verwerfen
 //
 // Höchstens eine laufende Prüfung je Schrank (Index uq_rack_checks_open): wer dazukommt, prüft an derselben weiter. Die Zeile
@@ -108,6 +110,10 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
           continue;
         }
         if (!own.has(portId)) throw new CheckError(404, "Anschluss nicht gefunden (Gerät inzwischen getauscht oder gelöscht?). Bitte neu laden.");
+        if (req.body.open_only === true && before) {
+          changed[portId] = before;
+          continue;
+        }
         if (r === null) delete check.results[portId];
         else check.results[portId] = { r, by: actor, at, ...(note ? { note } : {}) };
         changed[portId] = r === null ? null : check.results[portId];
@@ -131,7 +137,10 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
       if (!rows.length || rows[0].finished_at) throw new CheckError(409, "Diese Prüfung ist schon abgeschlossen oder verworfen. Bitte neu laden.");
       const count = C.countResults(rows[0].results, await portIdsOf(client, rows[0].rack_id));
       if (!count.done) throw new CheckError(400, "Noch ist kein Anschluss geprüft.");
-      const { rows: done } = await client.query(`UPDATE rack_checks SET finished_by = $2, finished_at = now() WHERE id = $1 RETURNING *`, [rows[0].id, actor]);
+      const { rows: before } = await client.query(`SELECT results FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1`, [rows[0].rack_id]);
+      const still = Object.entries(before.length ? before[0].results : {}).filter(([portId, x]) => x.r === "abw" && !rows[0].results[portId]);
+      const results = JSON.stringify({ ...Object.fromEntries(still), ...rows[0].results });
+      const { rows: done } = await client.query(`UPDATE rack_checks SET results = $3, finished_by = $2, finished_at = now() WHERE id = $1 RETURNING *`, [rows[0].id, actor, results]);
       await client.query(
         `DELETE FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL
             AND id NOT IN (SELECT id FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT ${KEEP})`,
@@ -146,7 +155,9 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
   });
 
   app.delete("/api/rack-checks/:id", async (req, res) => {
-    await pool.query(`DELETE FROM rack_checks WHERE id = $1 AND finished_at IS NULL`, [intOf(req.params.id)]);
+    const { rows } = await pool.query(`DELETE FROM rack_checks WHERE id = $1 AND finished_at IS NULL RETURNING rack_id, results`, [intOf(req.params.id)]);
+    const rackCtx = rows.length && (await rackCustomerContext(rows[0].rack_id));
+    if (rackCtx) await log(rackCtx, `Prüfung vor Ort verworfen: ${C.countText(C.countResults(rows[0].results, await portIdsOf(pool, rows[0].rack_id)))}`, "updated", currentUser(req));
     res.status(204).end();
   });
 

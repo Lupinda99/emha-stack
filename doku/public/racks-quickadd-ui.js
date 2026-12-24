@@ -33,7 +33,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   } catch (err) {
     loadError = err.message;
   }
-  if (swap) sources.mounted = swap.mounted;
+  if (swap) {
+    // Ein Fachboden hat keine Anschlüsse und ersetzt kein Gerät.
+    const fits = (model) => !L.isShelfModel(model);
+    sources = { ...sources, mounted: swap.mounted, library: sources.library.filter(fits), templates: sources.templates.filter((t) => fits(L.findModel(t.library_model))) };
+  }
   let chosen = null;
 
   openDialog(`

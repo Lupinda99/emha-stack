@@ -1030,7 +1030,7 @@ module.exports = function registerRackRoutes(app, deps) {
     // stilles Löschen wäre genau der Datenverlust, den diese Route verhindern soll.
     // Arten: 'rj45', 'power' (Stromanschluss, Stufe 1), alles andere zählt wie bisher als SFP.
     const existingPorts = (await pool.query(
-      `SELECT id, port_number, kind, label FROM ports WHERE device_id = $1 ORDER BY port_number`, [device.id]
+      `SELECT id, port_number, kind, label, mark, mark_note FROM ports WHERE device_id = $1 ORDER BY port_number`, [device.id]
     )).rows;
     // Sonderanschlüsse (Nummern ab EXTRA_BASE) gehören zum Modell, nicht zu den Portanzahlen.
     const counted = existingPorts.filter((p) => p.port_number < EXTRA_BASE);
@@ -1082,6 +1082,13 @@ module.exports = function registerRackRoutes(app, deps) {
           sentences.push(`An ${withLabel(rackModel.portDisplay(own, self), own && own.label)} von „${device.name}“ ist ${rackResync.outletText(o)} aufgelegt – erst abnehmen.`);
         }
         return res.status(409).json({ error: `${head}: ${sentences.join(" ")}`, ports: nrs });
+      }
+      // Reserviert heißt: für etwas gedacht, das noch kommt. Auch das fällt nicht still weg.
+      const held = dropped.filter((p) => p.mark === "reserviert");
+      if (held.length) {
+        const self = { library_model: device.library_model, ports: existingPorts };
+        const names = held.slice(0, 4).map((p) => `${rackModel.portDisplay(p, self)}${p.mark_note ? ` (${p.mark_note})` : ""}`);
+        return res.status(409).json({ error: `${names.join(", ")}${held.length > 4 ? ` … (${held.length})` : ""} ${held.length === 1 ? "ist" : "sind"} reserviert und ${held.length === 1 ? "fiele" : "fielen"} weg. Bitte erst die Reservierung aufheben.`, ports: held.map((p) => p.port_number) });
       }
     }
 

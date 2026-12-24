@@ -55,15 +55,18 @@ async function openSwapPlan(swapId, device, rack, devices, ws) {
   } catch (err) {
     return stackDialog.error(err.message);
   }
-  const map = new Map(swap.moves.map((m) => [m.port_id, m.to === null ? window.dokuRackSwap.DROP : m.to]));
+  const known = [...swap.moves, ...swap.texts];
+  const map = new Map(known.map((m) => [m.port_id, m.to === null ? window.dokuRackSwap.DROP : m.to]));
+  const sigs = new Map(known.map((m) => [m.port_id, m.sig || ""]));
   // Sollte das neue an den Platz des alten, gilt das auch, wenn das alte inzwischen umgezogen ist.
   const place = device.shelf_id ? { shelf_id: device.shelf_id, shelf_x_mm: device.shelf_x_mm } : { position_u: device.position_u, mount_side: device.mount_side };
-  openSwapMap({ device, rack, devices, ws, target: { ...swap.target, ...(swap.target.same_place ? place : {}) }, map, plan: true });
+  openSwapMap({ device, rack, devices, ws, target: { ...swap.target, ...(swap.target.same_place ? place : {}) }, map, sigs, plan: true });
 }
 
 // --- Schritt 2: Anschlüsse zuordnen ---------------------------------------------------------------------------------------
 
-function openSwapMap({ device, rack, devices, ws, target, map = null, plan = false }) {
+// `map` mit `sigs`: eine frühere Zuordnung und was damals an den Anschlüssen steckte.
+function openSwapMap({ device, rack, devices, ws, target, map = null, sigs = null, plan = false, error = "" }) {
   const S = window.dokuRackSwap;
   const M = window.dokuRackModel;
   const I = window.dokuRackImpact;
@@ -74,9 +77,10 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
   const title = S.titleOf(neu, old);
   const items = S.itemsOf(g, old);
   const proposal = () => S.suggest(g, old, neu, items);
-  // Gespeicherte Zuordnung behalten, seither dazugekommene Kabel nach dem Vorschlag ergänzen.
+  // Gespeicherte Zuordnung behalten; was seither dazukam oder jetzt ein anderes Kabel ist, bekommt den Vorschlag.
   const start = proposal();
-  const st = { map: new Map(items.map((it) => [it.portId, map?.has(it.portId) ? map.get(it.portId) : start.get(it.portId)])), sel: null, note: "" };
+  const anew = new Set(map ? S.unplaced(items, map, sigs).map((it) => it.portId) : []);
+  const st = { map: new Map(items.map((it) => [it.portId, map?.has(it.portId) && !anew.has(it.portId) ? map.get(it.portId) : start.get(it.portId)])), sel: null, note: "" };
   const inventory = device.inventory && !target.general_device_id && !(target.device_id && neu.inventory_id) ? device.inventory : null;
   const impact = I.impactOf(g, device.id);
   const byId = new Map(items.map((it) => [it.portId, it]));
@@ -137,7 +141,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
     for (const x of checked) if (x.to) at.set(x.to.port_number, x);
     return grouped(newPorts, (p) => p, (p) => {
       const x = at.get(p.port_number);
-      const word = taken.has(p.port_number) ? (window.dokuRackPatch.markOf(p) || "belegt") : x ? `← ${shortOld(x.item)}` : "frei";
+      const word = taken.has(p.port_number) ? (window.dokuRackPatch.markOf(p) || "belegt") : x ? `← ${shortOld(x.item)}` : (p.id > 0 && window.dokuRackPatch.markOf(p)) || "frei";
       const label = `${M.portDisplay(p, neu)} — ${x ? `bekommt ${itemText(x.item)}` : word}`;
       return `<button type="button" class="btn patch-pick${x ? " is-swap-used" : ""}${x && st.sel === x.item.portId ? " is-chosen" : ""}" data-swap-port="${p.port_number}"${taken.has(p.port_number) ? " disabled" : ""} title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">
         ${nameHtml(M.portShort(p, neu))}<span class="patch-pick-word">${escapeHtml(word)}</span></button>`;
@@ -235,7 +239,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
     const buttons = ["sw-plan", "sw-go"].map((id) => document.getElementById(id)).filter(Boolean);
     buttons.forEach((b) => (b.disabled = true));
     const { keep_inventory: _k, same_place: _s, ...spec } = target;
-    const moves = items.filter((it) => it.busy || Number.isInteger(st.map.get(it.portId))).map((it) => ({ port_id: it.portId, to: st.map.get(it.portId) === S.DROP ? null : st.map.get(it.portId) }));
+    const moves = items.filter((it) => it.busy || Number.isInteger(st.map.get(it.portId))).map((it) => ({ port_id: it.portId, to: st.map.get(it.portId) === S.DROP ? null : st.map.get(it.portId), sig: it.sig }));
     try {
       const res = await api(`/api/devices/${device.id}/swap`, {
         method: "POST", body: JSON.stringify({ target: spec, moves, plan: asPlan, keep_inventory: q("[data-swap-inventory]")?.checked }),
@@ -254,6 +258,11 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
         await ws.ctx.reload();
       }
     } catch (err) {
+      // Am alten Gerät steckt inzwischen etwas anderes: frischen Stand holen, die bisherige Zuordnung bleibt, der Rest ist offen.
+      if (err.data && err.data.outdated) {
+        const fresh = await patchLoadGraph(rack.customer_id).catch(() => null);
+        if (fresh && fresh.devices.has(device.id)) return openSwapMap({ device, rack, devices, ws, target, map: st.map, sigs: new Map(items.map((it) => [it.portId, it.sig])), plan, error: err.message });
+      }
       draw();
       stackDialog.fieldError(errorScope(document.getElementById("sw-error")), err.message);
     }
@@ -262,6 +271,7 @@ function openSwapMap({ device, rack, devices, ws, target, map = null, plan = fal
   document.getElementById("sw-go")?.addEventListener("click", () => send(false));
   st.sel = nextOpen();
   draw();
+  if (error) stackDialog.fieldError(errorScope(document.getElementById("sw-error")), error);
 }
 
 // --- Leiste über dem Schrank ----------------------------------------------------------------------------------------------
@@ -305,7 +315,7 @@ async function undoRackSwap(swap, ctx) {
     const res = await api(`/api/device-swaps/${swap.id}/undo`, { method: "POST", body: "{}" });
     if (rackSwapJust === swap.id) rackSwapJust = null;
     patchUi.undo = [];
-    stackDialog.notice(["Tausch zurückgenommen.", ...(res.notes || [])].join(" "));
+    stackDialog.notice(`Tausch zurückgenommen.${(res.notes || []).length ? ` Hinweis: ${res.notes.join("; ")}.` : ""}`);
     await ctx.reload();
     return true;
   } catch (err) {
@@ -365,7 +375,7 @@ function drawSwapList(swap, drift) {
   const done = swap.moves.filter((m) => m.done_at).length;
   const list = [...swap.moves].sort((a, b) => (swapList.sort === "neu" ? (a.to ?? Infinity) - (b.to ?? Infinity) : 0)).filter((m) => !swapList.open || !m.done_at);
   const seg = (key, value, label) => `<button type="button" class="seg-btn${swapList[key] === value ? " is-active" : ""}" aria-pressed="${swapList[key] === value}" data-swap-${key}="${value}">${label}</button>`;
-  const changed = drift && (drift.added.length || drift.removed.length);
+  const changed = drift && (drift.added.length || drift.changed.length || drift.removed.length);
   setHeaderPath([swap.customer_name, `#/kunden/${swap.customer_id}`], swap.rack_name);
   view.innerHTML = `
     ${pageHeadHtml({
@@ -382,7 +392,7 @@ function drawSwapList(swap, drift) {
         ${planned && meState.canWrite ? `<button type="button" class="btn btn-secondary" id="swl-edit">Zuordnung ändern …</button>` : ""}
         ${planned && patchMayDelete() ? `<button type="button" class="btn btn-primary" id="swl-finish">Tausch abschließen</button>` : ""}`,
     })}
-    ${changed ? `<div class="hint-bar st-warn no-print"><span class="hint-bar-text">! Seit der Vorbereitung geändert: ${escapeHtml([drift.added.length ? `neu gesteckt ${drift.added.join(", ")}` : "", drift.removed.length ? `nicht mehr gesteckt ${drift.removed.join(", ")}` : ""].filter(Boolean).join("; "))}.</span>${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="swl-fix">Zuordnung anpassen …</button>` : ""}</div>` : ""}
+    ${changed ? `<div class="hint-bar st-warn no-print"><span class="hint-bar-text">! Seit der Vorbereitung geändert: ${escapeHtml([drift.added.length ? `neu gesteckt ${drift.added.join(", ")}` : "", drift.changed.length ? `jetzt anders belegt ${drift.changed.join(", ")}` : "", drift.removed.length ? `nicht mehr gesteckt ${drift.removed.join(", ")}` : ""].filter(Boolean).join("; "))}.</span>${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="swl-fix">Zuordnung anpassen …</button>` : ""}</div>` : ""}
     <section class="card swap-list" aria-label="Umsteckliste">
       <div class="swap-list-head">
         <p role="status" aria-live="polite" data-swap-progress><strong>${done} von ${total}</strong> umgesteckt</p>

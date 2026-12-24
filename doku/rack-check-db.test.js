@@ -13,7 +13,7 @@ if (!enabled) {
   let k;
   const f = {};
   const start = (rack, headers) => k.json("POST", `/api/racks/${rack}/check`, {}, headers);
-  const set = (id, results, headers) => k.json("PATCH", `/api/rack-checks/${id}`, { results }, headers);
+  const set = (id, results, headers, more = {}) => k.json("PATCH", `/api/rack-checks/${id}`, { results, ...more }, headers);
   const get = async (rack) => (await k.json("GET", `/api/racks/${rack}/check`)).body;
   const head = async (rack) => (await k.json("GET", `/api/racks/${rack}`)).body.check;
 
@@ -90,6 +90,36 @@ if (!enabled) {
     }
     assert.equal((await k.one(`SELECT count(*)::int AS n FROM rack_checks WHERE rack_id = $1`, [f.rack])).n, 5);
     assert.ok((await get(f.rack)).last, "die neueste ist dabei");
+  });
+
+  test("Zu zweit: „Rest stimmt“ mit altem Stand lässt stehen, was der Kollege gerade beantwortet hat, und liefert es mit", async () => {
+    const id = (await start(f.rack)).body.check.id;
+    const ports = await f.ports(f.sw);
+    await set(id, [{ port_id: ports[1], r: "abw", note: "falsche Farbe" }], { "x-user": "ben" });
+    const rest = await set(id, ports.map((p) => ({ port_id: p, r: "ok" })), { "x-user": "anna" }, { open_only: true });
+    assert.deepEqual(ports.map((p) => [rest.body.results[p].r, rest.body.results[p].by]), [["ok", "anna"], ["abw", "ben"], ["ok", "anna"], ["ok", "anna"]]);
+    assert.equal((await get(f.rack)).open.results[ports[1]].note, "falsche Farbe");
+    // Einzeln angetippt gilt die neue Antwort.
+    await set(id, [{ port_id: ports[1], r: "ok" }], { "x-user": "anna" });
+    assert.equal((await get(f.rack)).open.results[ports[1]].r, "ok");
+    assert.equal((await k.json("DELETE", `/api/rack-checks/${id}`)).status, 204);
+    assert.deepEqual([k.audits.at(-1).action, k.audits.at(-1).detail], ["updated", "Prüfung vor Ort verworfen: 4 Anschlüsse stimmen, keine Abweichung, 4 nicht geprüft"]);
+  });
+
+  test("Teilprüfung: Abweichungen von vorher, die diesmal niemand angesehen hat, bleiben am Schrank offen", async () => {
+    const [p1, p2, p3] = await f.ports(f.sw);
+    const first = (await start(f.rack)).body.check.id;
+    await set(first, [{ port_id: p1, r: "abw", note: "Etikett fehlt" }, { port_id: p2, r: "abw", note: "Buchse lose" }], { "x-user": "anna" });
+    await k.json("POST", `/api/rack-checks/${first}/finish`);
+    const second = (await start(f.rack)).body.check.id;
+    await set(second, [{ port_id: p3, r: "ok" }, { port_id: p2, r: "ok" }]);
+    const fin = await k.json("POST", `/api/rack-checks/${second}/finish`);
+    assert.deepEqual([fin.body.count.done, fin.body.count.issues], [2, 0], "gezählt wird nur, was diesmal geprüft wurde");
+    const last = (await get(f.rack)).last;
+    assert.deepEqual([last.id, last.results[p1].note, last.results[p1].by, last.results[p2].r], [second, "Etikett fehlt", "anna", "ok"]);
+    assert.equal((await head(f.rack)).last.issues, 1);
+    assert.equal((await set(second, [{ port_id: p1, r: "ok" }])).status, 200, "und lässt sich dort abhaken");
+    assert.equal((await head(f.rack)).last.issues, 0);
   });
 
   test("Schrank gelöscht und wiederhergestellt: laufende Prüfung und vorbereiteter Tausch sind wieder da", async () => {

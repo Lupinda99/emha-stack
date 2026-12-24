@@ -8,7 +8,9 @@
 --      geplant   Zuordnung und Umsteckliste liegen bereit, das alte Gerät steht unverändert im Schrank; device_id = altes Gerät.
 --      fertig    getauscht; device_id = neues Gerät, das alte liegt im Papierkorb (old_device_id ist nur noch eine Zahl).
 --    target    Angaben zum neuen Gerät (Rumpf wie beim Einbauen) oder { device_id } für eines, das schon im Schrank steckt
---    moves     Umsteckliste: [{ port_id, to, from, dest, peer, … , done_by, done_at }], je belegtem Anschluss des alten Geräts
+--    moves     Umsteckliste: [{ port_id, to, sig, from, dest, peer, … , done_by, done_at }], je belegtem Anschluss des alten Geräts;
+--              sig = Kennung von Kabel und Dose beim Zuordnen
+--    texts     [{ port_id, to }] für Anschlüsse, an denen nur Beschriftung oder Reservierung hängt (nichts umzustecken)
 --    undo      was „Tausch rückgängig machen“ zurückstellt (nur fertig)
 --    Höchstens ein geplanter Tausch je Gerät. Verschwindet das Gerät, an dem der Eintrag hängt, verschwindet er mit.
 --
@@ -33,6 +35,7 @@ CREATE TABLE IF NOT EXISTS device_swaps (
   new_name TEXT NOT NULL DEFAULT '',
   target JSONB NOT NULL DEFAULT '{}',
   moves JSONB NOT NULL DEFAULT '[]',
+  texts JSONB NOT NULL DEFAULT '[]',
   undo JSONB,
   created_by TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

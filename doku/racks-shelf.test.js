@@ -151,7 +151,7 @@ test("Anbindung: Route prüft vor dem Speichern unter der Schranksperre, Papierk
   assert.match(trash, /column: "shelf_id", table: "devices", nullable: true/);
   assert.match(trash, /ref\.nullable && \(row\[ref\.column\] === null/);
   assert.match(trash, /ORDER BY \(shelf_id IS NOT NULL\), position_u, id/);
-  assert.match(trash, /AND shelf_id IS NULL AND position_u </);
+  assert.match(trash, /rackModel\.slotConflict\(row, others, rackDepth\)/, "dieselbe Regel wie beim Einbauen: ein Tischgerät belegt keine HE");
   assert.match(read("routes/export.js"), /auf Fachboden/);
   const sql = read("migrations/202612201000_schrank_boden.sql");
   assert.match(sql, /ADD COLUMN IF NOT EXISTS shelf_id INTEGER REFERENCES devices\(id\);/);

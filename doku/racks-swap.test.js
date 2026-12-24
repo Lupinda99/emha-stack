@@ -146,6 +146,48 @@ test("Patchfeld: Kabel vorn und Dose hinten wandern zusammen; auf ein Gerät, da
   assert.match(wrong[0].text, /braucht wieder ein Patchfeld/);
 });
 
+test("Reservierte Anschlüsse am schon eingebauten Gerät: nie vorgeschlagen; wer einen wählt, erfährt es – Reservierung auf Reservierung geht nicht", () => {
+  const n = net({ devices: { ALT: ["switch", 4], NEU: ["switch", 4], PF: ["patchpanel", 4] }, cables: ["ALT:1-PF:1"] });
+  Object.assign(n.dev("NEU").ports[0], { mark: "reserviert", mark_note: "Kamera" });
+  Object.assign(n.dev("ALT").ports[1], { mark: "reserviert", mark_note: "Drucker" });
+  const [old, neu] = [n.dev("ALT"), n.dev("NEU")];
+  const items = S.itemsOf(n.g, old);
+  const map = S.suggest(n.g, old, neu);
+  assert.deepEqual(shown(n.g, old, neu, map), { "Port 1": "offen", "Port 2": "Port 2" });
+  assert.deepEqual(shown(n.g, old, neu, S.fillRest(n.g, neu, items, map)), { "Port 1": "Port 3", "Port 2": "Port 2" });
+  const to = (port, nr) => S.check(n.g, old, neu, items, new Map(map).set(n.port(port), nr)).find((x) => x.item.portId === n.port(port));
+  assert.deepEqual([to("ALT:1", 1).state, to("ALT:1", 1).text], ["hinweis", "Port 1 ist reserviert: Kamera – mit dem Tausch ist die Reservierung eingelöst."]);
+  assert.deepEqual([to("ALT:2", 1).state, to("ALT:2", 1).text], ["fehler", "Port 1 ist am neuen Gerät schon für etwas anderes reserviert."]);
+  // Ein Gerät, das es noch nicht gibt, hat nichts reserviert.
+  assert.equal(S.heldPorts(plan({ port_count: 4 })).size, 0);
+});
+
+test("Strecke zwischen altem und neuem Patchfeld: entfällt; steckt vorn noch ein Kabel, entscheidet ein Mensch", () => {
+  const n = net({ devices: { PF1: ["patchpanel", 4], PF2: ["patchpanel", 4], SW: ["switch", 4] }, cables: ["PF1:2-SW:2"], trunks: ["PF1:1-PF2:1", "PF1:2-PF2:2"] });
+  const [old, neu] = [n.dev("PF1"), n.dev("PF2")];
+  const map = S.suggest(n.g, old, neu);
+  assert.deepEqual(shown(n.g, old, neu, map), { "Port 1": "weg", "Port 2": "offen" });
+  const items = S.itemsOf(n.g, old);
+  assert.match(S.check(n.g, old, neu, items, map)[1].text, /Strecke zum neuen Patchfeld: erst lösen/);
+  assert.equal(S.fillRest(n.g, neu, items, map).get(n.port("PF1:2")), null, "„Rest auffüllen“ rät hier nicht");
+  assert.match(S.check(n.g, old, neu, items, new Map(map).set(n.port("PF1:2"), 4))[1].text, /Die Strecke hinten verbindet altes und neues Gerät/);
+});
+
+test("Ohne gültige Zuordnung: neu gesteckt, beim Zuordnen noch frei, „nicht übernehmen“ für ein anderes Kabel", () => {
+  const n = office();
+  const items = S.itemsOf(n.g, n.dev("SW"));
+  const sig = new Map(items.map((it) => [it.portId, it.sig]));
+  const map = new Map(items.map((it) => [it.portId, it.busy ? S.DROP : 9]));
+  const nrs = (m, s) => S.unplaced(items, m, s).map((it) => it.port.port_number);
+  assert.deepEqual(nrs(map, sig), []);
+  assert.deepEqual(nrs(map, new Map(sig).set(n.port("SW:1"), "k999")), [1], "ein anderes Kabel ginge sonst still in den Papierkorb");
+  assert.deepEqual(nrs(new Map(map).set(n.port("SW:1"), 3), new Map(sig).set(n.port("SW:1"), "k999")), [], "mit Platz zieht auch das andere um");
+  assert.deepEqual(nrs(new Map(map).set(n.port("SW:7"), 7), new Map(sig).set(n.port("SW:7"), "")), [7], "war beim Zuordnen noch frei");
+  const without = new Map(map);
+  without.delete(n.port("SW:24"));
+  assert.deepEqual([nrs(without, sig), nrs(without, null), nrs(map, null)], [[24], [24], []]);
+});
+
 test("Umsteckliste: ein Schritt je Kabel, mit Gegenstelle und Merkmalen; Haken bleiben, solange das Ziel gleich ist", () => {
   const n = office();
   Object.assign(n.g.connByPort.get(n.port("SW:7")), { cable_color: "blau", length_cm: 150, vlan: 20 });
@@ -155,12 +197,14 @@ test("Umsteckliste: ein Schritt je Kabel, mit Gegenstelle und Merkmalen; Haken b
   const map = S.suggest(n.g, old, neu, items).set(n.port("SW:1"), S.DROP);
   const steps = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, map));
   assert.equal(steps.length, 5, "die bloße Beschriftung an Port 9 ist kein Schritt");
-  assert.deepEqual(steps[1], { port_id: n.port("SW:7"), to: 7, from: "Port 7", dest: "Port 7", peer: "PF, Port 7", peer_rack: "", rear: "", facts: "Blau · VLAN 20 · 1,5 m", power: false });
+  assert.deepEqual(steps[1], { port_id: n.port("SW:7"), to: 7, from: "Port 7", dest: "Port 7", peer: "PF, Port 7", peer_rack: "", rear: "", facts: "Blau · VLAN 20 · 1,5 m", power: false, sig: "k2" });
   assert.deepEqual([steps[0].to, steps[0].dest], [null, ""], "nicht übernommen: nur abziehen");
   const done = steps.map((s, i) => (i < 2 ? { ...s, done_by: "anna", done_at: "2026-12-24T10:00:00Z" } : s));
   const moved = new Map(map).set(n.port("SW:7"), 8);
   const again = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, moved), done);
   assert.deepEqual(again.map((s) => !!s.done_at), [true, false, false, false, false], "neues Ziel: der Haken gilt nicht mehr");
+  const other = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, map), done.map((s, i) => (i === 1 ? { ...s, sig: "k99" } : s)));
+  assert.deepEqual(other.map((s) => !!s.done_at), [true, false, false, false, false], "anderes Kabel: ebenso");
 });
 
 test("Seit der Vorbereitung geändert: neue und verschwundene Kabel werden genannt", () => {
@@ -169,9 +213,10 @@ test("Seit der Vorbereitung geändert: neue und verschwundene Kabel werden genan
   const neu = plan({ port_count: 24, sfp_port_count: 2, power_port_count: 1 });
   const items = S.itemsOf(n.g, old);
   const steps = S.stepsOf(n.g, old, neu, S.check(n.g, old, neu, items, S.suggest(n.g, old, neu, items)));
-  assert.deepEqual(S.planDrift(n.g, old, steps), { added: [], removed: [] });
+  assert.deepEqual(S.planDrift(n.g, old, steps), { added: [], changed: [], removed: [] });
   const c = { id: 77, port_a_id: n.port("SW:3"), port_b_id: n.port("PF:3"), purpose: "" };
   n.g.connByPort.set(c.port_a_id, c).set(c.port_b_id, c);
   n.g.connByPort.delete(n.port("SW:1"));
-  assert.deepEqual(S.planDrift(n.g, old, steps), { added: ["Port 3"], removed: ["Port 1"] });
+  n.g.connByPort.set(n.port("SW:7"), { id: 78, port_a_id: n.port("SW:7"), port_b_id: n.port("PF:9"), purpose: "" });
+  assert.deepEqual(S.planDrift(n.g, old, steps), { added: ["Port 3"], changed: ["Port 7"], removed: ["Port 1"] });
 });

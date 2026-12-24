@@ -27,6 +27,7 @@ function net({ devices, cables = [], outlets = {}, trunks = [], labels = {}, rac
     const [a, b] = t.split("-").map(port);
     rear.push({ port_id: a.id, label: "", peer_port_id: b.id }, { port_id: b.id, label: "", peer_port_id: a.id });
   }
+  rear.forEach((o, i) => (o.id = 500 + i));
   const g = P.buildGraph({ racks, devices: list, connections, outlets: rear });
   const dev = (name) => list.find((d) => d.name === name);
   return { g, dev, id: (name) => dev(name).id, port: (ref) => port(ref).id };

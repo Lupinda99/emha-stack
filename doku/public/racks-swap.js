@@ -60,12 +60,15 @@
     return label && label !== M.modelPortName(port, device) ? label : "";
   };
 
-  // Anschlüsse, die etwas tragen, nach Nummer: [{ portId, port, conn, rear, label, reserved, peer, facts, busy }].
+  // Anschlüsse, die etwas tragen, nach Nummer: [{ portId, port, conn, rear, label, reserved, peer, facts, busy, sig }].
   // busy = hier ist wirklich etwas umzustecken (Kabel vorn oder Dose/Strecke hinten); sonst wandert nur Text mit.
+  // sig  = woran man wiedererkennt, was da steckt (Kennung des Kabels bzw. der Dose): hängt dort inzwischen etwas anderes, gilt
+  //        eine ältere Zuordnung nicht mehr blind. Leer, wenn nichts umzustecken ist.
   function itemsOf(g, device) {
     return [...((device && device.ports) || [])].sort(byNumber).map((port) => {
       const conn = g.connByPort.get(port.id) || null;
       const rear = P.rearOf(g, port.id);
+      const outlet = rear ? g.outletByPort.get(port.id) : null;
       const peerId = conn ? (conn.port_a_id === port.id ? conn.port_b_id : conn.port_a_id) : null;
       const label = ownLabel(port, device);
       const reserved = P.markOf(port) === "reserviert" ? text(port.mark_note) || "ohne Angabe" : "";
@@ -74,7 +77,8 @@
         portId: port.id, port, conn, rear, label, reserved, peerId,
         peer: peerId ? P.hopPortText(g, peerId) : "",
         facts: conn ? [purpose === "daten" ? "" : M.PURPOSE_LABELS[purpose], P.colorLabel(conn.cable_color), conn.vlan ? `VLAN ${conn.vlan}` : "", lengthText(conn.length_cm), text(conn.note)].filter(Boolean).join(" · ") : "",
-        busy: !!conn || !!rear,
+        busy: !!conn || !!rear, rearPeerId: (outlet && outlet.peer_port_id) || null,
+        sig: [conn ? `k${conn.id}` : "", outlet ? `d${outlet.id}` : ""].filter(Boolean).join("+"),
       };
     }).filter((it) => it.busy || it.label || it.reserved);
   }
@@ -87,6 +91,10 @@
     return new Set(((neu && neu.ports) || []).filter((p) => p.id > 0 && (g.connByPort.has(p.id) || g.outletByPort.has(p.id) || P.markOf(p) === "defekt")).map((p) => p.port_number));
   }
 
+  // Dort reservierte: für etwas anderes gedacht. Vorgeschlagen werden sie nicht; wer sie wählt, löst die Reservierung ein.
+  const heldPorts = (neu) => new Set(((neu && neu.ports) || []).filter((p) => p.id > 0 && P.markOf(p) === "reserviert").map((p) => p.port_number));
+  const belongsTo = (neu, portId) => !!portId && neu.ports.some((p) => p.id === portId);
+
   // Ein Gerät, das schon im Schrank steckt, hat meist auch schon Strom: das Netzkabel des alten bleibt dann übrig.
   const powered = (g, neu) => neu.id > 0 && neu.ports.some((p) => kindOf(p) === "power" && g.connByPort.has(p.id));
 
@@ -94,7 +102,7 @@
   // „Strom 2“ → Strom 2). Was so keinen Platz findet, bleibt offen – bei bloßer Beschriftung entfällt es.
   function suggest(g, old, neu, items = itemsOf(g, old)) {
     const free = new Map(neu.ports.map((p) => [p.port_number, p]));
-    for (const nr of takenPorts(g, neu)) free.delete(nr);
+    for (const nr of [...takenPorts(g, neu), ...heldPorts(neu)]) free.delete(nr);
     const map = new Map();
     const take = (it, p) => {
       map.set(it.portId, p.port_number);
@@ -119,17 +127,21 @@
       if (p && free.has(p.port_number)) take(it, p);
       else map.set(it.portId, it.busy && !(kind === "power" && powered(g, neu)) ? null : DROP);
     }
-    // Ein Kabel zwischen altem und neuem Gerät (beide stecken schon im Schrank) hat danach keine zwei Enden mehr.
-    for (const it of items) if (it.peerId && neu.ports.some((p) => p.id === it.peerId)) map.set(it.portId, DROP);
+    // Ein Kabel oder eine Strecke zwischen altem und neuem Gerät (beide stecken schon im Schrank) hat danach keine zwei Enden mehr.
+    // Steckt vorn noch ein Kabel, das bleiben könnte, entscheidet ein Mensch.
+    for (const it of items) {
+      if (belongsTo(neu, it.peerId)) map.set(it.portId, DROP);
+      else if (belongsTo(neu, it.rearPeerId)) map.set(it.portId, it.conn ? null : DROP);
+    }
     return map;
   }
 
   // Offene der Reihe nach auf freie Anschlüsse gleicher Art setzen („Rest auffüllen“). Rückgabe: neue Map.
   function fillRest(g, neu, items, map) {
     const next = new Map(map);
-    const used = new Set([...takenPorts(g, neu), ...[...next.values()].filter((v) => Number.isInteger(v))]);
+    const used = new Set([...takenPorts(g, neu), ...heldPorts(neu), ...[...next.values()].filter((v) => Number.isInteger(v))]);
     for (const it of items) {
-      if (next.get(it.portId) !== null) continue;
+      if (next.get(it.portId) !== null || belongsTo(neu, it.rearPeerId)) continue;
       const p = [...neu.ports].sort(byNumber).find((x) => kindOf(x) === kindOf(it.port) && !used.has(x.port_number));
       if (!p) continue;
       next.set(it.portId, p.port_number);
@@ -144,20 +156,23 @@
   function check(g, old, neu, items, map) {
     const byNr = new Map(neu.ports.map((p) => [p.port_number, p]));
     const taken = takenPorts(g, neu);
+    const held = heldPorts(neu);
     const uses = new Map();
     for (const v of map.values()) if (Number.isInteger(v)) uses.set(v, (uses.get(v) || 0) + 1);
     const panel = neu.type === "patchpanel";
     return items.map((item) => {
       const v = map.has(item.portId) ? map.get(item.portId) : null;
       const row = (state, msg = "", to = null) => ({ item, to, state, text: msg });
-      const self = item.peerId && neu.ports.some((p) => p.id === item.peerId);
-      if (v === DROP) return row("weg", self ? "Verbindet altes und neues Gerät – entfällt." : item.busy && kindOf(item.port) === "power" && powered(g, neu) ? "Das neue Gerät hat schon Strom." : "");
-      if (v === null) return row("offen", "Noch kein Platz.");
+      const self = belongsTo(neu, item.peerId);
+      const loop = belongsTo(neu, item.rearPeerId);
+      if (v === DROP) return row("weg", self || loop ? "Verbindet altes und neues Gerät – entfällt." : item.busy && kindOf(item.port) === "power" && powered(g, neu) ? "Das neue Gerät hat schon Strom." : "");
+      if (v === null) return row("offen", loop ? "Hinten führt eine Strecke zum neuen Patchfeld: erst lösen oder nicht übernehmen." : "Noch kein Platz.");
       const to = byNr.get(v);
       if (!to) return row("fehler", "Diesen Anschluss gibt es am neuen Gerät nicht.");
-      if (self) return row("fehler", "Das Kabel verbindet altes und neues Gerät und hat danach keine zwei Enden mehr.", to);
+      if (self || loop) return row("fehler", `${self ? "Das Kabel" : "Die Strecke hinten"} verbindet altes und neues Gerät und hat danach keine zwei Enden mehr.`, to);
       if (uses.get(v) > 1) return row("fehler", "Doppelt vergeben.", to);
       if (taken.has(v)) return row("fehler", `${M.portDisplay(to, neu)} ist am neuen Gerät schon belegt oder defekt.`, to);
+      if (held.has(v) && !item.conn && item.reserved) return row("fehler", `${M.portDisplay(to, neu)} ist am neuen Gerät schon für etwas anderes reserviert.`, to);
       if (item.rear && (!panel || kindOf(to) === "power")) return row("fehler", `${item.rear.text} liegt hinten auf und braucht wieder ein Patchfeld.`, to);
       if (item.conn) {
         const peer = g.ports.get(item.peerId);
@@ -165,6 +180,7 @@
         if (res.level === "error") return row("fehler", res.text, to);
         if (res.level === "warn") return row("hinweis", res.text, to);
       } else if ((kindOf(to) === "power") !== (kindOf(item.port) === "power")) return row("fehler", "Strom lässt sich nur mit Strom verbinden.", to);
+      if (held.has(v) && item.conn) return row("hinweis", `${M.portDisplay(to, neu)} ist ${P.markText(to)} – mit dem Tausch ist die Reservierung eingelöst.`, to);
       return row("ok", "", to);
     });
   }
@@ -193,24 +209,39 @@
         from: M.portDisplay(item.port, old), dest: to ? M.portDisplay(to, neu) : "",
         peer: peer ? `${peer.device.name}, ${M.portDisplay(peer.port, peer.device)}` : "",
         peer_rack: peer && peer.device.rack_id !== home ? (g.racks.get(peer.device.rack_id) || { name: "" }).name : "",
-        rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power",
+        rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig,
       };
       const was = before.get(item.portId);
-      return was && was.to === step.to && was.done_at ? { ...step, done_by: was.done_by, done_at: was.done_at } : step;
+      return was && was.to === step.to && was.sig === step.sig && was.done_at ? { ...step, done_by: was.done_by, done_at: was.done_at } : step;
     });
   }
 
-  // Was sich am alten Gerät geändert hat, seit die Liste entstand: neue Kabel ohne Platz und solche, die nicht mehr stecken.
+  // Was sich am alten Gerät geändert hat, seit die Liste entstand: neue Kabel ohne Platz, solche, die nicht mehr stecken, und
+  // Anschlüsse, an denen inzwischen etwas anderes steckt.
   function planDrift(g, old, steps) {
     const now = itemsOf(g, old).filter((it) => it.busy);
     const planned = new Map(steps.map((s) => [s.port_id, s]));
     return {
       added: now.filter((it) => !planned.has(it.portId)).map((it) => M.portDisplay(it.port, old)),
+      changed: now.filter((it) => planned.has(it.portId) && planned.get(it.portId).sig !== it.sig).map((it) => M.portDisplay(it.port, old)),
       removed: steps.filter((s) => !now.some((it) => it.portId === s.port_id)).map((s) => s.from),
     };
   }
 
-  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, suggest, fillRest, check, summary, stepsOf, planDrift };
+  // Belegte Anschlüsse, für die eine Zuordnung nicht (mehr) gilt: ohne Eintrag, beim Zuordnen noch frei oder „nicht übernehmen“ für
+  // ein Kabel, das inzwischen ein anderes ist – es ginge sonst still in den Papierkorb. sigs: Map portId → sig beim Zuordnen;
+  // null, wenn der Aufrufer sie nicht nennt.
+  function unplaced(items, map, sigs = null) {
+    return items.filter((it) => {
+      if (!it.busy) return false;
+      if (!map.has(it.portId)) return true;
+      if (!sigs) return false;
+      const was = sigs.get(it.portId);
+      return !was || (was !== it.sig && map.get(it.portId) === DROP);
+    });
+  }
+
+  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, heldPorts, suggest, fillRest, check, summary, stepsOf, planDrift, unplaced };
   if (NODE) module.exports = api;
   else root.dokuRackSwap = api;
 })(typeof window !== "undefined" ? window : globalThis);
