@@ -325,7 +325,7 @@
   flex-direction: column;
   justify-content: safe center;
   overflow: hidden;
-  padding: 0 var(--space-1) 0 var(--space-1);
+  padding: 0 var(--space-1) 0 0;
   border-right: 3px solid var(--type-color, var(--muted));
   line-height: 1.2;
   text-align: right;
@@ -344,9 +344,9 @@
   font-weight: var(--fw-semibold);
   cursor: pointer;
 }
-.rack-tag:has(.rack-tag-row + .rack-tag-row) .device-name { font-size: var(--fs-xs); }
+.rack-tag:has(:where(.rack-tag-row + .rack-tag-row)) .device-name { font-size: var(--fs-xs); }
 .rack-tag:has(> .check-word, > .impact-word) .device-name { -webkit-line-clamp: var(--lines-word); }
-.device-name.is-cut { padding-right: 0.95em; }
+.device-name.is-cut { padding-right: 0.88em; }
 .rack-tag-row.is-sub .device-name { -webkit-line-clamp: 1; font-weight: var(--fw-normal); color: var(--muted); }
 .device-name.device-handle { cursor: grab; }
 .device-name.device-handle:active { cursor: grabbing; }
@@ -372,9 +372,13 @@
 .device-more-btn:hover { background: var(--accent-wash-strong); color: var(--text); }
 /* Enger Platz: zwei kleine Zeilen Name über die ganze Spalte, das ⋯ erscheint beim Zeigen darüber. */
 .rack-elevation.is-tight .rack-ruler { font-size: var(--fs-3xs); }
+.rack-tag.is-low { line-height: 1.1; }
+.rack-tag.is-low .device-name { font-size: var(--fs-xs); }
+.rack-tag.is-low .device-more-btn { height: 14px; }
 .rack-tag.is-small .device-name { font-size: 11px; line-height: 1.12; }
 .rack-elevation.is-tight .rack-tag-facts { display: none; }
 .rack-elevation.is-tight .device-name { font-size: 10.5px; line-height: 1.05; }
+.rack-elevation.is-tight .device-more-btn { width: 16px; }
 @media (hover: hover) {
   .rack-elevation.is-tight .device-more-btn { position: absolute; right: 2px; background: var(--card); opacity: 0; }
   .rack-elevation.is-tight .rack-tag:hover .device-more-btn, .rack-elevation.is-tight .device-more-btn:focus-visible { opacity: 1; }

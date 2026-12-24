@@ -137,7 +137,9 @@ function rackTagFactsHtml(m, d, { ghost }) {
   if (d.inventory) {
     facts.push(`<a class="device-inv-link" href="#/kunden/${m.rack.customer_id}/geraete/${d.inventory.id}" title="${escapeHtml(`Inventar öffnen: ${inventoryTitle(d.inventory)}`)}">${escapeHtml(d.inventory.ip_adresse || "Inventar")}</a>`);
   }
-  facts.push(`<span>${escapeHtml(TYPE_LABELS[d.type] || d.type)}</span>`);
+  // Ein Fachboden hat keine eigene Geräteart („Sonstiges“); seine Tiefe sagt, was darauf passt.
+  const shelf = window.dokuRackShelf.isShelf(d);
+  facts.push(`<span>${escapeHtml(shelf ? (d.depth_mm ? `${d.depth_mm} mm tief` : "Fachboden") : TYPE_LABELS[d.type] || d.type)}</span>`);
   if (d.poe) facts.push("<span>PoE</span>");
   if (Number.isInteger(d.power_w)) facts.push(`<span>${d.power_w} W</span>`);
   if (d.know_url) facts.push(`<a class="device-know-link" href="${escapeHtml(d.know_url)}" target="_blank" rel="noopener noreferrer" title="In der Wissensdatenbank öffnen">Wissen</a>`);
@@ -181,15 +183,18 @@ function rackTagsHtml(m, { u, tagW }) {
     const facts = !onShelf.length && !(long && px < 48);
     // Reicht die HE dafür nicht (unter 33 px), wird die Schrift kleiner — „Switch…“ allein sagt nicht, welcher.
     const small = long && u >= 28 && px < 33;
+    // Zwei Schränke nebeneinander: bei 28 bis 31 px rücken Name und Angaben zusammen, sonst ist die zweite Zeile angeschnitten.
+    const low = u >= 28 && px < 32;
     let lines;
     // Fachboden: seine eigene Zeile bleibt einzeilig, den Rest teilen sich die Geräte darauf.
-    if (onShelf.length) lines = Math.min(2, Math.max(1, Math.floor((px - 16) / (15 * onShelf.length))));
+    const row = u < 28 ? 12 : 15;
+    if (onShelf.length) lines = Math.min(2, Math.max(1, Math.floor((px - row - 1) / (row * onShelf.length))));
     else if (small) lines = 2;
     else if (u < 28) lines = Math.floor(px / 11);
     else lines = Math.max(1, Math.floor((px - (facts ? 14 : 0)) / 16));
     // Steht ein Wort unter dem Namen (Prüfung vor Ort, „Was hängt daran?“), gibt der Name ihm eine Zeile ab.
     const beside = Math.min(3, Math.max(1, Math.floor((px - 15) / 16)));
-    return `<div class="rack-tag${ghost ? " is-ghost" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--lines-word:${beside};--type-color:var(--type-${d.type})">
+    return `<div class="rack-tag${ghost ? " is-ghost" : ""}${low ? " is-low" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--lines-word:${beside};--type-color:var(--type-${d.type})">
       ${onShelf.map((x) => rackTagRowHtml(x)).join("")}${rackTagRowHtml(d, { sub: onShelf.length > 0 })}
       <div class="rack-tag-facts${facts ? "" : " is-extra"}">${rackTagFactsHtml(m, d, { ghost })}</div>
     </div>`;

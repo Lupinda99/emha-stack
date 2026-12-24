@@ -122,12 +122,14 @@
     return size >= Math.max(MIN_NR_FINE_PX, MIN_NR_PX / Math.max(1, dpr)) ? r1(size) : 0;
   }
 
-  // Gerätename für die schmale Namensspalte: Artikelnummer am Ende und die Baureihen-Beiwörter der Bibliothek fallen weg
-  // („Aruba Instant On 1930 24G … (JL684A)“ → „Aruba 1930 24G …“). Der volle Name steht im Hinweis.
+  // Gerätename für die schmale Namensspalte: Artikelnummer am Ende, die Baureihen-Beiwörter der Bibliothek und ihre Maße fallen
+  // weg („Aruba Instant On 1930 24G … (JL684A)“ → „Aruba 1930 24G …“, „Fachboden 1 HE, 600 mm tief“ → „Fachboden“ – die Höhe
+  // zeigt die Zeichnung). Der volle Name steht im Hinweis.
   function shortName(name) {
     const full = String(name || "").trim();
     const s = full
       .replace(/\s*\([A-Z]{1,3}\d{3,5}[A-Z]?\)$/, "")
+      .replace(/(?:, \d+ HE| \d+ HE, \d+ mm tief(?: \(.+\))?)$/, "")
       .replace(/^(Aruba) Instant On /, "$1 ")
       .replace(/^(HPE?) OfficeConnect /, "$1 ");
     return s || full;

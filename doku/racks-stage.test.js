@@ -95,6 +95,10 @@ test("Kurzname: Artikelnummer und Baureihen-Beiwort fallen weg, der Rest bleibt"
   assert.equal(S.shortName("Aruba Instant On 1960 12XGT 4SFP+ (JL805A)"), "Aruba 1960 12XGT 4SFP+");
   assert.equal(S.shortName("HPE OfficeConnect 1820-24G-PoE+ 185W (J9983A)"), "HPE 1820-24G-PoE+ 185W");
   assert.equal(S.shortName("Glasfaser Patchfeld (Halle)"), "Glasfaser Patchfeld (Halle)");
+  assert.equal(S.shortName("Fachboden 1 HE, 600 mm tief"), "Fachboden");
+  assert.equal(S.shortName("Fachboden 2 HE, 750 mm tief (hohe Last)"), "Fachboden");
+  assert.equal(S.shortName("Patchfeld 24 Port, 1 HE"), "Patchfeld 24 Port");
+  assert.equal(S.shortName("Server 2 HE"), "Server 2 HE", "selbst vergebene Namen bleiben");
   assert.equal(S.shortName(""), "");
 });
 
