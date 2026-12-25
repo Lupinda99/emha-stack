@@ -514,7 +514,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
 }
 
 function rackWorkHtml(ws) {
-  return `<div class="rack-work${rackCheck.on ? " is-checking" : rackSideVisible() ? "" : " is-side-hidden"}">
+  return `<div class="rack-work${ws.units.length > 1 ? " is-many" : ""}${patchUi.on ? " is-patching" : ""}${rackCheck.on ? " is-checking" : rackSideVisible() ? "" : " is-side-hidden"}">
     <div class="rack-stage" data-rack-stage></div>
     ${rackCheck.on ? rackCheckSideHtml(ws) : rackSideHtml(ws)}
   </div>`;
@@ -605,8 +605,9 @@ function rackDeviceMenuItems(m, device, ws) {
   const M = window.dokuRackModel;
   const items = [];
   // Anschlüsse eines Geräts der anderen Seite, die dieses Gerät auf derselben HE verdeckt (Rückansicht: Netzteile)
-  for (const g of m.shown.includes(device) ? m.ghosts : []) {
-    if (!M.overlapsU(g, device)) continue;
+  for (const g of m.shown.includes(device) ? [...m.ghosts, ...m.ghostDesks] : []) {
+    // Ein Tischgerät nimmt die Höhe seines Fachbodens ein.
+    if (!M.overlapsU(devices.find((d) => d.id === g.shelf_id) || g, device)) continue;
     const ids = new Set(m.facing(g).map((pl) => pl.portId));
     const hiddenPorts = g.ports.filter((p) => ids.has(p.id));
     if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${M.SIDE_LABELS[M.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, ws.connections, ws.ctx) });

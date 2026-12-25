@@ -257,14 +257,15 @@
       } else {
         box = { x: 0, y: (d.position_u - 1) * u, w: faceW, h: d.height_u * u - 1, desk: false };
       }
-      const own = M.sideOf(d) === side || box.desk;
-      boxes.push({ id: d.id, device: d, ...box, own, shelf: SH.isShelf(d) });
+      boxes.push({ id: d.id, device: d, ...box, own: M.sideOf(d) === side, shelf: SH.isShelf(d) });
       const lay = LIB.builtPositions(d);
       for (const pl of lay.ports) {
         if (pl.rackFace !== side) continue;
         ports.push({ portId: pl.portId, deviceId: d.id, x: box.x + pl.x * box.w, y: box.y + pl.y * box.h, w: (pl.w || 0) * box.w, h: (pl.h || 0) * box.h, kind: pl.kind, nr: pl.kind === "rj45" ? pl.portNumber : null, routeY: box.y + box.h - 2 });
       }
     }
+    // Gezeichnet wird in dieser Reihenfolge: was auf der anderen Seite sitzt (auch auf einem Fachboden dort), liegt dahinter.
+    boxes.sort((a, b) => a.own - b.own || a.desk - b.desk);
     return { boxes, ports };
   }
 

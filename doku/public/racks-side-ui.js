@@ -68,9 +68,10 @@ function rackSideCableHtml(group, k) {
   const on = k.id === rackSelectedCableId;
   const mark = k.purpose === "daten" ? "" : `<span class="rack-cable-badge ${C.purposeClass(k.purpose)}" aria-hidden="true">${k.mark}</span>`;
   const label = `${group.a.name} ${k.from.short} nach ${outside ? `Gerät außerhalb: ${k.to.short}${k.to.label ? `, ${k.to.label}` : ""}` : `${group.b.name} ${k.to.short}`}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${rackCableFacts(k, { purposeAlways: true }).join(", ")}`;
-  return `<li><button type="button" class="rack-link${on ? " is-selected" : ""}" data-conn-id="${k.id}" aria-expanded="${on}" aria-label="${escapeHtml(label)}">
+  const open = on && !rackSelectedAtPort;
+  return `<li><button type="button" class="rack-link${on ? " is-selected" : ""}" data-conn-id="${k.id}" aria-expanded="${open}" aria-label="${escapeHtml(label)}">
       <span class="rack-link-from">${escapeHtml(k.from.short)}</span><span class="rack-link-arrow" aria-hidden="true">→</span><span class="rack-link-to">${escapeHtml(k.to.short)}</span>
-      <span class="rack-link-facts">${mark}${escapeHtml(facts)}</span></button>${on ? rackSideDetailHtml(group, k) : ""}</li>`;
+      <span class="rack-link-facts">${mark}${escapeHtml(facts)}</span></button>${open ? rackSideDetailHtml(group, k) : ""}</li>`;
 }
 
 // Aufgeklappte Zeile: beide Enden mit vollem Namen, der ganze Weg, die Aktionen. „Umstecken“ steht an dem Ende, das man löst.
@@ -237,6 +238,12 @@ function rackSideAllSync() {
 // Auswahl aus der Fläche oder aus der Liste: Zeile aufklappen und in der Liste ins Bild holen. Nur die Liste rollt, nie die
 // Seite: der Schrank bleibt stehen, und ein Fenster am Anschluss (schließt beim Rollen) bleibt offen.
 function rackSideSyncSelection() {
+  // Auswahl aufgehoben und nichts aufgeklappt (das Fenster am Anschluss ging zu): nur die Markierung weg. Neu geschrieben ginge der Klick
+  // auf eine Zeile verloren, der das Fenster gerade schließt.
+  if (rackSelectedCableId === null && !view.querySelector(".rack-side-list .rack-link-detail")) {
+    view.querySelectorAll(".rack-side-list .rack-link.is-selected").forEach((el) => el.classList.remove("is-selected"));
+    return;
+  }
   rackSideRefresh();
   const row = view.querySelector(".rack-side-list .rack-link.is-selected");
   if (!row) return;
@@ -288,7 +295,7 @@ function rackSideWire(container) {
     const row = ev.target.closest(".rack-link");
     if (row) {
       const id = Number(row.dataset.connId);
-      rackSelectCable(id === rackSelectedCableId ? null : id, { scroll: true });
+      rackSelectCable(id === rackSelectedCableId && !rackSelectedAtPort ? null : id, { scroll: true });
       // Die Raumansicht zeichnet dabei auch diesen Streifen neu, deshalb über `view`.
       view.querySelector(`.rack-side-list .rack-link[data-conn-id="${id}"]`)?.focus({ preventScroll: true });
       return;

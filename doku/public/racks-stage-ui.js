@@ -13,6 +13,7 @@
 
 let rackStage = null; // die gerade gezeigte Fläche
 let rackSelectedCableId = null; // gewähltes Kabel (Fläche und Kabelübersicht)
+let rackSelectedAtPort = false; // seine Angaben stehen im Fenster am Anschluss: die Kabelübersicht markiert dann nur die Zeile
 
 const RACK_LANE_ALL = 56; // Breite eines Kabelwegs in px, sobald ganze Zwecke eingezeichnet sind
 // Zustand des Startpunkts im aria-label des Anschlusses.
@@ -62,7 +63,9 @@ function rackUnitModel(unit, patching) {
     map: S.rowMap(rack.height_u, S.usedSet(inRack), { compress: patching }),
     shown: inRack.filter((d) => M.sideOf(d) === side),
     ghosts: inRack.filter((d) => M.sideOf(d) !== side),
-    desks: devices.filter((d) => SH.isDesk(d)),
+    // Tischgeräte stehen auf ihrem Fachboden: sitzt der auf der anderen Seite, liegen auch sie hinter dem, was hier eingebaut ist.
+    desks: devices.filter((d) => SH.isDesk(d) && M.sideOf(d) === side),
+    ghostDesks: devices.filter((d) => SH.isDesk(d) && M.sideOf(d) !== side),
   };
 }
 
@@ -131,8 +134,8 @@ function rackDeviceHtml(m, d, geo, { ghost = false, desk = null } = {}) {
 }
 
 // Kurzangaben eines Geräts unter dem Namen: IP als Verweis ins Inventar, Art, PoE, Leistung, Wissensdatenbank.
-function rackTagFactsHtml(m, d, { ghost }) {
-  if (ghost) return `<span>${m.side === "front" ? "hinten" : "vorn"} eingebaut</span>`;
+function rackTagFactsHtml(m, d, { ghost, onShelf = 0 }) {
+  if (ghost) return `<span>${m.side === "front" ? "hinten" : "vorn"}${onShelf ? `, ${onShelf === 1 ? "1 Gerät" : `${onShelf} Geräte`} darauf` : " eingebaut"}</span>`;
   const facts = [];
   if (d.inventory) {
     facts.push(`<a class="device-inv-link" href="#/kunden/${m.rack.customer_id}/geraete/${d.inventory.id}" title="${escapeHtml(`Inventar öffnen: ${inventoryTitle(d.inventory)}`)}">${escapeHtml(d.inventory.ip_adresse || "Inventar")}</a>`);
@@ -158,12 +161,13 @@ function rackStageWords(inner) {
   names.forEach((el, i) => el.classList.toggle("is-cut", cut[i]));
 }
 
-function rackTagRowHtml(d, { sub = false } = {}) {
+// over = Zeile, die nur das ausgeklappte Schild zeigt; rest = so viele sind es, die diese Zeile mitnennt.
+function rackTagRowHtml(d, { sub = false, over = false, rest = 0 } = {}) {
   const drag = meState.canWrite && !patchUi.on && !rackCheck.on;
   const cls = drag ? "device-handle" : meState.canWrite ? "" : "is-static";
   const hint = drag ? " — Klick bearbeitet, Ziehen verschiebt" : rackCheck.on ? " — Klick zeigt die Anschlüsse" : meState.canWrite ? " — Klick bearbeitet" : "";
-  return `<div class="rack-tag-row${sub ? " is-sub" : ""}" data-device-id="${d.id}">
-      <span class="device-name ${cls}"${drag ? ` draggable="true"` : ""} title="${escapeHtml(`${d.name}${hint}`)}">${escapeHtml(window.dokuRackStage.shortName(d.name))}</span>
+  return `<div class="rack-tag-row${sub ? " is-sub" : ""}${over ? " is-over" : ""}" data-device-id="${d.id}">
+      <span class="device-name ${cls}"${drag ? ` draggable="true"` : ""} title="${escapeHtml(`${d.name}${hint}`)}">${escapeHtml(window.dokuRackStage.shortName(d.name))}</span>${rest ? `<span class="rack-tag-rest">+${rest}</span>` : ""}
       <button type="button" class="device-more-btn no-print" data-device-id="${d.id}" aria-label="${escapeHtml(`Weitere Aktionen für ${d.name}`)}" title="Weitere Aktionen">${stackIcon("more", 14)}</button>
     </div>`;
 }
@@ -174,13 +178,13 @@ function rackTagsHtml(m, { u, tagW }) {
   const SH = window.dokuRackShelf;
   const S = window.dokuRackStage;
   const covered = S.usedSet(m.shown);
-  const byShelf = SH.devicesByShelf(m.desks);
+  const byShelf = SH.devicesByShelf([...m.desks, ...m.ghostDesks]);
   const tag = (d, at, span, ghost) => {
     const onShelf = (SH.isShelf(d) && byShelf.get(d.id)) || [];
     const px = span * u;
     // Langer Name in einer HE: zwei Zeilen Name statt Name und Angaben (13 px halbfett ≈ 6,8 px je Zeichen).
     const long = !onShelf.length && S.shortName(d.name).length * 6.8 > tagW - 34;
-    const facts = !onShelf.length && !(long && px < 48);
+    const facts = onShelf.length ? ghost : !(long && px < 48);
     // Reicht die HE dafür nicht (unter 33 px), wird die Schrift kleiner — „Switch…“ allein sagt nicht, welcher.
     const small = long && u >= 28 && px < 33;
     // Zwei Schränke nebeneinander: bei 28 bis 31 px rücken Name und Angaben zusammen, sonst ist die zweite Zeile angeschnitten.
@@ -188,15 +192,22 @@ function rackTagsHtml(m, { u, tagW }) {
     let lines;
     // Fachboden: seine eigene Zeile bleibt einzeilig, den Rest teilen sich die Geräte darauf.
     const row = u < 28 ? 12 : 15;
-    if (onShelf.length) lines = Math.min(2, Math.max(1, Math.floor((px - row - 1) / (row * onShelf.length))));
+    const rows = [...onShelf.map((x) => ({ d: x })), { d, sub: onShelf.length > 0 }];
+    // Mehr Zeilen, als hineinpassen: die übrigen zeigt das Schild beim Zeigen oder mit dem Fokus, solange steht da, wie viele es sind. Von
+    // einem Boden der anderen Seite genügt dann sein Name.
+    const fits = Math.max(1, Math.floor((px - (ghost && u >= 28 ? 14 : 0)) / row));
+    const short = onShelf.length > 0 && rows.length > fits;
+    if (short) rows.forEach((r, i) => (r.over = ghost ? !r.sub : i >= fits));
+    const rest = short && !ghost ? rows.length - fits : 0;
+    if (onShelf.length) lines = short ? 1 : Math.min(2, Math.max(1, Math.floor((px - row - 1) / (row * onShelf.length))));
     else if (small) lines = 2;
     else if (u < 28) lines = Math.floor(px / 11);
     else lines = Math.max(1, Math.floor((px - (facts ? 14 : 0)) / 16));
     // Steht ein Wort unter dem Namen (Prüfung vor Ort, „Was hängt daran?“), gibt der Name ihm eine Zeile ab.
     const beside = Math.min(3, Math.max(1, Math.floor((px - 15) / 16)));
     return `<div class="rack-tag${ghost ? " is-ghost" : ""}${low ? " is-low" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--lines-word:${beside};--type-color:var(--type-${d.type})">
-      ${onShelf.map((x) => rackTagRowHtml(x)).join("")}${rackTagRowHtml(d, { sub: onShelf.length > 0 })}
-      <div class="rack-tag-facts${facts ? "" : " is-extra"}">${rackTagFactsHtml(m, d, { ghost })}</div>
+      ${rows.map((r) => rackTagRowHtml(r.d, { sub: r.sub, over: r.over, rest: rest && r === rows[fits - 1] ? rest : 0 })).join("")}
+      <div class="rack-tag-facts${facts ? "" : " is-extra"}">${rackTagFactsHtml(m, d, { ghost, onShelf: short ? onShelf.length : 0 })}</div>
     </div>`;
   };
   const own = m.shown.map((d) => {
@@ -255,6 +266,7 @@ function rackUnitHtml(m, geo) {
         ${rackRailsHtml(m)}
         ${rackFreeRowsHtml(m)}
         ${m.ghosts.map((d) => rackDeviceHtml(m, d, geo, { ghost: true })).join("")}
+        ${m.ghostDesks.map((d) => rackDeskHtml(m, d, geo, { ghost: true })).join("")}
         ${m.shown.map((d) => rackDeviceHtml(m, d, geo)).join("")}
         ${m.desks.map((d) => rackDeskHtml(m, d, geo)).join("")}
       </div>
@@ -285,7 +297,7 @@ function rackStageMount(host, ws) {
     const sp = S.spacing(width / n);
     const cell = (width - (n - 1) * sp.gap) / n;
     const lane = rackShownPurposes.size ? RACK_LANE_ALL : sp.lane;
-    const tagW = S.tagWidth(cell);
+    const tagW = S.tagWidth(cell, sp.ruler + 2 * (lane + sp.pad) + 2);
     const choice = rackZoomChoice(many);
     // Platz nach unten: beim Einpassen unter der klebenden Leiste (die Seite rollt dorthin), sonst ab der Stelle, an der die
     // Fläche beim Öffnen steht — was hineinpasst, ist dann ohne Rollen ganz zu sehen.
@@ -490,10 +502,12 @@ function rackStubText(stage, localId, otherId) {
 // --- Auswahl und Hinweis -----------------------------------------------------------------------------------------------
 
 // Ein Kabel wählen (Kabelübersicht, Linie, Anschluss) oder die Auswahl aufheben: die Ansicht hebt beide Enden hervor und
-// zeichnet dieses Kabel ein (ws.onSelect), die Zeile der Kabelübersicht klappt auf (racks-side-ui.js).
-function rackSelectCable(connId, { scroll = false } = {}) {
+// zeichnet dieses Kabel ein (ws.onSelect), die Zeile der Kabelübersicht klappt auf (racks-side-ui.js) – außer das Fenster am
+// Anschluss zeigt schon alles (atPort).
+function rackSelectCable(connId, { scroll = false, atPort = false } = {}) {
   if (rackCheck.on) return; // bei der Prüfung vor Ort steht rechts die Prüfliste, nicht die Kabelübersicht
   rackSelectedCableId = connId;
+  rackSelectedAtPort = atPort;
   if (!view.querySelector("#rack-side")) return;
   rackSide.ws.onSelect(connId, { scroll });
   rackSideSyncSelection();

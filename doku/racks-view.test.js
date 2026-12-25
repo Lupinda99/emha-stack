@@ -96,7 +96,7 @@ test("Leerer Schrank: Hinweis „Freie HE anklicken …“ statt des alten Gerä
 test("Rückansicht: Anschlüsse eines vorn eingebauten Geräts über das ⋯-Menü des verdeckenden Geräts erreichbar", () => {
   const app = read("public/app-racks.js");
   assert.match(app, /function openCoveredPortsDialog\(ghost, ports, connections, ctx\)/);
-  assert.match(app, /for \(const g of m\.shown\.includes\(device\) \? m\.ghosts : \[\]\) \{[\s\S]*openCoveredPortsDialog\(g, hiddenPorts/);
+  assert.match(app, /for \(const g of m\.shown\.includes\(device\) \? \[\.\.\.m\.ghosts, \.\.\.m\.ghostDesks\] : \[\]\) \{[\s\S]*openCoveredPortsDialog\(g, hiddenPorts/);
   assert.match(app, /Anschlüsse von „/);
   assert.match(app, /ctx\.clickPort\(Number\(btn\.dataset\.coveredPort\)/, "wie ein Klick auf den Anschluss");
 });

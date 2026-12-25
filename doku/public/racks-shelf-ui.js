@@ -22,10 +22,11 @@ function rackDeskBox(desk, shelf, m, u) {
   return { top: shelfTop + shelfH - plate - height, height, left: Number(box.left.toFixed(4)), width: Number(box.width.toFixed(4)) };
 }
 
-// Ein Tischgerät, auf beiden Seiten voll gezeichnet (von hinten seine Rückseite).
-function rackDeskHtml(m, desk, geo) {
+// Ein Tischgerät, von hinten mit seiner Rückseite. ghost = sein Boden sitzt auf der anderen Seite: angedeutet und hinter allem, was hier
+// eingebaut ist, wie jedes Gerät der anderen Seite.
+function rackDeskHtml(m, desk, geo, { ghost = false } = {}) {
   const shelf = m.devices.find((d) => d.id === desk.shelf_id);
-  return shelf ? rackDeviceHtml(m, desk, geo, { desk: rackDeskBox(desk, shelf, m, geo.u) }) : "";
+  return shelf ? rackDeviceHtml(m, desk, geo, { ghost, desk: rackDeskBox(desk, shelf, m, geo.u) }) : "";
 }
 
 // Tischgerät auf einen Boden fallen lassen: der Zeiger ist die Mitte des Geräts (gegriffen wird sein Schild neben dem Schrank).

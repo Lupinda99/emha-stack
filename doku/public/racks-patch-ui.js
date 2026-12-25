@@ -604,7 +604,7 @@ function patchShowConnection(portId, ctx) {
 
 function patchConnectionPopover(anchor, conn, portId, ctx) {
   const { device } = patchUi.graph.ports.get(portId);
-  rackSelectCable(conn.id);
+  rackSelectCable(conn.id, { atPort: true });
   const btn = (act, label, cls) => `<button type="button" class="btn ${cls} btn-sm" data-pop="${act}">${label}</button>`;
   const el = openRackPopover(
     anchor,
@@ -616,7 +616,7 @@ function patchConnectionPopover(anchor, conn, portId, ctx) {
     </div>
     ${meState.canWrite && !patchMayDelete() ? `<p class="muted text-xs">${PATCH_NO_DELETE}</p>` : ""}`,
     "rack-tip rack-pop",
-    () => rackSelectedCableId === conn.id && rackSelectCable(null)
+    () => rackSelectedCableId === conn.id && rackSelectedAtPort && rackSelectCable(null)
   );
   if (!el) return;
   rackPlaceBeside(el, anchor, ctx.anchorFor(conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id));

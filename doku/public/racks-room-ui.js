@@ -263,8 +263,8 @@ function rrRacksSvg(dr, side, { drag, linked }) {
       const devs = r.boxes
         .map((b) => {
           const d = b.device;
-          // Eingebautes Gerät der gezeigten Seite: seine Blende („front“ des Modells). Tischgerät: von hinten seine Rückseite.
-          const panel = b.own && b.h >= 6 ? roomPanelSvg(d, b.desk && side === "rear" ? "rear" : "front", b) : "";
+          // Gerät der gezeigten Seite, auch auf einem Fachboden: seine Blende. Was auf der anderen Seite sitzt, ist nur angedeutet.
+          const panel = b.own && b.h >= 6 ? roomPanelSvg(d, "front", b) : "";
           // Geräte mit Buchsen: der Name läge über den Anschlüssen — er steht im Tooltip.
           const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 && !withPorts.has(d.id) ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
           const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
@@ -272,7 +272,7 @@ function rrRacksSvg(dr, side, { drag, linked }) {
         })
         .join("") + shelfNames;
       // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht.
-      const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.builtPositions(b.device).panel?.[b.desk && side === "rear" ? "rear" : "front"])).map((b) => b.device.id));
+      const plain = new Set(r.boxes.filter((b) => b.own && !b.shelf && !(b.h >= 6 && window.dokuRackLibrary.builtPositions(b.device).panel?.front)).map((b) => b.device.id));
       const plainPorts = (r.ports || []).filter((p) => plain.has(p.deviceId));
       const sockets = plainPorts.map(rrSocketSvg).join("");
       const numbers = plainPorts.map(rrPortNrSvg).join("");

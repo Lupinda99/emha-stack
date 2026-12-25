@@ -32,6 +32,16 @@ test("Zeilen: normal eine je HE; im Patch-Modus fallen freie Abschnitte ab 3 HE 
   assert.equal(S.rowMap(42, new Set(), { compress: true }).rows, 42);
 });
 
+test("Namensspalte: ein Fünftel der Karte, neben einem einzelnen Schrank so viel, wie übrig bleibt", () => {
+  assert.equal(S.tagWidth(420, 60), 92, "zwei Schränke am Notebook");
+  const wide = S.tagWidth(734, 68);
+  assert.equal(S.unitPx("auto", { rows: 12, availW: 734 - 68 - wide, availH: 900 }), S.SIZE.normal.max, "am Notebook gehört den Namen, was der Schrank nicht braucht – er bleibt so groß");
+  assert.ok(wide > 220, String(wide));
+  assert.equal(S.tagWidth(734, 160), 161, "mit eingezeichneten Kabeln wird es enger, der Schrank schrumpft dafür nicht");
+  assert.equal(S.tagWidth(900, 68), 240);
+  assert.equal(S.tagWidth(1600, 68), 280);
+});
+
 test("Größe: Normal folgt dem Fenster in lesbaren Grenzen, Einpassen zeigt alles, eine gemerkte Zahl gilt", () => {
   const big = { rows: 42, availW: 900 };
   assert.equal(S.unitPx("auto", { ...big, availH: 700 }), S.SIZE.normal.min, "Notebook: 42 HE rollen, statt zu schrumpfen");
@@ -352,4 +362,45 @@ test("Suchfeld bleibt, solange gesucht wird; VLAN-Farben stehen in der Erklärun
   assert.match(ui.run("vlanColorMode = true; rackSideHtml(__ws)"), /--vlan:hsl\([^"]+"[^>]*><\/span> VLAN 20/);
   // Der Anschluss trägt dieselbe Farbe
   assert.match(unitHtml(ui, s.one.units[0], s.connections), /;--port-fill:hsl\(/);
+});
+
+// Fachböden (gemeldet 12-24): Geräte auf einem hinteren Boden lagen in der Vorderansicht über denen, die vorn sitzen, und vom Schild
+// eines Bodens, von dem nur eine HE zu sehen ist, blieb nur der Anfang.
+test("Fachboden der anderen Seite: seine Geräte liegen hinter dem, was hier eingebaut ist; das Schild nennt, was nicht hineinpasst", () => {
+  const s = sample();
+  const ui = open(s);
+  const shelf = device(31, "Boden", "generic-fachboden-1u-400", { position_u: 3, height_u: 2, mount_side: "rear" });
+  const desk = (id, name) => device(id, name, "generic-switch-8", { position_u: 3, shelf_id: 31, shelf_x_mm: (id - 32) * 160, width_mm: 150, height_mm: 40, mount_side: "rear", library_model: null });
+  const devices = [s.sw, shelf, desk(32, "Router Büro"), desk(33, "Modem")]; // der Switch sitzt vorn auf HE 3, vom Boden bleibt HE 4
+  const unit = (side) => unitHtml(ui, { rack: s.racks[0], devices, side }, []);
+  const at = (html, id) => html.search(new RegExp(`class="device(?: [^"]*)?" data-device-id="${id}"`));
+
+  const front = unit("front");
+  assert.ok(at(front, 32) < at(front, 12), "erst der Router hinten, dann der Switch vorn");
+  assert.match(front, /class="device is-ghost is-desk[^"]*" data-device-id="32"/);
+  assert.match(front, /<span>hinten, 2 Geräte darauf<\/span>/, "in einer HE steht der Name des Bodens und was darauf steht");
+  assert.match(front, /rack-tag-row is-over" data-device-id="32"/, "die Namen zeigt das ausgeklappte Schild");
+
+  const rear = unit("rear");
+  assert.ok(at(rear, 32) > at(rear, 12), "von hinten gesehen steht er vorn");
+  assert.match(rear, /class="device is-desk[^"]*" data-device-id="32"/);
+
+  // Ein Boden mit einer HE und drei Geräten: zwei Zeilen passen, der Rest ist gezählt.
+  const small = device(41, "Klein", "generic-fachboden-1u-400", { position_u: 6 });
+  const three = [42, 43, 44].map((id) => ({ ...desk(id, `Gerät ${id}`), shelf_id: 41, position_u: 6, mount_side: "front" }));
+  const html = unitHtml(ui, { rack: s.racks[0], devices: [small, ...three], side: "front" }, []);
+  assert.match(html, /data-device-id="43">[^]*?<span class="rack-tag-rest">\+2<\/span>/);
+  assert.match(html, /rack-tag-row is-over" data-device-id="44"/);
+});
+
+test("Patch-Modus: zeigt das Fenster am Anschluss die Angaben, markiert die Kabelübersicht nur die Zeile", () => {
+  const s = sample();
+  const ui = open(s);
+  const side = (atPort) => ui.run(`rackSelectedCableId = 1; rackSelectedAtPort = ${atPort}; rackSideHtml(__ws)`, { __ws: s.one });
+  const own = side(false);
+  assert.match(own, /rack-link is-selected" data-conn-id="1" aria-expanded="true"/);
+  assert.match(own, /rack-link-detail/);
+  const atPort = side(true);
+  assert.match(atPort, /rack-link is-selected" data-conn-id="1" aria-expanded="false"/);
+  assert.doesNotMatch(atPort, /rack-link-detail/);
 });

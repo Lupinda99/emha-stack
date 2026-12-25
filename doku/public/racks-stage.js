@@ -90,8 +90,9 @@
   }
   const faceWidth = (u) => Math.round(u * ASPECT);
 
-  // Namensspalte neben dem Schrank: gut ein Fünftel des Platzes, in lesbaren Grenzen.
-  const tagWidth = (cellW) => Math.round(clamp(cellW * 0.22, 88, 280));
+  // Namensspalte neben dem Schrank: gut ein Fünftel der Karte, in lesbaren Grenzen. Bleibt neben einem Schrank in größter Normalgröße
+  // mehr übrig (`taken` = HE-Zahlen, Kabelwege, Ränder), bekommen es bis 240 px die Namen.
+  const tagWidth = (cellW, taken = 0) => Math.round(clamp(Math.max(cellW * 0.22, Math.min(240, cellW - Math.ceil(SIZE.normal.max * ASPECT) - taken)), 88, 280));
   // Ränder einer Schrankkarte in px. Ist der Platz knapp (zwei Schränke am Notebook), wird alles außer dem Schrank enger.
   const spacing = (cellW) => (cellW < 540 ? { pad: 8, ruler: 17, lane: 7, gap: 10 } : { pad: 12, ruler: 22, lane: 10, gap: 16 });
 
