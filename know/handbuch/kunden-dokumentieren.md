@@ -821,6 +821,11 @@ der Rest eines Geräts, bestätigt **Rest stimmt** alles auf einmal.
   höchstens eine Prüfung, an der mehrere gleichzeitig arbeiten können; **Rest stimmt** ändert nie, was schon beantwortet ist.
 - Nach **Prüfung abschließen** steht unter dem Namen des Schranks, wann und von wem er zuletzt geprüft wurde, ebenso auf
   Schrankblatt, Ansicht und Schrank-PDF. Aufgehoben werden die letzten fünf Prüfungen je Schrank.
+- **Nächste Prüfung**: Beim Abschließen fragt ein kleines Fenster, wann der Schrank wieder dran ist (nicht erinnern, in 3, 6, 12 oder
+  24 Monaten), vorbelegt mit dem Wert des Schranks. Denselben Abstand stellst du unter **Schrank bearbeiten › Vor Ort prüfen** ein.
+  Unter dem Namen steht dann „nächste Prüfung 15.12.2027“, und ist sie fällig, **! Prüfung vor Ort fällig seit 12 Tagen** mit Link zur
+  Prüfung. Gerechnet wird ab dem Tag des Abschlusses, bei einem nie geprüften Schrank ab dem Tag, an dem er angelegt wurde; eine laufende
+  Prüfung ändert den Termin nicht. Ohne Abstand bleibt alles wie bisher.
 
 ## Switch-Abgleich
 
@@ -870,6 +875,11 @@ abläuft. Die Vorlaufstufen der Erinnerung sind **90 und 30 Tage** (eine Garanti
 Angebot); Admins stellen sie wie bei den anderen Fristarten unter „Fristen-Erinnerungen“ ein, einzelne Geräte lassen
 sich über den Stift in der Liste abweichend einstellen oder abschalten. Garantien, die länger als 30 Tage
 abgelaufen sind, zählen nicht mehr als Termin und stehen nicht in der Liste.
+
+**Schrankprüfung als Frist**: Hat ein Schrank einen Prüfabstand ([Schrank vor Ort prüfen](#schrank-vor-ort-pruefen)), ist der Termin der nächsten
+Prüfung eine eigene Fristart („Schrankprüfung“, Titel ist der Schrankname). Sie steht in **Fristen** (Art „nur Schrankprüfungen vor Ort“), in der Karte
+**Läuft ab**, im Wochen-Digest und in der Kundenakte; die Erinnerung kommt **30 und 7 Tage** vorher und danach nicht noch einmal, nach der
+nächsten Prüfung gilt der neue Termin. Anders als eine Garantie bleibt eine überfällige Prüfung in der Liste stehen, bis geprüft ist.
 
 Alle Fristen **eines Kunden** aus allen Werkzeugen (Verträge, Domains, Zertifikate, Notfallkarte) stehen gesammelt in
 der Kundenakte, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte).

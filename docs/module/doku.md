@@ -2756,3 +2756,29 @@ Ein Kabel vom Switch direkt zu PC, Drucker oder Kamera hat nur einen Anschluss i
   wenn das Inventargerät gelöscht wird. `trash.js` verknüpft es beim Wiederherstellen wieder, `device-merge.js` hängt es um.
 - **Oberfläche**: `racks-outside-ui.js` (Felder für Anlegen und Ändern). `general-devices-list` liefert dafür Typ, IP, Ort und `in_rack`.
 - Tests: `racks-outside.test.js`, `rack-outside-db.test.js`.
+
+## Schrank: Erinnerung an die Prüfung vor Ort (2026-12-25)
+
+Zur Prüfung vor Ort (`rack-check-routes.js`) kommt der Termin für die nächste. Migration `202612251800_schrank_pruef_abstand.sql`:
+`racks.check_months` (`SMALLINT`, 1 bis 60, NULL = keine Erinnerung, das gilt für jeden vorhandenen Schrank), dazu die Fristart `rackcheck` in
+den CHECK-Bedingungen von `doku_reminder_overrides`/`doku_reminder_log` und die Vorgabezeile 30/7 Tage in `doku_reminder_settings` (wie Migration
+064 für `warranty`).
+
+- **Rechnung**: `lib/rack-check-due.js` ist die einzige Stelle. Fällig am = Berliner Kalendertag der letzten ABGESCHLOSSENEN Prüfung plus
+  `check_months`, ohne Prüfung `racks.created_at`; Monatsende wie in Postgres (31.08. + 6 Monate = 28.02.). Eine laufende Prüfung ändert nichts.
+  `dueDay` rechnet für einen geladenen Schrank, `DUE_SQL` dasselbe für die Sammelabfrage `expiringRackChecks`; `rack-check-due-db.test.js` hält
+  beide an Monatsenden gegeneinander. Den Abstand prüft `parseMonths` als eigener, ablehnender Schritt (Route und Abschließen), nie beim Speichern.
+- **Fristart `rackcheck`** (Muster Garantie): `assets-routes.js` `collectAblaufItems` (und der Filter `art`), `OWNER_SQL` und `lib/scope-map.js`
+  für die Überschreibung je Frist, `lib/deadline-reminder.js` (Vorgabe 30/7, Wort „Schrankprüfung“, in der Mail „fällig“ statt „Ablauf“),
+  `lib/deadline-digest.js`, `deadline-reminder-routes.js` (Liste der Fristarten, Feldschlüssel `rack_check`), `central-customers.js`
+  (Fristen-Route mit Link `…#/schrank/<id>`, Attention `doku:rackcheck:<id>`, ohne RMM-Recht sichtbar) und im Kundenstamm
+  `customers/lib/console/deadlines.js` (`KINDS` – eine unbekannte Art würde dort stillschweigend verworfen) und `public/fristen.js`.
+  Anders als die Garantie hat sie KEINE Untergrenze: überfällig bleibt in Liste, Digest und Attention stehen, bis geprüft ist. Der Takt meldet
+  jede Stufe einmal je Fälligkeitsdatum (Protokoll mit `due_date`); nach der nächsten Prüfung ist das Datum ein neues.
+- **Einstellen**: `PATCH /api/racks/:id` (`check_months`; fehlt das Feld, bleibt der Wert) und `POST /api/rack-checks/:id/finish` (`check_months`
+  im Rumpf, im selben Zug gespeichert, zurück kommt `due`). Beides schreibt „Prüfung vor Ort: alle 12 Monate“ bzw. „ohne Erinnerung“ in den
+  Verlauf, nur bei Änderung. Oberfläche: Dialog „Prüfung abschließen“ in `racks-check-ui.js` (ersetzt die Rückfrage „Trotzdem abschließen?“) und
+  Auswahl „Vor Ort prüfen“ in `openEditRackDialog`.
+- **Am Schrank**: `GET /api/racks/:id` liefert `rack.check_months` und `check.due` (`months`, `due`, `since`, `never`, `days_left`); `check`
+  gibt es auch ohne jede Prüfung, sobald ein Abstand gesetzt ist. Text und Wort in `racks-check.js` (`dueStatus`, `intervalText`).
+- Tests: `lib/rack-check-due.test.js`, `rack-check-due-db.test.js`, dazu Ergänzungen in `attention-perm`, `deadline-digest`, `customer-facts-ui`.
