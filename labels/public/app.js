@@ -1682,7 +1682,7 @@ function applyDokuCablingToRows() {
     patchLabelsInput.value = panel.ports.map((p) => p.text).join("\n");
     patchCustomCheck.checked = true;
     updatePatchCustomUi();
-    formStatus.textContent = `„${panel.name}“: ${panel.ports.length} Aufdrucke übernommen, unten änderbar.`;
+    formStatus.textContent = `„${panel.name}“: ${panel.ports.length} Aufdrucke übernommen, vor dem Druck änderbar.`;
     return 1;
   }
   const max = maxRowsFor(labelType);

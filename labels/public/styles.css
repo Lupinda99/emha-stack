@@ -119,8 +119,12 @@
 .doku-list-tools > input[type="search"] { flex: 1 1 12rem; min-width: 0; }
 #doku-rack-select { min-width: 220px; }
 /* Kabel-Optionen (Stück je Kabel, nur die Nummer) und eigene Patchfeld-Aufdrucke */
-#cable-options { align-items: flex-end; }
-#cable-options > .field { flex: 0 1 14rem; min-width: 10rem; }
+@media (min-width: 561px) {
+  #cable-options { align-items: flex-end; }
+  #cable-options > .field { flex: 0 1 14rem; min-width: 10rem; }
+}
+/* Am Handy trifft der Finger auch „Keine“, „Übernehmen“ und „Abbrechen“. */
+@media (max-width: 640px) { #doku-import-panel .btn-sm { min-height: 44px; } }
 #patch-custom-fields { margin-top: var(--space-3); }
 
 /* --- Format & Kalibrierung -------------------------------------------------- */
@@ -170,7 +174,7 @@
   .label-row-cable,
   .label-row-header[data-type="cable"] {
     display: grid;
-    grid-template-columns: 6.5rem minmax(8rem, 1fr) minmax(8rem, 1fr) 11rem 44px;
+    grid-template-columns: 5rem minmax(8rem, 1fr) minmax(8rem, 1fr) 9.5rem 44px;
     align-items: center;
   }
   .label-row.label-row-cable > * { min-width: 0; }
