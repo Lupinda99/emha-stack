@@ -365,7 +365,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
   // --- Racks --------------------------------------------------------------------------------------
 
-  app.post("/api/customers/:id/racks", async (req, res) => {
+  app.post("/api/customers/:id/racks", retrying(async (req, res) => {
     const name = (req.body.name || "").trim();
     const heightU = parseInt(req.body.height_u, 10);
     if (!name) return res.status(400).json({ error: "Name fehlt" });
@@ -423,7 +423,7 @@ module.exports = function registerRackRoutes(app, deps) {
       actor: currentUser(req),
     });
     res.status(201).json({ rack });
-  });
+  }));
 
   // Shared by the rack-detail route and the "Alles exportieren" PDF bundle in server.js — same
   // rack+devices+ports+connections shape either way, only the caller differs in what it does with it.
@@ -1679,6 +1679,7 @@ module.exports = function registerRackRoutes(app, deps) {
     try {
       await client.query("BEGIN");
       const { rows: locked } = await client.query(`SELECT id, mark, mark_note FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[portAId, portBId]]);
+      if (locked.length !== 2) throw new DeviceError(404, "Einen der Anschlüsse gibt es nicht mehr (Gerät gerade gelöscht). Bitte neu laden.");
       const existing = await client.query(
         `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
         [[portAId, portBId]]

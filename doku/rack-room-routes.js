@@ -12,6 +12,7 @@
 
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
+const { retrying } = require("./lib/deadlock");
 const R = require("./public/racks-room");
 
 class RoomError extends Error {
@@ -110,8 +111,6 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     if (err instanceof RoomError) return res.status(err.status).json({ error: err.message });
     // Eindeutigkeit beim COMMIT verletzt (sollte die Sperre verhindern): als Konflikt melden, nicht als 500.
     if (err && err.code === "23505") return res.status(409).json({ error: "Der Platz wurde gerade belegt. Bitte die Ansicht neu laden." });
-    // Deadlock (zwei Änderungen am selben Raum gleichzeitig): Postgres hat eine abgebrochen, nichts ist halb gespeichert.
-    if (err && err.code === "40P01") return res.status(409).json({ error: "Gerade hat jemand anderes am selben Raum gearbeitet. Bitte die Ansicht neu laden und noch einmal versuchen." });
     throw err;
   };
 
@@ -221,7 +220,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
 
   // --- Routen ------------------------------------------------------------------------------------
 
-  app.post("/api/customers/:id/rack-rooms", async (req, res) => {
+  app.post("/api/customers/:id/rack-rooms", retrying(async (req, res) => {
     const fields = R.roomFieldsFrom(req.body, null);
     if (fields.error) return res.status(400).json({ error: fields.error });
     const rawIds = req.body.rack_ids === undefined ? [] : req.body.rack_ids;
@@ -281,7 +280,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     });
     for (const m of moved) await auditMove(customerId, customerName, m, actor);
     res.status(201).json({ room });
-  });
+  }));
 
   async function auditMove(customerId, customerName, m, actor) {
     const loc = m.locationChanged != null ? ` · Standort übernommen: ${await locationName(m.locationChanged)}` : "";
@@ -297,7 +296,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     res.json(data);
   });
 
-  app.patch("/api/rack-rooms/:id", async (req, res) => {
+  app.patch("/api/rack-rooms/:id", retrying(async (req, res) => {
     const cur = await pool.query(
       `SELECT rr.*, c.name AS customer_name FROM rack_rooms rr JOIN customers c ON c.id = rr.customer_id WHERE rr.id = $1`, [req.params.id]
     );
@@ -354,11 +353,11 @@ module.exports = function registerRackRoomRoutes(app, deps) {
       action: "updated", detail: parts.join(" · "), actor: currentUser(req),
     });
     res.json({ room });
-  });
+  }));
 
   // In den Papierkorb: die Schränke bleiben und stehen danach „ohne Raum“; das Wiederherstellen stellt sie zurück
   // (trash.js CHILDREN.rack_rooms), soweit ihr Platz noch frei ist.
-  app.delete("/api/rack-rooms/:id", async (req, res) => {
+  app.delete("/api/rack-rooms/:id", retrying(async (req, res) => {
     const existing = await pool.query(
       `SELECT rr.name, rr.customer_id, c.name AS customer_name FROM rack_rooms rr JOIN customers c ON c.id = rr.customer_id WHERE rr.id = $1`,
       [req.params.id]
@@ -375,10 +374,10 @@ module.exports = function registerRackRoomRoutes(app, deps) {
       actor: currentUser(req),
     });
     res.status(204).end();
-  });
+  }));
 
   // Schrank in Raum, Reihe und Platz setzen, zwischen Reihen und Räumen verschieben oder herausnehmen (room_id: null).
-  app.post("/api/racks/:id/room", async (req, res) => {
+  app.post("/api/racks/:id/room", retrying(async (req, res) => {
     const target = R.placementFrom(req.body);
     if (target.error) return res.status(400).json({ error: target.error });
     const ctx = await pool.query(
@@ -399,7 +398,7 @@ module.exports = function registerRackRoomRoutes(app, deps) {
       room_pos: m.after ? m.after.pos : null,
       location_changed: m.locationChanged != null,
     });
-  });
+  }));
 
   return { roomsForCustomer, getRoomFullData, rackRoomContext, moveRackTx, RoomError, placeText };
 };

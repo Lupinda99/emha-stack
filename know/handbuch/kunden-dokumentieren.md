@@ -816,7 +816,7 @@ Was erst noch kommt, trägst du als geplant ein und hakst es vor Ort ab: ein neu
 - **Planen**: Der Schalter **Nur planen** steht beim Einbauen eines Geräts (dazu „Für wann oder wofür“), beim Verbinden, bei „Dose
   anschließen“, „Reihe patchen“ und „Viele Kabel“ und im Patch-Modus. Dort gilt er für jedes Kabel, bis du ihn ausschaltest oder den Modus
   beendest. Kabel an einem geplanten Gerät sind von selbst geplant, Geräte auf einem geplanten Fachboden auch.
-- **Im Schrank** ist Geplantes gestrichelt und trägt das Wort „geplant“, in 3D ist es durchscheinend. In ganz kleinen Zeichnungen steht
+- **In der Zeichnung** ist Geplantes gestrichelt und trägt das Wort „geplant“, in 3D ist es durchscheinend. In ganz kleinen Zeichnungen steht
   das Wort nur, wo neben den Anschlüssen Platz ist, sonst beim Zeigen auf das Gerät. Es belegt seinen Platz und seine Anschlüsse, zählt
   sonst aber nirgends als vorhanden: nicht in der Stromsumme, bei „Was hängt daran?“, im Netzwerkplan, im
   Switch-Abgleich und bei der Prüfung vor Ort. Der Schalter **Geplant** neben „VLAN-Farben“ zeichnet geplante Kabel ein.
@@ -825,13 +825,16 @@ Was erst noch kommt, trägst du als geplant ein und hakst es vor Ort ab: ein neu
   und Farbe. Es gibt sie auch für alle Schränke des Kunden, als CSV und zum Drucken.
 - **Abhaken** macht aus Geplantem Vorhandenes, sofort für alle. Mit einem Kabel gilt auch das Gerät an seinem Ende als eingebaut, seine
   übrigen Kabel bleiben offen. Nimmst du den Haken am Gerät versehentlich weg, gelten auch seine Kabel als geplant; hakst du das Gerät
-  wieder ab, ist alles wie vorher. Im Schrank geht dasselbe mit **Ist gesteckt** am Kabel und **Ist eingebaut** im Menü „⋯“ des Geräts, im
-  Patch-Modus nimmt **Strg+Z** den Haken zurück. Erledigtes bleibt 14 Tage in der Liste stehen.
+  wieder ab, ist alles wie vorher. Sonst bleibt Geplantes geplant, bis es jemand abhakt, auch wenn du das Kabel umsteckst oder das Gerät
+  umstellst. Wurde etwas umgeplant, während du davorstehst, sagt dir das der Haken, statt den neuen Platz als erledigt einzutragen.
+- **Im Schrank** hakst du mit **Ist gesteckt** am Kabel und **Ist eingebaut** im Menü „⋯“ des Geräts ab. Im Patch-Modus nimmt **Strg+Z** den
+  Haken zurück, solange sich daran nichts geändert hat. Erledigtes bleibt 14 Tage in der Liste stehen.
 - **Ein eingebautes Gerät** kannst du in „Gerät bearbeiten“ wieder auf **Nur planen** stellen, zum Beispiel wenn es vorübergehend ausgebaut
   ist. So lange stehen auch seine Kabel in der Planliste. Wieder eingebaut: Hakst du das Gerät ab, stecken alle Kabel wieder wie vorher;
   gehst du Kabel für Kabel vor, hakst du jedes einzeln ab.
 - Ein gestecktes Kabel lässt sich nicht auf ein geplantes Gerät umstecken, erst muss das Gerät eingebaut sein. Beim
-  [Tauschen](#geraet-tauschen) kannst du ein geplantes Gerät als neues wählen; es gilt danach als eingebaut.
+  [Tauschen](#geraet-tauschen) kannst du ein geplantes Gerät als neues wählen; es gilt danach als eingebaut. Nimmst du den Tausch zurück, ist
+  es wieder geplant. Hat sich daran inzwischen etwas geändert, bleibt es eingebaut, und doku sagt es.
 
 ## Was hängt daran?
 

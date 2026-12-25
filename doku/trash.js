@@ -644,7 +644,7 @@ async function restoreConnections(client, connections, portMap, ctx, outlets = [
       back.push(await insertKeepingId(client, "connections", row));
     }
   }
-  if (back.length) await rackPlan.followDevices(client, back);
+  if (back.length) await rackPlan.settleCables(client, back);
   if (connections.length) await restoreSequence(client, "connections");
   return skipped;
 }
@@ -1036,7 +1036,7 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [], swapBack 
   const preflightNotes = await preflight(client, table, row, { ignoreDevices, swapBack, trashId, customerId: trashRow.customer_id });
 
   await insertRow(client, table, row);
-  if (table === "connections") await rackPlan.followDevices(client, [recordId]);
+  if (table === "connections") await rackPlan.settleCables(client, [recordId]);
   await restoreSequence(client, table);
   // Ein zusammengeführtes Gerät, das zurückkommt, ist wieder es selbst: seine Weiterleitung auf
   // den Behalter (device-merge.js, Migration 034) fällt weg (Review 2026-09-26).

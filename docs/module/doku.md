@@ -2803,20 +2803,24 @@ Migrationen `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connecti
   Sperren geändert hat (`xmin`, `busy()`) – `retrying(handler)` beginnt die Route von vorn, nach drei Versuchen kommt 409. Ein Handler darf deshalb vor
   dem COMMIT nicht antworten und muss alles aus `req` neu lesen.
 - **Planung** (`lib/rack-plan.js`): Geplantes sind gewöhnliche Zeilen mit `planned`. Ein Kabel an einem geplanten Gerät ist immer geplant, ein Gerät auf
-  einem geplanten Boden auch (`followDevices`, `followShelf`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese
+  einem geplanten Boden auch (`settleCables`, `followShelf`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese
   Funktionen auf. Abhaken (`markDone`): ein Kabel nimmt die Geräte an beiden Enden samt ihrem Boden mit; Haken weg (`markPlanned`): ein Gerät nimmt
   seine Kabel mit, ein Boden seine Geräte. Was dabei nur mitgeht, trägt `plan_hold` und behält seinen alten Haken: hakt man **genau das Gerät** wieder
-  ab, ist es wieder gesteckt bzw. eingebaut. Kam das Gerät nur als Voraussetzung eines Kabels mit, oder wurde das Kabel inzwischen umgesteckt
-  (`cableMoved`), ist es ab da gewöhnlich geplant. `plan_hold` ohne geplantes Gerät (Boden) darf es nie geben; das prüft auch der Zufallstest.
-  Rückgängig (`undo` in der Antwort, signiert über `lib/undo-token.js`; beim Tausch `device_swaps.undo.plan`) trägt mit `restore` genau den Stand davor
-  wieder ein und lehnt ab, wenn sich daran etwas geändert hat.
-  Umstecken eines gesteckten Kabels auf ein geplantes Gerät gibt 409. Ein geplantes Gerät lässt sich nicht tauschen, ist aber als neues Gerät eines
-  Tauschs erlaubt (es gilt danach als eingebaut, Zurücknehmen macht es wieder geplant).
+  ab, ist es wieder gesteckt bzw. eingebaut. **Sonst bleibt Geplantes geplant, bis es selbst abgehakt wird**: Kam das Gerät nur als Voraussetzung eines
+  Kabels mit, wurde umgesteckt oder getauscht (`cableMoved`) oder umgestellt, oder stand das Gerät schon wieder, als das Kabel aus dem Papierkorb kam,
+  fällt nur `plan_hold` weg. `plan_hold` ohne geplantes Gerät (Boden) darf es nie geben.
+- **Rückgängig bei der Planung**: `undo` in der Antwort (signiert, `lib/undo-token.js`) bzw. `device_swaps.undo.plan` trägt mit `restore` genau den
+  Stand davor ein. Der Fingerabdruck daneben (`stateNow`: Planung und Platz der Geräte und Kabel samt allem, was darauf und daran ist) sagt, ob sich
+  seither etwas geändert hat. Beim Haken gibt das 409; ein zurückgenommener Tausch lässt die Planung dann, wie sie ist, und sagt es in `notes`. Seine
+  Kabel kommen über `cablesHome` ans alte Gerät zurück. `seen` beim Abhaken nennt, wo Gerät und Kabel laut Liste hingehören (`racks-plan.js
+  seatOf`); inzwischen umgeplant gibt 409.
+- **Was nicht geht**: Ein gestecktes Kabel auf ein geplantes Gerät umstecken gibt 409. Ein geplantes Gerät lässt sich nicht tauschen, ist aber als
+  neues Gerät eines Tauschs erlaubt (es gilt danach als eingebaut, Zurücknehmen macht es wieder geplant).
 - **„Geplant zählt nicht“** ist eine Regel für jede Auswertung: Rechenmodule nehmen `racks-patch.js installed(graph)` bzw. `isPlanned`, SQL
   filtert `NOT planned`. So schon in Stromsumme, HE-Zählung, „Was hängt daran?“, Netzwerkplan, Switch-Abgleich, Prüfung vor Ort, Dienstpfaden
   und Assistent. Neue Auswertungen über `devices` oder `connections` müssen sich entscheiden: Platz und Anschlüsse sind belegt, vorhanden ist es nicht.
 - **Routen** (`rack-plan-routes.js`): `PUT /api/customers/:id/cable-numbers { start, fill, auto }`, `POST /api/customers/:id/plan/done { devices,
-  cables, done }` (Antwort: alles, was sich dadurch geändert hat, und unter `now` der Stand des Genannten, auch wenn ein anderer schneller war). Anlegen und Ändern nehmen `cable_no`, `planned` und `plan_note` an den
+  cables, done, seen }` (Antwort: alles, was sich dadurch geändert hat, und unter `now` der Stand des Genannten, auch wenn ein anderer schneller war). Anlegen und Ändern nehmen `cable_no`, `planned` und `plan_note` an den
   vorhandenen Routen. Verlauf: Handlungen `planned` und `plan-done`.
 - **Oberfläche**: `racks-way-ui.js` (`rackWayHtml`: der Weg als Bild, aus `wayOf`), `racks-number-ui.js` (Dialog, `rackLabelsHref` in die App
   Etiketten), `racks-plan.js` und `racks-plan-ui.js` (Planliste `#/schrank/<id>?planung=1|alle`, Material zum Mitnehmen, Felder in den Dialogen).

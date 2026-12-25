@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const trash = require("./trash");
+const { onDeadlock } = require("./lib/deadlock");
 const registerRackRoomRoutes = require("./rack-room-routes");
 
 const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), "utf8");
@@ -70,10 +71,12 @@ function routes(pool) {
   registerRackRoomRoutes(app, { pool, logAudit: async () => {}, currentUser: () => "t", resolveLocationId: async () => null });
   return handlers;
 }
+// Wie in server.js: ein geworfener Fehler geht erst an onDeadlock.
 function call(handler, { params = {}, body = {} } = {}) {
   return new Promise((resolve, reject) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { resolve({ status: this.statusCode, body: b }); }, end() { resolve({ status: this.statusCode }); } };
-    Promise.resolve(handler({ params, body }, res)).catch(reject);
+    const req = { params, body };
+    Promise.resolve(handler(req, res)).catch((err) => onDeadlock(err, req, res, reject));
   });
 }
 
@@ -199,7 +202,6 @@ test("Fachboden: sein Name steht in eigenem Durchgang über den Tischgeräten un
 });
 
 test("Befund 8: Wiederherstellen meldet 23505 (Platz belegt) und 40P01 als 409, nicht als 500; nach 40P01 beginnt es bis zu dreimal von vorn", async () => {
-  const { onDeadlock } = require("./lib/deadlock");
   for (const [code, re, tries] of [["23505", /inzwischen belegt/, 1], ["40P01", /noch einmal versuchen/, 3]]) {
     const boom = Object.assign(new Error("db"), { code });
     let n = 0;
@@ -216,8 +218,7 @@ test("Befund 8: Wiederherstellen meldet 23505 (Platz belegt) und 40P01 als 409, 
     const handlers = {};
     const app = { get() {}, put() {}, patch() {}, delete() {}, post: (p, h) => (handlers[p] = h) };
     trash.registerTrashRoutes(app, { pool: { async connect() { return client; }, async query() { return { rows: [] }; } }, logAudit: async () => {}, currentUser: () => "t" });
-    const restore = handlers["/api/trash/:id/restore"];
-    const out = await call((req, res) => restore(req, res).catch((err) => onDeadlock(err, req, res, (e) => { throw e; })), { params: { id: "1" } });
+    const out = await call(handlers["/api/trash/:id/restore"], { params: { id: "1" } });
     assert.deepEqual([out.status, n], [409, tries], code);
     assert.match(out.body.error, re);
   }

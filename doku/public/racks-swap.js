@@ -210,12 +210,15 @@
         peer: peer ? P.portText(g, item.peerId) : "",
         peer_rack: peer && peer.device.rack_id !== home ? (g.racks.get(peer.device.rack_id) || { name: "" }).name : "",
         rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig, ...(held ? { held } : {}),
-        ...(P.isPlanned(item.conn) && !item.rear ? { planned: true } : {}), // zieht mit um, umzustecken gibt es daran nichts
+        ...(P.isPlanned(item.conn) && !item.rear ? { planned: true } : {}),
       };
       const was = before.get(item.portId);
       return was && was.to === step.to && was.sig === step.sig && was.done_at ? { ...step, done_by: was.done_by, done_at: was.done_at } : step;
     });
   }
+
+  // Was wirklich umzustecken ist: ein nur geplantes Kabel zieht in der Doku mit um, zu tun gibt es daran nichts – außer hinten liegt etwas auf.
+  const realSteps = (steps) => steps.filter((s) => !s.planned);
 
   // Gespeicherte Schritte mit den Angaben von heute: steckt noch dasselbe Kabel, gelten seine jetzige Gegenstelle, Farbe und Notiz.
   function freshSteps(g, old, steps) {
@@ -254,7 +257,7 @@
     });
   }
 
-  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, heldPorts, suggest, fillRest, check, summary, stepsOf, freshSteps, planDrift, unplaced };
+  const api = { DROP, plannedDevice, titleOf, itemsOf, ownLabel, takenPorts, heldPorts, suggest, fillRest, check, summary, stepsOf, realSteps, freshSteps, planDrift, unplaced };
   if (NODE) module.exports = api;
   else root.dokuRackSwap = api;
 })(typeof window !== "undefined" ? window : globalThis);

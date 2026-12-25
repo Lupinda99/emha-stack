@@ -563,7 +563,7 @@ async function patchClick(portId, ctx) {
     const res = await patchRun(patchUi.customerId, [{ op: "move", id: m.connId, from_port_id: m.fromPortId, to_port_id: portId }], { label: `Umstecken auf ${patchPortText(portId)}` });
     if (!res) return;
     patchUi.moving = null;
-    patchUi.status = `Umgesteckt: ${m.text} → ${patchPortText(portId)}.`;
+    patchUi.status = `Umgesteckt: ${m.text} → ${patchPortText(portId)}.${window.dokuRackPatch.isPlanned(res.results[0].connection) ? " Das Kabel ist weiter nur geplant." : ""}`;
     await ctx.reload();
     return;
   }

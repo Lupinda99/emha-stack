@@ -367,7 +367,7 @@ async function renderSwapList(rackId, swapId) {
 
 function swapStepHtml(m) {
   const power = m.power ? " · Strom" : "";
-  const where = [m.peer ? `zu ${m.peer}${m.peer_rack ? ` (Schrank ${m.peer_rack})` : ""}` : "", m.rear ? `hinten: ${m.rear}` : "", m.facts].filter(Boolean).join(" · ") + power;
+  const where = [m.peer ? `zu ${m.peer}${m.peer_rack ? ` (Schrank ${m.peer_rack})` : ""}` : "", m.facts, m.rear ? `hinten: ${m.rear}` : ""].filter(Boolean).join(" · ") + power;
   const way = m.to === null ? `${m.from} abziehen` : `${m.from} → ${m.dest}`;
   const done = m.done_at ? `<span class="patch-m-sub">✓ ${escapeHtml(rackPerson(m.done_by))}, ${escapeHtml(new Date(m.done_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</span>` : "";
   return `<li><label class="check patch-m-row swap-step${m.done_at ? " is-done" : ""}"><input type="checkbox" data-swap-step="${m.port_id}" data-step="${m.port_id}"${m.done_at ? " checked" : ""}${meState.canWrite ? "" : " disabled"}>
@@ -396,8 +396,7 @@ const rackByPerson = (user) => (rackPerson(user) === "du" ? "von dir" : `von ${r
 
 function drawSwapList(swap, drift, fresh) {
   const planned = swap.status === "geplant";
-  // Ein nur geplantes Kabel zieht in der Doku mit um; umzustecken gibt es daran nichts, außer hinten liegt etwas auf.
-  const steps = swap.moves.filter((m) => !m.planned);
+  const steps = window.dokuRackSwap.realSteps(swap.moves);
   const waiting = swap.moves.length - steps.length;
   const total = steps.length;
   const done = steps.filter((m) => m.done_at).length;

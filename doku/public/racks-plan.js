@@ -105,6 +105,11 @@
     return `Damit ${names.length === 1 ? "ist" : "sind"} auch ${names.join(", ")} eingebaut${n ? `, ${cables} ${n === 1 ? "steckt" : "stecken"} wieder` : ""}.`;
   }
 
+  // Wo etwas laut dieser Zeile hingehört. Beim Abhaken geht mit, was die Liste zeigte: ist es inzwischen umgeplant, gilt der Haken nicht für den
+  // neuen Platz (rack-plan-routes.js). Führt ein Kabel aus dem Schrank, zählt das Gerät dort (P.buildGraph gibt ihm eine gedachte Kennung).
+  const seatOf = (x) => (x.port_a_id === undefined ? `d${x.id}:${x.rack_id}/${x.position_u}/${x.shelf_id || ""}`
+    : `c${x.id}:${x.port_a_id}/${P.isOutside(x) ? `${x.end_device_id || x.end_name}, ${x.end_room}` : x.port_b_id}`);
+
   // Offenes der Schränke, schnell gezählt (Kopf der Schrankansicht).
   function openOf(g, rackIds) {
     const wanted = new Set(rackIds);
@@ -124,7 +129,7 @@
     ]);
   }
 
-  const api = { DONE_DAYS, planOf, materialOf, itemsText, boundTo, boundText, alsoText, openOf, planCsv };
+  const api = { DONE_DAYS, planOf, materialOf, itemsText, boundTo, boundText, alsoText, seatOf, openOf, planCsv };
   if (NODE) module.exports = api;
   else root.dokuRackPlan = api;
 })(typeof window !== "undefined" ? window : globalThis);

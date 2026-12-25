@@ -24,6 +24,7 @@
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
 const rackPlan = require("./lib/rack-plan");
+const { fingerprint } = require("./lib/undo-token");
 const assetModel = require("./assets");
 const M = require("./public/racks-model");
 const P = require("./public/racks-patch");
@@ -223,6 +224,8 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     // stellt den Stand davor wieder her. Was der Tausch selbst anlegt, geht dann ohnehin.
     const { before } = await rackPlan.markDone(client, { deviceIds: [newId], actor });
     undo.plan = { ...before, devices: before.devices.filter((d) => !created || (d.id !== newId && d.id !== undo.shelf_id)) };
+    const { cables } = await rackPlan.stateNow(client, { cableIds: ev.checked.filter((x) => x.item.conn).map((x) => x.item.conn.id) });
+    const held = new Map(cables.filter((c) => c.plan_hold).map((c) => [c.id, rackPlan.stateOf(c)])); // gelten nur wegen ihres anderen Endes als geplant
 
     for (const { item, to } of ev.checked) {
       if (!to) continue;
@@ -231,12 +234,16 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       if (item.conn) {
         const col = item.conn.port_a_id === item.portId ? "port_a_id" : "port_b_id";
         await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2`, [port.id, item.conn.id]);
+        await rackPlan.cableMoved(client, item.conn.id);
       }
       if (item.rear) {
         await client.query(`UPDATE patch_outlets SET port_id = $1 WHERE port_id = $2`, [port.id, item.portId]);
         await client.query(`UPDATE patch_outlets SET peer_port_id = $1 WHERE peer_port_id = $2`, [port.id, item.portId]);
       }
-      if (item.busy) undo.moves.push({ from: item.portId, to: port.id, conn_id: item.conn ? item.conn.id : null, outlet_id: item.rear ? ev.g.outletByPort.get(item.portId).id : null });
+      if (item.busy) {
+        const connId = item.conn ? item.conn.id : null;
+        undo.moves.push({ from: item.portId, to: port.id, conn_id: connId, outlet_id: item.rear ? ev.g.outletByPort.get(item.portId).id : null, was: held.get(connId) });
+      }
       // Eigene Beschriftung und Reservierung ziehen mit um; ein Kabel auf einem reservierten Anschluss löst dessen Reservierung ein.
       const reserve = item.reserved && !item.conn;
       const mark = reserve ? ["reserviert", item.port.mark_note || ""] : item.conn && port.mark === "reserviert" ? ["", ""] : [port.mark, port.mark_note];
@@ -277,6 +284,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       table: "devices", id: old.id, customerId: old.customer_id, actor, displayName: `${old.name} (${old.rack_name}, getauscht gegen ${newName})`,
     });
     undo.trash_id = bin.trashId;
+    undo.plan.h = fingerprint(await rackPlan.stateNow(client, rackPlan.whereOf(undo.plan)));
     await client.query(`UPDATE device_swaps SET undo = $2 WHERE id = $1`, [swapId, JSON.stringify(undo)]);
     return { swapId, deviceId: newId, newName, deviceName: created ? created.device.name : ev.neu.name, created: !!created, summary: S.summary(ev.checked) };
   }
@@ -348,10 +356,6 @@ module.exports = function registerRackSwapRoutes(app, deps) {
   // --- Umsteckliste ------------------------------------------------------------------------------------------------------
 
   // Zurücknehmen geht, solange das alte Gerät noch im Papierkorb liegt.
-  // Ein Schritt der Umsteckliste – nicht, wo nur ein geplantes Kabel mitzieht (racks-swap.js stepsOf). Vor dem Abschluss zählt, was dort heute steckt.
-  const IS_STEP = `CASE WHEN s.status = 'geplant'
-    THEN COALESCE(m ->> 'rear', '') <> '' OR NOT EXISTS (SELECT 1 FROM connections c WHERE (m ->> 'port_id')::int IN (c.port_a_id, c.port_b_id) AND c.planned)
-    ELSE m ->> 'planned' IS NULL END`;
   const CAN_UNDO = `(s.status = 'fertig' AND EXISTS (SELECT 1 FROM record_trash t WHERE t.id = (s.undo ->> 'trash_id')::int AND t.table_name = 'devices'))`;
 
   app.get("/api/device-swaps/:id", async (req, res) => {
@@ -456,6 +460,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       if (!bin.length) reject(409, "Das alte Gerät liegt nicht mehr im Papierkorb. Der Tausch lässt sich nicht mehr zurücknehmen.");
       const plan = undo.plan || { devices: [], cables: [] };
       await rackPlan.lock(client, { deviceIds: [swap.device_id, ...plan.devices.map((d) => d.id)] });
+      const planKept = plan.h === fingerprint(await rackPlan.stateNow(client, rackPlan.whereOf(plan)));
       const now = await attachedTo(client, swap.device_id);
       const notes = [];
 
@@ -485,11 +490,13 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       });
       notes.push(...back.skipped);
       const home = (id) => (back.portMap && back.portMap.get(id)) || id;
+      const homeAgain = [];
       for (const m of undo.moves) {
         const c = m.conn_id && now.conns.find((x) => x.id === m.conn_id);
         if (c) {
           const end = c.port_a_id === m.to ? "port_a_id" : c.port_b_id === m.to ? "port_b_id" : now.ids.has(c.port_a_id) ? "port_a_id" : "port_b_id";
           await client.query(`UPDATE connections SET ${end} = $2 WHERE id = $1`, [c.id, home(m.from)]);
+          homeAgain.push({ id: c.id, was: m.was });
         } else if (m.conn_id) notes.push("Ein Kabel wurde inzwischen getrennt oder an ein anderes Gerät gesteckt und bleibt, wo es ist");
         const o = m.outlet_id && now.outlets.find((x) => x.id === m.outlet_id);
         if (o) {
@@ -502,9 +509,13 @@ module.exports = function registerRackSwapRoutes(app, deps) {
         await client.query(`UPDATE ports SET label = $2 WHERE id = $1 AND label IS NOT DISTINCT FROM $3`, [p.id, p.label, p.set.label]);
         await client.query(`UPDATE ports SET mark = $2, mark_note = $3 WHERE id = $1 AND mark = $4 AND mark_note = $5`, [p.id, p.mark, p.mark_note, p.set.mark, p.set.mark_note]);
       }
-      // War das neue Gerät inzwischen zurückgeplant, galten seine Kabel auch als geplant: am alten stecken sie wieder.
-      await rackPlan.followDevices(client, undo.moves.map((m) => m.conn_id).filter(Boolean));
-      await rackPlan.restore(client, plan);
+      await rackPlan.cablesHome(client, homeAgain);
+      // Was vor dem Tausch nur geplant war, ist es wieder – außer daran hat seither jemand etwas geändert.
+      if (planKept) await rackPlan.restore(client, plan);
+      else {
+        const { rows: built } = await client.query(`SELECT name FROM devices WHERE id = ANY($1::int[]) AND NOT planned ORDER BY name`, [plan.devices.map((d) => d.id)]);
+        if (built.length) notes.push(`${built.map((d) => `„${d.name}“`).join(", ")} ${built.length === 1 ? "bleibt" : "bleiben"} als eingebaut eingetragen, weil sich daran seit dem Tausch etwas geändert hat`);
+      }
       if (undo.inventory_id) {
         await client.query(`UPDATE general_devices SET linked_device_id = $2 WHERE id = $1 AND linked_device_id = $3`, [undo.inventory_id, String(swap.old_device_id), String(swap.device_id)]);
       }
@@ -549,13 +560,16 @@ module.exports = function registerRackSwapRoutes(app, deps) {
   // Für die Schrankansicht: vorbereitete Tausche und die der letzten 30 Tage (solange sie sich zurücknehmen lassen).
   async function swapsForRack(rackId) {
     const { rows } = await pool.query(
-      `SELECT s.id, s.status, s.device_id, s.old_device_id, s.old_name, s.new_name, s.created_by, s.created_at, s.done_by, s.done_at,
-              (SELECT count(*)::int FROM jsonb_array_elements(s.moves) m WHERE ${IS_STEP}) AS steps,
-              (SELECT count(*)::int FROM jsonb_array_elements(s.moves) m WHERE ${IS_STEP} AND m ->> 'done_at' IS NOT NULL) AS steps_done, ${CAN_UNDO} AS can_undo
+      `SELECT s.id, s.customer_id, s.status, s.device_id, s.old_device_id, s.old_name, s.new_name, s.created_by, s.created_at, s.done_by, s.done_at, s.moves, ${CAN_UNDO} AS can_undo
          FROM device_swaps s WHERE s.rack_id = $1 AND (s.status = 'geplant' OR s.done_at > now() - interval '30 days') ORDER BY s.created_at, s.id`,
       [rackId]
     );
-    return rows;
+    // Gezählt wie in der Umsteckliste: vor dem Abschluss mit dem, was heute dort steckt.
+    const g = rows.some((s) => s.status === "geplant") ? P.buildGraph(await patchData(pool, rows[0].customer_id)) : null;
+    return rows.map(({ moves, ...s }) => {
+      const steps = S.realSteps(s.status === "geplant" && g.devices.has(s.device_id) ? S.freshSteps(g, g.devices.get(s.device_id), moves) : moves);
+      return { ...s, steps: steps.length, steps_done: steps.filter((m) => m.done_at).length };
+    });
   }
 
   return { swapsForRack };

@@ -89,21 +89,25 @@ function wireRackPlanCable(form, go, words) {
   draw();
 }
 
-// Nach dem Umstellen eines Geräts: sagen, wenn es dadurch geplant oder wieder eingebaut ist (es folgt seinem Fachboden).
+// Nach dem Umstellen eines Geräts: sagen, wenn es dadurch nur noch geplant ist.
 function rackPlanMoved(before, after) {
-  if (!after || after.planned === (before.planned === true)) return;
-  stackDialog.notice(after.planned ? `„${before.name}“ gilt jetzt als geplant: Der Fachboden ist noch nicht eingebaut.` : `„${before.name}“ gilt wieder als eingebaut.`);
+  if (after && after.planned && !before.planned) stackDialog.notice(`„${before.name}“ gilt jetzt als geplant: Der Fachboden ist noch nicht eingebaut.`);
 }
 
 // --- Abhaken --------------------------------------------------------------------------------------------------------------
 
 // { devices, cables, done }: Haken setzen oder wegnehmen; { undo }: ein Abhaken zurücknehmen (rack-plan-routes.js). Rückgabe: was sich geändert
-// hat (und unter `now` der Stand des Angetippten), oder null, wenn es nicht ging.
-async function rackPlanSave(body) {
+// hat (und unter `now` der Stand des Angetippten), oder null, wenn es nicht ging. `onStale`: die Ansicht zeigt nicht mehr, was gilt (gelöscht,
+// umgeplant) – ohne Verbindung wird er nicht gerufen, dann bleibt stehen, was da ist.
+async function rackPlanSave(body, onStale) {
+  const g = patchUi.graph;
+  const { seatOf } = window.dokuRackPlan;
+  const seen = [...(body.devices || []).map((id) => g.devices.get(id)), ...(body.cables || []).map((id) => g.conns.get(id))].filter(Boolean).map(seatOf);
   try {
-    return await api(`/api/customers/${patchUi.customerId}/plan/done`, { method: "POST", body: JSON.stringify(body) });
+    return await api(`/api/customers/${patchUi.customerId}/plan/done`, { method: "POST", body: JSON.stringify({ ...body, seen }) });
   } catch (err) {
     stackDialog.error(err.message);
+    if (err.status === 404 || err.status === 409) await onStale?.();
     return null;
   }
 }
@@ -111,7 +115,7 @@ async function rackPlanSave(body) {
 // Aus der Schrankansicht: abhaken, sagen, was sich damit geändert hat, neu laden. „Rückgängig“ nimmt den Haken wieder weg (patchUndo).
 async function rackPlanTick(what, ctx) {
   const g = patchUi.graph;
-  const res = await rackPlanSave({ ...what, done: true });
+  const res = await rackPlanSave({ ...what, done: true }, () => ctx.reload());
   if (!res) return;
   const names = res.devices.map((d) => `„${g.devices.get(d.id)?.name || "Gerät"}“`);
   const cable = res.cables.length === 1 && g.conns.get(res.cables[0].id);
@@ -230,17 +234,18 @@ function drawPlanList(rack, all) {
     planList.busy.set(step, done);
     planList.at = step;
     box.disabled = true;
-    const res = await rackPlanSave({ ...own, done });
+    const res = await rackPlanSave({ ...own, done }, () => turn === routeTurn && patchLoadGraph(rack.customer_id));
     if (turn !== routeTurn) return;
     planList.busy.delete(step);
     if (res) {
+      const now = patchUi.graph; // nicht g: eine andere Antwort kann ihn inzwischen neu geladen haben
       // Der Haken kann mehr geändert haben als diese Zeile (Gerät am Kabel, Kabel am Gerät); `now` nennt ihren Stand auch dann, wenn jemand
       // anders schneller war.
       for (const x of [res, res.now]) {
-        for (const d of x.devices) Object.assign(g.devices.get(d.id) || {}, d);
-        for (const c of x.cables) Object.assign(g.conns.get(c.id) || {}, c);
+        for (const d of x.devices) Object.assign(now.devices.get(d.id) || {}, d);
+        for (const c of x.cables) Object.assign(now.conns.get(c.id) || {}, c);
       }
-      planList.also = L.alsoText(g, res, own, done);
+      planList.also = L.alsoText(now, res, own, done);
       patchUi.undo = [];
     }
     rackRedrawSteps(document.activeElement?.dataset?.step || planList.at, () => drawPlanList(rack, all));
