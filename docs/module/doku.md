@@ -2830,7 +2830,7 @@ Migrationen `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connecti
 - **Suche**: „107“ und „Kabel 107“ (`routes/search.js`) führen auf `#/schrank/<id>?weg=<anschluss>`.
 - **Für die App Etiketten**: `GET /api/internal/customers/:centralId/cabling` (`lib/cabling-labels.js`, nur Dienst `labels`): Schränke, Kabel mit Nummer
   und kurzen Enden („PF1/7“), Dosen und Patchfelder mit Aufdruck je Port. Keine Notizen, IP-Adressen oder Namen außerhalb des Schranks, die nicht am
-  Kabel stehen.
+  Kabel stehen. Inaktive Kunden sind dort unbekannt, `patchData` nennt `central_id` für den Link deshalb nur bei aktiven.
 - **Export**: „Räume und Schränke.pdf“ und Kabelliste.csv im Gesamtexport, Raum, Nummer und „geplant“ im Schrank-PDF.
 - **Hochkant auf dem Tablet** (`rackSideTight`): neben mehreren Schränken beginnt die Kabelübersicht eingeklappt, mit eigener Vorliebe im Browser.
 - Tests: `rack-plan-db.test.js`, `racks-plan.test.js`, `lib/cabling-labels.test.js`, dazu Ergänzungen in `racks-patch`, `racks-stage`, `racks-bulk`.

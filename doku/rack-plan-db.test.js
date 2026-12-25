@@ -625,6 +625,16 @@ if (!enabled) {
     assert.deepEqual([later.tab, later.devices.length, later.plan.devices.length, later.plan.connections.length], [before.tab + 1, before.devices.length + 1, before.plan.devices.length + 1, before.plan.connections.length + 1]);
   });
 
+  test("Etiketten: den Link gibt es nur, wo die App Etiketten den Kunden auch findet, also für aktive", async () => {
+    const central = require("./central-customers");
+    await k.pool.query(`UPDATE customers SET central_id = 'zentral-etikett' WHERE id = $1`, [k.kunde]);
+    for (const active of [false, true]) {
+      await k.pool.query(`UPDATE customers SET active = $2 WHERE id = $1`, [k.kunde, active]);
+      const { central_id } = await ok(k.json("GET", `/api/customers/${k.kunde}/patch`));
+      assert.deepEqual([central_id, !!(await central.buildDevices(k.pool, "zentral-etikett"))], [active ? "zentral-etikett" : null, active]);
+    }
+  });
+
   test("Tausch gegen ein geplantes Gerät: danach ist es eingebaut, Zurücknehmen macht es wieder geplant; ein geplantes tauscht man nicht", async () => {
     const s = await pair("P7");
     const neu = await k.addDevice(s.rack, { name: "Neu P7", type: "switch", position_u: 4, height_u: 1, port_count: 24, planned: true });

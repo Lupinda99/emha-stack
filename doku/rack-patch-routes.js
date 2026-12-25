@@ -120,7 +120,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         [customerId]
       ),
       () => db.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
-      () => db.query(`SELECT cable_no_next, central_id FROM customers WHERE id = $1`, [customerId]),
+      // central_id: für den Link zu den Etiketten, die es nur für aktive Kunden gibt (central-customers.js buildCabling).
+      () => db.query(`SELECT cable_no_next, CASE WHEN active THEN central_id END AS central_id FROM customers WHERE id = $1`, [customerId]),
     ];
     const answers = [];
     if (db === pool) answers.push(...(await Promise.all(queries.map((q) => q()))));

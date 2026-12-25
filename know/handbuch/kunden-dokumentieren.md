@@ -519,7 +519,8 @@ neue Kabel von selbst die nächste Nummer bekommen. Gezählt wird die letzte Zah
 - **Papierkorb**: Ein getrenntes Kabel behält seine Nummer, doku vergibt sie nicht von selbst neu. Hast du sie von Hand einem
   anderen Kabel gegeben, kommt das alte ohne Nummer zurück; doku sagt es dann.
 - **Etiketten**: **Mehr › Etiketten: Kabel, Dosen, Patchfelder …** öffnet die App [Etiketten](kapitel:werkzeuge#etiketten) mit den Kabeln,
-  Dosen oder Patchfeldern dieser Schränke. Dort steht schon alles drin, du wählst nur noch das Band und druckst.
+  Dosen oder Patchfeldern dieser Schränke. Dort steht schon alles drin, du wählst nur noch das Band und druckst. Bei einem inaktiven Kunden
+  fehlt der Eintrag.
 
 ## Stromsumme
 
