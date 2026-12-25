@@ -733,6 +733,7 @@ function buildCatalog(devices, { vendorModels = [], previous = [], fits = () => 
 function readCollection(root) {
   let yaml;
   try {
+    // eslint-disable-next-line n/no-missing-require -- gehört absichtlich nicht zum Repo: nur zum Erneuern von Hand
     yaml = require("js-yaml");
   } catch {
     throw new Error("js-yaml fehlt: in einen eigenen Ordner installieren (npm install --ignore-scripts js-yaml@4) und NODE_PATH darauf zeigen lassen.");
