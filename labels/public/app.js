@@ -1222,6 +1222,7 @@ let dokuDevicePreselect = null; // Geräteschlüssel aus der Adresse: nur diese 
 // Verkabelung des gewählten Kunden (nur für Kabel, Dosen, Patchfeld) und was davon gerade ausgewählt ist.
 let dokuCabling = null; // { racks, cables, outlets, panels } des Kunden dokuCablingCustomer
 let dokuCablingCustomer = "";
+let dokuCablingTruncated = false; // doku hat mehr geliefert, als labels je Liste annimmt (5000)
 let dokuRackFilter = null; // null = alle Schränke, sonst Set der Schrank-IDs
 const dokuChecked = new Map(); // Schlüssel (art:id) -> angekreuzt; was nicht drinsteht, gilt als angekreuzt
 let dokuPanelChoice = null; // Patchfeld: ID des gewählten Patchfelds
@@ -1585,11 +1586,12 @@ function renderDokuCablingRows() {
   wireDokuChecks();
   const [one, many] = DOKU_ART_WORDS[labelType];
   const total = dokuCablingTotal();
-  dokuImportStatus.textContent = rows.length === 0
+  const cutNote = dokuCablingTruncated ? " Die Dokumentation hat mehr; es werden höchstens 5000 je Liste gezeigt." : "";
+  dokuImportStatus.textContent = (rows.length === 0
     ? total === 0 ? `Keine ${many} gefunden.` : `Keine ${many} zu dieser Auswahl.`
     : isPatch
       ? `${rows.length} ${rows.length === 1 ? one : many} — eines wählen und übernehmen.`
-      : `${rows.length} ${rows.length === 1 ? one : many}${rows.length < total ? ` von ${total}` : ""} — ankreuzen und übernehmen.`;
+      : `${rows.length} ${rows.length === 1 ? one : many}${rows.length < total ? ` von ${total}` : ""} — ankreuzen und übernehmen.`) + cutNote;
 }
 
 function dokuCablingTotal() {
@@ -1643,6 +1645,7 @@ async function loadDokuCabling(centralId, opts = {}) {
       panels: Array.isArray(data.panels) ? data.panels : [],
     };
     dokuCablingCustomer = centralId;
+    dokuCablingTruncated = data.truncated === true;
     // Schrank aus der Adresse: nur Kennungen, die es bei diesem Kunden gibt; der Rest ist ein Hinweis, kein Fehler.
     dokuRackFilter = null;
     if (opts.rackIds && opts.rackIds.length) {
@@ -1690,7 +1693,7 @@ function applyDokuCablingToRows() {
   formStatus.textContent =
     `${used.length} ${used.length === 1 ? one : many} aus der Dokumentation übernommen` +
     (labelType === "cable" ? " — zwei Stück je Kabel (beide Enden)" : "") +
-    (picked.length > used.length ? `. Die übrigen ${picked.length - used.length} passen nicht mehr hinein (höchstens ${max} auf einmal), bitte in einem zweiten Durchgang übernehmen` : "") +
+    (picked.length > used.length ? `. Die übrigen ${picked.length - used.length} passen nicht mehr hinein (höchstens ${max} auf einmal), bitte in weiteren Durchgängen übernehmen` : "") +
     ".";
   return used.length;
 }

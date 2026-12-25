@@ -183,7 +183,11 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
         return { ...EMPTY_CABLING(), available: false };
       }
       if (!data || typeof data !== "object") return { ...EMPTY_CABLING(), available: false };
+      // Mehr als die Obergrenzen: gekürzt, aber nicht stumm — die Oberfläche sagt es.
+      const cut = (list, limit) => Array.isArray(list) && list.length > limit;
+      const truncated = cut(data.racks, CABLING_LIMITS.racks) || cut(data.cables, CABLING_LIMITS.cables) || cut(data.outlets, CABLING_LIMITS.outlets) || cut(data.panels, CABLING_LIMITS.panels);
       return {
+        truncated,
         racks: shapeList(data.racks, CABLING_LIMITS.racks, toRack),
         cables: shapeList(data.cables, CABLING_LIMITS.cables, toCable),
         outlets: shapeList(data.outlets, CABLING_LIMITS.outlets, toOutlet),
