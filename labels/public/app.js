@@ -1216,15 +1216,19 @@ const DOKU_IMPORT_TYPES = new Set(["asset", "serial", "device", "url", "cable", 
 // Die Adresse von doku nennt sie `art=kabel|dosen|patchfeld`.
 const DOKU_CABLING_TYPES = new Set(["cable", "socket", "patch"]);
 const DOKU_ART_TO_TYPE = { kabel: "cable", dosen: "socket", patchfeld: "patch" };
-const DOKU_TYPE_TO_ART = { cable: "kabel", socket: "dosen", patch: "patchfeld" };
 // Namen für die Meldungen je Art.
 const DOKU_ART_WORDS = { cable: ["Kabel", "Kabel"], socket: ["Dose", "Dosen"], patch: ["Patchfeld", "Patchfelder"] };
+// Die Liste der Verkabelung, die zur gewählten Art gehört.
+const DOKU_LIST_OF_TYPE = { cable: "cables", socket: "outlets", patch: "panels" };
+
+function dokuArtWord(count) {
+  return DOKU_ART_WORDS[labelType][count === 1 ? 0 : 1];
+}
 
 let dokuLoadedDevices = [];
 let dokuDevicePreselect = null; // Geräteschlüssel aus der Adresse: nur diese sind zu Beginn angekreuzt
 // Verkabelung des gewählten Kunden (nur für Kabel, Dosen, Patchfeld) und was davon gerade ausgewählt ist.
-let dokuCabling = null; // { racks, cables, outlets, panels } des Kunden dokuCablingCustomer
-let dokuCablingCustomer = "";
+let dokuCabling = null; // { racks, cables, outlets, panels } des gewählten Kunden
 let dokuCablingTruncated = false; // doku hat mehr geliefert, als labels je Liste annimmt (5000)
 let dokuRackFilter = null; // null = alle Schränke, sonst Set der Schrank-IDs
 const dokuChecked = new Map(); // Schlüssel (art:id) -> angekreuzt; was nicht drinsteht, gilt als angekreuzt
@@ -1271,8 +1275,9 @@ function dokuParamsFromUrl() {
     const rackParam = (params.get("schrank") || "").trim();
     if (type && rackParam) {
       const parts = rackParam.split(",").map((x) => x.trim()).filter(Boolean);
-      rackIds = [...new Set(parts.filter((x) => /^[1-9][0-9]{0,9}$/.test(x)).map(Number))].slice(0, 50);
-      const bad = parts.filter((x) => !/^[1-9][0-9]{0,9}$/.test(x));
+      const isId = (x) => /^[1-9][0-9]{0,9}$/.test(x);
+      rackIds = [...new Set(parts.filter(isId).map(Number))].slice(0, 50);
+      const bad = parts.filter((x) => !isId(x));
       if (bad.length) hints.push(`Schrank-Angabe „${bad.slice(0, 3).join(", ").slice(0, 40)}“ in der Adresse ist ungültig und wird ignoriert.`);
       if (!rackIds.length) rackIds = null;
     }
@@ -1280,6 +1285,10 @@ function dokuParamsFromUrl() {
   } catch {
     return null;
   }
+}
+
+function appendDokuHints(hints) {
+  if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
 }
 
 // Nach dem Übernehmen der Adresse: doku, devices, art, schrank und geplant raus (replaceState, kein neuer
@@ -1336,7 +1345,6 @@ function resetDokuList() {
   dokuDevicePreselect = null;
   dokuSearch.value = "";
   dokuCabling = null;
-  dokuCablingCustomer = "";
   dokuChecked.clear();
   dokuPanelChoice = null;
   dokuRackSelect.classList.add("hidden");
@@ -1587,26 +1595,20 @@ function renderDokuCablingRows() {
     })
     .join("");
   wireDokuChecks();
-  const [one, many] = DOKU_ART_WORDS[labelType];
-  const total = dokuCablingTotal();
   const cutNote = dokuCablingTruncated ? " Die Dokumentation hat mehr; es werden höchstens 5000 je Liste gezeigt." : "";
-  dokuImportStatus.textContent = (rows.length === 0
-    ? total === 0 ? `Keine ${many} gefunden.` : `Keine ${many} zu dieser Auswahl.`
-    : isPatch
-      ? `${rows.length} ${rows.length === 1 ? one : many} — eines wählen und übernehmen.`
-      : `${rows.length} ${rows.length === 1 ? one : many}${rows.length < total ? ` von ${total}` : ""} — ankreuzen und übernehmen.`) + cutNote;
+  dokuImportStatus.textContent = dokuCablingStatus(rows.length, dokuCabling[DOKU_LIST_OF_TYPE[labelType]].length) + cutNote;
 }
 
-function dokuCablingTotal() {
-  if (!dokuCabling) return 0;
-  return labelType === "cable" ? dokuCabling.cables.length : labelType === "socket" ? dokuCabling.outlets.length : dokuCabling.panels.length;
+function dokuCablingStatus(shown, total) {
+  if (shown === 0) return total === 0 ? `Keine ${dokuArtWord(0)} gefunden.` : `Keine ${dokuArtWord(0)} zu dieser Auswahl.`;
+  if (labelType === "patch") return `${shown} ${dokuArtWord(shown)} — eines wählen und übernehmen.`;
+  return `${shown} ${dokuArtWord(shown)}${shown < total ? ` von ${total}` : ""} — ankreuzen und übernehmen.`;
 }
 
 // Anzahl je Schrank für die Auswahl: damit man sieht, wo etwas liegt, bevor man wählt.
 function dokuRackCount(rackId) {
-  if (labelType === "cable") return dokuCabling.cables.filter((c) => c.rackIds.includes(rackId)).length;
-  if (labelType === "socket") return dokuCabling.outlets.filter((o) => o.rackId === rackId).length;
-  return dokuCabling.panels.filter((p) => p.rackId === rackId).length;
+  const inRack = labelType === "cable" ? (c) => c.rackIds.includes(rackId) : (x) => x.rackId === rackId;
+  return dokuCabling[DOKU_LIST_OF_TYPE[labelType]].filter(inRack).length;
 }
 
 // Schrankauswahl neu aufbauen: „Alle Schränke“, jeder Schrank mit Anzahl und, wenn die Adresse mehrere
@@ -1647,7 +1649,6 @@ async function loadDokuCabling(centralId, opts = {}) {
       outlets: Array.isArray(data.outlets) ? data.outlets : [],
       panels: Array.isArray(data.panels) ? data.panels : [],
     };
-    dokuCablingCustomer = centralId;
     dokuCablingTruncated = data.truncated === true;
     // Schrank aus der Adresse: nur Kennungen, die es bei diesem Kunden gibt; der Rest ist ein Hinweis, kein Fehler.
     dokuRackFilter = null;
@@ -1661,7 +1662,7 @@ async function loadDokuCabling(centralId, opts = {}) {
     // „Nur mit Nummer“ ist von Anfang an an, sobald in dieser Auswahl nummerierte Kabel sind (das ist, was man am Kabel sucht).
     dokuSearch.value = "";
     dokuOnlyPlanned.checked = opts.planned === true;
-    dokuOnlyNumbered.checked = false;
+    dokuOnlyNumbered.checked = false; // sonst filtert die Prüfung auf nummerierte Kabel schon selbst danach
     dokuOnlyNumbered.checked = labelType === "cable" && dokuCablingVisible().some((r) => r.item.no);
     renderDokuRackSelect();
     renderDokuCablingRows();
@@ -1693,9 +1694,8 @@ function applyDokuCablingToRows() {
   } else {
     fillRowsFromValues(used.map((r) => ({ doseNr: r.item.label, patchport: r.item.panel, raum: r.item.room })));
   }
-  const [one, many] = DOKU_ART_WORDS[labelType];
   formStatus.textContent =
-    `${used.length} ${used.length === 1 ? one : many} aus der Dokumentation übernommen` +
+    `${used.length} ${dokuArtWord(used.length)} aus der Dokumentation übernommen` +
     (labelType === "cable" ? " — zwei Stück je Kabel (beide Enden)" : "") +
     (picked.length > used.length ? `. Die übrigen ${picked.length - used.length} passen nicht mehr hinein (höchstens ${max} auf einmal), bitte in weiteren Durchgängen übernehmen` : "") +
     ".";
@@ -1813,15 +1813,15 @@ async function applyDokuUrlParams(override) {
     const ok = await loadDokuCabling(params.centralId, { rackIds: params.rackIds, planned: params.planned, hints });
     if (ok) {
       const done = dokuCablingVisible().length > 0 ? applyDokuCablingToRows() : 0;
-      if (done === 0) formStatus.textContent = `Keine ${DOKU_ART_WORDS[labelType][1]} bei dieser Auswahl — es wurde nichts übernommen.`;
+      if (done === 0) formStatus.textContent = `Keine ${dokuArtWord(0)} bei dieser Auswahl — es wurde nichts übernommen.`;
       else {
         // Schon übernommen: das steht hier statt „ankreuzen und übernehmen“.
         dokuImportStatus.textContent = labelType === "patch"
           ? "Schon übernommen. Ein anderes Patchfeld: hier wählen und noch einmal übernehmen."
-          : `${done} ${DOKU_ART_WORDS[labelType][done === 1 ? 0 : 1]} schon übernommen. Andere Auswahl: hier ankreuzen und noch einmal übernehmen.`;
+          : `${done} ${dokuArtWord(done)} schon übernommen. Andere Auswahl: hier ankreuzen und noch einmal übernehmen.`;
       }
     }
-    if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
+    appendDokuHints(hints);
     return;
   }
   if (!DOKU_IMPORT_TYPES.has(labelType) || DOKU_CABLING_TYPES.has(labelType)) {
@@ -1833,7 +1833,7 @@ async function applyDokuUrlParams(override) {
   dokuCustomerSelect.value = params.centralId;
   dokuImportPanel.classList.remove("hidden");
   await loadDokuDevices(params.centralId, params.deviceIds);
-  if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
+  appendDokuHints(hints);
 }
 
 // Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js, public/handoff-prefill.js):

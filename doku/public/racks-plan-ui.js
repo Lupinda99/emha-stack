@@ -111,14 +111,23 @@ function drawPlanList(rack, all) {
   const L = window.dokuRackPlan;
   const g = patchUi.graph;
   const plan = L.planOf(g, all ? null : [rack.id]);
-  const elsewhere = all ? 0 : L.itemsText(L.planOf(g, null).open) !== L.itemsText(plan.open) || L.planOf(g, null).done !== plan.done;
+  // Gibt es in den anderen Schränken des Kunden noch etwas Geplantes? Dann bietet die Liste den Umfang „Alle Schränke“ an.
+  const allPlan = all ? plan : L.planOf(g, null);
+  const elsewhere = !all && (L.itemsText(allPlan.open) !== L.itemsText(plan.open) || allPlan.done !== plan.done);
   const openCount = plan.open.devices + plan.open.cables;
   const total = openCount + plan.done;
   const list = (items) => items.filter((x) => !planList.open || !x.done);
   const [devices, cables] = [list(plan.devices), list(plan.cables)];
   const customer = [rack.customer_name, `#/kunden/${rack.customer_id}`];
   const many = all && new Set([...plan.devices, ...plan.cables].map((x) => x.rackId)).size > 1;
-  const section = (title, items, none, body) => (items.length ? `<section class="card plan-section"><h2>${title}</h2><ul class="patch-m-list">${items.map(body).join("")}</ul></section>` : none ? `<section class="card plan-section"><h2>${title}</h2><p class="muted">Alles erledigt.</p></section>` : "");
+  // Ohne sichtbare Zeilen: „Alles erledigt“, wenn es überhaupt etwas gab (hasAny), sonst gar kein Abschnitt.
+  const section = (title, items, hasAny, body) => {
+    let inner;
+    if (items.length) inner = `<ul class="patch-m-list">${items.map(body).join("")}</ul>`;
+    else if (hasAny) inner = `<p class="muted">Alles erledigt.</p>`;
+    else return "";
+    return `<section class="card plan-section"><h2>${title}</h2>${inner}</section>`;
+  };
   const scope = (value, label) => `<a class="seg-btn${all === value ? " is-active" : ""}" href="${rackPlanHref(rack.id, value)}"${all === value ? ` aria-current="page"` : ""}>${label}</a>`;
   setHeaderPath(customer, rack.name);
   view.innerHTML = `

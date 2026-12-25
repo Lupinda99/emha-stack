@@ -114,6 +114,7 @@ function shapeList(list, limit, shape) {
 }
 
 const EMPTY_CABLING = () => ({ racks: [], cables: [], outlets: [], panels: [] });
+const cablingUnavailable = () => ({ ...EMPTY_CABLING(), available: false });
 
 function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, log = console } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
@@ -158,7 +159,7 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
     // Gleiche Antwortarten wie devices(): ohne Schlüssel/ID, bei Netzfehler oder kaputter Antwort
     // available:false, bei 404 (Kunde unbekannt oder im Papierkorb) available:true + notFound.
     async cabling(centralId) {
-      if (!serviceAuth.canCall("doku") || !centralId) return { ...EMPTY_CABLING(), available: false };
+      if (!serviceAuth.canCall("doku") || !centralId) return cablingUnavailable();
       let res;
       try {
         res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/cabling`, {
@@ -168,21 +169,21 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
         });
       } catch (err) {
         warn(`Abruf (Verkabelung) fehlgeschlagen: ${(err && err.message) || err}`);
-        return { ...EMPTY_CABLING(), available: false };
+        return cablingUnavailable();
       }
       if (res.status === 404) return { ...EMPTY_CABLING(), available: true, notFound: true };
       if (!res.ok) {
         warn(`HTTP ${res.status} (Verkabelung)`);
-        return { ...EMPTY_CABLING(), available: false };
+        return cablingUnavailable();
       }
       let data;
       try {
         data = await res.json();
       } catch (err) {
         warn(`Antwort (Verkabelung) nicht lesbar: ${(err && err.message) || err}`);
-        return { ...EMPTY_CABLING(), available: false };
+        return cablingUnavailable();
       }
-      if (!data || typeof data !== "object") return { ...EMPTY_CABLING(), available: false };
+      if (!data || typeof data !== "object") return cablingUnavailable();
       // Mehr als die Obergrenzen: gekürzt, aber nicht stumm — die Oberfläche sagt es.
       const cut = (list, limit) => Array.isArray(list) && list.length > limit;
       const truncated = cut(data.racks, CABLING_LIMITS.racks) || cut(data.cables, CABLING_LIMITS.cables) || cut(data.outlets, CABLING_LIMITS.outlets) || cut(data.panels, CABLING_LIMITS.panels);
