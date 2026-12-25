@@ -197,7 +197,7 @@
     {
       "von": "labels",
       "nach": ["customers", "doku", "settings"],
-      "wozu": "Kundenstamm, Geräte aus doku, Rechte"
+      "wozu": "Kundenstamm, Geräte und Verkabelung aus doku, Rechte"
     },
     {
       "von": "share",
