@@ -75,6 +75,41 @@
       </div>
       <p id="codetype-note" class="muted hidden"></p>
 
+      <!-- „Aus Dokumentation übernehmen“: steht über der Zeilenliste und nicht darin, weil der Patchfeld-Streifen keine Zeilenliste hat. -->
+      <div id="doku-import-panel" class="hidden">
+        <div class="label-row">
+          <label for="doku-customer-select" class="sr-only">Kunde</label>
+          <select id="doku-customer-select">
+            <option value="">— Kunde wählen —</option>
+          </select>
+          <label for="doku-rack-select" class="sr-only">Schrank</label>
+          <select id="doku-rack-select" class="hidden"></select>
+        </div>
+        <!-- Chip „Verknüpft“ (Paket objektref): was andere Apps zum gewählten Kunden wissen. -->
+        <div id="doku-related" class="page-related"></div>
+        <p id="doku-import-status" class="muted" role="status"></p>
+        <div id="doku-device-list" class="hidden">
+          <div class="doku-list-tools">
+            <label class="check" id="doku-all-wrap">
+              <input type="checkbox" id="doku-device-all">
+              Alle
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="doku-none-btn">Keine</button>
+            <label for="doku-search" class="sr-only">Liste durchsuchen</label>
+            <input type="search" id="doku-search" placeholder="Suchen …" autocomplete="off">
+          </div>
+          <div id="doku-cable-filters" class="doku-list-tools hidden">
+            <label class="check"><input type="checkbox" id="doku-only-numbered"> Nur mit Nummer</label>
+            <label class="check"><input type="checkbox" id="doku-only-planned"> Nur geplante</label>
+          </div>
+          <div id="doku-device-rows"></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="doku-import-apply-btn" disabled>Übernehmen</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="doku-import-cancel-btn">Abbrechen</button>
+        </div>
+      </div>
+
       <div id="rows-wrap">
         <div id="rows-header" class="label-row-header" aria-hidden="true"></div>
         <div id="rows"></div>
@@ -82,29 +117,6 @@
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
           <button type="button" class="btn btn-ghost" id="series-toggle-btn">Serie erzeugen</button>
-        </div>
-
-        <div id="doku-import-panel" class="hidden">
-          <div class="label-row">
-            <label for="doku-customer-select" class="sr-only">Kunde</label>
-            <select id="doku-customer-select">
-              <option value="">— Kunde wählen —</option>
-            </select>
-          </div>
-          <!-- Chip „Verknüpft" (Paket objektref): was andere Apps zum gewählten Kunden wissen. -->
-          <div id="doku-related" class="page-related"></div>
-          <p id="doku-import-status" class="muted" role="status"></p>
-          <div id="doku-device-list" class="hidden">
-            <label class="check">
-              <input type="checkbox" id="doku-device-all">
-              Alle
-            </label>
-            <div id="doku-device-rows"></div>
-          </div>
-          <div class="actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="doku-import-apply-btn" disabled>Übernehmen</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="doku-import-cancel-btn">Abbrechen</button>
-          </div>
         </div>
 
         <div id="series-panel" class="hidden">
@@ -131,12 +143,29 @@
         </div>
       </div>
 
+      <div id="cable-options" class="label-row hidden">
+        <div class="field">
+          <label for="cable-copies">Stück je Kabel</label>
+          <select id="cable-copies">
+            <option value="1">1</option>
+            <option value="2">2 (beide Enden)</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" id="cable-only-number"> Nur die Nummer drucken</label>
+      </div>
+
       <div id="patch-fields" class="hidden">
         <div class="label-row">
-          <div class="field"><label for="patch-prefix">Präfix <span class="muted">(optional, z. B. „Port “)</span></label><input type="text" id="patch-prefix"></div>
-          <div class="field"><label for="patch-start">Start-Port</label><input type="number" id="patch-start" value="1" min="1" max="9999"></div>
-          <div class="field"><label for="patch-count">Anzahl</label><input type="number" id="patch-count" value="24" min="1" max="96"></div>
+          <div class="field patch-number-only"><label for="patch-prefix">Präfix <span class="muted">(optional, z. B. „Port “)</span></label><input type="text" id="patch-prefix"></div>
+          <div class="field patch-number-only"><label for="patch-start">Start-Port</label><input type="number" id="patch-start" value="1" min="1" max="9999"></div>
+          <div class="field patch-number-only"><label for="patch-count">Anzahl</label><input type="number" id="patch-count" value="24" min="1" max="96"></div>
           <div class="field"><label for="patch-spacing">Portabstand (mm)</label><input type="number" id="patch-spacing" value="12.5" min="6" max="50" step="0.5"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="patch-custom"> Eigene Aufdrucke je Port (eine Zeile je Port)</label>
+        <div id="patch-custom-fields" class="field hidden">
+          <label for="patch-labels">Aufdrucke <span class="muted">(Port 1 steht in der ersten Zeile, höchstens 96 Zeilen mit je 20 Zeichen)</span></label>
+          <textarea id="patch-labels" class="mono" rows="8" spellcheck="false" autocomplete="off"></textarea>
+          <p id="patch-labels-count" class="hint" role="status"></p>
         </div>
       </div>
 

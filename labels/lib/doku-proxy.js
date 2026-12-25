@@ -48,6 +48,73 @@ function toDevice(d) {
   };
 }
 
+// --- Verkabelung (Kabel, Dosen, Patchfelder) für die Etiketten ------------------------------
+// Dieselbe Regel wie bei den Geräten: jede Zeile wird auf eine feste, geprüfte Form gebracht, Texte
+// werden einzeilig gemacht und begrenzt, Zeilen ohne Kennung fallen weg. Die Obergrenzen schützen
+// labels vor einer unerwartet großen Antwort (ein Haus mit tausenden Anschlüssen ist gewollt, mehr
+// nicht): höchstens 5000 Kabel, 5000 Dosen, 500 Patchfelder à 96 Anschlüsse, 500 Schränke.
+const CABLING_LIMITS = { racks: 500, cables: 5000, outlets: 5000, panels: 500, portsPerPanel: 96 };
+
+// Steuerzeichen (auch Zeilenumbrüche) raus, Leerraum zusammenfassen, kürzen — nie ein Objekt oder
+// eine Zahl-als-Text durchreichen, die doku nicht gemeint hat.
+function oneLine(v, max) {
+  if (typeof v !== "string" && typeof v !== "number") return "";
+  // eslint-disable-next-line no-control-regex
+  return String(v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function posInt(v) {
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function toRack(r) {
+  const id = posInt(r && r.id);
+  return id ? { id, name: oneLine(r.name, 80) } : null;
+}
+
+function toCable(c) {
+  const id = posInt(c && c.id);
+  if (!id) return null;
+  return {
+    id,
+    no: oneLine(c.no, 20),
+    from: oneLine(c.from, 60),
+    to: oneLine(c.to, 60),
+    fromRack: oneLine(c.fromRack, 80),
+    toRack: oneLine(c.toRack, 80),
+    rackIds: (Array.isArray(c.rackIds) ? c.rackIds : []).map(posInt).filter(Boolean).slice(0, 10),
+    type: oneLine(c.type, 40),
+    length: oneLine(c.length, 20),
+    color: oneLine(c.color, 30),
+    purpose: oneLine(c.purpose, 40),
+    planned: c.planned === true,
+  };
+}
+
+function toOutlet(o) {
+  const id = posInt(o && o.id);
+  const label = oneLine(o && o.label, 40);
+  if (!id || !label) return null;
+  return { id, label, room: oneLine(o.room, 80), panel: oneLine(o.panel, 60), rack: oneLine(o.rack, 80), rackId: posInt(o.rackId) };
+}
+
+function toPanel(p) {
+  const id = posInt(p && p.id);
+  if (!id) return null;
+  const ports = (Array.isArray(p.ports) ? p.ports : [])
+    .slice(0, CABLING_LIMITS.portsPerPanel)
+    .map((x) => ({ nr: oneLine(x && x.nr, 12), text: oneLine(x && x.text, 20) }))
+    .filter((x) => x.nr);
+  return ports.length ? { id, name: oneLine(p.name, 60), rack: oneLine(p.rack, 80), rackId: posInt(p.rackId), ports } : null;
+}
+
+function shapeList(list, limit, shape) {
+  return (Array.isArray(list) ? list : []).slice(0, limit).map(shape).filter(Boolean);
+}
+
+const EMPTY_CABLING = () => ({ racks: [], cables: [], outlets: [], panels: [] });
+
 function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, log = console } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -86,6 +153,48 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
       const devices = rows.filter((d) => d && d.id != null && d.name).map(toDevice);
       return { devices, available: true };
     },
+
+    // Kabel, Dosen und Patchfelder eines Kunden (GET /api/internal/customers/:centralId/cabling).
+    // Gleiche Antwortarten wie devices(): ohne Schlüssel/ID, bei Netzfehler oder kaputter Antwort
+    // available:false, bei 404 (Kunde unbekannt oder im Papierkorb) available:true + notFound.
+    async cabling(centralId) {
+      if (!serviceAuth.canCall("doku") || !centralId) return { ...EMPTY_CABLING(), available: false };
+      let res;
+      try {
+        res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/cabling`, {
+          fetch: doFetch,
+          headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (err) {
+        warn(`Abruf (Verkabelung) fehlgeschlagen: ${(err && err.message) || err}`);
+        return { ...EMPTY_CABLING(), available: false };
+      }
+      if (res.status === 404) return { ...EMPTY_CABLING(), available: true, notFound: true };
+      if (!res.ok) {
+        warn(`HTTP ${res.status} (Verkabelung)`);
+        return { ...EMPTY_CABLING(), available: false };
+      }
+      let data;
+      try {
+        data = await res.json();
+      } catch (err) {
+        warn(`Antwort (Verkabelung) nicht lesbar: ${(err && err.message) || err}`);
+        return { ...EMPTY_CABLING(), available: false };
+      }
+      if (!data || typeof data !== "object") return { ...EMPTY_CABLING(), available: false };
+      // Mehr als die Obergrenzen: gekürzt, aber nicht stumm — die Oberfläche sagt es.
+      const cut = (list, limit) => Array.isArray(list) && list.length > limit;
+      const truncated = cut(data.racks, CABLING_LIMITS.racks) || cut(data.cables, CABLING_LIMITS.cables) || cut(data.outlets, CABLING_LIMITS.outlets) || cut(data.panels, CABLING_LIMITS.panels);
+      return {
+        truncated,
+        racks: shapeList(data.racks, CABLING_LIMITS.racks, toRack),
+        cables: shapeList(data.cables, CABLING_LIMITS.cables, toCable),
+        outlets: shapeList(data.outlets, CABLING_LIMITS.outlets, toOutlet),
+        panels: shapeList(data.panels, CABLING_LIMITS.panels, toPanel),
+        available: true,
+      };
+    },
   };
 }
 
@@ -96,4 +205,4 @@ function mayUseDoku(groups) {
   return list.includes("admins") || list.includes("tool-doku");
 }
 
-module.exports = { createDokuProxy, mayUseDoku };
+module.exports = { createDokuProxy, mayUseDoku, CABLING_LIMITS };

@@ -34,7 +34,17 @@ Rolle an, wie vor der Rollenverwaltung.
 
 - Codes: QR, Code 128, Code 39, EAN-13, DataMatrix; QR-Inhalte auch als WLAN-Zugang
   (`WIFI:`-Format, das Handy-Kameras direkt verstehen) oder Link.
-- Patchfeld-Streifen: ein durchgehendes Band mit fortlaufender Portnummerierung (bis 96 Ports).
+- Patchfeld-Streifen: ein durchgehendes Band mit fortlaufender Portnummerierung (bis 96 Ports) oder mit eigenen Aufdrucken je Port
+  (eine Zeile je Port, höchstens 20 Zeichen). Bei eigenen Aufdrucken gilt eine Schriftgröße für den ganzen Streifen, nie unter 6 pt:
+  passt der längste Text nicht in den Portabstand, druckt labels nicht, sondern nennt den nötigen Abstand (`POST /api/labels/patch-pdf`, `labels: []`).
+- **Kabel-Etikett mit Nummer**: Feld „Nr.“ (höchstens 20 Zeichen), groß über (ab 15 mm Band) bzw. vor „von -> nach“. „Stück je Kabel“ 1 oder 2
+  (zwei = beide Enden, das zweite Etikett nennt die andere Richtung), „Nur die Nummer drucken“ gilt für den ganzen Druck (Zeilen ohne Nummer
+  drucken weiter ihren Text). Anfrage: `entries[].nr`, `cableCopies`, `cableOnlyNumber`. CSV kennt die Spalte „Nummer“/„Kabelnummer“/„Nr.“.
+  Das Druckprotokoll nennt bei Kabeln mit Nummer nur „Nr. <Nummer>“. Kabel-Etiketten gibt es nur auf Endlosband, ZPL nur auf Einzeletiketten:
+  beides zusammen lehnt der Server ab.
+- **Zeilenobergrenze**: Kabel und Netzwerkdosen bis 1000 Zeilen je Durchgang (zwei Stück je Kabel ergeben bis 2000 Etiketten), alle anderen Arten 200.
+  Gemessen (lokal, Endlosband 12 mm): 1000 Kabel mit zwei Stück erzeugen als PDF in unter einer Sekunde (1,7 MB), die Auswahl- und Zeilenliste im Browser
+  mit 1000 Zeilen baut sich in rund einer Sekunde auf. PNG ist nicht gemessen (Ghostscript fehlte); es läuft über dasselbe PDF mit Zeitlimit 60 s.
 - Export für Etikettendrucker: PNG (Brother/Dymo-Software, mehrere als ZIP) und ZPL für
   Zebra-Drucker (feste Formate, 203 dpi).
 - **Vorlagen**: Typ, Format, Layout, Logo und Kunde speichern („Als Vorlage speichern“), laden, duplizieren, als Datei
@@ -42,6 +52,17 @@ Rolle an, wie vor der Rollenverwaltung.
   (Löschen als letzter, roter Eintrag); gesperrte Einträge sind gedämpft. Kunden kommen aus dem Kundenstamm (Freitext bleibt möglich); Vorlagen
   von Kunden mit Status „inaktiv" oder im Papierkorb erscheinen nicht in der Auswahl, der
   Kundenname ist der aktuelle.
+- **Kabel, Dosen und Patchfelder aus der Dokumentation**: dieselbe Fläche („Mehr › Aus Dokumentation übernehmen“) kann für Kabel-Etikett,
+  Netzwerkdose und Patchfeld-Streifen die Verkabelung eines Kunden holen (`GET /api/doku/cabling?customerId=`, gleiche Rechteprüfung wie die Geräte:
+  nur `admins`/`tool-doku`, Antworten `noAccess`/`available`/`notFound`; Dienstpfad `GET /api/internal/customers/:centralId/cabling` in doku, nur für labels).
+  `lib/doku-proxy.js cabling()` bringt jede Zeile auf eine feste Form (einzeilig, gekürzt) und begrenzt auf 5000 Kabel, 5000 Dosen, 500 Patchfelder à 96 Anschlüsse;
+  was darüber liegt, wird gekürzt und in der Antwort als `truncated` gemeldet. In der Fläche: Kunde, Schrank („Alle Schränke“ oder einer), Suche, Alle/Keine
+  (gelten für die sichtbaren Zeilen), bei Kabeln die Schalter „Nur mit Nummer“ (an, sobald es nummerierte gibt) und „Nur geplante“; beim Patchfeld genau eines.
+  Kabel übernehmen Nummer, von, nach und stellen „Stück je Kabel“ auf 2. Die Adresse von doku nennt das gleich mit:
+  `?doku=<zentrale Kunden-ID>&art=kabel|dosen|patchfeld&schrank=3,7` (`schrank` leer = alle). Art, Kunde und Schränke sind dann gewählt, die Liste ist geladen und
+  schon übernommen (Kabel mit Nummer, sonst alle; Dosen alle; Patchfeld das erste des Schranks); erzeugt wird erst mit dem Klick. Unbekannte Art, ungültige oder
+  unbekannte Schrank-Kennungen sind ein Hinweis, nichts bricht. Danach nimmt labels `doku`, `devices`, `art` und `schrank` aus der Adresse (`replaceState`), damit Neuladen
+  nichts überschreibt. Alte Verweise `?doku=…&devices=…` laufen weiter.
 - **„Aus Dokumentation übernehmen"** (Eintrag im Mehr-Menü der Eingabe): Geräte eines Kunden aus der IT-Dokumentation als Asset-Tag,
   Seriennummer-, Geräte- oder URL-Etikett übernehmen (`GET /api/doku/devices?customerId=`). Von
   doku aus vorbelegt (`?doku=<zentrale Kunden-ID>&devices=<Geräteakte-Schlüssel, kommagetrennt>`,

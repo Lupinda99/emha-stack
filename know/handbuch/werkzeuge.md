@@ -82,6 +82,13 @@ Geräteseite der Dokumentation (Aktionen › Etikett drucken); die Geräte eines
 speichern“. Eine Vorlage wird geladen, sobald du sie in der Auswahl wählst; steht im Formular schon etwas, fragt Etiketten vorher, ob die Eingaben ersetzt werden dürfen. Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl. Eine
 Kalibrierseite hilft beim Ausrichten.
 
+**Kabel, Dosen und Patchfelder aus dem Schrank:** Aus der Schrankansicht der Dokumentation führt ein Verweis direkt hierher; Kunde, Art und Schrank
+sind schon gewählt und die Liste ist übernommen. Von Hand geht es über **Mehr › Aus Dokumentation übernehmen**, wenn die Art
+Kabel-Etikett, Netzwerkdose oder Patchfeld-Streifen ist: Schrank wählen, suchen, ankreuzen, übernehmen. Das Kabel-Etikett trägt die
+Kabelnummer groß, „Stück je Kabel“ 2 druckt an jedes Ende eines (das zweite in Gegenrichtung), „Nur die Nummer drucken“ lässt den
+Text weg. Beim Patchfeld-Streifen schreibst du die Aufdrucke je Port selbst oder übernimmst sie aus dem Schrank; passt der längste
+Text nicht in den Portabstand, nennt Etiketten den nötigen Abstand. Kabel und Dosen gehen bis 1000 Zeilen auf einmal.
+
 Der QR-Code eines Geräte-Etiketts trägt nur eine kurze, nichtssagende Adresse, keinen Namen und keine Passwörter. Wer ihn scannt, meldet sich wie immer an und sieht die **Scan-Seite** des Geräts:
 Zustand, offene Alarme, Zahl der Zugänge und die letzten Aktivitäten, dazu **Ticket anlegen**,
 **Fernzugriff** (nur mit Recht und wenn das Gerät online ist) und **Zur Geräteakte**. Etiketten mit der

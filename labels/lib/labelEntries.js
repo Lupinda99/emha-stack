@@ -1,6 +1,14 @@
 const { clean, buildWifiQrContent, buildVcardQrContent, isHttpUrl } = require("./qrContent");
 
 const MAX_ENTRIES = 200;
+// Kabel und Dosen kommen oft in Massen (ein Haus, ein Schrank mit 48 Ports plus Gegenstellen) und
+// direkt aus der Dokumentation: dafür tausend statt zweihundert Zeilen je Durchgang. Gemessen
+// (docs/module/labels.md): 1000 Kabel mit zwei Stück je Kabel erzeugen als PDF in wenigen Sekunden.
+const MAX_ENTRIES_LONG = 1000;
+const LONG_TYPES = new Set(["cable", "socket"]);
+function maxEntriesFor(type) {
+  return LONG_TYPES.has(type) ? MAX_ENTRIES_LONG : MAX_ENTRIES;
+}
 
 // A7-Audit ("ehrliche Mengenmeldung"): der Cap bei MAX_ENTRIES und das Überspringen ungültiger
 // Zeilen liefen bisher beide lautlos — bei 250 gesendeten Zeilen fehlten 50 unbemerkt. Die
@@ -8,9 +16,9 @@ const MAX_ENTRIES = 200;
 // anschaut, funktioniert unverändert), bekommen aber zusätzlich totalRows/truncated/skipped als
 // Eigenschaften angehängt — server.js liest die für die Antwort-Header X-Labels-Count/
 // X-Labels-Skipped, die Oberfläche warnt damit vor bzw. nach dem Erzeugen.
-function withMeta(results, totalRows, skipped) {
+function withMeta(results, totalRows, skipped, max = MAX_ENTRIES) {
   results.totalRows = totalRows;
-  results.truncated = totalRows > MAX_ENTRIES;
+  results.truncated = totalRows > max;
   results.skipped = skipped;
   return results;
 }
@@ -82,7 +90,8 @@ function buildEntries(type, rawEntries) {
 // there's no qrContent to produce and the "line count" shape differs per type.
 function buildTextEntries(type, rawEntries) {
   const source = Array.isArray(rawEntries) ? rawEntries : [];
-  const entries = source.slice(0, MAX_ENTRIES);
+  const max = maxEntriesFor(type);
+  const entries = source.slice(0, max);
   const results = [];
   let skipped = 0;
   for (const e of entries) {
@@ -110,28 +119,40 @@ function buildTextEntries(type, rawEntries) {
     }
     results.push({ lines });
   }
-  return withMeta(results, source.length, skipped);
+  return withMeta(results, source.length, skipped, max);
 }
 
-// Kabel-Etikett: "Von" and/or "Nach" (at least one required), plus which physical layout to print
-// it as (renderer decides the geometry — see renderCableWrap/renderCableFlag in pdfRender.js).
-function buildCableEntries(rawEntries) {
+// Kabel-Etikett: Nummer (`nr`), "Von" und/oder "Nach" (mindestens eines von dreien), dazu die
+// Bauform (der Renderer entscheidet die Geometrie, siehe renderCableWrap/renderCableFlag in
+// pdfRender.js). Mit Nummer steht sie groß vor bzw. über "von -> nach".
+//   copies 2: beide Kabelenden — das zweite Etikett nennt die andere Richtung ("nach -> von");
+//     hat die Zeile nur ein Ende, bekommt das zweite Etikett denselben Text.
+//   onlyNumber: nur die Nummer drucken. Zeilen OHNE Nummer bleiben dabei wie bisher (von -> nach),
+//     sonst gäbe es für sie nichts zu drucken und sie fielen lautlos weg.
+// Zeilen ohne Nummer liefern dieselbe Form wie früher ({label, layout}), `nr` kommt nur dazu, wenn eine da ist.
+const MAX_CABLE_NO_LEN = 20;
+function buildCableEntries(rawEntries, { copies = 1, onlyNumber = false } = {}) {
   const source = Array.isArray(rawEntries) ? rawEntries : [];
-  const entries = source.slice(0, MAX_ENTRIES);
+  const entries = source.slice(0, MAX_ENTRIES_LONG);
+  const twice = Number(copies) === 2;
   const results = [];
   let skipped = 0;
   for (const e of entries) {
+    const nr = clean(e.nr).slice(0, MAX_CABLE_NO_LEN);
     const von = clean(e.von);
     const nach = clean(e.nach);
-    if (!von && !nach) { skipped++; continue; }
+    if (!nr && !von && !nach) { skipped++; continue; }
     const layout = e.layout === "flag" ? "flag" : "wrap";
     // "->" not "→": this text is drawn directly with PDFKit's standard Helvetica (WinAnsi
     // encoding), which has no glyph for U+2192 and renders it as garbage — found live on a
     // generated cable label, not just in theory.
-    const label = von && nach ? `${von} -> ${nach}` : von || nach;
-    results.push({ label, layout });
+    const text = (a, b) => (a && b ? `${a} -> ${b}` : a || b);
+    const hideText = onlyNumber && !!nr;
+    const make = (a, b) => ({ ...(nr ? { nr } : {}), label: hideText ? "" : text(a, b), layout });
+    results.push(make(von, nach));
+    if (twice) results.push(make(nach && von ? nach : von, nach && von ? von : nach));
   }
-  return withMeta(results, source.length, skipped);
+  return withMeta(results, source.length, skipped, MAX_ENTRIES_LONG);
 }
 
 // Druckprotokoll (lib/printLog.js): ein kurzer Beispielwert für einen aufgelösten Eintrag, egal
@@ -141,8 +162,9 @@ function buildCableEntries(rawEntries) {
 function displayValue(entry) {
   if (!entry) return "";
   if (Array.isArray(entry.lines)) return entry.lines[0] || "";
+  if (entry.nr) return `Nr. ${entry.nr}`; // Kabel mit Nummer: nur die Nummer ins Protokoll, nie die Enden
   if (entry.label) return entry.label;
   return entry.title || "";
 }
 
-module.exports = { MAX_ENTRIES, buildEntries, buildTextEntries, buildCableEntries, displayValue };
+module.exports = { MAX_ENTRIES, MAX_ENTRIES_LONG, maxEntriesFor, MAX_CABLE_NO_LEN, buildEntries, buildTextEntries, buildCableEntries, displayValue };
