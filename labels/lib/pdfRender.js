@@ -218,13 +218,110 @@ function cableFlagPlan(doc, label, tapeWidthMm) {
   return { wrapLenMm, flagLenMm, fontSize, totalMm: wrapLenMm + 2 * flagLenMm };
 }
 
+// --- Kabel-Etikett mit Nummer -----------------------------------------------------------
+// Die Nummer ist das, was man am Kabel sucht: groß, fett, vor ("inline", schmales Band) bzw. über
+// ("stacked", ab 15 mm Bandbreite) dem kleineren "von -> nach". Ohne Text (nur die Nummer drucken)
+// bekommt sie die ganze Bandhöhe. Der Inhalt wird einmal vermessen (cableNumberPlan) und dann in
+// Wickel- und Fahnen-Bauform gleich gezeichnet (drawCableNumber).
+const CABLE_STACK_MIN_MM = 15;
+const CAP_HEIGHT = 0.72; // Versalhöhe der Helvetica im Verhältnis zur Schriftgröße
+
+function textWidthPt(doc, text, font, size) {
+  doc.font(font).fontSize(size);
+  return doc.widthOfString(text);
+}
+
+function cableNumberPlan(doc, item, tapeWidthMm) {
+  const hPt = mmToPt(tapeWidthMm);
+  const text = item.label || "";
+  const maxW = hPt * 4;
+  if (!text) {
+    const nrSize = fitFontSize(doc, item.nr, maxW, { maxSize: hPt * 0.62, minSize: 5 });
+    return { mode: "only", nrSize, textSize: 0, widthPt: textWidthPt(doc, item.nr, "Helvetica-Bold", nrSize) };
+  }
+  if (tapeWidthMm >= CABLE_STACK_MIN_MM) {
+    const nrSize = fitFontSize(doc, item.nr, maxW, { maxSize: hPt * 0.46, minSize: 5 });
+    const textSize = fitFontSize(doc, text, maxW, { maxSize: hPt * 0.22, minSize: 5, font: "Helvetica" });
+    const widthPt = Math.max(textWidthPt(doc, item.nr, "Helvetica-Bold", nrSize), textWidthPt(doc, text, "Helvetica", textSize));
+    return { mode: "stacked", nrSize, textSize, widthPt };
+  }
+  const nrSize = fitFontSize(doc, item.nr, maxW, { maxSize: hPt * 0.62, minSize: 5 });
+  const textSize = fitFontSize(doc, text, maxW, { maxSize: hPt * 0.36, minSize: 5, font: "Helvetica" });
+  const gapPt = nrSize * 0.6;
+  const widthPt = textWidthPt(doc, item.nr, "Helvetica-Bold", nrSize) + gapPt + textWidthPt(doc, text, "Helvetica", textSize);
+  return { mode: "inline", nrSize, textSize, gapPt, widthPt };
+}
+
+// Zeichnet Nummer (und Text) in der Spanne [x, x + w], waagerecht und senkrecht mittig im Band der Höhe h.
+// Die Grundlinie wird selbst gesetzt, damit unterschiedlich große Schriften in einer Zeile auf einer Linie stehen.
+function drawCableNumber(doc, plan, item, x, y, w, h) {
+  const text = item.label || "";
+  const black = "#000";
+  // yy ist die Grundlinie. PDFKit setzt Text von der Oberkante der Zeile aus und beginnt eine neue Seite,
+  // wenn die Zeile unten übersteht — bei einem 12-mm-Band mit großer Nummer wäre das schon die Zeilenhöhe
+  // unter der Grundlinie. Der untere Rand wird deshalb für diesen Aufruf aufgehoben (die Schrift selbst liegt im Band).
+  const base = (yy, size, font, str, xx, ww, align) => {
+    doc.font(font).fontSize(size).fillColor(black);
+    const top = yy - (doc._font.ascender / 1000) * size;
+    const saved = doc.page.margins.bottom;
+    doc.page.margins.bottom = -size * 2;
+    doc.text(str, xx, top, { width: ww, align, lineBreak: false });
+    doc.page.margins.bottom = saved;
+  };
+  if (plan.mode === "only") {
+    base(y + h / 2 + (plan.nrSize * CAP_HEIGHT) / 2, plan.nrSize, "Helvetica-Bold", item.nr, x, w, "center");
+  } else if (plan.mode === "stacked") {
+    const gap = h * 0.06;
+    const block = plan.nrSize * CAP_HEIGHT + gap + plan.textSize * CAP_HEIGHT;
+    const top = y + (h - block) / 2;
+    const nrBase = top + plan.nrSize * CAP_HEIGHT;
+    base(nrBase, plan.nrSize, "Helvetica-Bold", item.nr, x, w, "center");
+    base(nrBase + gap + plan.textSize * CAP_HEIGHT, plan.textSize, "Helvetica", text, x, w, "center");
+  } else {
+    const line = y + h / 2 + (plan.nrSize * CAP_HEIGHT) / 2;
+    const nrW = textWidthPt(doc, item.nr, "Helvetica-Bold", plan.nrSize);
+    const startX = x + (w - plan.widthPt) / 2;
+    base(line, plan.nrSize, "Helvetica-Bold", item.nr, startX, nrW + 2, "left");
+    base(line, plan.textSize, "Helvetica", text, startX + nrW + plan.gapPt, plan.widthPt - nrW - plan.gapPt + 2, "left");
+  }
+}
+
+function cableNumberLayout(doc, item, tapeWidthMm) {
+  const plan = cableNumberPlan(doc, item, tapeWidthMm);
+  const widthMm = (plan.widthPt / 72) * 25.4;
+  if (item.layout === "flag") {
+    const wrapLenMm = Math.max(tapeWidthMm * 1.2, 10);
+    const flagLenMm = widthMm + tapeWidthMm * 0.6;
+    return { plan, wrapLenMm, flagLenMm, totalMm: wrapLenMm + 2 * flagLenMm };
+  }
+  const segmentMm = widthMm + CABLE_WRAP_GAP_MM;
+  return { plan, segmentMm, totalMm: Math.max(segmentMm * CABLE_WRAP_REPEATS, tapeWidthMm * 4) };
+}
+
 function measureCableLengthMm(doc, item, tapeWidthMm) {
+  if (item.nr) return cableNumberLayout(doc, item, tapeWidthMm).totalMm;
   return item.layout === "flag" ? cableFlagPlan(doc, item.label, tapeWidthMm).totalMm : cableWrapPlan(doc, item.label, tapeWidthMm).totalMm;
 }
 
 function renderCable(doc, x, y, w, h, item, opts = {}) {
   const tapeWidthMm = (h / 72) * 25.4;
   const foldLineColor = opts.blackWhite ? "#000" : "#999";
+  if (item.nr) {
+    const lay = cableNumberLayout(doc, item, tapeWidthMm);
+    if (item.layout === "flag") {
+      const wrapLenPt = mmToPt(lay.wrapLenMm);
+      const flagLenPt = mmToPt(lay.flagLenMm);
+      [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
+        doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(foldLineColor).lineWidth(0.5).stroke().undash().restore();
+      });
+      drawCableNumber(doc, lay.plan, item, x + wrapLenPt, y, flagLenPt, h);
+      drawCableNumber(doc, lay.plan, item, x + wrapLenPt + flagLenPt, y, flagLenPt, h);
+    } else {
+      const segmentPt = mmToPt(lay.segmentMm);
+      for (let cx = x; cx < x + w - 1; cx += segmentPt) drawCableNumber(doc, lay.plan, item, cx, y, segmentPt, h);
+    }
+    return;
+  }
   if (item.layout === "flag") {
     const { wrapLenMm, flagLenMm, fontSize } = cableFlagPlan(doc, item.label, tapeWidthMm);
     const wrapLenPt = mmToPt(wrapLenMm);
@@ -248,7 +345,33 @@ function renderCable(doc, x, y, w, h, item, opts = {}) {
 // --- Patchfeld-Streifen -------------------------------------------------------
 // One continuous band, one page, `ports.length` numbered slots — not entry-per-page like the
 // other tape types, so it gets its own render function rather than reusing renderTapePdf.
-function renderPatchStripPdf(format, ports, spacingMm) {
+// Eigene Aufdrucke (Dosennummern u. ä.): eine Schriftgröße für den ganzen Streifen, nämlich die, in
+// der der längste Text noch in seinen Portabstand passt — unterschiedlich große Zahlen nebeneinander
+// sähen am Patchfeld unruhig aus. Unter PATCH_MIN_FONT_PT wird nicht verkleinert (das liest am Schrank
+// keiner mehr); dann sagt fitPatchLabels, welcher Portabstand mindestens nötig wäre.
+const PATCH_MIN_FONT_PT = 6;
+const PATCH_SLOT_FILL = 0.9;
+
+function fitPatchLabels(format, ports, spacingMm) {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  const slotPt = mmToPt(spacingMm);
+  const maxSize = Math.max(mmToPt(format.tapeWidth) * 0.5, PATCH_MIN_FONT_PT);
+  let longest = "";
+  let longestW = 0;
+  ports.forEach((p) => {
+    doc.font("Helvetica-Bold").fontSize(PATCH_MIN_FONT_PT);
+    const w = doc.widthOfString(p);
+    if (w > longestW) { longestW = w; longest = p; }
+  });
+  const neededMm = Math.ceil(((longestW / PATCH_SLOT_FILL / 72) * 25.4) * 2) / 2; // auf 0,5 mm aufrunden
+  if (!longest) return { fontSize: maxSize, fits: true, neededSpacingMm: 0, longest };
+  const fontSize = fitFontSize(doc, longest, slotPt * PATCH_SLOT_FILL, { maxSize, minSize: PATCH_MIN_FONT_PT });
+  doc.font("Helvetica-Bold").fontSize(fontSize);
+  const fits = doc.widthOfString(longest) <= slotPt * PATCH_SLOT_FILL + 0.01;
+  return { fontSize, fits, neededSpacingMm: neededMm, longest };
+}
+
+function renderPatchStripPdf(format, ports, spacingMm, { fontSize: fixedSize } = {}) {
   const widthPt = mmToPt(ports.length * spacingMm);
   const heightPt = mmToPt(format.tapeWidth);
   const doc = withPageCount(new PDFDocument({ size: [widthPt, heightPt], margin: 0, autoFirstPage: false }));
@@ -257,7 +380,7 @@ function renderPatchStripPdf(format, ports, spacingMm) {
   ports.forEach((port, i) => {
     const slotX = i * slotPt;
     if (i > 0) doc.moveTo(slotX, 0).lineTo(slotX, heightPt).strokeColor("#ccc").lineWidth(0.5).stroke();
-    const fontSize = fitFontSize(doc, port, slotPt * 0.85, { maxSize: Math.max(format.tapeWidth * 0.55, 6), minSize: 5 });
+    const fontSize = fixedSize || fitFontSize(doc, port, slotPt * 0.85, { maxSize: Math.max(format.tapeWidth * 0.55, 6), minSize: 5 });
     doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
     doc.text(port, slotX, (heightPt - fontSize) / 2, { width: slotPt, align: "center", lineBreak: false });
   });
@@ -277,4 +400,6 @@ module.exports = {
   measureCableLengthMm,
   renderCable,
   renderPatchStripPdf,
+  fitPatchLabels,
+  PATCH_MIN_FONT_PT,
 };

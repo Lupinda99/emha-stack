@@ -1,13 +1,15 @@
 const { parse } = require("csv-parse/sync");
 
-const MAX_ENTRIES = 200;
+// Tausend: Kabel und Dosen dürfen so viele Zeilen haben (lib/labelEntries.js MAX_ENTRIES_LONG); die
+// Oberfläche kürzt je Art auf deren Grenze und sagt es.
+const MAX_ENTRIES = 1000;
 const MAX_FIELD_LEN = 120;
 
 // Words that plausibly label a column across every label type's field set — used only to decide
 // whether row 0 is a header to strip, not to map columns (that's left to the user, since the same
 // word can mean different things per type and column ORDER varies per export).
 const HEADER_WORDS =
-  /^(titel|title|name|bezeichnung|zusatz|subtitle|ssid|passwort|password|url|inventarnummer|seriennummer|ger[äa]t|hostname|ip|ip-adresse|code|von|nach|dose|dosen-nr|raum|patchport|firma|company|telefon|phone|e-?mail)$/i;
+  /^(titel|title|name|bezeichnung|zusatz|subtitle|ssid|passwort|password|url|inventarnummer|seriennummer|ger[äa]t|hostname|ip|ip-adresse|code|von|nach|nr|nr\.|nummer|kabelnummer|dose|dosen-nr|raum|patchport|firma|company|telefon|phone|e-?mail)$/i;
 
 // Parses a label-import CSV into {headers, rows, totalRows, truncated}: `headers` is the trimmed
 // first row if it looks like column labels (else null, meaning "no header, use positional column

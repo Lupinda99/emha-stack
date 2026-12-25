@@ -40,6 +40,7 @@ const {
   renderSinglePdf,
   renderTapePdf,
   renderPatchStripPdf,
+  fitPatchLabels,
   measureTapeLengthMm,
   measureTextLengthMm,
   measureCableLengthMm,
@@ -159,6 +160,17 @@ app.get("/api/doku/devices", async (req, res) => {
   res.json(await dokuProxy.devices(centralId));
 });
 
+// Kabel, Dosen und Patchfelder eines Kunden für die Etiketten (lib/doku-proxy.js cabling): dieselbe
+// Rechteprüfung wie bei den Geräten, dieselben Antwortarten (noAccess, available, notFound).
+app.get("/api/doku/cabling", async (req, res) => {
+  const centralId = String(req.query.customerId || "").trim();
+  if (!centralId) return res.status(400).json({ error: "customerId fehlt" });
+  if (!mayUseDoku(headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean))) {
+    return res.json({ racks: [], cables: [], outlets: [], panels: [], available: false, noAccess: true });
+  }
+  res.json(await dokuProxy.cabling(centralId));
+});
+
 // Just the fields the format picker needs to render itself — the full geometry (margins, pitch)
 // stays server-side, the client only ever passes a formatId back.
 app.get("/api/formats", (req, res) => {
@@ -244,7 +256,8 @@ async function resolveEntriesAndRenderer(req, format) {
       err.status = 400;
       throw err;
     }
-    const entries = buildCableEntries(req.body.entries);
+    // Stück je Kabel (1 oder 2 = beide Enden) und "nur die Nummer" gelten für den ganzen Druck.
+    const entries = buildCableEntries(req.body.entries, { copies: req.body.cableCopies, onlyNumber: req.body.cableOnlyNumber === true });
     return {
       entries,
       renderItem: (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item, renderOpts),
@@ -428,8 +441,22 @@ app.post("/api/labels/patch-pdf", (req, res) => {
   if (!format || format.kind !== "tape") {
     return res.status(400).json({ error: "Patchfeld-Streifen benötigen ein Endlosband-Format" });
   }
-  const { ports, spacingMm } = buildPatchPorts(req.body);
-  const doc = renderPatchStripPdf(format, ports, spacingMm);
+  const { ports, spacingMm, custom } = buildPatchPorts(req.body);
+  // Eigene Aufdrucke: eine gemeinsame Schriftgröße; passt der längste Text nicht in den Portabstand,
+  // wird nicht gedruckt, sondern gesagt, was nötig wäre (kürzere Texte oder mehr Abstand).
+  let fontSize;
+  if (custom) {
+    if (!ports.some(Boolean)) return res.status(400).json({ error: "Keine Aufdrucke angegeben." });
+    const fit = fitPatchLabels(format, ports, spacingMm);
+    if (!fit.fits) {
+      const mm = (n) => String(n).replace(".", ",");
+      return res.status(400).json({
+        error: `Der Aufdruck „${fit.longest}“ passt nicht in ${mm(spacingMm)} mm Portabstand. Nötig sind mindestens ${mm(fit.neededSpacingMm)} mm oder ein kürzerer Text.`,
+      });
+    }
+    fontSize = fit.fontSize;
+  }
+  const doc = renderPatchStripPdf(format, ports, spacingMm, { fontSize });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", 'attachment; filename="patchfeld.pdf"');
   doc.pipe(res);

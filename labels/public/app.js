@@ -67,6 +67,21 @@ const dokuDeviceAll = document.getElementById("doku-device-all");
 const dokuDeviceRows = document.getElementById("doku-device-rows");
 const dokuImportApplyBtn = document.getElementById("doku-import-apply-btn");
 const dokuImportCancelBtn = document.getElementById("doku-import-cancel-btn");
+const dokuRackSelect = document.getElementById("doku-rack-select");
+const dokuSearch = document.getElementById("doku-search");
+const dokuNoneBtn = document.getElementById("doku-none-btn");
+const dokuAllWrap = document.getElementById("doku-all-wrap");
+const dokuCableFilters = document.getElementById("doku-cable-filters");
+const dokuOnlyNumbered = document.getElementById("doku-only-numbered");
+const dokuOnlyPlanned = document.getElementById("doku-only-planned");
+// Kabel-Etikett: Optionen für den ganzen Druck. Patchfeld-Streifen: eigene Aufdrucke je Port.
+const cableOptions = document.getElementById("cable-options");
+const cableCopiesSelect = document.getElementById("cable-copies");
+const cableOnlyNumberCheck = document.getElementById("cable-only-number");
+const patchCustomCheck = document.getElementById("patch-custom");
+const patchCustomFields = document.getElementById("patch-custom-fields");
+const patchLabelsInput = document.getElementById("patch-labels");
+const patchLabelsCount = document.getElementById("patch-labels-count");
 
 // Gruppiert (statt einer flachen Reiterleiste) — bei 11 Arten würden Reiter auf 375px Breite
 // mehrzeilig umbrechen oder abgeschnitten werden, ein <select> skaliert dafür sauber.
@@ -140,14 +155,18 @@ const TYPE_FIELDS = {
     { key: "beschreibung", label: "Beschreibung", required: false },
   ],
   cable: [
+    { key: "nr", label: "Nr.", required: false },
     { key: "von", label: "Von", required: false },
     { key: "nach", label: "Nach", required: false },
   ],
 };
 
-// Client-side safety cap matching the server's MAX_ENTRIES — kept in sync manually since this is
-// the only place on the client that needs to know it (series generator, CSV import row count).
-const MAX_CLIENT_ROWS = 200;
+// Client-side safety cap matching the server's MAX_ENTRIES (lib/labelEntries.js maxEntriesFor) —
+// kept in sync manually since this is the only place on the client that needs to know it (series
+// generator, CSV import row count, Übernahme aus der Dokumentation). Kabel und Dosen: 1000.
+function maxRowsFor(type) {
+  return type === "cable" || type === "socket" ? 1000 : 200;
+}
 
 function primaryFieldFor(type) {
   const fields = TYPE_FIELDS[type] || [];
@@ -209,6 +228,7 @@ const FIELD_LABELS = {
   "f-raum": "Raum",
   "f-code": "Code",
   "f-beschreibung": "Beschreibung",
+  "f-nr": "Nr.",
   "f-von": "Von",
   "f-nach": "Nach",
   "f-layout": "Layout",
@@ -307,6 +327,7 @@ function fieldRowHtml(type) {
   }
   if (type === "cable") {
     return `
+      <input type="text" class="f-nr" placeholder="Nr." maxlength="20">
       <input type="text" class="f-von" placeholder="Von">
       <input type="text" class="f-nach" placeholder="Nach (optional)">
       <select class="f-layout">
@@ -401,13 +422,15 @@ function renderRowsHeader() {
   rowsHeader.dataset.type = labelType;
   // WLAN: die Verschlüsselungsauswahl hat keine Überschrift, nimmt aber eine Spalte ein — eine leere
   // Spalte hält „Passwort" über dem Passwortfeld.
-  rowsHeader.innerHTML = fields.map((f) => `<span>${escapeHtml(f.label)}</span>`).join("") + (labelType === "wifi" ? "<span></span>" : "");
+  // Kabel: die Auswahl der Bauform bekommt eine eigene Überschrift, damit Kopf und Zeilen gleich viele Spalten haben.
+  rowsHeader.innerHTML = fields.map((f) => `<span>${escapeHtml(f.label)}</span>`).join("") + (labelType === "wifi" ? "<span></span>" : labelType === "cable" ? "<span>Form</span>" : "");
 }
 
 function onTypeChanged() {
   const isPatch = labelType === "patch";
   rowsWrap.classList.toggle("hidden", isPatch);
   patchFields.classList.toggle("hidden", !isPatch);
+  cableOptions.classList.toggle("hidden", labelType !== "cable");
   csvImportWrap.classList.toggle("hidden", isPatch);
   seriesPanel.classList.add("hidden");
   csvMapping.classList.add("hidden");
@@ -422,6 +445,7 @@ function onTypeChanged() {
   formStatus.textContent = "";
   refilterFormatsForType();
   updateCodetypeUi();
+  refreshDokuPanelForType();
 }
 
 typeSelect.addEventListener("change", () => {
@@ -489,6 +513,7 @@ function readRow(row) {
   }
   if (labelType === "cable") {
     return {
+      nr: row.querySelector(".f-nr").value.trim(),
       von: row.querySelector(".f-von").value.trim(),
       nach: row.querySelector(".f-nach").value.trim(),
       layout: row.querySelector(".f-layout").value,
@@ -531,8 +556,8 @@ function updateSeriesPreview() {
     seriesPreview.textContent = "Ungültiger Bereich (Ende muss ≥ Start sein).";
     return;
   }
-  if (plan.count > MAX_CLIENT_ROWS) {
-    seriesPreview.textContent = `Zu viele Zeilen (${plan.count}) — maximal ${MAX_CLIENT_ROWS}.`;
+  if (plan.count > maxRowsFor(labelType)) {
+    seriesPreview.textContent = `Zu viele Zeilen (${plan.count}) — maximal ${maxRowsFor(labelType)}.`;
     return;
   }
   const first = plan.prefix + formatSeriesNumber(plan.start, plan.padding);
@@ -556,8 +581,8 @@ seriesApplyBtn.addEventListener("click", () => {
     formStatus.textContent = "Ungültiger Nummernkreis.";
     return;
   }
-  if (plan.count > MAX_CLIENT_ROWS) {
-    formStatus.textContent = `Maximal ${MAX_CLIENT_ROWS} Zeilen auf einmal.`;
+  if (plan.count > maxRowsFor(labelType)) {
+    formStatus.textContent = `Maximal ${maxRowsFor(labelType)} Zeilen auf einmal.`;
     return;
   }
   rowsEl.innerHTML = "";
@@ -590,10 +615,12 @@ csvFile.addEventListener("change", async () => {
     const data = await labelsJson("/api/labels/parse-csv", { method: "POST", body: fd });
     csvParsed = data;
     renderCsvMapping();
-    // A7-Audit ("ehrliche Mengenmeldung"): eine CSV mit mehr als 200 Datenzeilen wurde bisher
-    // stillschweigend auf 200 gekürzt — die Meldung nennt jetzt beide Zahlen.
-    formStatus.textContent = data.truncated
-      ? `${data.rows.length} von ${data.totalRows} Zeilen übernommen — mehr als 200 werden nicht auf einmal verarbeitet. Bitte in mehreren Durchgängen importieren. Spalten unten zuordnen.`
+    // A7-Audit ("ehrliche Mengenmeldung"): eine CSV mit mehr Datenzeilen, als diese Art auf einmal
+    // verarbeitet (200, bei Kabeln und Dosen 1000), wurde bisher stillschweigend gekürzt — die
+    // Meldung nennt jetzt beide Zahlen.
+    const max = maxRowsFor(labelType);
+    formStatus.textContent = data.truncated || data.rows.length > max
+      ? `${Math.min(data.rows.length, max)} von ${data.totalRows} Zeilen übernommen — mehr als ${max} werden bei dieser Art nicht auf einmal verarbeitet. Bitte in mehreren Durchgängen importieren. Spalten unten zuordnen.`
       : `${data.rows.length} Zeile(n) gelesen — Spalten unten zuordnen.`;
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
@@ -604,12 +631,16 @@ csvFile.addEventListener("change", async () => {
 // Best-effort default mapping: match a header's text to a field's key/label, else (no header, or
 // no match) fall back to positional order — a header-less export is common enough that position
 // is the only signal left in that case.
+// Spaltenüberschriften, die eine Art anders nennt als das Feld heißt (Kabel: „Nummer“/„Kabelnummer“ für „Nr.“).
+const CSV_HEADER_ALIASES = { nr: ["nr", "nr.", "nummer", "kabelnummer", "kabel-nr.", "kabel-nr"] };
 function guessCsvMapping(fields, headers, columnCount) {
   const used = new Set();
   const mapping = [];
   for (let i = 0; i < columnCount; i++) {
     const header = headers ? String(headers[i] || "").trim().toLowerCase() : "";
-    let match = fields.find((f) => !used.has(f.key) && (f.key.toLowerCase() === header || f.label.toLowerCase() === header));
+    let match = fields.find(
+      (f) => !used.has(f.key) && (f.key.toLowerCase() === header || f.label.toLowerCase() === header || (CSV_HEADER_ALIASES[f.key] || []).includes(header))
+    );
     if (!match && !headers && fields[i] && !used.has(fields[i].key)) match = fields[i];
     if (match) used.add(match.key);
     mapping.push(match ? match.key : "");
@@ -655,17 +686,17 @@ csvApplyBtn.addEventListener("click", () => {
   const requiredKeys = fields.filter((f) => f.required).map((f) => f.key);
   const imported = [];
   const errors = [];
-  csvParsed.rows.slice(0, MAX_CLIENT_ROWS).forEach((row, i) => {
+  csvParsed.rows.slice(0, maxRowsFor(labelType)).forEach((row, i) => {
     const values = {};
     colToField.forEach((key, col) => {
       if (key) values[key] = row[col] || "";
     });
     const missing = requiredKeys.filter((k) => !values[k]);
-    // Cable has no single required field — either "von" or "nach" is enough.
-    const cableOk = labelType !== "cable" || !!(values.von || values.nach);
+    // Cable has no single required field — a number, "von" or "nach" is enough.
+    const cableOk = labelType !== "cable" || !!(values.nr || values.von || values.nach);
     if (missing.length > 0 || !cableOk) {
       const reason = !cableOk
-        ? "„Von“ oder „Nach“ erforderlich"
+        ? "„Nr.“, „Von“ oder „Nach“ erforderlich"
         : missing.map((k) => `„${(fields.find((f) => f.key === k) || {}).label}“`).join(", ") + " fehlt";
       errors.push(`Zeile ${i + 1}: ${reason}`);
       return;
@@ -691,6 +722,32 @@ csvApplyBtn.addEventListener("click", () => {
   if (errors.length === 0) csvMapping.classList.add("hidden"); // keep it open on partial success so the errors stay visible
   formStatus.textContent = `${imported.length} Zeile(n) übernommen${errors.length ? `, ${errors.length} übersprungen` : ""}.`;
 });
+
+// --- Patchfeld-Streifen: eigene Aufdrucke je Port ----------------------------
+// Eine Zeile je Port; ein Aufdruck hat höchstens 20 Zeichen, ein Streifen höchstens 96 Ports (wie der Server).
+const PATCH_MAX_PORTS = 96;
+const PATCH_MAX_LABEL = 20;
+function patchLabelLines() {
+  const lines = patchLabelsInput.value.replace(/\r/g, "").split("\n").map((l) => l.trim());
+  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+function updatePatchCustomUi() {
+  const custom = patchCustomCheck.checked;
+  patchCustomFields.classList.toggle("hidden", !custom);
+  patchFields.querySelectorAll(".patch-number-only").forEach((el) => el.classList.toggle("hidden", custom));
+  const lines = patchLabelLines();
+  const tooLong = lines.filter((l) => l.length > PATCH_MAX_LABEL).length;
+  const over = lines.length > PATCH_MAX_PORTS;
+  const parts = [lines.length === 1 ? "1 Anschluss" : `${lines.length} Anschlüsse`];
+  if (over) parts.push(`Zu viele Zeilen: höchstens ${PATCH_MAX_PORTS}.`);
+  if (tooLong) parts.push(`${tooLong} ${tooLong === 1 ? "Zeile ist" : "Zeilen sind"} länger als ${PATCH_MAX_LABEL} Zeichen und ${tooLong === 1 ? "wird" : "werden"} gekürzt.`);
+  patchLabelsCount.textContent = parts.join(" ");
+  patchLabelsCount.classList.toggle("field-error", over);
+  patchLabelsCount.classList.toggle("hint", !over);
+}
+patchCustomCheck.addEventListener("change", updatePatchCustomUi);
+patchLabelsInput.addEventListener("input", updatePatchCustomUi);
 
 // --- Bogen-/Band-/Rollenformate --------------------------------------------
 const KIND_LABELS = { sheet: "Bogen", tape: "Endlosband", single: "Einzeletikett (Rolle)" };
@@ -800,7 +857,7 @@ function filenameFromResponse(res, fallback) {
   return match ? match[1] : fallback;
 }
 
-async function downloadFile(res, fallbackFilename) {
+async function downloadFile(res, fallbackFilename, rowsSent) {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw friendlyFetchError.httpError(res, data);
@@ -824,9 +881,11 @@ async function downloadFile(res, fallbackFilename) {
   ].filter(Boolean).join(" · ");
   pdfResult.classList.remove("hidden");
   pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-Viewer in jedem Chrome (Policy "immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
+  // Mit „2 Stück je Kabel“ ist die Etikettenzahl ein Vielfaches der Zeilen: die Meldung zählt deshalb Zeilen, soweit bekannt.
+  const rows = Number.isFinite(rowsSent) && rowsSent > 0 ? rowsSent : count + skipped;
   formStatus.textContent =
     Number.isFinite(skipped) && skipped > 0
-      ? `${filename} heruntergeladen — ${count} von ${count + skipped} Zeilen verarbeitet, ${skipped} übersprungen (Limit oder ungültige Angaben). Bitte prüfen oder aufteilen.`
+      ? `${filename} heruntergeladen — ${rows - skipped} von ${rows} Zeilen verarbeitet, ${skipped} übersprungen (Limit oder ungültige Angaben). Bitte prüfen oder aufteilen.`
       : `${filename} heruntergeladen.`;
 }
 
@@ -841,6 +900,16 @@ generateBtn.addEventListener("click", async () => {
   pdfResult.classList.add("hidden");
   try {
     if (labelType === "patch") {
+      const custom = patchCustomCheck.checked;
+      const labels = custom ? patchLabelLines() : null;
+      if (custom && labels.length === 0) {
+        formStatus.textContent = "Bitte mindestens einen Aufdruck eintragen.";
+        return;
+      }
+      if (custom && labels.length > PATCH_MAX_PORTS) {
+        formStatus.textContent = `Maximal ${PATCH_MAX_PORTS} Zeilen: ein Patchfeld-Streifen trägt höchstens ${PATCH_MAX_PORTS} Anschlüsse.`;
+        return;
+      }
       await downloadFile(
         await labelsFetch("/api/labels/patch-pdf", {
           method: "POST",
@@ -851,6 +920,7 @@ generateBtn.addEventListener("click", async () => {
             portStart: document.getElementById("patch-start").value,
             portCount: document.getElementById("patch-count").value,
             spacingMm: document.getElementById("patch-spacing").value,
+            ...(custom ? { labels } : {}),
           }),
         }),
         "patchfeld.pdf"
@@ -858,7 +928,11 @@ generateBtn.addEventListener("click", async () => {
     } else {
       // Ganz leere Zeilen werden gar nicht erst geschickt (der Server zählte sie sonst als „übersprungen“).
       const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow)
-        .filter((e) => !Object.entries(e).every(([k, v]) => typeof v !== "string" || v === "" || k === "encryption"));
+        .filter((e) => !Object.entries(e).every(([k, v]) => typeof v !== "string" || v === "" || k === "encryption" || k === "layout"));
+      if (entries.length > maxRowsFor(labelType)) {
+        formStatus.textContent = `Maximal ${maxRowsFor(labelType)} Zeilen auf einmal — bitte in mehreren Durchgängen erzeugen.`;
+        return;
+      }
       if (entries.length === 0) {
         formStatus.textContent = "Bitte mindestens eine Zeile ausfüllen.";
         return;
@@ -880,11 +954,13 @@ generateBtn.addEventListener("click", async () => {
         templateId: activeTemplateId || undefined,
         customerName: customerName || undefined,
         customerCentralId: centralIdForCustomerName(customerName) || undefined,
+        ...(labelType === "cable" ? { cableCopies: Number(cableCopiesSelect.value) === 2 ? 2 : 1, cableOnlyNumber: cableOnlyNumberCheck.checked } : {}),
       };
       if (outputFormat === "pdf") {
         await downloadFile(
           await labelsFetch("/api/labels/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-          "labels.pdf"
+          "labels.pdf",
+          entries.length
         );
       } else {
         await downloadFile(
@@ -893,7 +969,8 @@ generateBtn.addEventListener("click", async () => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ...body, outputFormat }),
           }),
-          outputFormat === "zpl" ? "labels.zpl" : "label.png"
+          outputFormat === "zpl" ? "labels.zpl" : "label.png",
+          entries.length
         );
       }
       addRecent(labelType, entries);
@@ -920,6 +997,9 @@ function getRecent() {
   }
 }
 function addRecent(type, entries) {
+  // Große Stapel (aus der Dokumentation übernommene Schränke) kommen von dort jederzeit wieder; sie
+  // würden den Browser-Speicher füllen und ihn für die kleinen Einträge unbrauchbar machen.
+  if (entries.length > 200) return;
   try {
     const sanitized = entries.map((e) => (type === "wifi" ? { ...e, password: "" } : e));
     const list = getRecent();
@@ -943,6 +1023,7 @@ function recentSummary(entry) {
     first.hostname ||
     first.doseNr ||
     first.code ||
+    first.nr ||
     first.von ||
     first.nach ||
     "(leer)";
@@ -972,6 +1053,7 @@ function renderRecent() {
       rowsWrap.classList.remove("hidden");
       patchFields.classList.add("hidden");
       csvImportWrap.classList.remove("hidden");
+      cableOptions.classList.toggle("hidden", labelType !== "cable");
       seriesPanel.classList.add("hidden");
       csvMapping.classList.add("hidden");
       csvParsed = null;
@@ -1121,14 +1203,33 @@ function applyUrlCustomer() {
 }
 
 // --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
-// Nur für die Etiketten-Arten sinnvoll, die ein Gerät aus doku tragen können: Asset-Tag (Titel +
-// Inventarnummer/Seriennummer als Code), Seriennummer, Gerätename (Text-Etikett) und URL (Titel +
-// Deep-Link als Code). Für die übrigen Arten (WLAN, Kontakt, Netzwerkdose, Regal-/Lagerplatz,
-// Kabel, Patchfeld) hat doku kein passendes Feld — der Knopf warnt dort statt eine leere Liste zu
-// öffnen.
-const DOKU_IMPORT_TYPES = new Set(["asset", "serial", "device", "url"]);
+// Geräte: Asset-Tag (Titel + Inventarnummer/Seriennummer als Code), Seriennummer, Gerätename
+// (Text-Etikett) und URL (Titel + Deep-Link als Code). Verkabelung (seit 2026-12-25): Kabel-Etikett
+// (mit Nummer und beiden Enden), Netzwerkdose und Patchfeld-Streifen aus den Schränken. Für die
+// übrigen Arten (WLAN, Kontakt, Regal-/Lagerplatz) hat doku kein passendes Feld — der Knopf stellt
+// dort auf „Gerätename“ um, statt eine leere Liste zu öffnen.
+const DOKU_IMPORT_TYPES = new Set(["asset", "serial", "device", "url", "cable", "socket", "patch"]);
+// Kabel, Dosen und Patchfeld kommen aus der Verkabelung (GET /api/doku/cabling), nicht aus der Geräteliste.
+// Die Adresse von doku nennt sie `art=kabel|dosen|patchfeld`.
+const DOKU_CABLING_TYPES = new Set(["cable", "socket", "patch"]);
+const DOKU_ART_TO_TYPE = { kabel: "cable", dosen: "socket", patchfeld: "patch" };
+const DOKU_TYPE_TO_ART = { cable: "kabel", socket: "dosen", patch: "patchfeld" };
+// Namen für die Meldungen je Art.
+const DOKU_ART_WORDS = { cable: ["Kabel", "Kabel"], socket: ["Dose", "Dosen"], patch: ["Patchfeld", "Patchfelder"] };
 
 let dokuLoadedDevices = [];
+let dokuDevicePreselect = null; // Geräteschlüssel aus der Adresse: nur diese sind zu Beginn angekreuzt
+// Verkabelung des gewählten Kunden (nur für Kabel, Dosen, Patchfeld) und was davon gerade ausgewählt ist.
+let dokuCabling = null; // { racks, cables, outlets, panels } des Kunden dokuCablingCustomer
+let dokuCablingCustomer = "";
+let dokuRackFilter = null; // null = alle Schränke, sonst Set der Schrank-IDs
+const dokuChecked = new Map(); // Schlüssel (art:id) -> angekreuzt; was nicht drinsteht, gilt als angekreuzt
+let dokuPanelChoice = null; // Patchfeld: ID des gewählten Patchfelds
+let dokuLoadToken = 0; // verwirft Antworten, die eintreffen, nachdem schon ein anderer Kunde oder eine andere Art gewählt wurde
+
+function dokuIsCabling() {
+  return DOKU_CABLING_TYPES.has(labelType);
+}
 
 // Live-Befund 9 (Geräteakte, Paket T2 2026-09-24): doku übergibt seit der Geräteakte Schlüssel
 // (`g<id>`/`r<id>`, eindeutig über general_devices UND devices), nicht mehr die nackte id — die
@@ -1143,6 +1244,9 @@ function normalizeDokuDeviceKey(value) {
   return v;
 }
 
+// `?doku=<zentrale Kunden-ID>` plus entweder `devices=<Schlüssel,…>` (Geräte) oder `art=kabel|dosen|patchfeld`
+// und `schrank=<Kennung,…>` (leer = alle). Was nicht lesbar ist, kommt als Hinweistext mit zurück
+// (`hints`) statt still zu verschwinden; Kennungen sind positive ganze Zahlen, höchstens 50.
 function dokuParamsFromUrl() {
   try {
     const params = new URLSearchParams(location.search);
@@ -1152,51 +1256,125 @@ function dokuParamsFromUrl() {
     const deviceIds = devicesParam
       ? devicesParam.split(",").map((s) => s.trim()).filter(Boolean)
       : null;
-    return { centralId, deviceIds };
+    const hints = [];
+    let type = null;
+    const artParam = (params.get("art") || "").trim();
+    if (artParam) {
+      type = DOKU_ART_TO_TYPE[artParam.toLowerCase()] || null;
+      if (!type) hints.push(`Die Art „${artParam.slice(0, 30)}“ in der Adresse gibt es nicht — es geht um Geräte.`);
+    }
+    let rackIds = null;
+    const rackParam = (params.get("schrank") || "").trim();
+    if (type && rackParam) {
+      const parts = rackParam.split(",").map((x) => x.trim()).filter(Boolean);
+      rackIds = [...new Set(parts.filter((x) => /^[1-9][0-9]{0,9}$/.test(x)).map(Number))].slice(0, 50);
+      const bad = parts.filter((x) => !/^[1-9][0-9]{0,9}$/.test(x));
+      if (bad.length) hints.push(`Schrank-Angabe „${bad.slice(0, 3).join(", ").slice(0, 40)}“ in der Adresse ist ungültig und wird ignoriert.`);
+      if (!rackIds.length) rackIds = null;
+    }
+    return { centralId, deviceIds, type, rackIds, hints, fromUrl: true };
   } catch {
     return null;
   }
 }
 
-function populateDokuCustomerSelect() {
-  const current = dokuCustomerSelect.value;
+// Nach dem Übernehmen der Adresse: doku, devices, art und schrank raus (replaceState, kein neuer
+// Verlaufseintrag), damit ein Neuladen die Auswahl nicht noch einmal über das Gewählte legt. `customer`
+// und alles andere bleibt. Dieselbe Idee wie shared/handoff.js consume(), das nur seine eigenen Felder kennt.
+function consumeDokuUrlParams() {
+  try {
+    const params = new URLSearchParams(location.search);
+    let changed = false;
+    for (const key of ["doku", "devices", "art", "schrank"]) {
+      if (params.has(key)) {
+        params.delete(key);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const qs = params.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash);
+  } catch {
+    // Adresse nicht änderbar (sehr alte Browser, Vorschau): ein späteres Neuladen wendet sie eben noch einmal an.
+  }
+}
+
+function populateDokuCustomerSelect(extraId) {
+  const current = dokuCustomerSelect.value || extraId || "";
   dokuCustomerSelect.innerHTML =
     '<option value="">— Kunde wählen —</option>' +
     centralCustomers.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+  // Ein Kunde aus der Adresse, den der Kundenstamm nicht kennt (oder nicht liefert): trotzdem wählbar, damit die Liste geladen werden kann.
+  if (current && !centralCustomers.some((c) => c.id === current)) {
+    const opt = document.createElement("option");
+    opt.value = current;
+    opt.textContent = "Kunde aus der Adresse";
+    dokuCustomerSelect.appendChild(opt);
+  }
   if (current) dokuCustomerSelect.value = current;
 }
 
+// --- Auswahlliste (gemeinsam für Geräte und Verkabelung) ---------------------
 function updateDokuApplyBtn() {
   const checks = Array.from(dokuDeviceRows.querySelectorAll(".doku-device-check"));
   const checkedCount = checks.filter((cb) => cb.checked).length;
   dokuDeviceAll.checked = checks.length > 0 && checkedCount === checks.length;
   dokuDeviceAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
   dokuImportApplyBtn.disabled = checkedCount === 0;
-  dokuImportApplyBtn.textContent = checkedCount > 0 ? `Übernehmen (${checkedCount})` : "Übernehmen";
+  // Patchfeld: genau eines, die Zahl wäre immer 1.
+  dokuImportApplyBtn.textContent = checkedCount > 0 && labelType !== "patch" ? `Übernehmen (${checkedCount})` : "Übernehmen";
+}
+
+function resetDokuList() {
+  dokuDeviceList.classList.add("hidden");
+  dokuDeviceRows.innerHTML = "";
+  dokuLoadedDevices = [];
+  dokuDevicePreselect = null;
+  dokuSearch.value = "";
+  dokuCabling = null;
+  dokuCablingCustomer = "";
+  dokuChecked.clear();
+  dokuPanelChoice = null;
+  dokuRackSelect.classList.add("hidden");
+  dokuCableFilters.classList.add("hidden");
+  dokuImportApplyBtn.disabled = true;
+  dokuImportApplyBtn.textContent = "Übernehmen";
 }
 
 // Ohne Vorauswahl (normaler Aufruf über den Knopf) startet alles angekreuzt — der häufigste Fall
 // ist "alle Geräte dieses Kunden bedrucken", "Alle" dient dann zum Abwählen. Mit Vorauswahl (Deep-
 // Link aus doku, `?devices=…`) sind nur genau die übergebenen Geräte angekreuzt.
-function renderDokuDeviceRows(preselectIds) {
-  const preselect = preselectIds ? new Set(preselectIds.map(normalizeDokuDeviceKey)) : null;
+function renderDokuDeviceRows() {
+  const preselect = dokuDevicePreselect ? new Set(dokuDevicePreselect.map(normalizeDokuDeviceKey)) : null;
+  const needle = dokuSearch.value.trim().toLowerCase();
   dokuDeviceRows.innerHTML = dokuLoadedDevices
     .map((d) => {
       const bits = [d.kind, d.location, d.ip ? `IP: ${d.ip}` : "", d.serial ? `S/N: ${d.serial}` : ""]
         .filter(Boolean)
         .join(" · ");
+      if (needle && !`${d.name} ${bits}`.toLowerCase().includes(needle)) return "";
       // d.key (Geräteakte, Paket T2): eindeutig über beide doku-Tabellen. Fehlt er (ältere doku-
       // Fassung), bleibt nur die id als Rückfall — dieselbe Vorher-Regel, nie über einen ganzen
       // Kunden hinweg falsch, nur bei sehr alten doku-Ständen ohne Geräteakte überhaupt relevant.
       const key = d.key || normalizeDokuDeviceKey(d.id);
-      const checked = preselect ? preselect.has(key) : true;
+      const checked = dokuChecked.has(key) ? dokuChecked.get(key) : preselect ? preselect.has(key) : true;
       return `<label class="check doku-device-row">
         <input type="checkbox" class="doku-device-check" value="${escapeHtml(key)}" ${checked ? "checked" : ""}>
         <span><span class="ident">${escapeHtml(d.name)}</span>${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
       </label>`;
     })
     .join("");
-  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) => cb.addEventListener("change", updateDokuApplyBtn));
+  wireDokuChecks();
+}
+
+function wireDokuChecks() {
+  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) =>
+    cb.addEventListener("change", () => {
+      if (cb.type === "radio") dokuPanelChoice = Number(cb.value);
+      else dokuChecked.set(cb.value, cb.checked);
+      updateDokuApplyBtn();
+    })
+  );
   updateDokuApplyBtn();
 }
 
@@ -1212,42 +1390,48 @@ function renderDokuRelated(centralId) {
     : "";
 }
 
+// Alle Zugriffs- und Fehlerfälle der beiden Abrufe gleich: gibt den Text zurück, wenn es nichts anzuzeigen gibt.
+function dokuUnavailableText(data) {
+  const doku = window.stack.appName("doku");
+  if (data.noAccess) return `Für die Übernahme aus ${doku} fehlt dir der Zugang zu ${doku}.`;
+  if (!data.available) return `${doku} ist gerade nicht erreichbar.`;
+  if (data.notFound) return "Dieser Kunde ist in der Dokumentation nicht angebunden oder liegt im Papierkorb.";
+  return "";
+}
+
 async function loadDokuDevices(centralId, preselectIds) {
+  const token = ++dokuLoadToken;
   renderDokuRelated(centralId);
-  dokuDeviceList.classList.add("hidden");
-  dokuDeviceRows.innerHTML = "";
-  dokuLoadedDevices = [];
-  dokuImportApplyBtn.disabled = true;
+  resetDokuList();
+  dokuAllWrap.classList.remove("hidden");
+  dokuNoneBtn.classList.remove("hidden");
   if (!centralId) {
     dokuImportStatus.textContent = "";
-    return;
+    return false;
   }
   dokuImportStatus.textContent = "Lädt Geräte …";
   try {
     const res = await labelsFetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
     const data = await res.json();
-    if (data.noAccess) {
-      dokuImportStatus.textContent = `Für die Übernahme aus ${window.stack.appName("doku")} fehlt dir der Zugang zu ${window.stack.appName("doku")}.`;
-      return;
-    }
-    if (!data.available) {
-      dokuImportStatus.textContent = `${window.stack.appName("doku")} ist gerade nicht erreichbar.`;
-      return;
-    }
-    if (data.notFound) {
-      dokuImportStatus.textContent = "Dieser Kunde ist in der Dokumentation nicht angebunden oder liegt im Papierkorb.";
-      return;
+    if (token !== dokuLoadToken) return false;
+    const unavailable = dokuUnavailableText(data);
+    if (unavailable) {
+      dokuImportStatus.textContent = unavailable;
+      return false;
     }
     dokuLoadedDevices = Array.isArray(data.devices) ? data.devices : [];
     if (dokuLoadedDevices.length === 0) {
       dokuImportStatus.textContent = "Keine Geräte gefunden.";
-      return;
+      return false;
     }
     dokuImportStatus.textContent = `${dokuLoadedDevices.length} Gerät(e) gefunden — ankreuzen und übernehmen.`;
-    renderDokuDeviceRows(preselectIds);
+    dokuDevicePreselect = preselectIds || null;
+    renderDokuDeviceRows();
     dokuDeviceList.classList.remove("hidden");
+    return true;
   } catch (err) {
-    dokuImportStatus.textContent = "Fehler: " + err.message;
+    if (token === dokuLoadToken) dokuImportStatus.textContent = "Fehler: " + err.message;
+    return false;
   }
 }
 
@@ -1257,8 +1441,32 @@ function dokuImportSkipReason() {
   return "ohne Seriennummer";
 }
 
-// Füllt die Etikettenzeilen passend zur gewählten Art (Auftrag Paket C): bestehende Zeilen werden
-// ersetzt, wie beim CSV-Import (csvApplyBtn oben) — dieselbe Erwartung, dieselbe Stelle im Ablauf.
+// Füllt Zeilen aus fertigen Werten (je Zeile ein Objekt Feldname -> Wert, `qrContent` als verstecktes
+// Feld): bestehende Zeilen werden ersetzt, wie beim CSV-Import (csvApplyBtn oben) — dieselbe
+// Erwartung, dieselbe Stelle im Ablauf.
+function fillRowsFromValues(values) {
+  rowsEl.innerHTML = "";
+  values.forEach((v) => {
+    addRow();
+    const row = rowsEl.lastElementChild;
+    Object.entries(v).forEach(([key, val]) => {
+      if (key === "qrContent") {
+        if (!val) return;
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.className = "f-qrContent";
+        hidden.value = val;
+        row.appendChild(hidden);
+        return;
+      }
+      const input = row.querySelector(`.f-${key}`);
+      if (input) input.value = val;
+    });
+  });
+  renumberRows();
+}
+
+// Füllt die Etikettenzeilen passend zur gewählten Art (Auftrag Paket C).
 // asset/serial bekommen die Kurzadresse der Scan-Seite (go /d/<token>, d.qrUrl; ältere doku-Stände
 // liefern die lange Adresse) als QR-Inhalt (qrContentOverride/lib/labelEntries.js) statt der
 // Inventar-/Seriennummer als Klartext im Code — der Code trägt nur die opake ID, nie Namen.
@@ -1295,32 +1503,218 @@ function applyDokuDevicesToRows(devices) {
     formStatus.textContent = `Keine Geräte übernommen${skipped > 0 ? ` (${skipped} ${dokuImportSkipReason()})` : ""}.`;
     return;
   }
-  rowsEl.innerHTML = "";
-  values.forEach((v) => {
-    addRow();
-    const row = rowsEl.lastElementChild;
-    Object.entries(v).forEach(([key, val]) => {
-      if (key === "qrContent") {
-        if (!val) return;
-        const hidden = document.createElement("input");
-        hidden.type = "hidden";
-        hidden.className = "f-qrContent";
-        hidden.value = val;
-        row.appendChild(hidden);
-        return;
-      }
-      const input = row.querySelector(`.f-${key}`);
-      if (input) input.value = val;
-    });
-  });
-  renumberRows();
+  fillRowsFromValues(values);
   formStatus.textContent = `${values.length} Gerät(e) aus der Dokumentation übernommen${skipped > 0 ? `, ${skipped} übersprungen (${dokuImportSkipReason()})` : ""}.`;
+}
+
+// --- Verkabelung: Kabel, Dosen, Patchfelder ------------------------------------
+function dokuCablingKey(art, id) {
+  return `${art}:${id}`;
+}
+
+// Zeilen, die zur Schrankwahl, den Schaltern und der Suche passen. Ohne Schrank in der Wahl (null) zählt alles,
+// auch ein Kabel ohne Schrank-Zuordnung.
+function dokuCablingVisible() {
+  if (!dokuCabling) return [];
+  const inRacks = (ids) => !dokuRackFilter || ids.some((id) => dokuRackFilter.has(id));
+  const needle = dokuSearch.value.trim().toLowerCase();
+  const match = (text) => !needle || text.toLowerCase().includes(needle);
+  if (labelType === "cable") {
+    const onlyNumbered = dokuOnlyNumbered.checked;
+    const onlyPlanned = dokuOnlyPlanned.checked;
+    return dokuCabling.cables
+      .filter((c) => inRacks(c.rackIds) && (!onlyNumbered || c.no) && (!onlyPlanned || c.planned))
+      .map((c) => ({ item: c, key: dokuCablingKey("kabel", c.id), text: dokuCableText(c), html: dokuCableHtml(c) }))
+      .filter((r) => match(r.text));
+  }
+  if (labelType === "socket") {
+    return dokuCabling.outlets
+      .filter((o) => inRacks(o.rackId ? [o.rackId] : []))
+      .map((o) => ({ item: o, key: dokuCablingKey("dosen", o.id), text: dokuOutletText(o), html: `<span class="ident">${escapeHtml(o.label)}</span>${dokuRestHtml([o.room, o.panel])}` }))
+      .filter((r) => match(r.text));
+  }
+  return dokuCabling.panels
+    .filter((p) => inRacks(p.rackId ? [p.rackId] : []))
+    .map((p) => {
+      const rest = [p.rack, `${p.ports.length} Anschlüsse`];
+      return { item: p, key: dokuCablingKey("patchfeld", p.id), text: [p.name, ...rest].join(" · "), html: `<span class="ident">${escapeHtml(p.name)}</span>${dokuRestHtml(rest)}` };
+    })
+    .filter((r) => match(r.text));
+}
+
+function dokuRestHtml(parts) {
+  const rest = parts.filter(Boolean);
+  return rest.length ? ` · <span class="muted">${escapeHtml(rest.join(" · "))}</span>` : "";
+}
+
+// „Nr. 107 · PF1/7 → SW1/7 · Cat6a · 50 cm · Blau · geplant“ — „→“ steht nur hier in der Oberfläche, im Druck „->“ (Helvetica kennt den Pfeil nicht).
+function dokuCableText(c) {
+  return [c.no ? `Nr. ${c.no}` : "ohne Nr.", `${c.from} → ${c.to}`, c.type, c.length, c.color, c.planned ? "geplant" : ""].filter(Boolean).join(" · ");
+}
+function dokuCableHtml(c) {
+  const head = c.no ? `<span class="ident">Nr. ${escapeHtml(c.no)}</span>` : `<span class="muted">ohne Nr.</span>`;
+  const rest = [`${c.from} → ${c.to}`, c.type, c.length, c.color].filter(Boolean);
+  return `${head} · ${escapeHtml(rest.join(" · "))}${c.planned ? ` · <strong>geplant</strong>` : ""}`;
+}
+function dokuOutletText(o) {
+  return [o.label, o.room, o.panel].filter(Boolean).join(" · ");
+}
+
+function renderDokuCablingRows() {
+  const rows = dokuCablingVisible();
+  const isPatch = labelType === "patch";
+  dokuAllWrap.classList.toggle("hidden", isPatch);
+  dokuNoneBtn.classList.toggle("hidden", isPatch);
+  dokuCableFilters.classList.toggle("hidden", labelType !== "cable");
+  if (isPatch && !rows.some((r) => r.item.id === dokuPanelChoice)) dokuPanelChoice = rows.length ? rows[0].item.id : null;
+  dokuDeviceRows.innerHTML = rows
+    .map((r) => {
+      if (isPatch) {
+        return `<label class="check doku-device-row">
+          <input type="radio" name="doku-panel" class="doku-device-check" value="${r.item.id}" ${r.item.id === dokuPanelChoice ? "checked" : ""}>
+          <span>${r.html}</span>
+        </label>`;
+      }
+      const checked = dokuChecked.has(r.key) ? dokuChecked.get(r.key) : true;
+      return `<label class="check doku-device-row">
+        <input type="checkbox" class="doku-device-check" value="${escapeHtml(r.key)}" ${checked ? "checked" : ""}>
+        <span>${r.html}</span>
+      </label>`;
+    })
+    .join("");
+  wireDokuChecks();
+  const [one, many] = DOKU_ART_WORDS[labelType];
+  const total = dokuCablingTotal();
+  dokuImportStatus.textContent = rows.length === 0
+    ? total === 0 ? `Keine ${many} gefunden.` : `Keine ${many} zu dieser Auswahl.`
+    : isPatch
+      ? `${rows.length} ${rows.length === 1 ? one : many} — eines wählen und übernehmen.`
+      : `${rows.length} ${rows.length === 1 ? one : many}${rows.length < total ? ` von ${total}` : ""} — ankreuzen und übernehmen.`;
+}
+
+function dokuCablingTotal() {
+  if (!dokuCabling) return 0;
+  return labelType === "cable" ? dokuCabling.cables.length : labelType === "socket" ? dokuCabling.outlets.length : dokuCabling.panels.length;
+}
+
+// Anzahl je Schrank für die Auswahl: damit man sieht, wo etwas liegt, bevor man wählt.
+function dokuRackCount(rackId) {
+  if (labelType === "cable") return dokuCabling.cables.filter((c) => c.rackIds.includes(rackId)).length;
+  if (labelType === "socket") return dokuCabling.outlets.filter((o) => o.rackId === rackId).length;
+  return dokuCabling.panels.filter((p) => p.rackId === rackId).length;
+}
+
+// Schrankauswahl neu aufbauen: „Alle Schränke“, jeder Schrank mit Anzahl und, wenn die Adresse mehrere
+// nannte, eine zusammenfassende Zeile. `rackIds`: Auswahl aus der Adresse (nur Schränke, die es gibt).
+function renderDokuRackSelect() {
+  const racks = dokuCabling ? dokuCabling.racks : [];
+  dokuRackSelect.classList.toggle("hidden", racks.length === 0);
+  const wantsMulti = dokuRackFilter && dokuRackFilter.size > 1;
+  const names = racks.filter((r) => dokuRackFilter && dokuRackFilter.has(r.id)).map((r) => r.name || `Schrank ${r.id}`);
+  dokuRackSelect.innerHTML =
+    `<option value="">Alle Schränke</option>` +
+    (wantsMulti ? `<option value="multi">${escapeHtml(names.join(" + "))}</option>` : "") +
+    racks.map((r) => `<option value="${r.id}">${escapeHtml(r.name || `Schrank ${r.id}`)} (${dokuRackCount(r.id)})</option>`).join("");
+  dokuRackSelect.value = wantsMulti ? "multi" : dokuRackFilter && dokuRackFilter.size === 1 ? String([...dokuRackFilter][0]) : "";
+}
+
+async function loadDokuCabling(centralId, opts = {}) {
+  const token = ++dokuLoadToken;
+  renderDokuRelated(centralId);
+  resetDokuList();
+  if (!centralId) {
+    dokuImportStatus.textContent = "";
+    return false;
+  }
+  dokuImportStatus.textContent = "Lädt Verkabelung …";
+  try {
+    const res = await labelsFetch(`/api/doku/cabling?customerId=${encodeURIComponent(centralId)}`);
+    const data = await res.json();
+    if (token !== dokuLoadToken) return false;
+    const unavailable = dokuUnavailableText(data);
+    if (unavailable) {
+      dokuImportStatus.textContent = unavailable;
+      return false;
+    }
+    dokuCabling = {
+      racks: Array.isArray(data.racks) ? data.racks : [],
+      cables: Array.isArray(data.cables) ? data.cables : [],
+      outlets: Array.isArray(data.outlets) ? data.outlets : [],
+      panels: Array.isArray(data.panels) ? data.panels : [],
+    };
+    dokuCablingCustomer = centralId;
+    // Schrank aus der Adresse: nur Kennungen, die es bei diesem Kunden gibt; der Rest ist ein Hinweis, kein Fehler.
+    dokuRackFilter = null;
+    if (opts.rackIds && opts.rackIds.length) {
+      const known = new Set(dokuCabling.racks.map((r) => r.id));
+      const ok = opts.rackIds.filter((id) => known.has(id));
+      const unknown = opts.rackIds.filter((id) => !known.has(id));
+      if (unknown.length) opts.hints.push(`Schrank ${unknown.slice(0, 5).join(", ")} gibt es bei diesem Kunden nicht${ok.length ? "" : " — es werden alle Schränke gezeigt"}.`);
+      if (ok.length) dokuRackFilter = new Set(ok);
+    }
+    // „Nur mit Nummer“ ist von Anfang an an, sobald es nummerierte Kabel gibt (das ist, was man am Kabel sucht).
+    dokuOnlyNumbered.checked = dokuCabling.cables.some((c) => c.no);
+    dokuOnlyPlanned.checked = false;
+    dokuSearch.value = "";
+    renderDokuRackSelect();
+    renderDokuCablingRows();
+    dokuDeviceList.classList.remove("hidden");
+    return true;
+  } catch (err) {
+    if (token === dokuLoadToken) dokuImportStatus.textContent = "Fehler: " + err.message;
+    return false;
+  }
+}
+
+// Übernimmt die sichtbaren, angekreuzten Zeilen (Patchfeld: das gewählte). Ergebnis: Zahl der übernommenen Zeilen.
+function applyDokuCablingToRows() {
+  const picked = dokuCablingVisible().filter((r) => (labelType === "patch" ? r.item.id === dokuPanelChoice : dokuChecked.has(r.key) ? dokuChecked.get(r.key) : true));
+  if (picked.length === 0) return 0;
+  if (labelType === "patch") {
+    const panel = picked[0].item;
+    patchLabelsInput.value = panel.ports.map((p) => p.text).join("\n");
+    patchCustomCheck.checked = true;
+    updatePatchCustomUi();
+    formStatus.textContent = `Patchfeld ${panel.name}: ${panel.ports.length} Aufdrucke übernommen. Du kannst sie unten ändern.`;
+    return 1;
+  }
+  const max = maxRowsFor(labelType);
+  const used = picked.slice(0, max);
+  if (labelType === "cable") {
+    fillRowsFromValues(used.map((r) => ({ nr: r.item.no, von: r.item.from, nach: r.item.to })));
+    cableCopiesSelect.value = "2"; // beide Enden: ein Kabel trägt an jedem Ende ein Etikett
+  } else {
+    fillRowsFromValues(used.map((r) => ({ doseNr: r.item.label, patchport: r.item.panel, raum: r.item.room })));
+  }
+  const [one, many] = DOKU_ART_WORDS[labelType];
+  formStatus.textContent =
+    `${used.length} ${used.length === 1 ? one : many} aus der Dokumentation übernommen` +
+    (labelType === "cable" ? " — zwei Stück je Kabel (beide Enden)" : "") +
+    (picked.length > used.length ? `. Die übrigen ${picked.length - used.length} passen nicht mehr hinein (höchstens ${max} auf einmal), bitte in einem zweiten Durchgang übernehmen` : "") +
+    ".";
+  return used.length;
+}
+
+// Wechselt der Mensch bei offener Übernahme die Art, passt sich die Liste an (Geräte <-> Verkabelung); eine Art ohne
+// Anbindung an die Dokumentation schließt sie.
+function refreshDokuPanelForType() {
+  if (dokuImportPanel.classList.contains("hidden")) return;
+  if (!DOKU_IMPORT_TYPES.has(labelType)) {
+    dokuImportPanel.classList.add("hidden");
+    return;
+  }
+  loadDokuForCurrentType();
+}
+
+function loadDokuForCurrentType() {
+  const centralId = dokuCustomerSelect.value;
+  return dokuIsCabling() ? loadDokuCabling(centralId) : loadDokuDevices(centralId);
 }
 
 function openDokuImportPanel() {
   populateDokuCustomerSelect();
   dokuImportPanel.classList.remove("hidden");
-  if (dokuCustomerSelect.value) loadDokuDevices(dokuCustomerSelect.value);
+  if (dokuCustomerSelect.value) loadDokuForCurrentType();
   else {
     dokuImportStatus.textContent = centralCustomers.length ? "" : "Kundenstamm nicht verfügbar.";
     dokuCustomerSelect.focus();
@@ -1334,7 +1728,7 @@ dokuImportToggleBtn.addEventListener("click", () => {
     typeSelect.value = "device";
     typeSelect.dispatchEvent(new Event("change"));
     openDokuImportPanel();
-    dokuImportStatus.textContent = `Art auf „${TYPE_LABELS.device}“ gestellt — Asset-Tag, Seriennummer und URL gehen ebenfalls.`;
+    dokuImportStatus.textContent = `Art auf „${TYPE_LABELS.device}“ gestellt — Asset-Tag, Seriennummer, URL, Kabel, Netzwerkdose und Patchfeld gehen ebenfalls.`;
     return;
   }
   if (dokuImportPanel.classList.contains("hidden")) openDokuImportPanel();
@@ -1346,15 +1740,40 @@ dokuImportCancelBtn.addEventListener("click", () => {
 });
 
 dokuCustomerSelect.addEventListener("change", () => {
-  loadDokuDevices(dokuCustomerSelect.value);
+  loadDokuForCurrentType();
 });
 
-dokuDeviceAll.addEventListener("change", () => {
-  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) => (cb.checked = dokuDeviceAll.checked));
-  updateDokuApplyBtn();
+dokuRackSelect.addEventListener("change", () => {
+  const v = dokuRackSelect.value;
+  if (v === "multi") return; // bleibt, was die Adresse gewählt hat
+  dokuRackFilter = v ? new Set([Number(v)]) : null;
+  renderDokuRackSelect();
+  renderDokuCablingRows();
 });
+
+function rerenderDokuList() {
+  if (dokuIsCabling()) renderDokuCablingRows();
+  else renderDokuDeviceRows();
+}
+[dokuOnlyNumbered, dokuOnlyPlanned].forEach((el) => el.addEventListener("change", rerenderDokuList));
+dokuSearch.addEventListener("input", rerenderDokuList);
+
+// Alle/Keine gelten für die Zeilen, die gerade zu sehen sind (Suche, Schalter): übernommen wird, was sichtbar angekreuzt ist.
+function setAllVisibleChecks(on) {
+  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) => {
+    cb.checked = on;
+    dokuChecked.set(cb.value, on);
+  });
+  updateDokuApplyBtn();
+}
+dokuDeviceAll.addEventListener("change", () => setAllVisibleChecks(dokuDeviceAll.checked));
+dokuNoneBtn.addEventListener("click", () => setAllVisibleChecks(false));
 
 dokuImportApplyBtn.addEventListener("click", () => {
+  if (dokuIsCabling()) {
+    if (applyDokuCablingToRows() > 0) dokuImportPanel.classList.add("hidden");
+    return;
+  }
   const ids = new Set(
     Array.from(dokuDeviceRows.querySelectorAll(".doku-device-check:checked")).map((cb) => cb.value)
   );
@@ -1365,21 +1784,45 @@ dokuImportApplyBtn.addEventListener("click", () => {
 });
 
 // Von doku aus verlinkt (`?doku=<centralId>&devices=1,2,3`, siehe doku/public/app.js
-// openLabelsForDevices: "Etiketten drucken" in der Geräteliste bzw. im Mehr-Menü eines Geräts).
-// Etiketten-Art wechselt nur auf „Asset-Tag", wenn die aktuelle (Vorgabe beim Laden: „Asset-Label")
-// gar nicht zu doku passt — steht sie schon auf einer unterstützten Art, bleibt sie stehen.
-function applyDokuUrlParams(override) {
+// openLabelsForDevices: "Etiketten drucken" in der Geräteliste bzw. im Mehr-Menü eines Geräts;
+// `?doku=<centralId>&art=kabel|dosen|patchfeld&schrank=3,7` aus der Schrankansicht).
+// Geräte: die Etiketten-Art wechselt nur auf „Asset-Tag", wenn die aktuelle (Vorgabe beim Laden:
+// „Asset-Label") gar nicht zu doku passt — steht sie schon auf einer unterstützten Art, bleibt sie stehen.
+// Verkabelung: Art, Kunde und Schränke sind gewählt, die Liste ist geladen und schon übernommen
+// (Kabel mit Nummer, sonst alle; Dosen alle; Patchfeld das erste des Schranks). Erzeugt und gedruckt
+// wird nichts — das bleibt der Klick auf „Erzeugen“.
+async function applyDokuUrlParams(override) {
   const params = override || dokuParamsFromUrl();
   if (!params) return;
-  if (!DOKU_IMPORT_TYPES.has(labelType)) {
+  if (params.fromUrl) consumeDokuUrlParams();
+  const hints = params.hints || [];
+  if (params.type) {
+    labelType = params.type;
+    typeSelect.value = params.type;
+    onTypeChanged();
+    populateDokuCustomerSelect(params.centralId);
+    dokuCustomerSelect.value = params.centralId;
+    dokuImportPanel.classList.remove("hidden");
+    const ok = await loadDokuCabling(params.centralId, { rackIds: params.rackIds, hints });
+    if (ok) {
+      const done = dokuCablingVisible().length > 0 ? applyDokuCablingToRows() : 0;
+      if (done === 0) formStatus.textContent = `Keine ${DOKU_ART_WORDS[labelType][1]} bei dieser Auswahl — es wurde nichts übernommen.`;
+      else if (labelType !== "patch") hints.push("Die Auswahl unten kannst du ändern und erneut übernehmen.");
+      else hints.push("Ein anderes Patchfeld wählst du unten und übernimmst es erneut.");
+    }
+    if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
+    return;
+  }
+  if (!DOKU_IMPORT_TYPES.has(labelType) || DOKU_CABLING_TYPES.has(labelType)) {
     labelType = "asset";
     typeSelect.value = "asset";
     onTypeChanged();
   }
-  populateDokuCustomerSelect();
+  populateDokuCustomerSelect(params.centralId);
   dokuCustomerSelect.value = params.centralId;
   dokuImportPanel.classList.remove("hidden");
-  loadDokuDevices(params.centralId, params.deviceIds);
+  await loadDokuDevices(params.centralId, params.deviceIds);
+  if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
 }
 
 // Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js, public/handoff-prefill.js):
