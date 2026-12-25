@@ -320,8 +320,9 @@ function numberNames(list) {
     if (!blocks.has(x.block)) blocks.set(x.block, []);
     blocks.get(x.block).push(x);
   }
-  // Der größte Block behält die bloßen Nummern: „1–48“ und daneben „QSFP 1–6“, nicht umgekehrt.
-  for (const block of [...blocks.values()].sort((a, b) => b.length - a.length)) {
+  // Der größte Block behält die bloßen Nummern: „1–48“ und daneben „QSFP 1–6“, nicht umgekehrt. Bei gleicher Größe der ohne eigene
+  // Bauform: „1, 2“ und daneben „SFP+ 1, 2“.
+  for (const block of [...blocks.values()].sort((a, b) => b.length - a.length || !!cageForm(a[0].i.type) - !!cageForm(b[0].i.type))) {
     const clash = block.some((x) => used.has(String(x.nr))) || new Set(block.map((x) => x.nr)).size !== block.length;
     for (const x of block) x.name = unique(clash ? secondName(x, used) : String(x.nr), used);
   }
@@ -336,13 +337,14 @@ function inOrder(names) {
   return new Set(names.map((n) => n.replace(/ \d+$/, ""))).size > 1 && sorted.every((n, k) => nr(n) === nr(sorted[0]) + k) ? sorted : names;
 }
 
-// Zweite Gruppe mit denselben Nummern: bei Glas die Bauform davor („QSFP 1“), bei Kupfer das Tempo wie in der Kurzform von Cisco („Gi0/1“).
+// Zweite Gruppe mit denselben Nummern: bei Glas die Bauform davor („QSFP 1“), bei Kupfer das Tempo wie in der Kurzform von Cisco („Gi0/1“),
+// sonst die ganze Nummer („1/3/1“). „SFP 1“ allein geht nicht: so nennt doku schon den ersten SFP-Platz.
 const SPEED = { "100base-tx": "Fa", "1000base-t": "Gi", "1000base-tx": "Gi", "2.5gbase-t": "Tw", "5gbase-t": "Fi", "10gbase-t": "Te" };
+const cageForm = (type) => (/dd|osfp/.test(type) ? "QSFP-DD" : /qsfp/.test(type) ? "QSFP" : /sfp28/.test(type) ? "SFP28" : /10gbase-x/.test(type) ? "SFP+" : "");
 function secondName(x, used) {
   const { type } = x.i;
-  const forms = SPEED[type] ? [] : [/qsfp|osfp/.test(type) ? "QSFP" : /sfp28/.test(type) ? "SFP28" : /10gbase-x/.test(type) ? "SFP+" : "SFP", /dd|osfp/.test(type) ? "QSFP-DD" : "SFP"];
-  const free = forms.find((f) => !used.has(`${f} ${x.nr}`));
-  return free ? `${free} ${x.nr}` : `${SPEED[type] || ""}${x.parsed.path.join("/")}`;
+  const form = cageForm(type);
+  return form && !used.has(`${form} ${x.nr}`) ? `${form} ${x.nr}` : `${SPEED[type] || ""}${x.parsed.path.join("/")}`;
 }
 function unique(name, used) {
   let out = name;
@@ -554,8 +556,10 @@ function modelName(d, vendor) {
   return name;
 }
 
-// Catalyst 9200L: die vier SFP-Uplinks („…1/1/1“) stehen in der Sammlung bei einigen Modellen als Kupfer.
+// Bekannte Fehler der Sammlung. Aruba 2930F: die Verwaltung ist nur eine Adresse, keine eigene Buchse (die hat erst der 2930M).
+// Catalyst 9200L: die vier SFP-Uplinks („…1/1/1“) stehen bei einigen Modellen als Kupfer da.
 function fixSource(d) {
+  if (/^Aruba 2930F-/.test(d.model)) return { ...d, interfaces: (d.interfaces || []).filter((i) => !i.mgmt_only) };
   if (!/^Catalyst 9200L-/.test(d.model)) return d;
   return { ...d, interfaces: (d.interfaces || []).map((i) => (/\/1\/\d$/.test(i.name) && RJ45.test(i.type) ? { ...i, type: "1000base-x-sfp" } : i)) };
 }
@@ -572,6 +576,7 @@ function convert(folder, source) {
   const plugs = [...(d["power-ports"] || []), ...(d["power-outlets"] || [])];
   if ([U, P].includes(category) && plugs.some((p) => FOREIGN.test(p.type))) return { reason: "Stecker anderer Länder" };
   const height = Number(d.u_height) || 0;
+  if (height > 10) return { reason: "Gehäuse mit Einschüben" };
   // Senkrechte Leisten (0 HE) haben im Schrank von doku keinen Platz, und ein Tischgerät sind sie auch nicht.
   if (category === P && height < 1) return { reason: "senkrechte Leiste (0 HE)" };
 
@@ -611,7 +616,8 @@ function convert(folder, source) {
   const main = panel ? rj45.length + sfp.length : data.rj45.length + data.sfp.length;
   const enough = [U, P].includes(category) ? sockets.length : [S, F, R, T, K].includes(category) ? main : main + mgmt.length;
   if (!enough) return { reason: "ohne passende Anschlüsse in der Sammlung" };
-  if (rj45.length + rjM.length > 512 || cages.length > 64 || power.length > 96) return { reason: "mehr Anschlüsse, als doku je Gerät führt" };
+  // Dieselben Grenzen wie im Gerätedialog (public/app-racks.js openEditDeviceDialog): was darüber liegt, ließe sich dort nicht mehr speichern.
+  if (rj45.length + rjM.length > 96 || cages.length > 64 || power.length > 96) return { reason: "mehr Anschlüsse, als doku je Gerät führt" };
 
   const poe = givesPoe(folder, d, category);
   const desk = c.desk || height < 1;

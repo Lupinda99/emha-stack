@@ -330,6 +330,16 @@
       .map((x) => x.m);
   }
 
+  // Passt ein Katalogmodell zu Suchwort und Filter? Dieselbe Regel wie auf dem Server (lib/rack-catalog.js search): jedes Wort kommt vor,
+  // Modell- und Artikelnummer auch ohne Striche. So bleiben beim Weitertippen nur Treffer stehen, die noch stimmen.
+  const flat = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  function catalogMatches(m, query, { category = "", vendor = "" } = {}) {
+    if ((category && m.category !== category) || (vendor && m.vendor !== vendor)) return false;
+    const hay = searchText(m);
+    const tight = flat(`${m.name} ${(m.article || []).join(" ")}`);
+    return String(query || "").toLowerCase().split(/\s+/).filter(Boolean).every((t) => hay.includes(t) || (flat(t).length > 2 && tight.includes(flat(t))));
+  }
+
   function vendors(models = OFFERED) {
     return [...new Set(models.map((m) => m.vendor))].sort((a, b) => a.localeCompare(b, "de"));
   }
@@ -606,7 +616,7 @@
   const api = {
     chipLabel, CHIP_WORDS, groupNote,
     MODELS, OFFERED, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
-    findModel, addModels, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
+    findModel, addModels, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, catalogMatches, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, builtPositions, portsOnRackFace, portRackFace,
     lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };

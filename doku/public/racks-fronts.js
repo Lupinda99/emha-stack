@@ -87,7 +87,8 @@
         const step = cells[i].cw * k;
         // Netzteile hinten rechts, wie bei den allgemeinen Geräten.
         if (face === "rear" && INLET.includes(g.shape) && i === list.length - 1) x = Math.max(x, w - margin - cols * step);
-        g.rows = Math.min(rows, cells[i].most, g.count);
+        // Vier SFP neben 48 Buchsen: zwei Reihen brauchen nicht mehr Breite als drei und sehen aus wie am Gerät.
+        g.rows = Math.ceil(g.count / cols);
         g.x0 = r4(x / w);
         g.px = r4(step / w);
         if (g.rows > 1) g.py = r4(cells[i].ch / h);

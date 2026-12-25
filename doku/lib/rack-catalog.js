@@ -164,7 +164,9 @@ const KEYS = new Set(["library_model", "device_a_model", "device_b_model", "mode
 function usedIds(node, ids = new Set()) {
   if (Array.isArray(node)) for (const x of node) usedIds(x, ids);
   else if (node && typeof node === "object" && !(node instanceof Date)) {
-    for (const [key, value] of Object.entries(node)) {
+    // for…in statt Object.entries: große Kunden bringen Zehntausende Anschlüsse mit.
+    for (const key in node) {
+      const value = node[key];
       if (typeof value === "string") {
         if (KEYS.has(key) && ID.test(value)) ids.add(value);
       } else if (value && typeof value === "object") usedIds(value, ids);

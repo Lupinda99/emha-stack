@@ -138,6 +138,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     G("GET", "/api/document-templates"),
     U("*", "/api/document-templates/*", "globaler Katalog"),
     G("GET", "/api/device-templates"),
+    G("GET", "/api/rack-models", "Modellkatalog für Schränke, ohne Kundendaten"),
     U("*", "/api/device-templates/*", "globaler Katalog"),
     U("*", "/api/fristen/einstellungen/*", "Fristart-Vorgaben für alle Kunden (ohnehin nur Admins)"),
     G("GET", "/api/rmm/incidents/rollback-script", "fester Skripttext"),

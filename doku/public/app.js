@@ -707,6 +707,10 @@ async function api(path, opts) {
   }
   // „Unsigniert gesendet“ (Richtlinie warnen ohne Schlüssel oder ohne Signierweg): sagen, nicht verschweigen.
   if (data && data.signatureNotice && window.stackDialog) window.stackDialog.warn(data.signatureNotice);
+  // Modelle aus dem Schrank-Katalog, die in der Antwort vorkommen (rack-catalog-routes.js): hier anmelden, dann kennt sie jede Ansicht.
+  // Eine Liste trägt sie an ihrem ersten Eintrag.
+  const rackModels = data && (Array.isArray(data) ? data[0] && data[0].rack_models : data.rack_models);
+  if (rackModels && window.dokuRackLibrary) window.dokuRackLibrary.addModels(rackModels);
   return data;
 }
 

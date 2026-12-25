@@ -38,6 +38,8 @@ const registerRackPatchRoutes = require("./rack-patch-routes");
 const registerRackSwapRoutes = require("./rack-swap-routes");
 // Schrank vor Ort prüfen (2026-12-24) → rack-check-routes.js
 const registerRackCheckRoutes = require("./rack-check-routes");
+// Modellkatalog (2026-12-25) → rack-catalog-routes.js
+const registerRackCatalogRoutes = require("./rack-catalog-routes");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
@@ -120,6 +122,9 @@ module.exports = function registerRackRoutes(app, deps) {
     pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
     publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES,
   } = deps;
+
+  // Zuerst: ergänzt jede Antwort der folgenden Routen um die Katalogmodelle, die darin vorkommen.
+  registerRackCatalogRoutes(app);
 
   // Räume mit mehreren Schränken (2026-12-20) → rack-room-routes.js
   const roomRoutes = registerRackRoomRoutes(app, { pool, logAudit, currentUser, resolveLocationId });
