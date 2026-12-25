@@ -801,8 +801,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
-.rack-qa-u.is-target { border-color: var(--ok); background: var(--ok-fill); }
-.rack-qa-u.is-clash { border-color: var(--danger); background: var(--danger-fill); }
+.rack-qa-u.is-target { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.rack-qa-u.is-clash { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .rack-qa-nr { font-family: var(--font-mono); color: var(--muted); }
 .rack-lib-filter { margin-top: var(--space-2); }
 .rack-lib-results { max-height: 22rem; }

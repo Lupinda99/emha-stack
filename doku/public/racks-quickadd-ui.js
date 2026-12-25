@@ -378,6 +378,10 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     updatePreview();
   }));
   wireRackPlanDeviceFields("qa");
+  // Wer nur plant, baut noch nichts ein: der Knopf sagt es.
+  document.querySelector('[data-plan-fields="qa"] [name="planned"]')?.addEventListener("change", (ev) => {
+    submit.textContent = ev.target.checked ? "Vormerken" : "Einbauen";
+  });
   if (swap) wireRackCatalogPick("qa", document.getElementById("qa-model"));
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {
