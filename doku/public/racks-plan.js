@@ -78,6 +78,33 @@
   // „2 Geräte und 5 Kabel“; leer, wenn beides null ist.
   const itemsText = ({ devices, cables }, and = " und ") => [devices ? count(devices, "Gerät", "Geräte") : "", cables ? `${cables} Kabel` : ""].filter(Boolean).join(and);
 
+  // Was mit diesem Gerät als geplant gälte: was an ihm steckt und, bei einem Fachboden, was darauf steht und dort steckt.
+  function boundTo(g, device) {
+    const on = [...g.devices.values()].filter((d) => d.shelf_id === device.id);
+    const ids = new Set([device.id, ...on.map((d) => d.id)]);
+    const at = (portId) => ids.has(g.ports.get(portId)?.device.id);
+    return { devices: on.filter((d) => !P.isPlanned(d)).length, cables: [...g.conns.values()].filter((c) => !P.isPlanned(c) && (at(c.port_a_id) || at(c.port_b_id))).length };
+  }
+
+  // Dasselbe als Satz am Schalter „Nur planen“, bevor man ihn umlegt; leer, wenn nichts mitgeht.
+  function boundText({ devices, cables }) {
+    const own = devices ? ["ein Kabel", `${cables} Kabel`] : ["sein Kabel", `seine ${cables} Kabel`];
+    const what = [devices ? count(devices, "Gerät darauf", "Geräte darauf") : "", cables ? own[cables === 1 ? 0 : 1] : ""].filter(Boolean).join(" und ");
+    return what && `So lange ${devices + cables === 1 ? "gilt" : "gelten"} auch ${what} als geplant.`;
+  }
+
+  // Was ein Haken außer dem Angetippten noch geändert hat, als Satz; leer, wenn nichts. changed = Antwort des Servers, own = { devices, cables }
+  // (Kennungen des Angetippten).
+  function alsoText(g, changed, own, done) {
+    const names = changed.devices.filter((d) => !own.devices.includes(d.id)).map((d) => `„${g.devices.get(d.id)?.name || "Gerät"}“`);
+    const n = changed.cables.filter((c) => !own.cables.includes(c.id)).length;
+    const cables = !n ? "" : n === 1 ? "ein Kabel" : `${n} Kabel`;
+    if (!names.length && !n) return "";
+    if (!done) return `Damit ${names.length + n === 1 ? "gilt" : "gelten"} auch ${[names.join(", "), cables].filter(Boolean).join(" und ")} wieder als geplant.`;
+    if (!names.length) return `Damit ${n === 1 ? "steckt" : "stecken"} auch ${cables} wieder.`;
+    return `Damit ${names.length === 1 ? "ist" : "sind"} auch ${names.join(", ")} eingebaut${n ? `, ${cables} ${n === 1 ? "steckt" : "stecken"} wieder` : ""}.`;
+  }
+
   // Offenes der Schränke, schnell gezählt (Kopf der Schrankansicht).
   function openOf(g, rackIds) {
     const wanted = new Set(rackIds);
@@ -97,7 +124,7 @@
     ]);
   }
 
-  const api = { DONE_DAYS, planOf, materialOf, itemsText, openOf, planCsv };
+  const api = { DONE_DAYS, planOf, materialOf, itemsText, boundTo, boundText, alsoText, openOf, planCsv };
   if (NODE) module.exports = api;
   else root.dokuRackPlan = api;
 })(typeof window !== "undefined" ? window : globalThis);

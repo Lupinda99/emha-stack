@@ -231,7 +231,7 @@ test("Suche und Filter: Wörter, Art, Hersteller; Anbindung an Vorlage und Gerä
   assert.deepEqual(names("", { vendor: "Gibt es nicht" }), []);
   assert.equal(names("", { vendor: L.VENDOR }).length, L.OFFERED.filter((m) => m.vendor === L.VENDOR).length);
   assert.deepEqual(names("xyz-nichts"), []);
-  assert.ok(L.vendors().includes(L.VENDOR));
+  assert.equal(L.vendors()[0], L.VENDOR, "„Generisch“ steht vorn, die Hersteller nach dem Alphabet");
   for (const v of ["AVM", "Aruba", "HPE", "CyberPower", "Synology", "Securepoint", "STARFACE"]) assert.ok(L.vendors().includes(v), v);
   assert.equal(L.categoriesUsed().length, L.CATEGORIES.length);
   // Sortierung: beginnt der Name mit dem Suchwort, steht er vorn.

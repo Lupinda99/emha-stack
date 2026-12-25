@@ -38,7 +38,7 @@ function patchMobileStatusHtml(brief, rackName) {
   const status = short(PM.statusForTouch(patchUi.status));
   if (status) return escapeHtml(status);
   if (brief) return "";
-  if (patchUi.plan) return "Nur planen ist an: Gerät antippen, dann einen freien Anschluss, danach das Ziel. Das Kabel ist vorgemerkt, abgehakt wird vor Ort.";
+  if (patchUi.plan) return "Nur planen ist an: Gerät antippen, dann einen freien Anschluss, danach das Ziel. Das Kabel ist geplant, abgehakt wird vor Ort.";
   return meState.canWrite
     ? "Gerät antippen, dann einen freien Anschluss – danach das Ziel. Ein belegter Anschluss zeigt Gegenstelle und Weg."
     : "Gerät antippen: Anschlüsse mit Nummer, Zustand und Weg.";
@@ -97,7 +97,7 @@ function patchMobileDevicesHtml(racks) {
     ${others
       .map(
         (r) => `<details class="fold is-plain patch-m-other">
-      <summary>Schrank ${escapeHtml(r.name)} <span class="fold-count">${r.devices.length} ${r.devices.length === 1 ? "Gerät" : "Geräte"}</span></summary>
+      <summary>${/schrank/i.test(r.name) ? "" : "Schrank "}${escapeHtml(r.name)} <span class="fold-count">${r.devices.length} ${r.devices.length === 1 ? "Gerät" : "Geräte"}</span></summary>
       <ul class="patch-m-list">${r.devices.map(patchMobileDeviceRowHtml).join("")}</ul>
     </details>`
       )
@@ -176,6 +176,7 @@ function renderPatchMobile(container, racks, ctx, headHtml) {
   if (key && key !== patchMobile.startKey) {
     patchMobile.deviceId = null;
     patchMobile.filter = "alle"; // das Ziel ist ein freier Anschluss — ein Filter „Belegt“ würde ihn verstecken
+    patchMobile.defaultsOpen = false; // die Vorgaben sind gewählt, jetzt zählen die Geräte
   }
   patchMobile.startKey = key;
   const dev = patchMobile.deviceId !== null && g ? g.devices.get(patchMobile.deviceId) : null;

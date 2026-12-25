@@ -22,7 +22,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   }
   const placeOptions = [
     `<option value="rack">In den Schrank einbauen (HE)</option>`,
-    ...shelves.map((d) => `<option value="shelf:${d.id}"${presetShelf && presetShelf.id === d.id ? " selected" : ""}>Auf Fachboden „${escapeHtml(d.name)}“ (HE ${d.position_u}, ${M.SIDE_LABELS[M.sideOf(d)]})</option>`),
+    ...shelves.map((d) => `<option value="shelf:${d.id}"${presetShelf && presetShelf.id === d.id ? " selected" : ""}>Auf Fachboden „${escapeHtml(d.name)}“ (HE ${d.position_u}, ${M.SIDE_LABELS[M.sideOf(d)]}${d.planned ? ", geplant" : ""})</option>`),
     `<option value="new">Auf einen neuen Fachboden ab dieser HE</option>`,
   ].join("");
   const L = window.dokuRackLibrary;
@@ -272,6 +272,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   function updatePreview() {
     const c = current();
     syncPlaceFields(c);
+    planShelf(c.shelf);
     if (chosen && chosen.kind === "mounted") {
       document.getElementById("qa-target").textContent = `Ziel: „${chosen.name}“ bleibt, wo es steckt (HE ${chosen.position_u})`;
       preview.textContent = `✓ Die Kabel wandern auf freie Anschlüsse von „${chosen.name}“, danach kommt „${swap.device.name}“ in den Papierkorb.`;
@@ -377,11 +378,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     syncOwnPorts();
     updatePreview();
   }));
-  wireRackPlanDeviceFields("qa");
-  // Wer nur plant, baut noch nichts ein: der Knopf sagt es.
-  document.querySelector('[data-plan-fields="qa"] [name="planned"]')?.addEventListener("change", (ev) => {
-    submit.textContent = ev.target.checked ? "Vormerken" : "Einbauen";
-  });
+  const planShelf = wireRackPlanDeviceFields("qa", { go: submit, words: ["Einbauen", "Gerät planen"] });
   if (swap) wireRackCatalogPick("qa", document.getElementById("qa-model"));
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {

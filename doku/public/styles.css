@@ -366,6 +366,7 @@
 .rack-tag-facts { overflow: hidden; padding-right: 22px; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; text-overflow: ellipsis; }
 .rack-tag-facts.is-extra { display: none; }
 .rack-tag-facts a, .rack-tag-plan { color: var(--accent); }
+.rack-tag-row > .rack-tag-plan { flex: none; font-size: var(--fs-2xs); }
 .device-more-btn {
   flex: none;
   display: grid;
@@ -469,9 +470,10 @@
 /* Nur geplant: gestrichelt umrandet, Zeichnung und freie Anschlüsse blass, dazu das Wort – neben den Anschlüssen, wo dort Platz ist,
    und immer am Namensschild. */
 .device.is-planned:not(.is-ghost) { outline: 2px dashed var(--rack-plan); outline-offset: -2px; }
-.device.is-planned .rk-panel, .device.is-planned .port:not(.connected, .pending, .pt-gewaehlt, .pt-passend, .pt-hinweis) { opacity: 0.5; }
+.device.is-planned .rk-panel { opacity: 0.5; }
 .device > .rack-plan-tag { position: absolute; right: 5%; top: 50%; z-index: 2; transform: translateY(-50%); border: 1px solid var(--rack-plan); background: var(--accent-solid); color: var(--accent-contrast); pointer-events: none; }
 .device > .rack-plan-tag.is-left { right: auto; left: 5%; }
+.device > .rack-plan-tag.is-tiny { padding: 0 4px; font-size: 9px; line-height: 1.1; }
 /* Fachboden: oben frei, unten die Platte; Tischgeräte stehen als eigene Geräte darauf (--dl, --dw = Lage und Breite als Anteil). */
 .device.is-shelf { border: 0; border-bottom: max(3px, calc(var(--u) * 0.12)) solid var(--rack-metal); background: none; pointer-events: none; }
 .device.is-desk { left: calc(var(--dl) * 100%); right: auto; width: calc(var(--dw) * 100%); border-radius: 2px; }
@@ -755,7 +757,7 @@
 }
 /* Finger: Zeilen der Kabelübersicht und das ⋯ am Schild bekommen Tippgröße; das Menü ragt dafür über seine Zeile hinaus. */
 @media (max-width: 640px), (pointer: coarse) {
-  .rack-link { min-height: 44px; }
+  .rack-link, .rack-link-detail .btn, .rack-head .page-status .btn-sm { min-height: 44px; }
   .rack-side .rack-pair > summary { min-height: 44px; }
   .device-more-btn { position: relative; }
   .device-more-btn::after { content: ""; position: absolute; top: 50%; right: -4px; width: 40px; height: max(30px, var(--u)); transform: translateY(-50%); }
@@ -775,6 +777,9 @@
     --rack-bay: color-mix(in srgb, var(--muted) 34%, white);
     --rack-ink: var(--text);
   }
+  /* Geplantes Kabel: heller Kasten mit gestricheltem Rand – in Schwarz sähe er aus wie ein freier Anschluss. */
+  .rack-stage :is(.port, .port-area.is-panel .port.is-placed).connected.is-planned { border: 1.5px dashed black; background: white; color: black; }
+  .rack-stage .device.is-planned .rk-panel { opacity: 0.75; }
   .rack-stage .pn-lab { fill: white; stroke: color-mix(in srgb, var(--muted) 45%, white); stroke-width: 0.3; }
   .rack-stage-inner { zoom: var(--rack-print, 0.55); }
   .rack-tag-facts { padding-right: 0; }

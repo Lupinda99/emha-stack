@@ -466,9 +466,15 @@
     return out;
   }
 
-  // Textzeile des Wegs: „Dose 2.14 (Büro 2) → PF1/14 → SW1/14"; ein Schrankwechsel steht in eckigen Klammern davor, ein Weg über ein
-  // geplantes Kabel endet mit „(geplant)“.
+  // Textzeile des Wegs: „Dose 2.14 (Büro 2) → PF1/14 → SW1/14"; ein Schrankwechsel steht in eckigen Klammern davor. Ist alles daran geplant,
+  // endet er mit „(geplant)“, sonst steht es an dem Kabel, das noch fehlt: „PF1/14 – geplant → SW1/14“.
   function pathText(g, path) {
+    const conns = (path.connIds || []).map((id) => g.conns.get(id));
+    const all = conns.length > 0 && conns.every(isPlanned);
+    const open = (h, before) => {
+      const c = !all && h.type === "port" && before?.type === "port" ? g.connByPort.get(h.portId) : null;
+      return isPlanned(c) && c === g.connByPort.get(before.portId);
+    };
     const parts = [];
     let lastRack = null;
     for (const h of path.hops || []) {
@@ -483,7 +489,7 @@
       lastRack = rackId;
       parts.push(prefix + hopPortText(g, h.portId));
     }
-    return parts.join(" → ") + ((path.connIds || []).some((id) => isPlanned(g.conns.get(id))) ? " (geplant)" : "");
+    return parts.map((t, i) => (i ? `${open(path.hops[i], path.hops[i - 1]) ? " – geplant → " : " → "}${t}` : t)).join("") + (all ? " (geplant)" : "");
   }
 
   // ------------------------------------------------------------------ Freie Anschlüsse eines Schranks

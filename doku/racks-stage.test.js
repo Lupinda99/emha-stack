@@ -417,7 +417,7 @@ test("Geplantes: Gerät und Anschluss tragen das Wort, die Zeile in der Kabelüb
   assert.match(html, /rack-tag-plan">geplant: Januar</);
   assert.match(html, new RegExp(`class="port[^"]*connected is-planned" data-port-id="${conn.port_a_id}"[^>]*aria-label="[^"]*geplant`));
   const side = ui.run("rackSelectedCableId = 1; rackSelectedAtPort = false; rackSideHtml(__ws)", { __ws: s.one });
-  assert.match(side, /rack-plan-tag">geplant<\/span><b>Nr\. 107<\/b>/);
+  assert.match(side, /rack-plan-tag">geplant<\/span><b>Nr\.\s107<\/b>/);
   assert.match(side, /aria-label="[^"]*Kabel 107, geplant, /);
   assert.match(side, /data-link-done>Ist gesteckt</);
   // Der Weg als Bild: Stationen als Liste, das Kabel dazwischen mit seinen Angaben.
@@ -427,13 +427,56 @@ test("Geplantes: Gerät und Anschluss tragen das Wort, die Zeile in der Kabelüb
   assert.doesNotMatch(reader.run("rackSelectedCableId = 1; rackSelectedAtPort = false; rackSideHtml(__ws)", { __ws: s.one }), /data-link-done/);
 });
 
+test("Geplantes am Fachboden und klein gezeichnet: das Wort steht am Schild jedes Geräts, wo Platz ist, sonst klein in der Zeichnung", () => {
+  const s = sample();
+  const shelf = { ...device(14, "Boden", "generic-fachboden-1u-400", { position_u: 12 }) };
+  const box = { ...device(15, "Router", "generic-switch-24", { position_u: 12, shelf_id: 14, shelf_x_mm: 0, width_mm: 100, height_mm: 30 }), planned: true, plan_note: "Januar" };
+  s.one.units[0].devices.push(shelf, box);
+  s.srv.planned = true;
+  const ui = open(s);
+  const html = (u, tagW) => ui.run(`rackUnitHtml(rackUnitModel(__ws.units[0], false), { u: ${u}, faceW: ${Math.round(u * 10.86)}, tagW: ${tagW}, lane: 10, simple: false, connections: new Map() })`, { __ws: s.one });
+  assert.match(html(40, 200), /data-device-id="15">\s*<span class="device-name[^>]*>Router<\/span><span class="rack-tag-plan" title="Januar">geplant</);
+  assert.doesNotMatch(html(20, 88), /Router<\/span><span class="rack-tag-plan"/, "neben zwei Schränken bliebe vom Namen nichts übrig");
+  assert.match(html(20, 88), /<span class="rack-plan-tag[^"]*">geplant</, "in der Zeichnung steht es auch dann");
+});
+
+test("Planen in den Dialogen: Knöpfe und Rückfragen sagen, was geschieht; „Nur planen“ endet mit dem Patch-Modus", () => {
+  const s = sample();
+  const ui = open(s);
+  const [a, b] = [s.pf.ports[5].id, s.sw.ports[5].id];
+  const verb = (more = "") => ui.run(`patchVerb([{ port_a_id: ${a}, port_b_id: ${b}${more} }])`);
+  assert.deepEqual([verb(), verb(", planned: true"), ui.run("patchVerb([])")], ["stecken", "planen", "stecken"]);
+  // Umstecken auf ein Gerät, das noch nicht da ist, zeigt der Anschluss schon vor dem Klick; mit einem geplanten Kabel geht es.
+  const state = () => ui.run(`patchUi.moving = { connId: 1, fromPortId: ${s.sw.ports[4].id}, keepPortId: ${s.pf.ports[0].id}, text: "" }; patchPortState(${b}).state`);
+  assert.equal(state(), "passend");
+  ui.run("patchUi.graph.devices.get(12).planned = true");
+  assert.equal(state(), "unpassend");
+  assert.match(ui.run(`patchPortState(${b}).word`), /^passt nicht: „Switch links“ ist noch nicht eingebaut/);
+  ui.run("patchUi.graph.conns.get(1).planned = true");
+  assert.equal(state(), "passend");
+  assert.equal(verb(), "planen", "an einem geplanten Gerät ist jedes Kabel geplant");
+  assert.deepEqual(JSON.parse(ui.run("patchUi.plan = true; patchModeSet(true); const an = patchUi.plan; patchModeSet(false); JSON.stringify([an, patchUi.plan])")), [true, false]);
+});
+
+test("Gerät bearbeiten: der Schalter sagt, was mit als geplant gilt; ein Kabel behält seine Nummer, wenn man sie nicht anfasst", () => {
+  const s = sample();
+  const ui = open(s);
+  const field = (id) => ui.run(`rackPlanDeviceFieldsHtml("x", patchUi.graph.devices.get(${id}))`);
+  assert.match(field(12), /So lange gelten auch seine 2 Kabel als geplant\. Ist es wieder eingebaut, ist alles wie vorher\./);
+  assert.doesNotMatch(field(13), /So lange/, "nichts gesteckt, nichts zu sagen");
+  const values = (no, conn) => JSON.parse(ui.run(`JSON.stringify(rackConnPurposeValues(new Map([["purpose", "daten"], ["length_m", ""], ["cable_no", ${JSON.stringify(no)}]]), ${JSON.stringify(conn)}))`));
+  assert.equal("cable_no" in values("", { cable_no: "" }), false, "inzwischen vergeben: nicht mit Leerem überschreiben");
+  assert.equal("cable_no" in values("7", { cable_no: "7" }), false);
+  assert.deepEqual([values("8", { cable_no: "7" }).cable_no, values("", { cable_no: "7" }).cable_no, values("9", null).cable_no], ["8", "", "9"]);
+});
+
 test("Kopf und Schalter: freie Anschlüsse, Planung offen, „Geplant“ neben den Zwecken, nächste Nummer", () => {
   const s = sample();
   const ui = open(s);
   assert.equal(ui.run("rackPlanStatusHtml([1]) + rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), "");
   s.one.connections.find((c) => c.id === 1).planned = true;
   ui.run("patchUi.graph.conns.get(1).planned = true; patchUi.data = { cable_no_next: '9', central_id: 'z 1' }; patchUi.graph.conns.get(1).cable_no = '9'");
-  assert.match(ui.run("rackPlanStatusHtml([1])"), /href="#\/schrank\/1\?planung=1">1 Kabel</);
+  assert.match(ui.run("rackPlanStatusHtml([1])"), /href="#\/schrank\/1\?planung=1"[^>]*>1 Kabel</);
   assert.match(ui.run("rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), /data-cable-purpose="geplant" aria-pressed="false"[\s\S]*Geplant <span class="chip-count">1</);
   assert.equal(ui.run("patchNextNo()"), "10");
   assert.match(ui.run("patchUi.on = true; patchNextCableHtml()"), /data-patch-numbers[^>]*>Nr\. 10<[\s\S]*data-patch-plan>/);

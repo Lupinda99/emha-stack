@@ -231,7 +231,7 @@ test("Geplantes: der Graph von heute kennt es nicht; freie Anschlüsse zählen e
   const now = P.installed(g);
   assert.deepEqual([[...now.devices.keys()], [...now.conns.keys()], now.outletByPort.has(11)], [[1, 2], [6], true]);
   assert.equal(P.installed(now), now);
-  assert.match(P.pathText(g, P.tracePath(g, 31)), /\(geplant\)$/);
+  assert.equal(P.pathText(g, P.tracePath(g, 31)), "Dose 1 → PF1/1 → SW neu/1 (geplant)");
   assert.equal(P.pathText(now, P.tracePath(now, 11)), "Dose 1 → PF1/1");
   assert.deepEqual(P.openCounts(g, [1]), { panel: 0, switch: 1, sfp: 1 });
   assert.equal(P.openCountsText(P.openCounts(g, [1])), "0 am Patchfeld, 1 am Switch, 1 SFP");
@@ -239,6 +239,19 @@ test("Geplantes: der Graph von heute kennt es nicht; freie Anschlüsse zählen e
   assert.deepEqual([M.usedUnits([{ position_u: 1, height_u: 2 }, { position_u: 2, height_u: 2, planned: true }]), M.plannedUnits([{ position_u: 1, height_u: 2 }, { position_u: 2, height_u: 2, planned: true }])], [2, 1]);
   const power = M.powerSummary([{ id: 1, power_w: 100, ports: [] }, { id: 2, power_w: 50, planned: true, ports: [] }], []);
   assert.deepEqual([power.totalW, power.devices, power.plannedW], [100, 1, 50]);
+});
+
+test("Weg über mehrere Kabel: es steht dabei, welches noch fehlt", () => {
+  const { net } = require("./test/rack-net.js");
+  const n = net({ devices: { SW1: ["switch", 4], PF1: ["patchpanel", 4], PF2: ["patchpanel", 4], SW2: ["switch", 4] }, cables: ["SW1:1-PF1:1", "PF2:1-SW2:1"], trunks: ["PF1:1-PF2:1"] });
+  const text = () => P.pathText(n.g, P.tracePath(n.g, n.port("PF1:1")));
+  const whole = text();
+  assert.match(whole, /^SW1\/1 → PF1\/1 → PF2\/1 → SW2\/1$|^SW2\/1 → PF2\/1 → PF1\/1 → SW1\/1$/);
+  n.g.conns.get(2).planned = true;
+  assert.equal(text().replace(" – geplant → ", " → "), whole);
+  assert.match(text(), /PF2\/1 – geplant → SW2\/1|SW2\/1 – geplant → PF2\/1/);
+  n.g.conns.get(1).planned = true;
+  assert.equal(text(), `${whole} (geplant)`);
 });
 
 test("Kabelliste als CSV: Nummer vorn, geplant steht dabei, sortiert nach Nummer", () => {

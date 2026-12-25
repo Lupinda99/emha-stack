@@ -9,14 +9,14 @@
   // Wohin eine Dose führt: { portId, connected, blocked }. Hängt sie schon an einem Gerät, ist portId dessen Anschluss. Sonst der
   // Patchfeld-Anschluss, an dem vorn das nächste Kabel hineingehört – auch hinter einer Strecke in einen anderen Verteiler.
   // blocked: der Weg endet vorn an einem Patchfeld-Anschluss, an dem schon das Kabel steckt – dahinter ist nichts eingetragen oder
-  // liegt eine andere Dose auf (other).
+  // liegt eine andere Dose auf (other). planned: mindestens ein Kabel dorthin ist nur geplant.
   function outletEnd(g, outlet) {
-    const { hops } = P.tracePath(g, outlet.port_id);
+    const { hops, connIds } = P.tracePath(g, outlet.port_id);
     const ports = hops.filter((h) => h.type === "port");
     const portId = ports.length ? ports[ports.length - 1].portId : outlet.port_id;
     const connected = !P.isPatch(g, portId);
     const other = hops.map((h) => (h.type === "outlet" ? h.outlet : null)).find((o) => o && o.port_id !== outlet.port_id) || null;
-    return { portId, connected, blocked: !connected && g.connByPort.has(portId), other };
+    return { portId, connected, blocked: !connected && g.connByPort.has(portId), other, planned: connIds.some((id) => P.isPlanned(g.conns.get(id))) };
   }
 
   // Dosen des Kunden zur Auswahl: freie zuerst, dann die angeschlossenen, je nach Bezeichnung. `query` sucht in Bezeichnung,
@@ -37,7 +37,8 @@
   }
 
   // Geräte mit freien Anschlüssen der passenden Art, das nächstgelegene zuerst: gleicher Schrank (nach Abstand in HE), gleicher
-  // Raum, übrige. Switches; nur wenn es keinen gibt, Router und Firewalls. Reservierte und defekte Anschlüsse zählen nicht.
+  // Raum, übrige; was nur geplant ist, steht hinten. Switches; nur wenn es keinen gibt, Router und Firewalls. Reservierte und defekte
+  // Anschlüsse zählen nicht.
   // Rückgabe [{ device, ports: [freie, nach Nummer], where: '' | 'gleicher Raum' | 'anderer Schrank' }].
   function targets(g, fromPortId, { poe = false } = {}) {
     const from = g.ports.get(fromPortId);
@@ -57,7 +58,7 @@
     const switches = list.filter((x) => x.device.type === "switch");
     const apart = (x) => Math.abs((x.device.position_u || 0) - (from.device.position_u || 0));
     return (switches.length ? switches : list)
-      .sort((a, b) => a.near - b.near || (a.near ? 0 : apart(a) - apart(b)) || String(a.device.name).localeCompare(String(b.device.name), "de", { numeric: true }) || a.device.id - b.device.id)
+      .sort((a, b) => P.isPlanned(a.device) - P.isPlanned(b.device) || a.near - b.near || (a.near ? 0 : apart(a) - apart(b)) || String(a.device.name).localeCompare(String(b.device.name), "de", { numeric: true }) || a.device.id - b.device.id)
       .map(({ near, ...x }) => x);
   }
 

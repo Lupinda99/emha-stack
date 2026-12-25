@@ -130,10 +130,10 @@ function rackDeviceHtml(m, d, geo, { ghost = false, desk = null } = {}) {
   const place = `--top:${top}px;--h:${h}px${desk ? `;--dl:${desk.left};--dw:${desk.width}` : ""}`;
   // Gerät ohne Zeichnung und ohne Anschlüsse auf dieser Seite: die Blende trägt seine Art als Wort.
   const plain = !area && !shelf && !ghost ? `<span class="device-plain">${escapeHtml(desk ? d.name : TYPE_LABELS[d.type] || d.type)}</span>` : "";
-  // Das Wort steht auch am Schild daneben; hier, wo es neben den Anschlüssen Platz hat.
+  // Das Wort steht auch am Schild daneben; hier, wo es neben den Anschlüssen Platz hat – in einer kleinen Zeichnung entsprechend klein.
   const xs = layout.ports.filter((pl) => pl.rackFace === m.side).map((pl) => pl.x);
   const room = !xs.length || Math.max(...xs) < 0.8 ? "" : Math.min(...xs) > 0.2 ? " is-left" : null;
-  const plan = d.planned && !ghost && h >= 22 && w >= 120 && room !== null ? `<span class="rack-plan-tag${room}">geplant</span>` : "";
+  const plan = d.planned && !ghost && h >= 12 && w >= 120 && room !== null ? `<span class="rack-plan-tag${room}${h < 22 ? " is-tiny" : ""}">geplant</span>` : "";
   return `<div class="${cls}" data-device-id="${d.id}" style="${place};--type-color:var(--type-${d.type})">${area}${plain}${plan}</div>`;
 }
 
@@ -166,13 +166,15 @@ function rackStageWords(inner) {
   names.forEach((el, i) => el.classList.toggle("is-cut", cut[i]));
 }
 
-// over = Zeile, die nur das ausgeklappte Schild zeigt; rest = so viele sind es, die diese Zeile mitnennt.
-function rackTagRowHtml(d, { sub = false, over = false, rest = 0 } = {}) {
+// over = Zeile, die nur das ausgeklappte Schild zeigt; rest = so viele sind es, die diese Zeile mitnennt; wide = neben dem Namen ist Platz.
+function rackTagRowHtml(d, { sub = false, over = false, rest = 0, wide = false } = {}) {
   const drag = meState.canWrite && !patchUi.on && !rackCheck.on;
   const cls = drag ? "device-handle" : meState.canWrite ? "" : "is-static";
   const hint = drag ? " — Klick bearbeitet, Ziehen verschiebt" : rackCheck.on ? " — Klick zeigt die Anschlüsse" : meState.canWrite ? " — Klick bearbeitet" : "";
+  // Geräte auf einem Fachboden teilen sich ein Schild: das Wort steht bei jedem, für die Angaben darunter ist kein Platz.
+  const plan = wide && d.planned && d.shelf_id ? `<span class="rack-tag-plan"${d.plan_note ? ` title="${escapeHtml(d.plan_note)}"` : ""}>geplant</span>` : "";
   return `<div class="rack-tag-row${sub ? " is-sub" : ""}${over ? " is-over" : ""}" data-device-id="${d.id}">
-      <span class="device-name ${cls}"${drag ? ` draggable="true"` : ""} title="${escapeHtml(`${d.name}${hint}`)}">${escapeHtml(window.dokuRackStage.shortName(d.name))}</span>${rest ? `<span class="rack-tag-rest">+${rest}</span>` : ""}
+      <span class="device-name ${cls}"${drag ? ` draggable="true"` : ""} title="${escapeHtml(`${d.name}${hint}`)}">${escapeHtml(window.dokuRackStage.shortName(d.name))}</span>${plan}${rest ? `<span class="rack-tag-rest">+${rest}</span>` : ""}
       <button type="button" class="device-more-btn no-print" data-device-id="${d.id}" aria-label="${escapeHtml(`Weitere Aktionen für ${d.name}`)}" title="Weitere Aktionen">${stackIcon("more", 14)}</button>
     </div>`;
 }
@@ -211,7 +213,7 @@ function rackTagsHtml(m, { u, tagW }) {
     // Steht ein Wort unter dem Namen (Prüfung vor Ort, „Was hängt daran?“), gibt der Name ihm eine Zeile ab.
     const beside = Math.min(3, Math.max(1, Math.floor((px - 15) / 16)));
     return `<div class="rack-tag${ghost ? " is-ghost" : ""}${low ? " is-low" : ""}${small ? " is-small" : ""}" style="--at:${at};--span:${span};--lines:${Math.min(3, lines)};--lines-word:${beside};--type-color:var(--type-${d.type})">
-      ${rows.map((r) => rackTagRowHtml(r.d, { sub: r.sub, over: r.over, rest: rest && r === rows[fits - 1] ? rest : 0 })).join("")}
+      ${rows.map((r) => rackTagRowHtml(r.d, { sub: r.sub, over: r.over, wide: tagW >= 150, rest: rest && r === rows[fits - 1] ? rest : 0 })).join("")}
       <div class="rack-tag-facts${facts ? "" : " is-extra"}">${rackTagFactsHtml(m, d, { ghost, onShelf: short ? onShelf.length : 0 })}</div>
     </div>`;
   };
@@ -407,8 +409,6 @@ window.addEventListener("scroll", rackSideFit, { passive: true });
 
 // --- Kabel -------------------------------------------------------------------------------------------------------------
 
-const RACK_STUB_LABEL = { min: 90, max: 240 };
-
 // Kabel einzeichnen: gewähltes Kabel, gezeigter Weg, eingeschaltete Zwecke. Innerhalb eines Schranks in den Kabelwegen links und
 // rechts (racks-cables.js), nach außen als Stummel mit Zielangabe (nur ein Schrank); diese Linien liegen im Schrank selbst und
 // gehen mit, wenn er rollt oder gedruckt wird. Kabel zwischen zwei Schränken sind Bögen auf der Fläche.
@@ -482,9 +482,9 @@ function rackStageWires(stage) {
   const svg = (lines, w, h) => `<svg class="rack-wires${patchUi.on ? " is-quiet" : ""}" width="${Math.round(w)}" height="${Math.round(h)}" aria-hidden="true" focusable="false">${lines.map(lineHtml).join("")}</svg>`;
   const { lane } = stage;
   for (const { body, br, cables } of byRack.values()) {
-    const room = origin.right - br.right - lane - 14;
-    const labelWidth = Math.max(RACK_STUB_LABEL.min, Math.min(RACK_STUB_LABEL.max, room));
-    const lay = C.layoutCables(cables, { bodyWidth: body.clientWidth, pad: 5, laneMax: lane, labelWidth, labelChars: Math.max(12, Math.floor((labelWidth - 6) / 6.2)), lineH: 13, keep: picked });
+    // Bis zum Rand der Fläche, sonst läge die Schrift über der Kabelübersicht. Am Handy rollt die Fläche, dort darf sie hinausragen.
+    const labelRoom = Math.max(origin.right - br.right, patchMobileNarrow() ? lane + 100 : 0);
+    const lay = C.layoutCables(cables, { bodyWidth: body.clientWidth, pad: 5, laneMax: lane, labelRoom, lineH: 13, keep: picked });
     body.insertAdjacentHTML("beforeend", svg(lay.cables, br.width, br.height));
   }
   if (cross.length) {

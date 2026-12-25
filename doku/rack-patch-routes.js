@@ -112,7 +112,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       () => db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
                 d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe, d.power_source,
-                d.planned, d.plan_note, d.plan_done_at, d.plan_done_by,
+                d.planned, d.plan_hold, d.plan_note, d.plan_done_at, d.plan_done_by,
                 (SELECT g.id FROM general_devices g WHERE g.customer_id = r.customer_id AND g.linked_device_id = d.id::text ORDER BY g.id LIMIT 1) AS inventory_id
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
@@ -124,7 +124,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       ),
       () => db.query(
         `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note,
-                c.cable_no, c.planned, c.plan_done_at, c.plan_done_by,
+                c.cable_no, c.planned, c.plan_hold, c.plan_done_at, c.plan_done_by,
                 ${cableLog.END_COLUMNS("c")}
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
            ${cableLog.END_JOIN("c")}

@@ -341,7 +341,7 @@
   }
 
   function vendors(models = OFFERED) {
-    return [...new Set(models.map((m) => m.vendor))].sort((a, b) => a.localeCompare(b, "de"));
+    return [...new Set(models.map((m) => m.vendor))].sort((a, b) => (b === VENDOR) - (a === VENDOR) || a.localeCompare(b, "de")); // „Generisch“ zuerst
   }
 
   // Nur die Arten, zu denen es Modelle gibt, in der festen Reihenfolge von CATEGORIES.

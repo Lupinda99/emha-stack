@@ -2774,7 +2774,8 @@ den CHECK-Bedingungen von `doku_reminder_overrides`/`doku_reminder_log` und die 
   (Fristen-Route mit Link `…#/schrank/<id>`, Attention `doku:rackcheck:<id>`, ohne RMM-Recht sichtbar) und im Kundenstamm
   `customers/lib/console/deadlines.js` (`KINDS` – eine unbekannte Art würde dort stillschweigend verworfen) und `public/fristen.js`.
   Anders als die Garantie hat sie KEINE Untergrenze: überfällig bleibt in Liste, Digest und Attention stehen, bis geprüft ist. Der Takt meldet
-  jede Stufe einmal je Fälligkeitsdatum (Protokoll mit `due_date`); nach der nächsten Prüfung ist das Datum ein neues.
+  jede Frist je Stufe und Fälligkeitsdatum einmal (Protokoll mit `due_date`), in einer Mail nur mit der engsten; nach der nächsten Prüfung ist das
+  Datum ein neues. Im Monatsbericht an den Kunden steht sie nicht: für Aufrufe von `tickets` lässt `central-customers.js` sie weg (`forReport`).
 - **Einstellen**: `PATCH /api/racks/:id` (`check_months`; fehlt das Feld, bleibt der Wert) und `POST /api/rack-checks/:id/finish` (`check_months`
   im Rumpf, im selben Zug gespeichert, zurück kommt `due`). Beides schreibt „Prüfung vor Ort: alle 12 Monate“ bzw. „ohne Erinnerung“ in den
   Verlauf, nur bei Änderung. Oberfläche: Dialog „Prüfung abschließen“ in `racks-check-ui.js` (ersetzt die Rückfrage „Trotzdem abschließen?“) und
@@ -2785,30 +2786,38 @@ den CHECK-Bedingungen von `doku_reminder_overrides`/`doku_reminder_log` und die 
 
 ## Schrank: Kabelnummern und Planung (2026-12-25)
 
-Migration `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connections.cable_no`, `customers.cable_no_next`,
-`connections.planned/plan_done_at/plan_done_by`, `devices.planned/plan_note/plan_done_at/plan_done_by`.
+Migrationen `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connections.cable_no`, `customers.cable_no_next`,
+`connections.planned/plan_done_at/plan_done_by`, `devices.planned/plan_note/plan_done_at/plan_done_by`; `202612252130_schrank_planung_gehalten.sql`:
+`plan_hold` an beiden.
 
 - **Kabelnummern** (`lib/cable-numbers.js`): höchstens 20 Zeichen, je Kunde einmalig ohne Rücksicht auf Groß- und Kleinschreibung. Es gibt keinen
   Index dafür (der Kunde hängt drei Tabellen weiter am Schrank), die Eindeutigkeit hält die Sperre der Kundenzeile. `cable_no_next` gesetzt = neue
   Kabel bekommen die nächste, NULL = aus. `numbering(client, kunde, fail)` ist der Nummerierer einer Transaktion (`take`, `giveBack`, `save`) und
   sperrt erst, wenn wirklich eine Nummer gebraucht wird. Nummern im Papierkorb werden beim Zählen übersprungen (`inTrash`); eingetippt werden
-  dürfen sie, dann kommt das alte Kabel ohne Nummer zurück (`settle`). Rückgängig des zuletzt gesteckten Kabels zählt zurück. Format, „die nächste“
+  dürfen sie, dann kommt das alte Kabel ohne Nummer zurück (`settling`, die Antwort sagt es). Rückgängig des zuletzt gesteckten Kabels zählt
+  zurück. Beim Ändern eines Kabels wird die Nummer nur geschrieben, wenn `cable_no` im Rumpf steht. Format, „die nächste“
   (BigInt, führende Nullen) und Reihenfolge beim Nummerieren stehen in `racks-patch.js`.
-- **Sperrreihenfolge** jetzt überall: Schrank → Gerät → Tausch → Anschlüsse → Kunde (`FOR NO KEY UPDATE`), der Kunde immer zuletzt.
+- **Sperrreihenfolge** jetzt überall: Schrank → Geräte (nach Kennung, `rackPlan.lockDevices`) → Tausch → Anschlüsse → Kunde (`FOR NO KEY UPDATE`),
+  der Kunde immer zuletzt. Wer erst Anschlüsse sperrt und danach `markDone`/`markPlanned` ruft, braucht vorher `lockDevices`. Kommt es doch zu einer
+  gegenseitigen Sperre (`lib/deadlock.js`, 40P01), antworten die Schrank-Routen 409 statt 500.
 - **Planung** (`lib/rack-plan.js`): Geplantes sind gewöhnliche Zeilen mit `planned`. Ein Kabel an einem geplanten Gerät ist immer geplant, ein Gerät auf
-  einem geplanten Boden auch (`followDevices`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese Funktionen auf.
-  Abhaken (`markDone`): ein Kabel nimmt die Geräte an beiden Enden samt ihrem Boden mit; Haken weg (`markPlanned`): ein Gerät nimmt seine Kabel mit.
+  einem geplanten Boden auch (`followDevices`, `followShelf`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese
+  Funktionen auf. Abhaken (`markDone`): ein Kabel nimmt die Geräte an beiden Enden samt ihrem Boden mit; Haken weg (`markPlanned`): ein Gerät nimmt
+  seine Kabel mit, ein Boden seine Geräte. Was dabei nur mitgeht, trägt `plan_hold` und behält seinen alten Haken: sobald das Gerät wieder steht, ist
+  es wieder gesteckt bzw. eingebaut. `plan_hold` ohne geplantes Gerät (Boden) darf es nie geben; das prüft auch der Zufallstest.
   Umstecken eines gesteckten Kabels auf ein geplantes Gerät gibt 409. Ein geplantes Gerät lässt sich nicht tauschen, ist aber als neues Gerät eines
   Tauschs erlaubt (es gilt danach als eingebaut, Zurücknehmen macht es wieder geplant).
 - **„Geplant zählt nicht“** ist eine Regel für jede Auswertung: Rechenmodule nehmen `racks-patch.js installed(graph)` bzw. `isPlanned`, SQL
   filtert `NOT planned`. So schon in Stromsumme, HE-Zählung, „Was hängt daran?“, Netzwerkplan, Switch-Abgleich, Prüfung vor Ort, Dienstpfaden
   und Assistent. Neue Auswertungen über `devices` oder `connections` müssen sich entscheiden: Platz und Anschlüsse sind belegt, vorhanden ist es nicht.
 - **Routen** (`rack-plan-routes.js`): `PUT /api/customers/:id/cable-numbers { start, fill, auto }`, `POST /api/customers/:id/plan/done { devices,
-  cables, done }` (Antwort: alles, was sich dadurch geändert hat). Anlegen und Ändern nehmen `cable_no`, `planned` und `plan_note` an den
+  cables, done }` (Antwort: alles, was sich dadurch geändert hat, und unter `now` der Stand des Genannten, auch wenn ein anderer schneller war). Anlegen und Ändern nehmen `cable_no`, `planned` und `plan_note` an den
   vorhandenen Routen. Verlauf: Handlungen `planned` und `plan-done`.
 - **Oberfläche**: `racks-way-ui.js` (`rackWayHtml`: der Weg als Bild, aus `wayOf`), `racks-number-ui.js` (Dialog, `rackLabelsHref` in die App
   Etiketten), `racks-plan.js` und `racks-plan-ui.js` (Planliste `#/schrank/<id>?planung=1|alle`, Material zum Mitnehmen, Felder in den Dialogen).
-  Der Schalter „Geplant“ ist ein Eintrag in `rackShownPurposes` und steht nur da, wenn es geplante Kabel gibt.
+  Der Schalter „Geplant“ ist ein Eintrag in `rackShownPurposes` und steht nur da, wenn es geplante Kabel gibt. „Nur planen“ (`patchUi.plan`) endet
+  mit dem Patch-Modus (`patchModeSet`); Absendeknöpfe sagen „planen“ oder „stecken“ (`patchVerb`, `wireRackPlanCable`). „Vorgemerkt“ heißt nur in „Viele
+  Kabel“ etwas anderes: gesammelt, noch nicht gespeichert.
 - **Suche**: „107“ und „Kabel 107“ (`routes/search.js`) führen auf `#/schrank/<id>?weg=<anschluss>`.
 - **Für die App Etiketten**: `GET /api/internal/customers/:centralId/cabling` (`lib/cabling-labels.js`, nur Dienst `labels`): Schränke, Kabel mit Nummer
   und kurzen Enden („PF1/7“), Dosen und Patchfelder mit Aufdruck je Port. Keine Notizen, IP-Adressen oder Namen außerhalb des Schranks, die nicht am

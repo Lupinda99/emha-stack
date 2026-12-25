@@ -71,7 +71,7 @@ function rackSideCableHtml(group, k) {
   const C = window.dokuRackCables;
   const outside = group.kind === "outside"; // Gerät, das in keinem Schrank hängt: sein Raum steht vorn in den Angaben
   const facts = [outside ? k.to.label : "", k.from.label && k.from.label !== k.from.short ? k.from.label : "", ...rackCableFacts(k)].filter(Boolean).join(" · ");
-  const no = k.no ? `<b>Nr. ${escapeHtml(k.no)}</b>${facts || k.purpose !== "daten" ? " · " : ""}` : "";
+  const no = k.no ? `<b>Nr.\u00a0${escapeHtml(k.no)}</b>${facts || k.purpose !== "daten" ? " · " : ""}` : "";
   const on = k.id === rackSelectedCableId;
   const mark = k.purpose === "daten" ? "" : `<span class="rack-cable-badge ${C.purposeClass(k.purpose)}" aria-hidden="true">${k.mark}</span>`;
   const label = `${group.a.name} ${k.from.short} nach ${outside ? `Gerät außerhalb: ${k.to.short}${k.to.label ? `, ${k.to.label}` : ""}` : `${group.b.name} ${k.to.short}`}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${[k.no ? `Kabel ${k.no}` : "", k.planned ? "geplant" : "", ...rackCableFacts(k, { purposeAlways: true })].filter(Boolean).join(", ")}`;
@@ -308,7 +308,7 @@ function rackSideWire(container) {
     const local = [conn.port_a_id, conn.port_b_id].find((id) => findPort(ws.devices, id));
     const move = ev.target.closest("[data-link-move]");
     if (move) patchStartMove(conn, Number(move.dataset.linkMove), ctx);
-    else if (ev.target.closest("[data-link-done]")) rackPlanTick({ cables: [conn.id] }, true, ctx);
+    else if (ev.target.closest("[data-link-done]")) rackPlanTick({ cables: [conn.id] }, ctx);
     else if (ev.target.closest("[data-link-cut]")) patchCut(conn, local, ctx);
     else if (ev.target.closest("[data-link-edit]")) ctx.openDetails(local);
     else if (ev.target.closest("[data-link-way]")) {

@@ -370,12 +370,25 @@ function swapStepHtml(m) {
   const where = [m.peer ? `zu ${m.peer}${m.peer_rack ? ` (Schrank ${m.peer_rack})` : ""}` : "", m.rear ? `hinten: ${m.rear}` : "", m.facts].filter(Boolean).join(" · ") + power;
   const way = m.to === null ? `${m.from} abziehen` : `${m.from} → ${m.dest}`;
   const done = m.done_at ? `<span class="patch-m-sub">✓ ${escapeHtml(rackPerson(m.done_by))}, ${escapeHtml(new Date(m.done_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</span>` : "";
-  return `<li><label class="check patch-m-row swap-step${m.done_at ? " is-done" : ""}"><input type="checkbox" data-swap-step="${m.port_id}"${m.done_at ? " checked" : ""}${meState.canWrite ? "" : " disabled"}>
+  return `<li><label class="check patch-m-row swap-step${m.done_at ? " is-done" : ""}"><input type="checkbox" data-swap-step="${m.port_id}" data-step="${m.port_id}"${m.done_at ? " checked" : ""}${meState.canWrite ? "" : " disabled"}>
       <span class="patch-m-main"><span class="swap-way">${escapeHtml(way)}</span>${where ? `<span class="patch-m-sub">${escapeHtml(where)}</span>` : ""}${done}</span></label></li>`;
 }
 
 // Fortschritt einer Liste (Umsteckliste, Prüfung vor Ort); die Zahl steht als Text daneben.
 const rackProgressHtml = (done, total) => `<div class="bar-track" role="progressbar" aria-label="Fortschritt" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}">${done ? `<span class="bar-fill" style="--bar:${Math.round((done / total) * 100)}%"></span>` : ""}</div>`;
+
+// Eine Liste zum Abhaken neu zeichnen, ohne dass etwas springt: die Seite bleibt stehen, der Fokus an der Zeile `step` – oder an der nächsten,
+// wenn „Nur offene“ sie gerade wegnimmt.
+function rackRedrawSteps(step, draw) {
+  const at = window.scrollY;
+  const order = [...view.querySelectorAll("[data-step]")].map((el) => el.dataset.step);
+  draw();
+  window.scrollTo(0, at);
+  const left = new Map([...view.querySelectorAll("[data-step]:not(:disabled)")].map((el) => [el.dataset.step, el]));
+  const i = Math.max(0, order.indexOf(step));
+  const to = [...order.slice(i), ...order.slice(0, i).reverse()].find((x) => left.has(x));
+  (left.get(to) || view.querySelector("[data-swap-open], [data-plan-open]"))?.focus({ preventScroll: true });
+}
 
 // Wer es war: „du“ oder der Teil vor dem @ – für eine kurze Zeile genügt das.
 const rackPerson = (user) => (user && user === meState.user ? "du" : String(user || "").split("@")[0] || "unbekannt");
@@ -442,10 +455,7 @@ function drawSwapList(swap, drift, fresh) {
       const res = await api(`/api/device-swaps/${swap.id}/steps`, { method: "PATCH", body: JSON.stringify({ port_ids: [id], done: box.checked }) });
       if (turn !== routeTurn) return;
       swap.moves = fresh(res.moves);
-      const at = window.scrollY;
-      again();
-      window.scrollTo(0, at);
-      view.querySelector(`[data-swap-step="${id}"]`)?.focus({ preventScroll: true });
+      rackRedrawSteps(document.activeElement?.dataset?.step || box.dataset.step, again);
     } catch (err) {
       box.checked = !box.checked;
       stackDialog.error(err.message);

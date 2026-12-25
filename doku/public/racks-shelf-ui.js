@@ -45,7 +45,8 @@ async function rackDeskDrop(ev, m, device, rackBody, u) {
   x = Math.max(0, Math.min(x, g.widthMm - w));
   if (shelf.id === device.shelf_id && x === device.shelf_x_mm) return;
   try {
-    await api(`/api/devices/${device.id}`, { method: "PATCH", body: JSON.stringify({ name: device.name, shelf_id: shelf.id, shelf_x_mm: x }) });
+    const res = await api(`/api/devices/${device.id}`, { method: "PATCH", body: JSON.stringify({ name: device.name, shelf_id: shelf.id, shelf_x_mm: x }) });
+    rackPlanMoved(device, res.device);
     await rackReload();
   } catch (err) {
     stackDialog.error(err.message);
@@ -64,7 +65,7 @@ function openDeskMoveDialog(device, rack, devices) {
       <div class="field">
         <label for="dm-shelf">Fachboden</label>
         <select id="dm-shelf">${shelves
-          .map((s) => `<option value="${s.id}"${s.id === device.shelf_id ? " selected" : ""}>${escapeHtml(s.name)} (HE ${s.position_u}, ${M.SIDE_LABELS[M.sideOf(s)]})</option>`)
+          .map((s) => `<option value="${s.id}"${s.id === device.shelf_id ? " selected" : ""}>${escapeHtml(s.name)} (HE ${s.position_u}, ${M.SIDE_LABELS[M.sideOf(s)]}${s.planned ? ", geplant" : ""})</option>`)
           .join("")}</select>
       </div>
       <div class="field">
@@ -101,7 +102,8 @@ function openDeskMoveDialog(device, rack, devices) {
     const ok = check();
     if (!ok) return;
     try {
-      await api(`/api/devices/${device.id}`, { method: "PATCH", body: JSON.stringify({ name: device.name, shelf_id: ok.shelf.id, shelf_x_mm: ok.x }) });
+      const res = await api(`/api/devices/${device.id}`, { method: "PATCH", body: JSON.stringify({ name: device.name, shelf_id: ok.shelf.id, shelf_x_mm: ok.x }) });
+      rackPlanMoved(device, res.device);
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("dm-error")), err.message);
       return;

@@ -38,6 +38,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
         <label class="check"><input type="checkbox" name="poe"> Nur Switches mit PoE (Kamera, Access Point, Telefon)</label>
       </div>
       <div data-op-preview aria-live="polite"></div>
+      <div data-op-plan hidden></div>
       <div id="op-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="op-cancel">Abbrechen</button>
@@ -49,7 +50,10 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
   const results = document.getElementById("op-results");
   const choice = form.querySelector("[data-op-choice]");
   const preview = form.querySelector("[data-op-preview]");
+  const planBox = form.querySelector("[data-op-plan]");
   const go = document.getElementById("op-go");
+  let onlyPlan = patchUi.plan; // Stand des Schalters; an einem geplanten Gerät steht statt seiner der Grund da
+  const plugOp = (toId) => ({ ...patchConnectOp(chosen.portId, toId), planned: onlyPlan });
   let rows = [];
   let chosen = null; // Zeile aus outletRows
   let list = []; // mögliche Switches dazu
@@ -62,7 +66,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     results.innerHTML = rows.length
       ? rows.slice(0, MAX_ROWS).map((r) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.outlet.port_id === r.outlet.port_id ? " is-selected" : ""}" data-outlet="${r.outlet.port_id}" aria-pressed="${!!chosen && chosen.outlet.port_id === r.outlet.port_id}">
           <span class="name">${escapeHtml(P.outletText(r.outlet))}</span>
-          <span class="meta">${r.connected ? `angeschlossen → ${escapeHtml(r.at)}` : r.blocked ? `${r.other ? "verbunden mit" : "endet an"} ${escapeHtml(r.at)}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("") +
+          <span class="meta">${r.connected ? `${r.planned ? "geplant" : "angeschlossen"} → ${escapeHtml(r.at)}` : r.blocked ? `${r.other ? "verbunden mit" : "endet an"} ${escapeHtml(r.at)}${r.planned ? " (geplant)" : ""}` : `frei · ${escapeHtml(r.at)}`}</span></button>`).join("") +
         (rows.length > MAX_ROWS ? `<p class="muted">Und ${rows.length - MAX_ROWS} weitere – bitte die Suche eingrenzen.</p>` : "")
       : `<p class="muted">Keine Dose gefunden.</p>`;
   };
@@ -78,7 +82,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     // Der nächste Switch, an dem wirklich etwas frei ist – sind laut Switch-Abgleich alle seine Anschlüsse aktiv, der übernächste.
     const best = list.find((x) => x.device.id === keep) || list.find((x) => x.ports.some((p) => !rackPortInUse(p.id))) || list[0];
     form.device.innerHTML = list
-      .map(({ device, ports, where }) => `<option value="${device.id}"${best && device.id === best.device.id ? " selected" : ""}>${escapeHtml([device.name, `${ports.length} frei`, device.poe ? "PoE" : "", where && `${where}: ${(g.racks.get(device.rack_id) || {}).name || ""}`].filter(Boolean).join(" · "))}</option>`)
+      .map(({ device, ports, where }) => `<option value="${device.id}"${best && device.id === best.device.id ? " selected" : ""}>${escapeHtml([device.name, P.isPlanned(device) ? "nur geplant" : "", `${ports.length} frei`, device.poe ? "PoE" : "", where && `${where}: ${(g.racks.get(device.rack_id) || {}).name || ""}`].filter(Boolean).join(" · "))}</option>`)
       .join("");
     fillPorts();
   };
@@ -87,8 +91,11 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     choice.hidden = !open;
     const toId = Number(form.port.value) || null;
     go.disabled = !open || !toId;
+    planBox.hidden = go.disabled;
+    if (!go.disabled) planBox.innerHTML = rackPlanCableFieldHtml([chosen.portId, toId], onlyPlan);
+    go.textContent = `Kabel ${go.disabled ? (onlyPlan ? "planen" : "stecken") : patchVerb([plugOp(toId)])}`;
     if (!chosen) preview.innerHTML = "";
-    else if (chosen.connected) preview.innerHTML = `<p>${escapeHtml(`Dose ${chosen.outlet.label}`)} ist schon angeschlossen: <span class="patch-path-text">${escapeHtml(P.pathText(g, P.tracePath(g, chosen.outlet.port_id)))}</span></p>`;
+    else if (chosen.connected) preview.innerHTML = `<p>${chosen.planned ? `Für ${escapeHtml(`Dose ${chosen.outlet.label}`)} ist schon ein Kabel geplant` : `${escapeHtml(`Dose ${chosen.outlet.label}`)} ist schon angeschlossen`}: <span class="patch-path-text">${escapeHtml(P.pathText(g, P.tracePath(g, chosen.outlet.port_id)))}</span></p>`;
     else if (chosen.other) preview.innerHTML = `<p>! Diese Dose ist am Patchfeld mit ${escapeHtml(chosen.at)} verbunden, nicht mit einem Switch. Für einen Switch-Anschluss bitte erst dieses Kabel trennen oder umstecken.</p>`;
     else if (chosen.blocked) preview.innerHTML = `<p>! Das Kabel dieser Dose endet an ${escapeHtml(chosen.at)}, und hinter diesem Anschluss ist nichts eingetragen. Bitte dort die Strecke ergänzen („⋯“ am Patchfeld, „Dosen und Rückseite …“) oder das Kabel umstecken.</p>`;
     else if (!toId) preview.innerHTML = `<p class="form-error">! Kein freier Anschluss${form.poe.checked ? " an einem Switch mit PoE" : ""} gefunden. ${form.poe.checked ? "PoE ist je Gerät eingetragen (Gerät bearbeiten)." : "Reservierte und defekte Anschlüsse zählen nicht."}</p>`;
@@ -133,6 +140,11 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     draw();
   });
   form.port.addEventListener("change", draw);
+  planBox.addEventListener("change", (ev) => {
+    onlyPlan = ev.target.checked;
+    draw();
+    planBox.querySelector("input")?.focus({ preventScroll: true });
+  });
   form.poe.addEventListener("change", () => {
     fillDevices();
     draw();
@@ -148,7 +160,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
     }
     const way = D.plannedPath(g, chosen.outlet, toId);
     go.disabled = true;
-    const res = await patchRun(customerId, [{ ...patchConnectOp(chosen.portId, toId), ...(vlan ? { vlan: Number(vlan) } : {}), reserved: [chosen.portId] }], { label: `Dose ${chosen.outlet.label} anschließen` });
+    const res = await patchRun(customerId, [{ ...plugOp(toId), ...(vlan ? { vlan: Number(vlan) } : {}), reserved: [chosen.portId] }], { label: `Dose ${chosen.outlet.label} anschließen` });
     if (!res) {
       go.disabled = false;
       return;

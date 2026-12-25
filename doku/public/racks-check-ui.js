@@ -295,7 +295,7 @@ function rackCheckPort(portId, ws) {
 // Zurück zur Schrankansicht, die Prüfung bleibt offen.
 function rackCheckLeave(ws, { patch = false } = {}) {
   rackCheck.on = false;
-  patchUi.on = patch;
+  patchModeSet(patch);
   const { rack } = ws.units[0];
   history.pushState(null, "", patchViewHash("rack", rack.id, rackViewSide, patch));
   if (!patch) return ws.ctx.reload();

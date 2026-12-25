@@ -6,7 +6,8 @@
 // Im Kabelweg bekommt jedes Kabel eine eigene Spur, solange sich die senkrechten Strecken
 // überschneiden (Intervall-Färbung). Kabel nach außerhalb (anderer Schrank, andere Seite) enden
 // als Stummel rechts mit Zielangabe; je Gerät stehen die Angaben untereinander, was nicht mehr in
-// die Höhe des Geräts passt, wird zu „+n weitere" zusammengefasst.
+// die Höhe des Geräts passt, wird zu „+n weitere" zusammengefasst. Ist neben dem Schrank kein Platz für Worte (labelRoom), bleiben „→“ und
+// „+n“ stehen; das Ziel nennt dann die Kabelübersicht.
 //
 // Koordinaten: x/y relativ zur linken oberen Ecke des Schrankkörpers (.rack-body), x < 0 ist der
 // linke Kabelweg, x > bodyWidth der rechte. Die Oberfläche misst die Ports aus und zeichnet das
@@ -21,9 +22,11 @@
   const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
 
   // laneMax: höchste Breite eines Kabelwegs; bei vielen Kabeln rücken die Spuren enger zusammen.
-  const DEFAULTS = { gap: 5, pad: 8, minGap: 3, lineH: 12, labelPad: 3, labelWidth: 190, labelChars: 33, laneMax: Infinity };
-  // Zielangabe auf die Textspalte kürzen (volle Fassung bleibt als Tooltip am Kabel), sonst ragt sie aus dem Schrankkasten.
-  const fitLabel = (text, max) => (text && text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  const DEFAULTS = { gap: 5, pad: 8, minGap: 3, lineH: 12, labelPad: 3, labelRoom: Infinity, laneMax: Infinity };
+  // Zielangabe eines Stummels: Breite eines Zeichens in px, ab wie vielen Zeichen sich Worte lohnen, und wie viele es höchstens sind. Das ganze
+  // Ziel nennt der Hinweis am Kabel (racks-stage-ui.js).
+  const LABEL = { px: 6.2, min: 9, max: 37 };
+  const fitLabel = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
   const r1 = (n) => Math.round(n * 2) / 2;
 
   // Greedy-Spurvergabe: Intervalle nach Beginn sortiert, erste Spur, deren letztes Ende weit genug
@@ -59,7 +62,7 @@
 
   // cables: [{ id, purpose, a: {x, y, yRoute}, b: {x, y, yRoute} | null,
   //            target: { text, group, top, bottom } | null }]   (target nur bei b = null)
-  // opts:   { bodyWidth, gap, pad, minGap, lineH, labelPad, labelWidth, laneMax, keep(id) }
+  // opts:   { bodyWidth, gap, pad, minGap, lineH, labelPad, labelRoom, laneMax, keep(id) } – labelRoom = Platz rechts vom Schrankkörper in px
   function layoutCables(cables, opts) {
     const o = { ...DEFAULTS, ...(opts || {}) };
     const W = o.bodyWidth || 0;
@@ -82,9 +85,7 @@
         const overflow = list.length > slots && i >= slots - 1;
         const slot = overflow ? slots - 1 : i;
         const y = r1(top + o.labelPad + o.lineH * (slot + 0.5));
-        let text = c.target.text;
-        if (overflow) text = i === slots - 1 ? `+${list.length - slots + 1} weitere` : null;
-        stubInfo.set(c.id, { y, text });
+        stubInfo.set(c.id, { y, text: overflow ? "" : c.target.text, more: overflow && i === slots - 1 ? list.length - slots + 1 : 0 });
       });
     }
 
@@ -107,8 +108,10 @@
     const laneWidth = (n) => (n > 0 ? o.pad * 2 + (n - 1) * gapFor(n) : 0);
     const leftWidth = laneWidth(leftTracks);
     const rightWidth = laneWidth(rightTracks);
-    const hasStubs = items.some((i) => i.stub);
     const labelX = W + Math.max(rightWidth, o.pad) + 4;
+    const chars = Math.min(LABEL.max, Math.floor((o.labelRoom - (labelX - W)) / LABEL.px));
+    const words = chars >= LABEL.min;
+    const labelText = ({ text, more }) => (more ? `+${more}${words ? " weitere" : ""}` : text && (words ? fitLabel(text, chars) : "→"));
 
     const out = items.map((it) => {
       const { c } = it;
@@ -124,7 +127,7 @@
           hit: `M${lx} ${aR}V${info.y}H${r1(labelX - 3)}`,
           ends: [{ x: ax, y: ay }],
           mark: { x: lx, y: r1((aR + info.y) / 2) },
-          label: info.text ? { x: r1(labelX), y: info.y, text: fitLabel(info.text, o.labelChars), full: info.text } : null,
+          label: labelText(info) ? { x: r1(labelX), y: info.y, text: labelText(info) } : null,
           external: true,
         };
       }
@@ -142,7 +145,7 @@
       };
     });
     thinMarks(out, o.keep);
-    return { cables: out, leftWidth, rightWidth, labelWidth: hasStubs ? o.labelWidth : 0 };
+    return { cables: out, leftWidth, rightWidth };
   }
 
   // Kabelnummern sortieren wie Zahlen (9 vor 10). Eine Liste nach Nummer, die ohne am Ende; nummeriert niemand, bleibt die Reihenfolge.
@@ -293,9 +296,9 @@
       .filter((s) => s.count > 0);
   }
 
-  // Suche in der Kabelübersicht: jedes Wort muss vorkommen (Gerät, Schrank, Anschluss, Kabelnummer, Beschriftung, Zweck, VLAN,
-  // Kabel, Notiz, „geplant“). „a 15“ findet Patchfeld A, Anschluss 15: Zahlen und Wörter bis zwei Zeichen zählen nur als ganzes Wort, sonst
-  // träfe „a“ jeden Namen und „19“ jeden „1930“. Ein passender Gerätename zeigt alle Kabel des Paars.
+  // Suche in der Kabelübersicht: jedes Wort muss vorkommen (Gerät, Schrank, Anschluss, Kabelnummer – auch „Nr. 107“ und „Kabel 107“ –,
+  // Beschriftung, Zweck, VLAN, Kabel, Notiz, „geplant“). „a 15“ findet Patchfeld A, Anschluss 15: Zahlen und Wörter bis zwei Zeichen zählen
+  // nur als ganzes Wort, sonst träfe „a“ jeden Namen und „19“ jeden „1930“. Ein passender Gerätename zeigt alle Kabel des Paars.
   const wordsOf = (text) => String(text || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const hit = (parts, w) => parts.some((p) => (/^\d+$/.test(w) || w.length <= 2 ? wordsOf(p).includes(w) : String(p || "").toLowerCase().includes(w)));
   function filterCableGroups(sections, query) {
@@ -303,7 +306,7 @@
     if (!words.length) return sections;
     const found = (g) => {
       const rest = words.filter((w) => !hit([g.a.name, g.a.rack, g.b.name, g.b.rack], w));
-      return g.cables.filter((k) => rest.every((w) => hit([k.from.short, k.to.short, k.no, k.planned ? "geplant" : "", k.from.label, k.to.label, k.purposeLabel, k.vlan, k.speed, k.cableType, k.length, k.note], w)));
+      return g.cables.filter((k) => rest.every((w) => hit([k.from.short, k.to.short, k.no ? `Kabel Nr. ${k.no}` : "", k.planned ? "geplant" : "", k.from.label, k.to.label, k.purposeLabel, k.vlan, k.speed, k.cableType, k.length, k.note], w)));
     };
     return sections
       .map((s) => {

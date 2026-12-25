@@ -194,7 +194,8 @@ async function renderConnections(customerId, opts = {}) {
   }
   if (search && table) {
     search.addEventListener("input", () => {
-      const q = search.value.trim().toLowerCase();
+      // „Nr. 107“ und „Kabel 107“ suchen die Nummer; in der Spalte steht nur die Zahl.
+      const q = search.value.trim().toLowerCase().replace(/^(?:kabel(?:nummer)?\s+)?(?:nr\.\s*|nr\s+|nummer\s+)?(?=\S)/, "");
       table.querySelectorAll("tbody tr").forEach((tr) => {
         tr.style.display = tr.textContent.toLowerCase().includes(q) ? "" : "none";
       });

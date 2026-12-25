@@ -36,13 +36,13 @@ function openCableNumbersDialog(ctx) {
     <h2>Kabel nummerieren</h2>
     <p class="muted">Die Nummer steht auf dem Etikett am Kabel. Jede gibt es bei diesem Kunden nur einmal; mit Strg+K findest du das Kabel dazu.</p>
     <form id="cn-form" class="rack-number-form" novalidate>
-      <p>${conns.length ? `${has} von ${conns.length} Kabeln ${has === 1 ? "hat" : "haben"} schon eine Nummer.` : "Dieser Kunde hat noch keine Kabel."}</p>
+      <p>${conns.length ? `${has} von ${conns.length} Kabeln ${has === 1 ? "hat" : "haben"} schon eine Nummer.` : "Dieser Kunde hat noch keine Kabel."} ${next ? `Ein neues Kabel bekommt von selbst die ${escapeHtml(next)}.` : has ? "Neue Kabel bekommen zurzeit keine." : ""}</p>
       <div class="field">
         <label for="cn-start">Weiter ab Nummer</label>
         <input id="cn-start" name="start" type="text" maxlength="${P.LIMITS.cableNo}" autocomplete="off" value="${escapeHtml(start)}" aria-describedby="cn-start-hint">
         <span class="hint" id="cn-start-hint">Gezählt wird die letzte Zahl: 101, 102 … oder K-001, K-002 … Schon vergebene werden übersprungen.</span>
       </div>
-      ${open ? `<label class="check"><input type="checkbox" name="fill"${has ? "" : " checked"}> ${open === 1 ? "Das eine Kabel ohne Nummer" : `Die ${open} Kabel ohne Nummer`} jetzt nummerieren</label>
+      ${open ? `<label class="check"><input type="checkbox" name="fill"${next ? "" : " checked"}> ${open === 1 ? "Das eine Kabel ohne Nummer" : `Die ${open} Kabel ohne Nummer`} jetzt nummerieren</label>
       <p class="hint">Alle Schränke des Kunden, Schrank für Schrank von oben nach unten.</p>` : ""}
       <label class="switch-line"><input type="checkbox" role="switch" name="auto"${next || !has ? " checked" : ""}> Neue Kabel bekommen von selbst die nächste Nummer</label>
       <div id="cn-error" class="form-error field-error"></div>

@@ -27,13 +27,15 @@ test("Dosen: freie zuerst, darin nach Bezeichnung (3.2 vor 3.10); Suche in Bezei
 test("Ende einer Dose: am Gerät, am eigenen Patchfeld oder hinter Kabel und Strecke im anderen Verteiler", () => {
   const n = house();
   const end = (g, ref) => D.outletEnd(g, g.outletByPort.get(n.port(ref)));
-  assert.deepEqual(end(n.g, "PF:1"), { portId: n.port("SW:1"), connected: true, blocked: false, other: null });
-  assert.deepEqual(end(n.g, "PF:2"), { portId: n.port("PF:2"), connected: false, blocked: false, other: null });
+  assert.deepEqual(end(n.g, "PF:1"), { portId: n.port("SW:1"), connected: true, blocked: false, other: null, planned: false });
+  assert.deepEqual(end(n.g, "PF:2"), { portId: n.port("PF:2"), connected: false, blocked: false, other: null, planned: false });
+  n.g.connByPort.get(n.port("PF:1")).planned = true;
+  assert.deepEqual([D.outletRows(n.g, "2.01")[0].connected, D.outletRows(n.g, "2.01")[0].planned], [true, true], "das Kabel dorthin ist nur geplant");
   // Vorn von PFE/1 auf PFE/12 gesteckt: die Strecke bringt sie auf PF/12, dort gehört das nächste Kabel hinein.
   const c = { id: 99, port_a_id: n.port("PFE:1"), port_b_id: n.port("PFE:12"), purpose: "" };
   n.g.conns.set(99, c);
   n.g.connByPort.set(c.port_a_id, c).set(c.port_b_id, c);
-  assert.deepEqual(end(n.g, "PFE:1"), { portId: n.port("PF:12"), connected: false, blocked: false, other: null });
+  assert.deepEqual(end(n.g, "PFE:1"), { portId: n.port("PF:12"), connected: false, blocked: false, other: null, planned: false });
   assert.equal(D.plannedPath(n.g, n.g.outletByPort.get(n.port("PFE:1")), n.port("SW:2")), "Dose 3.10 (Lager) → PFE/1 → PFE/12 → [Haupt] PF/12 → SW/2");
 });
 
@@ -51,6 +53,8 @@ test("Vorschlag: Switch im selben Schrank, dann im selben Raum, dann woanders; R
   assert.deepEqual(t.map((x) => [x.device.name, x.where]), [["SW", ""], ["POE", "gleicher Raum"], ["FAR", "anderer Schrank"]]);
   assert.equal(t[0].ports[0].port_number, 2, "Port 1 ist belegt");
   assert.ok(t[0].ports.every((p) => p.kind === "rj45"), "Kupfer kommt nicht auf SFP");
+  n.dev("SW").planned = true;
+  assert.deepEqual(D.targets(n.g, n.port("PF:2")).map((x) => x.device.name), ["POE", "FAR", "SW"], "nur Geplantes steht hinten");
   const only = net({ devices: { PF: ["patchpanel", 4], FW: ["firewall", 4] }, outlets: { "PF:1": ["1", ""] } });
   assert.deepEqual(D.targets(only.g, only.port("PF:1")).map((x) => x.device.name), ["FW"]);
   assert.deepEqual(D.targets(n.g, 99999), []);

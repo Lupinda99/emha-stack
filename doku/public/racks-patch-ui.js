@@ -20,7 +20,7 @@ const patchUi = {
   on: false,
   pending: null, // { portId, text }
   moving: null, // { connId, fromPortId, text }
-  undo: [], // [{ label, ops, customerId }]
+  undo: [], // [{ label, ops, customerId }], nach „Ist gesteckt“ { label, ticked, customerId } (racks-plan-ui.js)
   filterFree: false,
   filterPurpose: "",
   graph: null,
@@ -29,11 +29,17 @@ const patchUi = {
   pathPortId: null,
   status: "",
   ctx: null,
-  plan: false, // „Nur planen“: neue Kabel sind geplant, bis der Schalter aus ist oder der Patch-Modus endet (racks-plan-ui.js)
+  plan: false, // „Nur planen“: neue Kabel sind geplant, bis der Schalter aus ist oder der Patch-Modus endet (patchModeSet, racks-plan-ui.js)
   // Sitzung des Patch-Modus: der Server bindet seine Rückgängig-Nachweise daran (nur hier gesteckte Kabel lassen sich
   // ohne Löschrecht zurücknehmen). Neu je Seitenaufruf und je Kunde.
   session: "",
 };
+
+// Patch-Modus an oder aus. „Nur planen“ gilt nur darin – bliebe es an, plante später „Dose anschließen“ weiter, ohne dass man es sieht.
+function patchModeSet(on) {
+  patchUi.on = on;
+  if (!on) patchUi.plan = false;
+}
 
 function patchNewSession() {
   const bytes = new Uint8Array(16);
@@ -154,6 +160,9 @@ function patchPortState(portId) {
   if (patchUi.moving && patchUi.moving.fromPortId === portId) return { state: "gewaehlt", word: "wird umgesteckt" };
   if (busy) return { state: "belegt", word: `${P.isPlanned(busy) ? "geplant" : "belegt"} → ${P.hopPortText(g, busy.port_a_id === portId ? busy.port_b_id : busy.port_a_id)}${marked ? `, ${marked}` : ""}` };
   if (!ref) return { state: "frei", word: marked || "frei" };
+  // Ein gestecktes Kabel kann nicht an ein Gerät, das noch nicht da ist (rack-patch-routes.js).
+  const target = g.ports.get(portId)?.device;
+  if (patchUi.moving && P.isPlanned(target) && !P.isPlanned(g.conns.get(patchUi.moving.connId))) return { state: "unpassend", word: `passt nicht: „${target.name}“ ist noch nicht eingebaut, dieses Kabel steckt aber schon.` };
   // Die Markierung des Startpunkts ist schon beantwortet (racks-marks-ui.js), hier zählt die des Ziels.
   const res = P.checkConnect({ ...patchPortInfo(ref.portId), busy: "", mark: "" }, { ...patchPortInfo(portId), busy: "" });
   if (res.errors.length) return { state: "unpassend", word: `passt nicht: ${res.errors[0]}` };
@@ -349,7 +358,7 @@ const patchDefaultsText = () => {
 function patchStripHtml(rackIds) {
   const step = (word, portId, next, more = "") => `<span class="patch-step">${word}</span> <strong>${escapeHtml(patchShownText(portId, rackIds))}</strong> <span>${next}</span> ${more}<button type="button" class="btn btn-ghost btn-sm" data-patch-cancel title="Esc">Abbrechen</button>`;
   let status = patchUi.plan
-    ? `<span class="patch-step">Planen</span> <span>Ersten Anschluss anklicken, dann den zweiten – das Kabel ist vorgemerkt, abgehakt wird vor Ort.</span>`
+    ? `<span class="patch-step">Planen</span> <span>Ersten Anschluss anklicken, dann den zweiten – das Kabel ist geplant, abgehakt wird vor Ort.</span>`
     : `<span class="patch-step">Patchen</span> <span>Ersten Anschluss anklicken, dann den zweiten – das Kabel ist gesteckt.</span>`;
   if (patchUi.moving) status = step("Umstecken", patchUi.moving.fromPortId, "→ jetzt den neuen Anschluss anklicken");
   else if (patchUi.pending) status = step("Von", patchUi.pending.portId, "→ jetzt den zweiten Anschluss anklicken", rackOutsideButtonHtml(patchUi.pending.portId));
@@ -485,6 +494,10 @@ function patchRowWord(res) {
   return `${word}${nos ? ` (Nr. ${nos})` : ""}`;
 }
 
+// Dasselbe vorher, für Knöpfe und Rückfragen: „stecken“ oder „planen“ – geplant wird auf Wunsch und an einem Gerät, das selbst nur geplant ist.
+const patchPlans = (op) => op.planned === true || [op.port_a_id, op.port_b_id].some((id) => window.dokuRackPatch.isPlanned(patchUi.graph?.ports.get(id)?.device));
+const patchVerb = (ops) => (ops.length && ops.every(patchPlans) ? "planen" : "stecken");
+
 // Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null. label steht im Rückgängig-Stapel; in den
 // Verlauf geht es nur bei einem Stapel Kabel („Reihe patchen (12 Kabel)“) – bei einem einzelnen wiederholte es dessen Namen.
 async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
@@ -501,7 +514,8 @@ async function patchRun(customerId, ops, { label, confirmed = false } = {}) {
     if (err && err.status === 409 && err.data && err.data.needs_confirm) {
       const warnings = err.data.warnings || [];
       const title = warnings.every((w) => / ist reserviert/.test(w)) ? "Reservierter Anschluss" : "Ungewöhnliche Verbindung";
-      const ok = await stackDialog.confirm(`${warnings.slice(0, 6).join("\n")}${warnings.length > 6 ? "\n…" : ""}\n\nTrotzdem stecken?`, { title, confirmLabel: "Trotzdem stecken" });
+      const verb = patchVerb(ops);
+      const ok = await stackDialog.confirm(`${warnings.slice(0, 6).join("\n")}${warnings.length > 6 ? "\n…" : ""}\n\nTrotzdem ${verb}?`, { title, confirmLabel: `Trotzdem ${verb}` });
       if (!ok) return null;
       return patchRun(customerId, ops, { label, confirmed: true });
     }
@@ -517,8 +531,9 @@ async function patchUndo(ctx) {
     ctx.redraw();
     return;
   }
-  const res = await patchRun(last.customerId, last.ops, { confirmed: true });
-  patchUi.status = res ? `Rückgängig gemacht: ${last.label}.` : `„${last.label}“ ließ sich nicht zurücknehmen (inzwischen geändert?).`;
+  const res = last.ticked ? await rackPlanSave(last.ticked, false) : await patchRun(last.customerId, last.ops, { confirmed: true });
+  const lost = ((res && res.results) || []).flatMap((r) => r.notes || []); // kam nicht mit zurück, z. B. eine inzwischen vergebene Kabelnummer
+  patchUi.status = res ? `Rückgängig gemacht: ${last.label}.${lost.length ? ` Nicht zurück: ${lost.join(", ")}.` : ""}` : `„${last.label}“ ließ sich nicht zurücknehmen (inzwischen geändert?).`;
   patchUi.pending = null;
   patchUi.moving = null;
   await ctx.reload();
@@ -542,6 +557,8 @@ async function patchClick(portId, ctx) {
   if (patchUi.moving) {
     if (portId === patchUi.moving.fromPortId) return patchCancel(ctx);
     if (busy) return stackDialog.warn(`${patchPortText(portId)} ist belegt. Bitte einen freien Anschluss wählen.`);
+    const at = patchPortState(portId);
+    if (at.state === "unpassend") return stackDialog.warn(at.word.replace(/^passt nicht: /, ""));
     const m = patchUi.moving;
     const res = await patchRun(patchUi.customerId, [{ op: "move", id: m.connId, from_port_id: m.fromPortId, to_port_id: portId }], { label: `Umstecken auf ${patchPortText(portId)}` });
     if (!res) return;
@@ -612,7 +629,7 @@ function patchShowConnection(portId, ctx) {
   patchWirePortBlock(dialogContent, ctx);
   document.getElementById("pc-done")?.addEventListener("click", () => {
     closeDialog();
-    rackPlanTick({ cables: [c.id] }, true, ctx);
+    rackPlanTick({ cables: [c.id] }, ctx);
   });
   document.getElementById("pc-close").addEventListener("click", closeDialog);
   document.getElementById("pc-details")?.addEventListener("click", () => {
@@ -655,7 +672,7 @@ function patchConnectionPopover(anchor, conn, portId, ctx) {
     if (!act) return;
     closeRackPopover();
     if (act === "move") patchStartMove(conn, portId, ctx);
-    else if (act === "done") rackPlanTick({ cables: [conn.id] }, true, ctx);
+    else if (act === "done") rackPlanTick({ cables: [conn.id] }, ctx);
     else if (act === "cut") patchCut(conn, portId, ctx);
     else if (act === "edit") ctx.openDetails(portId);
     else openPatchOutletDialog(device.id, ctx);
@@ -712,7 +729,7 @@ function patchDeviceOptions(selectedId, filter) {
   for (const rack of g.racks.values()) {
     const devs = [...g.devices.values()].filter((d) => d.rack_id === rack.id && (d.ports || []).length && (!filter || filter(d)));
     if (!devs.length) continue;
-    groups.push(`<optgroup label="${escapeHtml(rack.name)}">${devs.map((d) => `<option value="${d.id}"${d.id === selectedId ? " selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}</optgroup>`);
+    groups.push(`<optgroup label="${escapeHtml(rack.name)}">${devs.map((d) => `<option value="${d.id}"${d.id === selectedId ? " selected" : ""}>${escapeHtml(d.name)}${window.dokuRackPatch.isPlanned(d) ? " (geplant)" : ""}</option>`).join("")}</optgroup>`);
   }
   return groups.join("");
 }
@@ -731,7 +748,9 @@ function patchPortOptions(deviceId, selectedId) {
 function openPatchRowDialog(ctx) {
   const g = patchUi.graph;
   if (!g) return;
-  const all = [...g.devices.values()].filter((d) => (d.ports || []).length && !d.outside);
+  const { isPlanned } = window.dokuRackPatch;
+  // Vorgeschlagen wird zuerst, was schon steht.
+  const all = [...g.devices.values()].filter((d) => (d.ports || []).length && !d.outside).sort((a, b) => isPlanned(a) - isPlanned(b));
   const here = (d) => !ctx.rackIds || ctx.rackIds.includes(d.rack_id);
   const panel = all.find((d) => here(d) && d.type === "patchpanel") || all[0];
   const sw = all.find((d) => here(d) && d.type === "switch") || all.find((d) => d !== panel) || panel;
@@ -742,7 +761,7 @@ function openPatchRowDialog(ctx) {
   const firstFree = (d) => ([...d.ports].sort((a, b) => a.port_number - b.port_number).find((p) => window.dokuRackPatch.isOpen(g, p.id)) || d.ports[0]).id;
   openDialog(`
     <h2>Reihe patchen</h2>
-    <p class="muted">Steckt mehrere Kabel der Reihe nach, z. B. Patchfeld-Ports 1–24 auf Switch-Ports 1–24. Erst Vorschau, dann ein Schritt — es wird alles gesteckt oder nichts.</p>
+    <p class="muted">Mehrere Kabel der Reihe nach, z. B. Patchfeld-Ports 1–24 auf Switch-Ports 1–24. Erst Vorschau, dann ein Schritt – alle oder keins.</p>
     <form id="pr-form" class="form-grid">
       <label class="field"><span>Von Gerät</span><select name="from_dev">${patchDeviceOptions(panel.id)}</select></label>
       <label class="field"><span>ab Anschluss</span><select name="from_port">${patchPortOptions(panel.id, firstFree(panel))}</select></label>
@@ -754,7 +773,8 @@ function openPatchRowDialog(ctx) {
     </form>
     <p class="muted text-sm">Zweck, Farbe, Kabelart und Länge kommen aus „Nächstes Kabel“ im Patch-Modus.</p>
     <div id="pr-preview" aria-live="polite"></div>
-    <label class="check" id="pr-ack-row" hidden><input type="checkbox" id="pr-ack"> Hinweise gelesen, trotzdem stecken</label>
+    <label class="check" id="pr-ack-row" hidden><input type="checkbox" id="pr-ack"> Hinweise gelesen, trotzdem weiter</label>
+    <div id="pr-plan">${rackPlanCableFieldHtml([], patchUi.plan)}</div>
     <div id="pr-error" class="form-error field-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="pr-cancel">Abbrechen</button>
@@ -765,6 +785,9 @@ function openPatchRowDialog(ctx) {
   const go = document.getElementById("pr-go");
   const ackRow = document.getElementById("pr-ack-row");
   const ack = document.getElementById("pr-ack");
+  const planBox = document.getElementById("pr-plan");
+  let onlyPlan = patchUi.plan; // Stand des Schalters; an einem geplanten Gerät steht statt seiner der Grund da
+  const ops = () => plan.pairs.map((x) => ({ ...patchConnectOp(x.a.id, x.b.id), planned: onlyPlan }));
   let plan = null;
   const M = window.dokuRackModel;
   const update = () => {
@@ -790,9 +813,15 @@ function openPatchRowDialog(ctx) {
         })
         .join("")}</tbody></table></div>`;
     ackRow.hidden = !warn;
+    planBox.innerHTML = rackPlanCableFieldHtml([fromDev.ports[0].id, toDev.ports[0].id], onlyPlan);
     go.disabled = !plan.pairs.length || bad > 0 || !!plan.short || (warn > 0 && !ack.checked);
-    go.textContent = plan.pairs.length ? `${plan.pairs.length} Kabel stecken` : "Stecken";
+    go.textContent = `${plan.pairs.length ? `${plan.pairs.length} ` : ""}Kabel ${patchVerb(ops())}`;
   };
+  planBox.addEventListener("change", (ev) => {
+    onlyPlan = ev.target.checked;
+    update();
+    planBox.querySelector("input")?.focus({ preventScroll: true });
+  });
   form.addEventListener("change", (ev) => {
     if (ev.target.name === "from_dev") form.from_port.innerHTML = patchPortOptions(Number(ev.target.value), firstFree(g.devices.get(Number(ev.target.value))));
     if (ev.target.name === "to_dev") form.to_port.innerHTML = patchPortOptions(Number(ev.target.value), firstFree(g.devices.get(Number(ev.target.value))));
@@ -804,14 +833,14 @@ function openPatchRowDialog(ctx) {
   go.addEventListener("click", async () => {
     if (!plan || go.disabled) return;
     go.disabled = true;
-    const ops = plan.pairs.map((x) => patchConnectOp(x.a.id, x.b.id));
-    const res = await patchRun(patchUi.customerId, ops, { label: `Reihe patchen (${ops.length} Kabel)`, confirmed: ack.checked });
+    const list = ops();
+    const res = await patchRun(patchUi.customerId, list, { label: `Reihe patchen (${list.length} Kabel)`, confirmed: ack.checked });
     if (!res) {
       go.disabled = false;
       return;
     }
     closeDialog();
-    patchUi.status = `${ops.length} Kabel ${patchRowWord(res)}. Strg+Z nimmt die ganze Reihe zurück.`;
+    patchUi.status = `${list.length} Kabel ${patchRowWord(res)}. Strg+Z nimmt die ganze Reihe zurück.`;
     await ctx.reload();
   });
   update();

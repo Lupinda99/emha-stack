@@ -67,7 +67,7 @@ function wireRackCableLegend(container, onChange) {
 function rackCableFacts(k, { purposeAlways = false } = {}) {
   return [
     k.purpose !== "daten" || purposeAlways ? window.dokuRackModel.PURPOSE_LABELS[k.purpose] : "",
-    k.vlan, k.speed, k.cableType, k.length, k.color ? window.dokuRackPatch.colorLabel(k.color) : "", k.note,
+    k.vlan, k.speed, k.cableType, k.length && k.length.replace(" ", "\u00a0"), k.color ? window.dokuRackPatch.colorLabel(k.color) : "", k.note,
   ].filter(Boolean);
 }
 
@@ -103,13 +103,17 @@ function rackConnPurposeFieldsHtml(prefix, conn, { power = false } = {}) {
 }
 
 // Werte aus dem Formular für POST/PATCH. „Daten" wird als leerer Wert gespeichert (Vorgabe der
-// Datenbank), damit alte und neue Verbindungen gleich aussehen. Fehler: { error }.
-function rackConnPurposeValues(fd) {
+// Datenbank), damit alte und neue Verbindungen gleich aussehen. Fehler: { error }. `conn` = das vorhandene Kabel: seine Nummer steht nur
+// dabei, wenn sie sich ändert – sonst nähme ein länger offener Dialog die, die ihm inzwischen jemand gegeben hat.
+function rackConnPurposeValues(fd, conn = null) {
   const M = window.dokuRackModel;
   const purpose = String(fd.get("purpose") || "");
   const cm = M.metersToCm(fd.get("length_m"));
   if (Number.isNaN(cm)) return { error: "Länge bitte als Zahl in Metern angeben, z.B. 1,5." };
   const no = window.dokuRackPatch.cableNoFrom(fd.get("cable_no"));
   if (no.error) return { error: no.error };
-  return { purpose: purpose === "daten" ? "" : purpose, length_cm: cm, cable_color: String(fd.get("cable_color") || ""), cable_no: no.value };
+  return {
+    purpose: purpose === "daten" ? "" : purpose, length_cm: cm, cable_color: String(fd.get("cable_color") || ""),
+    ...(conn && no.value === (conn.cable_no || "") ? {} : { cable_no: no.value }),
+  };
 }

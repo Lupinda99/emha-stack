@@ -99,11 +99,12 @@ async function openRackOutsideDialog(portId, ctx) {
       <div id="oe-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="oe-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Kabel stecken</button>
+        <button type="submit" class="btn btn-primary" id="oe-go">Kabel stecken</button>
       </div>
     </form>`, { wide: true });
   wireRackOutsideFields("oe");
   wireRackConnNetFields("oe");
+  wireRackPlanCable(document.getElementById("oe-form"), document.getElementById("oe-go"), ["Kabel stecken", "Kabel planen"]);
   document.getElementById(items.length ? "oe-end-device" : "oe-end-name").focus();
   document.getElementById("oe-cancel").addEventListener("click", closeDialog);
   const form = document.getElementById("oe-form");

@@ -66,7 +66,9 @@ function rackOpenPortsHtml(rackId) {
 }
 
 function openFreePortDialog(devices, connections) {
-  const entries = freePortsByDevice(devices, connections);
+  const { isPlanned } = window.dokuRackPatch;
+  // Geräte, die noch nicht eingebaut sind, stehen hinten und zählen im Seitenkopf nicht mit.
+  const entries = freePortsByDevice(devices, connections).sort((a, b) => isPlanned(a.device) - isPlanned(b.device));
   openDialog(`
     <h2>Freie Ports</h2>
     <div class="list">
@@ -89,8 +91,9 @@ function openFreePortDialog(devices, connections) {
           const marks = entry.marked.map((p) => `${RMf.portDisplay(p, entry.device)} ${window.dokuRackPatch.markText(p)}`);
           return `<div class="list-row">
             <div>
-              <div class="name">${escapeHtml(entry.device.name)}</div>
+              <div class="name">${escapeHtml(entry.device.name)}${isPlanned(entry.device) ? ` ${rackPlanTagHtml(true)}` : ""}</div>
               <div class="meta">${parts.join(" · ")}</div>
+              ${isPlanned(entry.device) ? `<div class="meta">Noch nicht eingebaut, zählt oben nicht mit.</div>` : ""}
               ${marks.length ? `<div class="meta">${escapeHtml(marks.join(" · "))}</div>` : ""}
             </div>
           </div>`;
@@ -437,12 +440,11 @@ function rackWorkCtx(ws, { reload, render, hash }) {
     render: whileHere(render),
     redraw: whileHere(() => rackWorkSync(ws)),
     setMode: (on) => {
-      patchUi.on = on;
+      patchModeSet(on);
       if (on) rackCheck.on = false; // die Prüfung bleibt offen, „Weiter prüfen“ steht über dem Schrank
       else {
         patchUi.pending = null;
         patchUi.moving = null;
-        patchUi.plan = false;
       }
       patchUi.status = "";
       patchUi.filterFree = false;
@@ -1095,6 +1097,7 @@ async function onPortClick(portId, ws) {
       }
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
+        ${existingConn.planned && meState.canWrite ? `<button type="button" class="btn btn-secondary" id="p-done">Ist gesteckt</button>` : ""}
         ${patchMayDelete() && patchUi.graph ? `<button type="button" class="btn btn-secondary" id="p-move">Umstecken</button>` : ""}
         ${patchMayDelete() ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
       </div>
@@ -1106,7 +1109,7 @@ async function onPortClick(portId, ws) {
     document.getElementById("p-extra-form")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
-      const values = rackConnPurposeValues(fd);
+      const values = rackConnPurposeValues(fd, existingConn);
       const errEl = document.getElementById("pe-error");
       if (values.error) return stackDialog.fieldError(errorScope(errEl), values.error);
       values.note = fd.get("note");
@@ -1135,6 +1138,10 @@ async function onPortClick(portId, ws) {
       patchStartMove(existingConn, portId, ws.ctx);
     });
     document.getElementById("p-close").addEventListener("click", closeDialog);
+    document.getElementById("p-done")?.addEventListener("click", () => {
+      closeDialog();
+      rackPlanTick({ cables: [existingConn.id] }, ws.ctx);
+    });
     document.getElementById("p-disconnect")?.addEventListener("click", async () => {
       try {
         await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
@@ -1241,7 +1248,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
       <div id="conn-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="conn-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Verbinden</button>
+        <button type="submit" class="btn btn-primary" id="conn-go">Verbinden</button>
       </div>
     </form>
     ${
@@ -1266,6 +1273,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     wireRackPortLabelField("cl-b", bId, markChanged);
   }
   wireRackConnNetFields("conn");
+  wireRackPlanCable(document.getElementById("conn-form"), document.getElementById("conn-go"), ["Verbinden", "Kabel planen"]);
   document.getElementById("conn-cancel").addEventListener("click", closeDialog);
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -1291,7 +1299,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
       } catch (err) {
         // Seit dem Öffnen der Seite hat jemand den Anschluss reserviert.
         if (!err.data || !err.data.needs_confirm) throw err;
-        if (!(await stackDialog.confirm(`${err.message} Mit dem Stecken ist die Reservierung eingelöst.`, { title: "Trotzdem stecken?", confirmLabel: "Stecken", danger: false }))) return;
+        if (!(await stackDialog.confirm(`${err.message} Mit dem Verbinden ist die Reservierung eingelöst.`, { title: "Trotzdem verbinden?", confirmLabel: "Verbinden", danger: false }))) return;
         await send(true);
       }
       markChanged();
@@ -1338,7 +1346,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <div id="d-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="d-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Hinzufügen</button>
+        <button type="submit" class="btn btn-primary" id="d-go">Hinzufügen</button>
       </div>
     </form>
   `);
@@ -1403,7 +1411,7 @@ function openAddDeviceDialog(rack, devices, templates) {
     updateSuggestedPosition();
   });
 
-  wireRackPlanDeviceFields("d");
+  wireRackPlanDeviceFields("d", { go: document.getElementById("d-go"), words: ["Hinzufügen", "Gerät planen"] });
   document.getElementById("d-cancel").addEventListener("click", closeDialog);
   document.getElementById("device-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();

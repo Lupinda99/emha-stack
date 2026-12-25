@@ -158,6 +158,7 @@ function drawRoomView(data) {
       actions: `
         ${toolsMenuHtml([
           ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "room-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }, { label: "Kabel nummerieren …", id: "room-numbers-btn" }] : []),
+          ...(racks.length ? [{ label: "Planung: Liste zum Abhaken", href: rackPlanHref(racks[0].id, true) }] : []),
           { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
           { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
           { group: "Drucken" },

@@ -33,15 +33,18 @@ test("layoutCables: Seite nach Lage, eigene Spur bei Überschneidung, Pfad entla
   assert.equal(by[1].ends.length, 2);
   assert.equal(out.leftWidth, 8 * 2 + 5);
   assert.equal(out.rightWidth, 16);
-  assert.equal(out.labelWidth, 0);
 });
 
-test("layoutCables: lange Zielangabe wird auf die Textspalte gekürzt, die volle bleibt erhalten", () => {
+test("layoutCables: lange Zielangabe wird auf den Platz neben dem Schrank gekürzt, unter neun Zeichen bleibt der Pfeil", () => {
   const long = "→ Demo-Schrank 3D Gegenstelle (Test) / Patchfeld extern, Port 1";
-  const out = C.layoutCables([{ id: 1, purpose: "uplink", a: { x: 10, y: 20, yRoute: 40 }, b: null, target: { text: long, group: 1, top: 0, bottom: 46 } }], { bodyWidth: 300 });
-  const label = out.cables[0].label;
-  assert.equal(label.full, long);
-  assert.ok(label.text.length <= 33 && label.text.endsWith("…"), label.text);
+  const cable = { id: 1, purpose: "uplink", a: { x: 10, y: 20, yRoute: 40 }, b: null, target: { text: long, group: 1, top: 0, bottom: 46 } };
+  const text = (labelRoom) => C.layoutCables([cable], { bodyWidth: 300, labelRoom }).cables[0].label.text;
+  assert.deepEqual([text(Infinity).length, text(2000).length], [37, 37]);
+  const { label } = C.layoutCables([cable], { bodyWidth: 300, labelRoom: 160 }).cables[0];
+  assert.ok(label.text.endsWith("…") && label.x + label.text.length * 6.2 <= 300 + 160, label.text);
+  assert.equal(text(80), "→ Demo-S…");
+  assert.equal(text(70), "→");
+  assert.equal(text(-20), "→");
 });
 
 test("layoutCables: Stummel nach außerhalb mit Ziel, Überlauf als „+n weitere“", () => {
@@ -59,12 +62,11 @@ test("layoutCables: Stummel nach außerhalb mit Ziel, Überlauf als „+n weiter
   const labels = out.cables.map((c) => c.label && c.label.text);
   // 46 px Höhe, 3 px Rand oben und unten, 12 px je Zeile: drei Zeilen, die letzte fasst zusammen.
   assert.deepEqual(labels, ["→ Schrank B / Core, Port 1", "→ hinten: PDU, Strom 1", "+2 weitere", null]);
-  assert.equal(out.labelWidth, 190);
   assert.match(out.cables[0].d, /^M10 20V30H208V9H\d/);
 });
 
 test("layoutCables: ohne Kabel leer, Kabel ohne Ende im Schrank wird ausgelassen", () => {
-  assert.deepEqual(C.layoutCables([], { bodyWidth: 100 }), { cables: [], leftWidth: 0, rightWidth: 0, labelWidth: 0 });
+  assert.deepEqual(C.layoutCables([], { bodyWidth: 100 }), { cables: [], leftWidth: 0, rightWidth: 0 });
   assert.equal(C.layoutCables([{ id: 1, purpose: "daten", a: null, b: null }], { bodyWidth: 100 }).cables.length, 0);
 });
 
@@ -161,6 +163,19 @@ test("filterCableGroups: Gerät und Anschlussnummer, ganze Nummern, Angaben", ()
   assert.deepEqual(ids("dose 1.01"), [2]);
   assert.deepEqual(ids("halle"), [4]);
   assert.equal(C.filterCableGroups(s, "  "), s, "leere Suche ändert nichts");
+  // So, wie es in der Zeile steht, und so, wie man es sagt.
+  const numbered = C.cableGroups(UNITS, CONNS.map((c) => (c.id === 3 ? { ...c, cable_no: "107" } : c)), PEER);
+  const find = (q) => C.filterCableGroups(numbered, q).flatMap((x) => x.groups.flatMap((g) => g.cables.map((k) => k.id)));
+  for (const q of ["107", "Nr. 107", "nr 107", "Kabel 107", "Kabel Nr. 107"]) assert.deepEqual(find(q), [3], q);
+  assert.deepEqual(find("nr. 10"), [], "10 ist nicht 107");
+});
+
+test("layoutCables: ohne Platz für Worte bleiben Pfeil und Zahl", () => {
+  const out = (id, y) => ({ id, purpose: "daten", a: { x: 10 * id, y, yRoute: 38 }, b: null, target: { text: "→ Verteiler 2: SW, Port 7", group: 1, top: 0, bottom: 40 } });
+  const cables = [1, 2, 3, 4, 5].map((id) => out(id, 20));
+  const texts = (opts) => C.layoutCables(cables, { bodyWidth: 300, ...opts }).cables.map((k) => k.label && k.label.text);
+  assert.deepEqual(texts({}), ["→ Verteiler 2: SW, Port 7", "+4 weitere", null, null, null]);
+  assert.deepEqual(texts({ labelRoom: 60 }), ["→", "+4", null, null, null]);
 });
 
 test("layoutCables: viele Kabel rücken zusammen, wenn der Kabelweg begrenzt ist (laneMax)", () => {

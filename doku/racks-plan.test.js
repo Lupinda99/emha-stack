@@ -48,6 +48,29 @@ test("Kabel zum Mitnehmen: gleiche zusammen, nur offene, ohne Länge am Ende", (
   assert.equal(L.materialOf([{ kind: "Stromkabel", lengthCm: 100, length: "1 m", color: "" }])[0].kind, "Stromkabel");
 });
 
+test("Was mit einem Gerät als geplant gälte: seine gesteckten Kabel, beim Fachboden auch, was darauf steht", () => {
+  const n = P.buildGraph({
+    racks: [{ id: 1, name: "V" }],
+    devices: [dev(1, "SW", "switch", 1, 1, ports(10, 4)), dev(2, "Boden", "other", 1, 5, []), dev(3, "Router", "router", 1, 5, ports(30, 4), { shelf_id: 2 }), dev(4, "Neu", "router", 1, 5, ports(40, 4), { shelf_id: 2, planned: true })],
+    connections: [cable(1, 10, 30, { planned: false }), cable(2, 11, 12), cable(3, 13, 40)],
+  });
+  assert.deepEqual([1, 2, 3].map((id) => L.boundTo(n, n.devices.get(id))), [{ devices: 0, cables: 1 }, { devices: 1, cables: 1 }, { devices: 0, cables: 1 }]);
+  assert.deepEqual([[0, 0], [0, 1], [0, 12], [1, 0], [2, 1]].map(([devices, cables]) => L.boundText({ devices, cables })), [
+    "", "So lange gilt auch sein Kabel als geplant.", "So lange gelten auch seine 12 Kabel als geplant.", "So lange gilt auch 1 Gerät darauf als geplant.", "So lange gelten auch 2 Geräte darauf und ein Kabel als geplant.",
+  ]);
+});
+
+test("Was ein Haken sonst noch geändert hat, steht als Satz dabei", () => {
+  const change = (devices, cables) => ({ devices: devices.map((id) => ({ id })), cables: cables.map((id) => ({ id })) });
+  const say = (devices, cables, own, done) => L.alsoText(g, change(devices, cables), { devices: [], cables: [], ...own }, done);
+  assert.equal(say([], [1], { cables: [1] }, true), "");
+  assert.equal(say([13], [1], { cables: [1] }, true), "Damit ist auch „Neu“ eingebaut.");
+  assert.equal(say([13, 14], [1, 2], { cables: [1] }, true), "Damit sind auch „Neu“, „Fertig“ eingebaut, ein Kabel steckt wieder.");
+  assert.equal(say([13], [1, 2], { devices: [13] }, true), "Damit stecken auch 2 Kabel wieder.");
+  assert.equal(say([13], [1], { devices: [13] }, false), "Damit gilt auch ein Kabel wieder als geplant.");
+  assert.equal(say([13, 14], [1, 2, 3], { devices: [13] }, false), "Damit gelten auch „Fertig“ und 3 Kabel wieder als geplant.");
+});
+
 test("CSV: Geräte und Kabel untereinander, Stand als Wort", () => {
   const lines = L.planCsv(L.planOf(g, [1], NOW)).split("\r\n");
   assert.match(lines[1], /^"Gerät";"";"Verteiler 2";"Neu";"HE 5–6";.*"Januar";"offen"$/);

@@ -700,15 +700,17 @@ Schrank. **Fertig** beendet den Modus.
 - **Reihe patchen …**: von Gerät und Anschluss, nach Gerät und Anschluss, Anzahl und Schritt (jeder
   oder jeder zweite). Die Vorschau zeigt jedes Kabel mit Prüfung (✓, !, ✕) und nennt oben die Zahl der
   **Konflikte**; die Konflikte stehen zuerst, dann die Zeilen mit Hinweis, dann die sauberen. Gesteckt
-  wird erst, wenn kein Konflikt mehr da ist, und dann alles in einem Schritt (oder nichts).
+  wird erst, wenn kein Konflikt mehr da ist, und dann alles in einem Schritt (oder nichts). Auch hier
+  gibt es den Schalter **Nur planen**.
 - **Viele Kabel …** (im Patch-Modus und unter **Mehr** in Schrank, Raum und Nebeneinander-Ansicht)
   steckt eine große Menge in einem Schritt, auf zwei Wegen:
   - **Anklicken**: links und rechts je ein Gerät wählen (Vorgabe: ein Patchfeld und ein Switch mit
     freien Anschlüssen). Anschluss links anklicken, dann rechts: das Kabel ist vorgemerkt, und links
     ist der nächste freie schon gewählt, sodass rechts ein Klick je Kabel genügt. **Nächstes Paar**
     merkt das vorgeschlagene Paar vor, **Der Reihe nach auffüllen** alle freien 1:1. Ein Klick auf
-    einen vorgemerkten Anschluss nimmt die Vormerkung zurück. Nach dem Stecken bleibt der Dialog für
-    das nächste Gerät offen.
+    einen vorgemerkten Anschluss nimmt die Vormerkung zurück. Vorgemerktes ist noch nicht gespeichert;
+    schließt du den Dialog vorher, fragt doku nach. Nach dem Stecken bleibt er für das nächste Gerät
+    offen.
   - **Liste / CSV**: eine Zeile je Kabel mit *Von Gerät, Von Port, Nach Gerät, Nach Port*, dazu nach
     Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz, Kabelnummer. Einfügen (auch
     direkt aus Excel kopiert) oder als CSV-Datei wählen; **Vorlage herunterladen** liefert die
@@ -718,8 +720,8 @@ Schrank. **Fertig** beendet den Modus.
     gelten Werte bis 60 als Meter.
   Die Vorschau prüft jede Zeile (✓, !, ✕). Kabel, die genau so schon stecken, werden übersprungen;
   eine Liste lässt sich also gefahrlos noch einmal einlesen. Beim Anklicken muss jeder Fehler weg, bei
-  einer Liste kannst du Zeilen mit Fehler auslassen. **Nur planen** merkt alle Kabel nur vor
-  ([Im Schrank planen](#im-schrank-planen)). Höchstens 200 Kabel je Durchgang. **Strg+Z** im
+  einer Liste kannst du Zeilen mit Fehler auslassen. Mit **Nur planen** sind die Kabel danach geplant
+  statt gesteckt ([Im Schrank planen](#im-schrank-planen)). Höchstens 200 Kabel je Durchgang. **Strg+Z** im
   Patch-Modus nimmt den ganzen Durchgang zurück.
 - doku prüft vor dem Speichern: Anschluss belegt, gleiches Gerät, Strom nur mit Strom, Ports desselben
   Kunden. Ungewöhnliche Paare (RJ45 auf SFP, Kupfer auf Glasfaser) gehen mit **Trotzdem stecken**.
@@ -809,20 +811,24 @@ auffüllen“ und das nächste Paar lassen ihn aus.
 
 ## Im Schrank planen
 
-Was erst noch kommt, merkst du im Schrank vor und hakst es vor Ort ab: ein neuer Switch, seine Kabel, der Umbau nächste Woche.
+Was erst noch kommt, trägst du als geplant ein und hakst es vor Ort ab: ein neuer Switch, seine Kabel, der Umbau nächste Woche.
 
-- **Vormerken**: Der Schalter **Nur planen** steht beim Einbauen eines Geräts (dazu „Für wann oder wofür“), beim Verbinden, in „Viele
-  Kabel“ und im Patch-Modus. Dort gilt er für jedes Kabel, bis du ihn ausschaltest oder den Modus beendest. Kabel an einem geplanten Gerät
-  sind von selbst geplant.
-- **Im Schrank** ist Geplantes gestrichelt und trägt das Wort „geplant“, in 3D ist es durchscheinend. Es belegt seinen Platz und seine
-  Anschlüsse, zählt sonst aber nirgends als vorhanden: nicht in der Stromsumme, bei „Was hängt daran?“, im Netzwerkplan, im
+- **Planen**: Der Schalter **Nur planen** steht beim Einbauen eines Geräts (dazu „Für wann oder wofür“), beim Verbinden, bei „Dose
+  anschließen“, „Reihe patchen“ und „Viele Kabel“ und im Patch-Modus. Dort gilt er für jedes Kabel, bis du ihn ausschaltest oder den Modus
+  beendest. Kabel an einem geplanten Gerät sind von selbst geplant, Geräte auf einem geplanten Fachboden auch.
+- **Im Schrank** ist Geplantes gestrichelt und trägt das Wort „geplant“, in 3D ist es durchscheinend. In ganz kleinen Zeichnungen steht
+  das Wort nur, wo neben den Anschlüssen Platz ist, sonst beim Zeigen auf das Gerät. Es belegt seinen Platz und seine Anschlüsse, zählt
+  sonst aber nirgends als vorhanden: nicht in der Stromsumme, bei „Was hängt daran?“, im Netzwerkplan, im
   Switch-Abgleich und bei der Prüfung vor Ort. Der Schalter **Geplant** neben „VLAN-Farben“ zeichnet geplante Kabel ein.
 - **Planliste**: Der Link **Planung** unter dem Namen des Schranks (oder **Mehr › Planung: Liste zum Abhaken**) zeigt Geräte und Kabel mit
   Nummer, Anschlüssen, Länge und Farbe, am Handy zum Antippen. Darunter steht, welche **Kabel du mitnehmen** musst, gezählt nach Art, Länge
   und Farbe. Es gibt sie auch für alle Schränke des Kunden, als CSV und zum Drucken.
 - **Abhaken** macht aus Geplantem Vorhandenes, sofort für alle. Mit einem Kabel gilt auch das Gerät an seinem Ende als eingebaut. Nimmst du
-  den Haken wieder weg, ist es wieder geplant, bei einem Gerät samt seinen Kabeln. Im Schrank geht dasselbe mit **Ist gesteckt** am Kabel und
-  **Ist eingebaut** im Menü „⋯“ des Geräts. Erledigtes bleibt 14 Tage in der Liste stehen.
+  den Haken wieder weg, ist es wieder geplant, bei einem Gerät samt seinen Kabeln; setzt du ihn erneut, stecken sie wieder wie zuvor. Im
+  Schrank geht dasselbe mit **Ist gesteckt** am Kabel und **Ist eingebaut** im Menü „⋯“ des Geräts, im Patch-Modus nimmt **Strg+Z** den
+  Haken zurück. Erledigtes bleibt 14 Tage in der Liste stehen.
+- **Ein eingebautes Gerät** kannst du in „Gerät bearbeiten“ wieder auf **Nur planen** stellen, zum Beispiel wenn es vorübergehend ausgebaut
+  ist. So lange gelten auch seine Kabel als geplant.
 - Ein gestecktes Kabel lässt sich nicht auf ein geplantes Gerät umstecken, erst muss das Gerät eingebaut sein. Beim
   [Tauschen](#geraet-tauschen) kannst du ein geplantes Gerät als neues wählen; es gilt danach als eingebaut.
 

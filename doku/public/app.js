@@ -749,7 +749,7 @@ let dialogContent = null;
 let dialogOpener = null;
 
 // wide: breiter Formulardialog (.dialog-card.is-form aus tokens.css) — Checks und Richtlinien.
-function openDialog(html, { wide = false, onClose = null } = {}) {
+function openDialog(html, { wide = false, onClose = null, beforeClose = null } = {}) {
   const opener = dialogOverlay ? dialogOpener : document.activeElement;
   if (dialogOverlay) dialogOverlay.close("replace", { force: true });
   // Einige Dialoge bringen ihre eigene .dialog-card mit (Wiederherstellungs-Skripte): deren Inhalt und
@@ -766,6 +766,7 @@ function openDialog(html, { wide = false, onClose = null } = {}) {
   const dlg = stackDialog.open(content, {
     className,
     returnFocusTo: opener,
+    beforeClose,
     onClose: () => {
       if (dialogOverlay === dlg) {
         dialogOverlay = null;
@@ -1070,13 +1071,13 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     pendingPortId = null;
     // Umsteckliste eines Tauschs (2026-12-24, racks-swap-ui.js): ?umstecken=<tausch>.
     if (/^\d+$/.test(query.get("umstecken") || "")) {
-      patchUi.on = false;
+      patchModeSet(false);
       rackCheck.on = false;
       return dispatchRoute(renderSwapList(parts[1], query.get("umstecken")));
     }
     // Planliste (2026-12-25, racks-plan-ui.js): ?planung=1 dieser Schrank, ?planung=alle alle Schränke des Kunden.
     if (query.get("planung")) {
-      patchUi.on = false;
+      patchModeSet(false);
       rackCheck.on = false;
       return dispatchRoute(renderPlanList(parts[1], { all: query.get("planung") === "alle" }));
     }
@@ -1089,7 +1090,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     // Prüfung vor Ort (2026-12-24, racks-check-ui.js): ?modus=pruefen, immer für genau einen Schrank.
     rackCheck.on = query.get("modus") === "pruefen" && meState.canWrite && seite !== "3d";
     rackCheck.deviceId = null;
-    patchUi.on = query.get("modus") === "patchen" && (meState.canWrite || patchList);
+    patchModeSet(query.get("modus") === "patchen" && (meState.canWrite || patchList));
     patchUi.status = ""; // die Meldung gehört zum Schritt davor, nicht zur neu geöffneten Seite
     patchUi.pathPortId = Number(query.get("weg")) || null;
     // Schränke nebeneinander (2026-12-21, racks-pair-ui.js): ?neben=<id>[,<id> …][&seiten=vorn,hinten …].
@@ -1100,7 +1101,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Raum mit mehreren Schränken (2026-12-20): ?seite=hinten Rückseite der Reihen, ?seite=3d Raum in 3D (racks-room-ui.js).
   if (parts[0] === "raum" && parts.length === 2 && /^\d+$/.test(parts[1])) {
     const side = { hinten: "rear", "3d": "3d" }[query.get("seite")] || "front";
-    patchUi.on = false;
+    patchModeSet(false);
     rackCheck.on = false;
     patchUi.pathPortId = Number(query.get("weg")) || null;
     // Gepatcht wird in der Schrankansicht mit den Schränken nebeneinander: ?modus=patchen führt dorthin.
