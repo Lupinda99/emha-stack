@@ -15,6 +15,8 @@
 // Enden, Stand der Felder, Benutzer, Sitzung des Patch-Modus). Ohne `doku.delete` darf nur ein Kabel zurückgenommen
 // werden, das derselbe Benutzer in derselben Sitzung gesteckt hat und das seitdem unverändert ist; abweichender Stand
 // → 409 für alle. Der Schlüssel lebt nur im Prozess: nach einem Neustart gibt es kein Rückgängig mehr.
+// Ein zurückgenommenes Trennen holt dasselbe Kabel aus dem Papierkorb (gleiche Kennung), damit auch die Schritte davor sich noch
+// zurücknehmen lassen; ist der Eintrag weg oder der Nachweis ungültig, wird neu gesteckt.
 //
 // Sperren: wie beim Einbau erst sperren, dann mit frischem Schnappschuss prüfen. Gesperrt werden alle beteiligten Ports
 // (FOR UPDATE, aufsteigende id); POST /api/connections sperrt seine beiden Ports genauso, zwei gleichzeitige Stecker auf
@@ -62,9 +64,9 @@ const UNDO_KEY = crypto.randomBytes(32);
 const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const connState = (c) => crypto.createHash("sha256").update(JSON.stringify([...CONN_FIELDS, ...END_FIELDS].map((f) => (c[f] === undefined ? null : c[f])))).digest("base64url");
 const sign = (data) => crypto.createHmac("sha256", UNDO_KEY).update(data).digest("base64url");
-function undoToken(kind, conn, actor, session) {
+function undoToken(kind, conn, actor, session, more = {}) {
   if (!session) return undefined;
-  const data = Buffer.from(JSON.stringify({ k: kind, c: conn.id, a: conn.port_a_id, b: conn.port_b_id, h: connState(conn), u: actor, s: session })).toString("base64url");
+  const data = Buffer.from(JSON.stringify({ k: kind, c: conn.id, a: conn.port_a_id, b: conn.port_b_id, h: connState(conn), u: actor, s: session, ...more })).toString("base64url");
   return `${data}.${sign(data)}`;
 }
 function readUndoToken(token) {
@@ -220,6 +222,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? parseVlanList(o.tagged_vlans).slice(0, 500) : "",
         // Anschlüsse, deren Reservierung die Oberfläche schon genannt hat („Kabel stecken“ am reservierten Anschluss): nicht noch einmal fragen.
         reserved: (Array.isArray(o.reserved) ? o.reserved : []).slice(0, 2).map(intOf).filter(Boolean),
+        token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null,
       };
     }
     if (o.op === "disconnect") {
@@ -235,6 +238,21 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       return { op: "move", id, from, to, token: typeof o.undo_token === "string" && o.undo_token ? o.undo_token : null, marks: marksFrom(o.marks) };
     }
     throw new PatchError(400, `${at}Unbekannter Schritt.`);
+  }
+
+  // Ein eben getrenntes Kabel zurückholen: das Original aus dem Papierkorb, wenn der Nachweis dieses Trennens gilt und der Eintrag noch
+  // genau dieses Kabel zwischen diesen Anschlüssen ist. Holt es gerade jemand anders zurück (SKIP LOCKED), wird neu gesteckt. Rückgabe
+  // die Zeile oder null.
+  async function takeBack(client, customerId, o, actor, session) {
+    const t = o.token ? readUndoToken(o.token) : null;
+    if (!t || t.k !== "cut" || t.u !== actor || !session || t.s !== session || t.a !== o.a || t.b !== o.b) return null;
+    const { rows: bin } = await client.query(
+      `SELECT record_id FROM record_trash WHERE id = $1 AND customer_id = $2 AND table_name = 'connections' AND record_id = $3
+          AND NOT EXISTS (SELECT 1 FROM connections WHERE id = $3) FOR UPDATE SKIP LOCKED`, [t.t, customerId, t.c]
+    );
+    if (!bin.length) return null;
+    await trash.restoreFromTrash(client, t.t);
+    return (await client.query(`SELECT * FROM connections WHERE id = $1`, [t.c])).rows[0];
   }
 
   // Mehrere Schritte in einer Transaktion: alles oder nichts. Antwort { results, undo } – `undo` sind die Schritte, die
@@ -419,28 +437,28 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       for (const o of ops) {
         if (o.op === "connect") {
           const e = o.end || { end_device_id: null, end_name: "", end_room: "" };
-          const { rows } = await client.query(
+          const far = o.end ? cableLog.outsideEnd(e) : null;
+          const kept = await redeem(o.a, o.b);
+          const conn = (await takeBack(client, customerId, o, actor, session)) || (await client.query(
             `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color,
                                       end_device_id, end_name, end_room)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
             [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color, e.end_device_id, e.end_name, e.end_room]
-          );
-          const far = o.end ? cableLog.outsideEnd(e) : null;
-          results.push({ op: "connect", connection: rows[0] });
-          const kept = await redeem(o.a, o.b);
-          undo.unshift({ op: "disconnect", id: rows[0].id, undo_token: undoToken("created", rows[0], actor, session), marks: kept.marks });
+          )).rows[0];
+          results.push({ op: "connect", connection: conn });
+          undo.unshift({ op: "disconnect", id: conn.id, undo_token: undoToken("created", conn, actor, session), marks: kept.marks });
           audits.push({ entityName: pairName(o.a, o.b, far), action: "created", detail: detail(o.a, o.b, [label, kept.text].filter(Boolean).join(" · "), far) });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
           const far = outside.get(c.id);
           // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
-          await trash.moveToTrash(client, {
+          const bin = await trash.moveToTrash(client, {
             table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id, far),
           });
           const fresh = !!o.undoOk;
           await reserveAgain(o, [c.port_a_id, c.port_b_id]);
           results.push({ op: "disconnect", id: c.id });
-          const back = { op: "connect" };
+          const back = { op: "connect", undo_token: undoToken("cut", c, actor, session, { t: bin.trashId }) };
           for (const f of CONN_FIELDS) back[f] = c[f];
           if (!c.port_b_id) back.end = { device_id: c.end_device_id, name: c.end_name, room: c.end_room };
           undo.unshift(back);

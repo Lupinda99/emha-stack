@@ -798,9 +798,9 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
 
   // Einfaches INSERT, kein Upsert (siehe Kopfkommentar: kein UNIQUE mehr auf (table_name,
   // record_id) seit Review Runde 1, Befund kritisch 1).
-  await client.query(
+  const { rows: bin } = await client.query(
     `INSERT INTO record_trash (customer_id, table_name, record_id, payload, deleted_by)
-     VALUES ($1, $2, $3, $4, $5)`,
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
     [customerId, table, id, JSON.stringify(payload), actor || ""]
   );
 
@@ -814,7 +814,8 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
   }
   await client.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
 
-  return payload;
+  // trashId steht nur in der Rückgabe, nicht im gespeicherten Eintrag: daran holen Rückgängig und Tausch genau diesen zurück.
+  return Object.assign(payload, { trashId: bin[0].id });
 }
 
 // Dasselbe in einer eigenen Transaktion — für die Routen, die sonst nichts in derselben
@@ -922,6 +923,8 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
     if (conflict) throw new TrashConflictError(`Der Platz im Schrank ist inzwischen belegt. ${rackModel.conflictMessage(conflict, row, rackDepth)} Bitte erst dort Platz schaffen.`);
   }
   if (table === "connections") {
+    // Erst sperren, dann nachsehen (wie beim Stecken): sonst steckt gleichzeitig jemand ein zweites Kabel in denselben Anschluss.
+    await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[row.port_a_id, row.port_b_id]]);
     const { rows } = await client.query(
       `SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`,
       [[row.port_a_id, row.port_b_id]]

@@ -272,11 +272,10 @@ module.exports = function registerRackSwapRoutes(app, deps) {
         [...values, old.customer_id, old.rack_id, old.id, old.name]
       )).rows[0].id;
 
-    await trash.moveToTrash(client, {
+    const bin = await trash.moveToTrash(client, {
       table: "devices", id: old.id, customerId: old.customer_id, actor, displayName: `${old.name} (${old.rack_name}, getauscht gegen ${newName})`,
     });
-    const { rows: bin } = await client.query(`SELECT max(id) AS id FROM record_trash WHERE table_name = 'devices' AND record_id = $1`, [old.id]);
-    undo.trash_id = bin[0].id;
+    undo.trash_id = bin.trashId;
     await client.query(`UPDATE device_swaps SET undo = $2 WHERE id = $1`, [swapId, JSON.stringify(undo)]);
     return { swapId, deviceId: newId, newName, deviceName: created ? created.device.name : ev.neu.name, created: !!created, summary: S.summary(ev.checked) };
   }

@@ -239,9 +239,11 @@ if (!enabled) {
     const cut = await patch([{ op: "disconnect", id: c.id }]);
     assert.equal(cut.status, 200);
     assert.equal((await db.pool.query(`SELECT COUNT(*) FROM record_trash WHERE table_name = 'connections' AND record_id = $1`, [c.id])).rows[0].count, "1");
-    // Rückgängig steckt neu (mit denselben Angaben)
+    // Rückgängig holt dieses Kabel aus dem Papierkorb zurück
     const back = await patch(cut.body.undo);
     assert.equal(back.status, 200);
+    assert.equal(back.body.results[0].connection.id, c.id);
+    assert.equal((await patch([{ op: "disconnect", id: c.id }])).status, 200);
     const again = await patch([{ op: "disconnect", id: c.id }]);
     assert.equal(again.status, 404, "die getrennte Verbindung gibt es nicht mehr – wie eine fremde (K3)");
   });
@@ -392,6 +394,40 @@ if (!enabled) {
     await db.pool.query(`UPDATE connections SET port_a_id = $2 WHERE id = $1 AND port_a_id = $3`, [c.id, await port(f.sw, 15), await port(f.sw, 14)]);
     assert.equal((await patch(mv.body.undo)).status, 409);
     assert.equal((await patch([{ op: "disconnect", id: c.id }])).status, 200);
+  });
+
+  // Gemeldet am 22.12.: Stecken, Trennen, zweimal Rückgängig – der zweite Schritt fand das Kabel nicht, weil das erste Rückgängig ein
+  // neues anlegte. Jetzt kommt dasselbe Kabel aus dem Papierkorb zurück, und alle früheren Schritte passen weiter.
+  test("Rückgängig über ein Trennen hinweg: dasselbe Kabel kommt zurück, frühere Schritte gelten weiter", async () => {
+    const [a, b, z] = [await port(f.pf, 18), await port(f.sw, 18), await port(f.sw, 19)];
+    const put = await patch([{ op: "connect", port_a_id: a, port_b_id: b, note: "hin und her" }]);
+    const c = put.body.results[0].connection;
+    const mv = await patch([{ op: "move", id: c.id, from_port_id: b, to_port_id: z }]);
+    const cut = await patch([{ op: "disconnect", id: c.id }]);
+    assert.equal(await trashCount("connections", c.id), 1);
+
+    const back = await patch(cut.body.undo);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual([back.body.results[0].connection.id, back.body.results[0].connection.note, back.body.results[0].connection.port_b_id], [c.id, "hin und her", z]);
+    assert.equal(await trashCount("connections", c.id), 0, "kein zweites Exemplar im Papierkorb");
+    assert.equal((await patch(mv.body.undo)).status, 200, "Umstecken zurück");
+    const gone = await patch(put.body.undo, {}, NO_DELETE);
+    assert.equal(gone.status, 200, JSON.stringify(gone.body));
+    assert.equal((await db.pool.query(`SELECT 1 FROM connections WHERE id = $1`, [c.id])).rows.length, 0);
+
+    // Hat jemand den Eintrag inzwischen geleert, wird neu gesteckt; ein fremder Nachweis holt nichts zurück.
+    const again = await patch([{ op: "connect", port_a_id: a, port_b_id: b }]);
+    const id = again.body.results[0].connection.id;
+    const { undo } = (await patch([{ op: "disconnect", id }])).body;
+    const other = await patch(undo, { session: "andere-sitzung-9" });
+    assert.notEqual(other.body.results[0].connection.id, id, "andere Sitzung: neues Kabel, der Papierkorb bleibt");
+    assert.equal(await trashCount("connections", id), 1);
+    const newId = other.body.results[0].connection.id;
+    const { undo: undo2 } = (await patch([{ op: "disconnect", id: newId }])).body;
+    await db.pool.query(`DELETE FROM record_trash WHERE table_name = 'connections'`);
+    const fresh = await patch(undo2);
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+    await patch([{ op: "disconnect", id: fresh.body.results[0].connection.id }]);
   });
 
   test("W1/K6/K7: Dosen – Text ändern ohne Löschrecht, Abnehmen/Ersetzen nur mit Recht, nach Rückfrage und in den Papierkorb", async () => {
