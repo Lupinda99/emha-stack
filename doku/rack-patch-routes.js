@@ -26,6 +26,8 @@
 const crypto = require("crypto");
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
+const cableNumbers = require("./lib/cable-numbers");
+const rackPlan = require("./lib/rack-plan");
 const rackModel = require("./public/racks-model");
 const P = require("./public/racks-patch");
 
@@ -47,7 +49,7 @@ const intOf = (v) => {
 // Aufzählung von Anschlüssen für Meldungen und Verlauf: „Port 1, Port 2 … (24 Anschlüsse)“.
 const portListText = (names) => (names.length > 6 ? `${names.slice(0, 5).join(", ")} … (${names.length} Anschlüsse)` : names.join(", "));
 
-const CONN_FIELDS = ["port_a_id", "port_b_id", "vlan", "cable_type", "speed", "note", "trunk", "tagged_vlans", "purpose", "length_cm", "cable_color"];
+const CONN_FIELDS = ["port_a_id", "port_b_id", "vlan", "cable_type", "speed", "note", "trunk", "tagged_vlans", "purpose", "length_cm", "cable_color", "cable_no", "planned"];
 const END_FIELDS = ["end_device_id", "end_name", "end_room"]; // Gerät außerhalb des Schranks statt port_b_id
 
 // Angaben zu einem Gerät außerhalb des Schranks (racks-patch.js outsideEndFrom) gegen das Inventar des Kunden auflösen. Ein genannter
@@ -109,6 +111,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       () => db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
                 d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe, d.power_source,
+                d.planned, d.plan_note, d.plan_done_at, d.plan_done_by,
                 (SELECT g.id FROM general_devices g WHERE g.customer_id = r.customer_id AND g.linked_device_id = d.id::text ORDER BY g.id LIMIT 1) AS inventory_id
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
@@ -120,6 +123,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       ),
       () => db.query(
         `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note,
+                c.cable_no, c.planned, c.plan_done_at, c.plan_done_by,
                 ${cableLog.END_COLUMNS("c")}
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
            ${cableLog.END_JOIN("c")}
@@ -132,11 +136,12 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         [customerId]
       ),
       () => db.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
+      () => db.query(`SELECT cable_no_next FROM customers WHERE id = $1`, [customerId]),
     ];
     const answers = [];
     if (db === pool) answers.push(...(await Promise.all(queries.map((q) => q()))));
     else for (const q of queries) answers.push(await q());
-    const [racks, devices, ports, connections, outlets, locations] = answers;
+    const [racks, devices, ports, connections, outlets, locations, counter] = answers;
     const byDevice = new Map(devices.rows.map((d) => [d.id, { ...d, ports: [] }]));
     for (const p of ports.rows) {
       const d = byDevice.get(p.device_id);
@@ -144,6 +149,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     }
     return {
       racks: racks.rows, devices: [...byDevice.values()], connections: connections.rows, outlets: outlets.rows, locations: locations.rows,
+      cable_no_next: counter.rows.length ? counter.rows[0].cable_no_next : null,
     };
   }
 
@@ -182,7 +188,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     const ids = [...new Set(portIds)].sort((a, b) => a - b);
     if (!ids.length) return new Map();
     const { rows } = await client.query(
-      `SELECT p.id, p.kind, p.port_number, p.device_id, p.mark, p.mark_note, d.type, d.name AS device_name, d.library_model, r.customer_id, r.id AS rack_id, r.name AS rack_name
+      `SELECT p.id, p.kind, p.port_number, p.device_id, p.mark, p.mark_note, d.type, d.name AS device_name, d.library_model, d.planned, r.customer_id, r.id AS rack_id, r.name AS rack_name
          FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
         WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id${lock ? " FOR UPDATE OF p" : ""}`,
       [ids, customerId]
@@ -216,9 +222,11 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       if (defaults.error) throw new PatchError(400, at + defaults.error);
       const vlanRes = vlanFrom(o.vlan);
       if (vlanRes.error) throw new PatchError(400, `${at}${vlanRes.error}.`);
+      const no = P.cableNoFrom(o.cable_no);
+      if (no.error) throw new PatchError(400, at + no.error);
       const text = (v, max) => String(v || "").trim().slice(0, max);
       return {
-        op: "connect", a, b, end, raw: o, vlan: vlanRes.value, ...defaults,
+        op: "connect", a, b, end, raw: o, vlan: vlanRes.value, ...defaults, no: no.value, planned: o.planned === true,
         speed: text(o.speed, 100), note: text(o.note, 2000), trunk: !!o.trunk, tagged_vlans: o.trunk ? parseVlanList(o.tagged_vlans).slice(0, 500) : "",
         // Anschlüsse, deren Reservierung die Oberfläche schon genannt hat („Kabel stecken“ am reservierten Anschluss): nicht noch einmal fragen.
         reserved: (Array.isArray(o.reserved) ? o.reserved : []).slice(0, 2).map(intOf).filter(Boolean),
@@ -327,7 +335,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         const other = c ? (c.port_a_id === id ? c.port_b_id : c.port_a_id) : null;
         const o = other ? ports.get(other) : null;
         const to = o ? o.text : outside.has(cid) ? cableLog.endText(outside.get(cid)) : "";
-        return `${ports.get(id).text} ist schon belegt${to ? ` (→ ${to})` : ""}.`;
+        return `${ports.get(id).text} ist schon ${c && c.planned ? "verplant" : "belegt"}${to ? ` (→ ${to})` : ""}.`;
       };
       // Gerät außerhalb: passt an jeden Anschluss, belegt nur diesen einen.
       const farSide = (p) => ({ portId: null, deviceId: null, kind: p.kind, patch: false, customerId: p.customer_id, busy: "" });
@@ -394,6 +402,10 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           }
           const keep = c.port_a_id === o.from ? c.port_b_id : c.port_a_id;
           const pt = portOf(o.to);
+          if (pt.planned && !c.planned) {
+            problems.push(`${at}„${pt.device_name}“ ist nur geplant, ein gestecktes Kabel lässt sich dorthin nicht umstecken. Bitte das Gerät erst als eingebaut abhaken.`);
+            return;
+          }
           // Das stehende Ende steckt schon: seine Markierung zählt hier nicht.
           const res = P.checkConnect({ ...(keep ? info(portOf(keep)) : farSide(portOf(o.from))), busy: "", mark: "" }, { ...info(pt), busy: busyText(o.to) });
           res.errors.forEach((t) => problems.push(at + t));
@@ -434,6 +446,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           if (ends.includes(m.id)) await client.query(`UPDATE ports SET mark = 'reserviert', mark_note = $2 WHERE id = $1 AND mark = ''`, [m.id, m.note]);
         }
       };
+      const numbers = cableNumbers.numbering(client, customerId, (text) => new PatchError(409, text));
       for (const o of ops) {
         if (o.op === "connect") {
           const e = o.end || { end_device_id: null, end_name: "", end_room: "" };
@@ -441,16 +454,19 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const kept = await redeem(o.a, o.b);
           const conn = (await takeBack(client, customerId, o, actor, session)) || (await client.query(
             `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color,
-                                      end_device_id, end_name, end_room)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
-            [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color, e.end_device_id, e.end_name, e.end_room]
+                                      end_device_id, end_name, end_room, cable_no, planned)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17 OR ${rackPlan.AT_PLANNED("$1", "$2")}) RETURNING *`,
+            [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color, e.end_device_id, e.end_name, e.end_room,
+              await numbers.take(o.no, { soft: !!o.token }), o.planned]
           )).rows[0];
           results.push({ op: "connect", connection: conn });
           undo.unshift({ op: "disconnect", id: conn.id, undo_token: undoToken("created", conn, actor, session), marks: kept.marks });
-          audits.push({ entityName: pairName(o.a, o.b, far), action: "created", detail: detail(o.a, o.b, [label, kept.text].filter(Boolean).join(" · "), far) });
+          audits.push({ entityName: pairName(o.a, o.b, far), action: conn.planned ? "planned" : "created", detail: detail(o.a, o.b, [cableLog.numberText(conn), label, kept.text].filter(Boolean).join(" · "), far) });
         } else if (o.op === "disconnect") {
           const c = conns.get(o.id);
           const far = outside.get(c.id);
+          // Ein zurückgenommenes Stecken gibt seine Nummer wieder her: das nächste Kabel bekommt sie, das im Papierkorb hat keine mehr.
+          if (o.undoOk && (await numbers.giveBack(c.cable_no))) await client.query(`UPDATE connections SET cable_no = '' WHERE id = $1`, [c.id]);
           // Immer Papierkorb – auch beim Rückgängig (nie endgültig, B1).
           const bin = await trash.moveToTrash(client, {
             table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id, far),
@@ -462,7 +478,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           for (const f of CONN_FIELDS) back[f] = c[f];
           if (!c.port_b_id) back.end = { device_id: c.end_device_id, name: c.end_name, room: c.end_room };
           undo.unshift(back);
-          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id, far), action: "deleted", detail: detail(c.port_a_id, c.port_b_id, fresh ? "Rückgängig gemacht" : "", far) });
+          audits.push({ entityName: pairName(c.port_a_id, c.port_b_id, far), action: "deleted", detail: detail(c.port_a_id, c.port_b_id, [cableLog.numberText(c), c.planned ? "war nur geplant" : "", fresh ? "Rückgängig gemacht" : ""].filter(Boolean).join(" · "), far) });
         } else {
           const c = o.conn;
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
@@ -477,6 +493,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           audits.push({ entityName: pairName(x, y, far), action: "updated", detail: detail(x, y, [`Umgesteckt: ${cableLog.endText(ports.get(o.from).end)} → ${cableLog.endText(ports.get(o.to).end)}`, kept.text].filter(Boolean).join(" · "), far) });
         }
       }
+      await numbers.save();
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

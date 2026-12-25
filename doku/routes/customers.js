@@ -117,7 +117,7 @@ module.exports = function register(app, deps) {
             -- ALLE Agenten, auch die an einem Doku-Gerät – daher die Aufteilung „N Geräte · M Agenten“ im Zellentext.
             (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id)
               + (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
-                  WHERE r.customer_id = c.id
+                  WHERE r.customer_id = c.id AND NOT d.planned
                     AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = c.id AND gd2.linked_device_id = d.id::text))
               ${withAgents ? `+ (SELECT count(*)::int FROM rmm_agents a2
                   WHERE a2.customer_id = c.id AND a2.general_device_id IS NULL AND a2.status NOT IN ('revoked', 'disabled'))` : ""}
@@ -433,6 +433,8 @@ module.exports = function register(app, deps) {
       );
       const tagRes = await client.query(`UPDATE tags SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
       moved += tagRes.rowCount || 0;
+      // Kabelnummern: nummeriert nur die Quelle, zählt ihr Zähler beim Ziel weiter. Doppelte Nummern bleiben stehen – sie kleben so an den Kabeln.
+      await client.query(`UPDATE customers t SET cable_no_next = s.cable_no_next FROM customers s WHERE t.id = $1 AND s.id = $2 AND t.cable_no_next IS NULL`, [targetId, sourceId]);
       // Die Quellzeile bleibt stehen (kein DELETE bei echten Kundendaten) — nur inaktiv und mit
       // frischem Zeitstempel. GET /api/internal/reconcile meldet sie ab jetzt nicht mehr, weil sie
       // keine Datensätze mehr trägt.

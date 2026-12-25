@@ -64,8 +64,10 @@ function cablePlace(a, b) {
   return racks.length ? `Schrank ${racks[0]}` : "";
 }
 const cableDetail = (a, b, more) => [more, cablePlace(a, b)].filter(Boolean).join(" · ");
+// „Nr. 107“ – die Nummer auf dem Etikett; leer, wenn das Kabel keine hat.
+const numberText = (conn) => (conn && conn.cable_no ? `Nr. ${conn.cable_no}` : "");
 // Einzelheiten zu einem Gerät im Schrank, mit dem Schrank am Ende – derselbe Wortlaut wie beim Kabel. Daran findet „Änderungen in
 // diesem Schrank“ (Suche im Verlauf) die Einträge.
 const inRack = (rackName, more) => [more, rackName ? `Schrank ${rackName}` : ""].filter(Boolean).join(" · ");
 
-module.exports = { portNames, describePorts, END_JOIN, END_COLUMNS, outsideEnd, outsideEnds, describeCable, endText, cableName, cablePlace, cableDetail, inRack };
+module.exports = { portNames, describePorts, END_JOIN, END_COLUMNS, outsideEnd, outsideEnds, describeCable, endText, cableName, cablePlace, cableDetail, numberText, inRack };

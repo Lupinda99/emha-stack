@@ -8,11 +8,13 @@ const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 const rackModel = require("../public/racks-model");
 const rackPatch = require("../public/racks-patch");
+const rackCables = require("../public/racks-cables");
+const { TYPE_WORDS } = require("../public/racks-quickadd");
 const cableLog = require("../lib/cable-log");
 
 module.exports = function register(app, deps) {
-  const { DOMAIN, branding, currentUser, decryptIfAllowed, drawLogos, getPermissions, getRackFullData,
-    logAudit, pool, requirePermission } = deps;
+  const { DOMAIN, branding, connectionsForCustomer, currentUser, decryptIfAllowed, drawLogos, getPermissions, getRackFullData,
+    logAudit, pool, racksForCustomer, requirePermission, roomsForCustomer } = deps;
 
   // --- "Alles exportieren": IT-Dokumentation + je ein Schrank-PDF, gebündelt als ZIP ---
   // Real downloadable files a technician can file away or attach to an email — unlike the
@@ -501,12 +503,15 @@ module.exports = function register(app, deps) {
   }
 
   async function buildRackPdfBuffer(rackData, customerName) {
-    const { rack, devices, connections } = rackData;
+    const { rack, devices } = rackData;
+    const connections = rackPatch.inNumberOrder(rackData.connections);
     const doc = pdfNewDoc();
     doc.stackBranding = await pdfBrandingFor(rack.customer_id);
     const bufferPromise = pdfToBuffer(doc);
     const checked = rackData.checkedAt ? ` · vor Ort geprüft am ${new Date(rackData.checkedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : "";
-    pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE${checked}`);
+    const { rows: rooms } = await pool.query(`SELECT name, row_names FROM rack_rooms WHERE id = $1`, [rack.room_id]);
+    const place = rooms.length ? ` · ${rooms[0].name}, ${rooms[0].row_names[rack.room_row - 1] || `Reihe ${rack.room_row}`}, Platz ${rack.room_pos}` : "";
+    pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE${place}${checked}`);
     const contentWidth = doc.page.width - PDF_MARGIN * 2;
 
     const shelfName = (id) => (devices.find((x) => x.id === id) || {}).name || "";
@@ -527,8 +532,8 @@ module.exports = function register(app, deps) {
             ? `${d.position_u} Boden, ${Math.round(d.shelf_x_mm || 0)} mm`
             : (d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u)) +
             (d.mount_side === "rear" ? " hinten" : ""),
-          d.shelf_id ? `${d.name} (auf Fachboden „${shelfName(d.shelf_id)}“)` : d.name,
-          d.type,
+          `${d.name}${d.shelf_id ? ` (auf Fachboden „${shelfName(d.shelf_id)}“)` : ""}${d.planned ? ` (nur geplant${d.plan_note ? `: ${d.plan_note}` : ""})` : ""}`,
+          TYPE_WORDS[d.type] || d.type,
           String(d.port_count || 0) + (d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""),
         ],
       })),
@@ -554,6 +559,7 @@ module.exports = function register(app, deps) {
       const there = far.get(portId);
       return there ? `${there.device} · ${there.port} (${there.rack})` : "—";
     };
+    const numbered = connections.some((c) => c.cable_no);
     const connRows = connections.map((c) => {
       const vlanInfo = c.trunk
         ? `Trunk · native ${c.vlan || "—"}${c.tagged_vlans ? " · getaggt " + c.tagged_vlans : ""}`
@@ -562,13 +568,14 @@ module.exports = function register(app, deps) {
         : "";
       return {
         cells: [
+          ...(numbered ? [c.cable_no] : []),
           endCell(c.port_a_id),
           c.port_b_id ? endCell(c.port_b_id) : `${rackPatch.outsideText(c)}, nicht im Schrank`,
           rackModel.PURPOSE_LABELS[rackModel.effectivePurpose(c)],
           vlanInfo,
           c.speed,
-          c.cable_type,
-          c.note,
+          [c.cable_type, c.cable_color ? rackPatch.colorLabel(c.cable_color) : "", rackCables.lengthText(c.length_cm)].filter(Boolean).join(", "),
+          [c.planned ? "nur geplant" : "", c.note].filter(Boolean).join(" · "),
         ],
       };
     });
@@ -576,6 +583,7 @@ module.exports = function register(app, deps) {
       x: PDF_MARGIN,
       width: contentWidth,
       columns: [
+        ...(numbered ? [{ label: "Nr.", weight: 0.5 }] : []),
         { label: "Von", weight: 1.4 },
         { label: "Nach", weight: 1.4 },
         { label: "Zweck", weight: 0.9 },
@@ -587,6 +595,33 @@ module.exports = function register(app, deps) {
       rows: connRows,
     });
 
+    pdfFooter(doc);
+    doc.end();
+    return bufferPromise;
+  }
+
+  // Räume: welcher Schrank steht wo. Schränke ohne Raum am Ende, sonst fehlten sie in der Übersicht.
+  async function buildRoomsPdfBuffer(customerId, customerName, rooms) {
+    const racks = await racksForCustomer(customerId);
+    const doc = pdfNewDoc();
+    doc.stackBranding = await pdfBrandingFor(customerId);
+    const bufferPromise = pdfToBuffer(doc);
+    pdfHeaderBand(doc, "Räume und Schränke", `${customerName} · ${rooms.length} ${rooms.length === 1 ? "Raum" : "Räume"}, ${racks.length} ${racks.length === 1 ? "Schrank" : "Schränke"}`);
+    const table = (title, notes, list, rowName) => {
+      pdfSectionHeading(doc, title);
+      if (notes) pdfSubHeading(doc, notes);
+      pdfTable(doc, {
+        x: PDF_MARGIN, width: doc.page.width - PDF_MARGIN * 2,
+        columns: [{ label: "Reihe", weight: 1 }, { label: "Platz", weight: 0.4 }, { label: "Schrank", weight: 2 }, { label: "Höhe", weight: 0.5 }, { label: "Belegt", weight: 0.6 }, { label: "Geräte", weight: 0.5 }],
+        rows: list.map((r) => ({ cells: [rowName(r), r.room_pos || "—", r.name, `${r.height_u} HE`, `${r.used_u} HE`, r.device_count] })),
+      });
+    };
+    for (const room of rooms) {
+      const own = racks.filter((r) => r.room_id === room.id).sort((a, b) => a.room_row - b.room_row || a.room_pos - b.room_pos);
+      table(room.name, room.notes, own, (r) => room.row_names[r.room_row - 1] || `Reihe ${r.room_row}`);
+    }
+    const free = racks.filter((r) => !r.room_id);
+    if (free.length) table("Ohne Raum", "", free, () => "—");
     pdfFooter(doc);
     doc.end();
     return bufferPromise;
@@ -620,9 +655,11 @@ module.exports = function register(app, deps) {
         [customer.id]
       );
       const outletCsv = outletRes.rows.length
-        ? "\ufeff" + [["Dose", "Raum/Ort", "Standort", "Patchfeld", "Port", "Schrank", "Notiz"], ...outletRes.rows.map((o) => [o.label, o.room, o.location_name, o.device_name, o.port_number, o.rack_name, o.note])]
-          .map((cells) => cells.map(rackPatch.csvCell).join(";")).join("\r\n") + "\r\n"
+        ? rackPatch.csvText([["Dose", "Raum/Ort", "Standort", "Patchfeld", "Port", "Schrank", "Notiz"], ...outletRes.rows.map((o) => [o.label, o.room, o.location_name, o.device_name, o.port_number, o.rack_name, o.note])])
         : null;
+      const cables = await connectionsForCustomer(customer.id);
+      const rooms = await roomsForCustomer(customer.id);
+      const roomsPdf = rooms.length ? await buildRoomsPdfBuffer(customer.id, customer.name, rooms) : null;
 
       res.attachment(`${sanitizeExportFilename(customer.name)} - Export.zip`);
       const archive = archiver("zip");
@@ -635,6 +672,8 @@ module.exports = function register(app, deps) {
       for (const rb of rackBuffers) {
         archive.append(rb.buffer, { name: `Schrank - ${sanitizeExportFilename(rb.name)}.pdf` });
       }
+      if (roomsPdf) archive.append(roomsPdf, { name: "Räume und Schränke.pdf" });
+      if (cables.length) archive.append(rackPatch.cableListCsv(cables), { name: "Kabelliste.csv" });
       if (outletCsv) archive.append(outletCsv, { name: "Dosenliste.csv" });
       await archive.finalize();
       // Logged after finalize() (which just means the ZIP was fully handed to the response stream,

@@ -46,6 +46,7 @@ if (!enabled) {
     }
     await applyMigration(old.pool, "062");
     await applyMigration(old.pool, "202612241500"); // connections.end_device_id: das hängt die Gerätezusammenführung unten mit um
+    await applyMigration(old.pool, "202612251930"); // devices.planned: geplante Geräte bietet buildDevices nicht an
     db = old;
   });
   after(async () => {

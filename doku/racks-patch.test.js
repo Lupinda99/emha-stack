@@ -5,6 +5,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const P = require("./public/racks-patch");
+const M = require("./public/racks-model");
 
 const port = (id, nr, kind = "rj45") => ({ id, port_number: nr, kind, label: "" });
 const dev = (id, name, type, rackId, ports) => ({ id, name, type, rack_id: rackId, library_model: null, ports });
@@ -176,4 +177,71 @@ test("CSV-Zelle: Anführungszeichen verdoppelt, Formel-Anfang entschärft", () =
   assert.equal(P.csvCell('a"b'), '"a""b"');
   assert.equal(P.csvCell("=SUMME(1)"), `"'=SUMME(1)"`);
   assert.equal(P.csvCell(null), '""');
+});
+
+test("Kabelnummern: Format, die nächste, Reihenfolge beim Nummerieren und in Listen", () => {
+  assert.deepEqual(P.cableNoFrom("  K  12 "), { value: "K 12" });
+  assert.ok(P.cableNoFrom("1".repeat(21)).error);
+  assert.deepEqual(["101", "K-009", "7a", "ohne", "9".repeat(20)].map(P.nextCableNo), ["102", "K-010", "8a", "", ""]);
+  // Längere Zahlen, als JavaScript genau kann: sie zählen trotzdem um eins weiter.
+  assert.equal(P.nextCableNo("1234567890123456789"), "1234567890123456790");
+  assert.deepEqual(P.inNumberOrder([{ cable_no: "" }, { cable_no: "10" }, { cable_no: "9" }]).map((c) => c.cable_no), ["9", "10", ""]);
+  const plain = [{ cable_no: "" }, { cable_no: "" }];
+  assert.equal(P.inNumberOrder(plain), plain);
+  const g = P.buildGraph({
+    racks: [{ id: 1, name: "Verteiler 10" }, { id: 2, name: "Verteiler 2" }],
+    devices: [
+      { ...dev(12, "SW", "switch", 1, [port(5, 1), port(6, 2)]), position_u: 2 }, { ...dev(11, "PF", "patchpanel", 1, [port(3, 1), port(4, 2)]), position_u: 1 },
+      { ...dev(21, "X", "switch", 2, [port(1, 1), port(2, 2), port(7, 3), port(8, 4)]), position_u: 1 },
+    ],
+    connections: [
+      { id: 90, port_a_id: 5, port_b_id: 4 }, { id: 91, port_a_id: 3, port_b_id: 6 }, { id: 92, port_a_id: 1, port_b_id: 2 }, { id: 93, port_a_id: 7, port_b_id: null, end_name: "PC" }, { id: 94, port_a_id: 8, port_b_id: null, end_name: "Drucker", cable_no: "5" },
+    ],
+  });
+  assert.deepEqual(P.numberingOrder(g), [92, 93, 91, 90]);
+});
+
+test("Weg als Folge von Stationen: Dose, Patchfeld, Gerät; dazwischen das Kabel oder „fest verlegt“", () => {
+  const g = P.buildGraph({
+    racks: [{ id: 1, name: "V" }], devices: [dev(1, "PF1", "patchpanel", 1, [port(11, 14)]), dev(2, "SW1", "switch", 1, [port(21, 3), port(22, 4)])],
+    connections: [{ id: 5, port_a_id: 21, port_b_id: 11, cable_no: "107" }, { id: 6, port_a_id: 22, port_b_id: null, end_name: "PC", end_room: "Büro" }], outlets: [{ id: 1, port_id: 11, label: "2.14", room: "Büro 2" }],
+  });
+  const way = P.wayOf(g, P.tracePath(g, 21));
+  assert.deepEqual(way.map((x) => (x.type === "leg" ? (x.conn ? x.conn.id : "fest") : `${x.kind}:${x.portId}`)), ["dose:null", "fest", "panel:11", 5, "device:21"]);
+  assert.deepEqual(P.wayOf(g, P.tracePath(g, 22)).map((x) => (x.type === "leg" ? x.conn.id : x.kind)), ["outside", 6, "device"]);
+  assert.deepEqual(P.wayOf(g, P.tracePath(g, 999)), []);
+});
+
+test("Geplantes: der Graph von heute kennt es nicht; freie Anschlüsse zählen es nicht mit; der Weg sagt es dazu", () => {
+  const data = {
+    racks: [{ id: 1, name: "V" }],
+    devices: [
+      dev(1, "PF1", "patchpanel", 1, [port(11, 1), port(12, 2), { ...port(13, 3), mark: "reserviert" }]),
+      dev(2, "SW1", "switch", 1, [port(21, 1), port(22, 2), port(23, 3, "sfp"), port(24, 4, "power")]),
+      { ...dev(3, "SW neu", "switch", 1, [port(31, 1)]), planned: true },
+    ],
+    connections: [{ id: 5, port_a_id: 11, port_b_id: 31, planned: true }, { id: 6, port_a_id: 12, port_b_id: 21 }], outlets: [{ id: 1, port_id: 11, label: "1" }],
+  };
+  const g = P.buildGraph(data);
+  const now = P.installed(g);
+  assert.deepEqual([[...now.devices.keys()], [...now.conns.keys()], now.outletByPort.has(11)], [[1, 2], [6], true]);
+  assert.equal(P.installed(now), now);
+  assert.match(P.pathText(g, P.tracePath(g, 31)), /\(geplant\)$/);
+  assert.equal(P.pathText(now, P.tracePath(now, 11)), "Dose 1 → PF1/1");
+  assert.deepEqual(P.openCounts(g, [1]), { panel: 0, switch: 1, sfp: 1 });
+  assert.equal(P.openCountsText(P.openCounts(g, [1])), "0 am Patchfeld, 1 am Switch, 1 SFP");
+  assert.equal(P.openCountsText(P.openCounts(g, [2])), "");
+  assert.deepEqual([M.usedUnits([{ position_u: 1, height_u: 2 }, { position_u: 2, height_u: 2, planned: true }]), M.plannedUnits([{ position_u: 1, height_u: 2 }, { position_u: 2, height_u: 2, planned: true }])], [2, 1]);
+  const power = M.powerSummary([{ id: 1, power_w: 100, ports: [] }, { id: 2, power_w: 50, planned: true, ports: [] }], []);
+  assert.deepEqual([power.totalW, power.devices, power.plannedW], [100, 1, 50]);
+});
+
+test("Kabelliste als CSV: Nummer vorn, geplant steht dabei, sortiert nach Nummer", () => {
+  const row = (more) => ({ rack_a_name: "V", device_a_name: "PF1", port_a_kind: "rj45", port_a_number: 1, port_a_ordinal: 1, port_a_label: "", rack_b_name: "V", device_b_name: "SW1", port_b_kind: "rj45", port_b_number: 2, port_b_ordinal: 2, port_b_label: "", port_b_id: 9, vlan: 10, trunk: false, cable_type: "Cat6a", cable_color: "blau", length_cm: 150, note: "", purpose: "", ...more });
+  const csv = P.cableListCsv([row({ cable_no: "10", planned: true }), row({ cable_no: "9", port_b_id: null, end_name: "PC", end_room: "Büro" })]);
+  const [head, first, second] = csv.slice(1).split("\r\n");
+  assert.ok(csv.startsWith("\ufeff"));
+  assert.match(head, /^"Nummer";"Schrank A";/);
+  assert.equal(first, '"9";"V";"PF1";"Port 1";"";"außerhalb";"PC";"";"Büro";"Daten";"10";"";"Cat6a";"Blau";"1,5 m";"gesteckt";""');
+  assert.match(second, /^"10";.*"geplant";""$/);
 });

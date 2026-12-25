@@ -54,6 +54,8 @@ const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
 const cableLog = require("./lib/cable-log");
+const cableNumbers = require("./lib/cable-numbers");
+const rackPlan = require("./lib/rack-plan");
 const rackModel = require("./public/racks-model");
 const rackPatch = require("./public/racks-patch");
 const rackShelf = require("./public/racks-shelf");
@@ -604,6 +606,7 @@ async function keepInTrash(client, table, row, { customerId, deletedBy }, displa
 // Papierkorb und wird genannt — ein Port, der inzwischen neu gesteckt ist, wird nicht still umgesteckt.
 async function restoreConnections(client, connections, portMap, ctx) {
   const skipped = [];
+  const back = [];
   for (const c of connections) {
     const a = portMap.get(Number(c.port_a_id)) ?? Number(c.port_a_id);
     const b = c.port_b_id == null ? null : portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
@@ -626,8 +629,13 @@ async function restoreConnections(client, connections, portMap, ctx) {
     if (ports.rows.length !== wanted.length) await keep("ein Anschluss fehlt");
     else if (busy.rows.length > 0) await keep("Port inzwischen belegt");
     else if (held) await keep("Port inzwischen reserviert");
-    else await insertKeepingId(client, "connections", row);
+    else {
+      const lost = await cableNumbers.settle(client, ctx.customerId, row);
+      if (lost) skipped.push(lost);
+      back.push(await insertKeepingId(client, "connections", row));
+    }
   }
+  if (back.length) await rackPlan.followDevices(client, back);
   if (connections.length) await restoreSequence(client, "connections");
   return skipped;
 }
@@ -855,7 +863,7 @@ async function restoreSequence(client, table) {
 // still falschen Zustands).
 // Gibt Hinweise zurück (Liste), die als „nicht wiederhergestellt“ gemeldet werden.
 // `swapBack`: der Aufrufer nimmt einen Tausch zurück (rack-swap-routes.js); `ignoreDevices` machen in derselben Transaktion gleich Platz.
-async function preflight(client, table, row, { ignoreDevices = [], swapBack = false, trashId = 0 } = {}) {
+async function preflight(client, table, row, { ignoreDevices = [], swapBack = false, trashId = 0, customerId } = {}) {
   const notes = [];
   if (table === "racks") {
     // Raum (2026-12-20): ohne Raum keine Reihe und kein Platz. Mit Raum ans Ende der Reihe (der alte Platz ist
@@ -932,6 +940,8 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
     if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
     const { rows: marked } = await client.query(`SELECT mark, mark_note FROM ports WHERE id = ANY($1::int[]) AND mark <> '' ORDER BY id`, [[row.port_a_id, row.port_b_id]]);
     if (marked.length) throw new TrashConflictError(`Ein Anschluss dieser Verbindung ist inzwischen ${rackPatch.markText(marked[0])}. Bitte erst die Markierung aufheben.`);
+    const lost = await cableNumbers.settle(client, customerId, row);
+    if (lost) notes.push(lost);
   }
   if (table === "patch_outlets") {
     // Nie still überschreiben, Strecken nur als Ganzes (Review 3, W4).
@@ -1009,9 +1019,10 @@ async function restoreFromTrash(client, trashId, { ignoreDevices = [], swapBack 
     if (exists.rows.length === 0) row[ref.column] = "";
   }
 
-  const preflightNotes = await preflight(client, table, row, { ignoreDevices, swapBack, trashId });
+  const preflightNotes = await preflight(client, table, row, { ignoreDevices, swapBack, trashId, customerId: trashRow.customer_id });
 
   await insertRow(client, table, row);
+  if (table === "connections") await rackPlan.followDevices(client, [recordId]);
   await restoreSequence(client, table);
   // Ein zusammengeführtes Gerät, das zurückkommt, ist wieder es selbst: seine Weiterleitung auf
   // den Behalter (device-merge.js, Migration 034) fällt weg (Review 2026-09-26).

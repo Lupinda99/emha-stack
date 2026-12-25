@@ -118,7 +118,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
       `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) +
          (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
-            WHERE r.customer_id = $1
+            WHERE r.customer_id = $1 AND NOT d.planned
               AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text)
          ) AS n,
          (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1 AND (
@@ -331,7 +331,7 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
       `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location,
               d.scan_token
        FROM devices d JOIN racks r ON r.id = d.rack_id
-       WHERE r.customer_id = $1 ORDER BY d.name`,
+       WHERE r.customer_id = $1 AND NOT d.planned ORDER BY d.name`,
       [customerId]
     ),
     pool.query(
@@ -402,7 +402,7 @@ async function buildBillingCounts(pool, centralId, { isDemo } = {}) {
     ),
     pool.query(
       `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind
-         FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.name`,
+         FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 AND NOT d.planned ORDER BY d.name`,
       [customerId]
     ),
     pool.query(`SELECT COUNT(*)::int AS n FROM it_users WHERE customer_id = $1`, [customerId]),
@@ -519,7 +519,7 @@ async function buildEmergencyFacts(pool, centralId, { domain = "localhost", fetc
     pool.query(
       `SELECT d.id, d.name, d.type, coalesce(loc.name, r.name) AS location
          FROM devices d JOIN racks r ON r.id = d.rack_id LEFT JOIN locations loc ON loc.id = r.location_id
-        WHERE r.customer_id = $1 ORDER BY d.name`,
+        WHERE r.customer_id = $1 AND NOT d.planned ORDER BY d.name`,
       [customerId]
     ),
     pool.query(

@@ -111,6 +111,7 @@ const deps = {
   get pool() { return pool; }, get publicBaseUrl() { return publicBaseUrl; },
   get purgeDeletedCustomers() { return purgeDeletedCustomers; },
   get racksForCustomer() { return racksForCustomer; }, get roomsForCustomer() { return roomsForCustomer; },
+  get connectionsForCustomer() { return connectionsForCustomer; },
   get rackOverlaps() { return rackOverlaps; }, get createRackPorts() { return createRackPorts; },
   get insertWlan() { return insertWlan; },
   get registerAttachmentRoutes() { return registerAttachmentRoutes; },
@@ -987,7 +988,7 @@ require("./routes/locations")(app, deps);
 // app.listen() auf und lässt sich deshalb in keinem Test laden — die gesamte Schrank-Welt war
 // damit ungetestet. Die gemeinsamen Helfer kommen von hier; getRackFullData und racksForCustomer
 // kommen zurück, weil der PDF-Export und GET /api/customers/:id sie brauchen.
-const { getRackFullData, racksForCustomer, roomsForCustomer, overlaps: rackOverlaps, createPorts: createRackPorts } = registerRackRoutes(app, {
+const { getRackFullData, racksForCustomer, connectionsForCustomer, roomsForCustomer, overlaps: rackOverlaps, createPorts: createRackPorts } = registerRackRoutes(app, {
   pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
   publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES, hasPermission, requirePermission,
 });

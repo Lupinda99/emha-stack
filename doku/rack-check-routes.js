@@ -52,7 +52,8 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
   const log = (rackCtx, detail, action, actor) => logAudit(pool, {
     customerId: rackCtx.customer_id, customerName: rackCtx.customer_name, entityType: "rack", entityName: rackCtx.rack_name, action, detail, actor,
   });
-  const portIdsOf = async (db, rackId) => (await db.query(`SELECT p.id FROM ports p JOIN devices d ON d.id = p.device_id WHERE d.rack_id = $1`, [rackId])).rows.map((r) => r.id);
+  // Geprüft wird, was dasteht: Anschlüsse geplanter Geräte zählen nicht mit.
+  const portIdsOf = async (db, rackId) => (await db.query(`SELECT p.id FROM ports p JOIN devices d ON d.id = p.device_id WHERE d.rack_id = $1 AND NOT d.planned`, [rackId])).rows.map((r) => r.id);
 
   // Laufende und letzte abgeschlossene Prüfung eines Schranks, mit Ergebnissen.
   async function checksOf(rackId) {

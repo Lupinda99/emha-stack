@@ -394,7 +394,7 @@ const AUDIT_ACTION = {
   reviewed: "geprüft", discarded: "verworfen", msi_downloaded: "Installationspaket geladen", deregistered: "abgemeldet",
   revoked: "widerrufen", restored: "wiederhergestellt", purged: "endgültig gelöscht", archive: "archiviert", retired: "außer Dienst genommen",
   quarantined: "in Quarantäne gesetzt", linked: "verknüpft", approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt",
-  reset: "zurückgesetzt", replace: "ersetzt", swapped: "getauscht", reopen: "wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
+  reset: "zurückgesetzt", replace: "ersetzt", swapped: "getauscht", planned: "geplant", "plan-done": "eingebaut", reopen: "wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
   "remote-revoke": "Fernsteuerung entzogen", "patch-held": "zurückgehalten", "patch-hold-lifted": "Halt aufgehoben",
   "credential-rotated": "Agent-Schlüssel erneuert", "override-set": "Ausnahme gesetzt", "override-removed": "Ausnahme entfernt",
   "reboot-requested": "Neustart angefragt", "reboot-cancelled": "Neustart abgebrochen", "maintenance-started": "Wartung gestartet",
@@ -461,7 +461,7 @@ function auditActionHeading(action, entityType) {
 // Abbild im Browser). „deleted“ steht hier für beides, weil der Filter nach dem Schlüssel sucht.
 const AUDIT_FILTER_ENTITIES = ["customer", "rack", "rack_room", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
   "location", "wlan", "note", "tag", "document", "asset", "network_overview"];
-const AUDIT_FILTER_ACTIONS = ["created", "updated", "swapped", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
+const AUDIT_FILTER_ACTIONS = ["created", "updated", "swapped", "planned", "plan-done", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
   "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked", "revoke-agents"];
 function auditFilterOptions() {
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -685,10 +685,10 @@ function requestText(entityName, result) {
 
 // Kabel im Schrank: „Kabel gesteckt: B Port 7 ↔ Aruba 1960 PoE Port 21“ (Name und Schrank schreibt lib/cable-log.js). „Gelöscht“ heißt
 // hier getrennt; wiederherstellen lässt sich das Kabel trotzdem, das sagt der Papierkorb. `sub` = cable.<Art>: daran bündelt die
-// Oberfläche die Kabel eines Tages zu einem Eintrag (public/rmm-overview-ui.js).
-const CABLE_WORD = { created: "gesteckt", deleted: "getrennt", moved: "umgesteckt", updated: "geändert", restored: "wiederhergestellt", purged: "endgültig gelöscht" };
+// Oberfläche die Kabel eines Tages zu einem Eintrag (public/rmm-overview-ui.js). Ein geplantes Kabel ist erst mit dem Haken „gesteckt“.
+const CABLE_WORD = { created: "gesteckt", planned: "geplant", deleted: "getrennt", moved: "umgesteckt", updated: "geändert", restored: "wiederhergestellt", purged: "endgültig gelöscht" };
 function cableActivity(r) {
-  const kind = r.action === "updated" && /^Umgesteckt:/.test(String(r.detail || "")) ? "moved" : r.action;
+  const kind = r.action === "updated" && /^Umgesteckt:/.test(String(r.detail || "")) ? "moved" : r.action === "plan-done" ? "created" : r.action;
   if (!CABLE_WORD[kind]) return null;
   const name = clean(r.entity_name, 220);
   return { sub: `cable.${kind}`, title: `Kabel ${CABLE_WORD[kind]}${name ? `: ${name}` : ""}` };

@@ -107,7 +107,7 @@ module.exports = function register(app, deps) {
       pool.query(
         `SELECT l.id, l.name, l.notes,
               (SELECT count(*)::int FROM racks r WHERE r.location_id = l.id) AS rack_count,
-              (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.location_id = l.id) AS rack_device_count,
+              (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.location_id = l.id AND NOT d.planned) AS rack_device_count,
               (SELECT count(*)::int FROM general_devices g WHERE g.location_id = l.id) AS device_count,
               (SELECT count(*)::int FROM wlans w WHERE w.location_id = l.id) AS wlan_count,
               (SELECT count(*)::int FROM network_overview n WHERE n.location_id = l.id AND (n.gateway <> '' OR n.ip_adressbereich <> '' OR n.domaene <> '')) AS overview_filled
@@ -127,7 +127,7 @@ module.exports = function register(app, deps) {
          (SELECT count(*)::int FROM access_credentials WHERE customer_id = $1) AS credentials,
          (SELECT count(*)::int FROM vlans WHERE customer_id = $1) AS vlans,
          (SELECT count(*)::int FROM racks WHERE customer_id = $1) AS racks,
-         (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1) AS rack_devices,
+         (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 AND NOT d.planned) AS rack_devices,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1 AND linked_general_device_id <> '') AS linked_users,
          -- Zähler für die Bereichsgruppe der Kundenakte (Auftrag Punkt 6): Dokumente, Assets und
          -- Standorte fehlten bisher als Zahl, obwohl sie eigene Ansichten haben.

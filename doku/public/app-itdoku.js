@@ -124,17 +124,20 @@ async function renderTemplates() {
 // mit Kopf hatte keinen Aufrufer mehr).
 async function renderConnections(customerId, opts = {}) {
   const container = opts.container || view;
-  const [{ customer }, { connections }] = await Promise.all([
+  const [{ customer }, list] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
+  const P = window.dokuRackPatch;
+  const connections = P.inNumberOrder(list.connections);
+  const numbered = connections.some((c) => c.cable_no);
   container.innerHTML = `
     <div class="cluster no-print mb-2">
       <button type="button" class="btn btn-ghost btn-sm" id="conn-csv-btn">CSV herunterladen</button>
       <button type="button" class="btn btn-ghost btn-sm" id="conn-print-btn">Drucken</button>
     </div>
     <label class="sr-only" for="conn-search">Kabelliste durchsuchen</label>
-    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz …">
+    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach ${numbered ? "Nummer, " : ""}Schrank, Gerät, Notiz …">
     <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
     "de-DE"
   )}</div>
@@ -143,7 +146,7 @@ async function renderConnections(customerId, opts = {}) {
         ? `<p class="muted">Noch keine Verbindungen dokumentiert.</p>`
         : `<div class="table-wrap"><table class="data-table" id="data-table">
       <thead><tr>
-        <th>Schrank A</th><th>Gerät A</th><th>Port A</th><th>Beschriftung A</th>
+        ${numbered ? "<th>Nr.</th>" : ""}<th>Schrank A</th><th>Gerät A</th><th>Port A</th><th>Beschriftung A</th>
         <th>Schrank B</th><th>Gerät B</th><th>Port B</th><th>Beschriftung B</th>
         <th>VLAN</th><th>Geschw.</th><th>Kabel</th><th>Notiz</th>
       </tr></thead>
@@ -152,11 +155,12 @@ async function renderConnections(customerId, opts = {}) {
           .map(
             (c) => `
           <tr>
+            ${numbered ? `<td class="mono">${escapeHtml(c.cable_no)}</td>` : ""}
             <td>${escapeHtml(c.rack_a_name)}</td>
             <td>${escapeHtml(c.device_a_name)}</td>
-            <td class="mono">${escapeHtml(connPortText(c, "a"))}</td>
+            <td class="mono">${escapeHtml(P.listPort(c, "a"))}</td>
             <td>${escapeHtml(c.port_a_label || "")}</td>
-            ${connFarCells(c).map((text, i) => `<td${i === 2 ? ' class="mono"' : ""}>${escapeHtml(text)}</td>`).join("")}
+            ${P.listFar(c).map((text, i) => `<td${i === 2 ? ' class="mono"' : ""}>${escapeHtml(text)}</td>`).join("")}
             <td>${
               c.trunk
                 ? `<span class="vlan-tag">Trunk ${c.vlan || "—"}</span>${
@@ -167,8 +171,8 @@ async function renderConnections(customerId, opts = {}) {
                 : ""
             }</td>
             <td>${escapeHtml(c.speed || "")}</td>
-            <td>${escapeHtml(c.cable_type || "")}</td>
-            <td>${escapeHtml(c.note || "")}</td>
+            <td>${escapeHtml([c.cable_type, c.cable_color ? P.colorLabel(c.cable_color) : "", window.dokuRackCables.lengthText(c.length_cm)].filter(Boolean).join(", "))}</td>
+            <td>${escapeHtml([P.isPlanned(c) ? "nur geplant" : "", c.note].filter(Boolean).join(" · "))}</td>
           </tr>
         `
           )

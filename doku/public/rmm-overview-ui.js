@@ -457,7 +457,7 @@
     }
     return [...names];
   }
-  const CABLE_WORDS = [["cable.created", "gesteckt"], ["cable.deleted", "getrennt"], ["cable.moved", "umgesteckt"], ["cable.updated", "geändert"],
+  const CABLE_WORDS = [["cable.created", "gesteckt"], ["cable.planned", "geplant"], ["cable.deleted", "getrennt"], ["cable.moved", "umgesteckt"], ["cable.updated", "geändert"],
     ["cable.restored", "wiederhergestellt"], ["cable.purged", "endgültig gelöscht"]];
   const SOFTWARE_WORDS = [["software.installed", "installiert"], ["software.removed", "entfernt"], ["software.updated", "aktualisiert"]];
   // Wie oft jede Handlung im Bündel vorkommt: ["9 gesteckt", "3 getrennt"]; was nicht vorkommt, fehlt.

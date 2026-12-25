@@ -246,8 +246,10 @@
   // Kreis A bzw. B, wenn eine seiner Verbindungen den Zweck strom_a bzw. strom_b hat. Redundant
   // versorgte Geräte (A und B) zählen auf beiden Kreisen voll — fällt ein Kreis aus, trägt der
   // andere die ganze Last, und genau dafür muss er ausgelegt sein.
-  function powerSummary(devices, connections) {
-    const list = devices || [];
+  // Geplantes braucht noch keinen Strom: plannedW nennt, was es einmal zusätzlich braucht.
+  function powerSummary(allDevices, allConnections) {
+    const list = (allDevices || []).filter((d) => !d.planned);
+    const connections = (allConnections || []).filter((c) => !c.planned);
     const portOwner = new Map();
     for (const d of list) for (const p of d.ports || []) portOwner.set(p.id, d.id);
     const circuits = { strom_a: new Set(), strom_b: new Set() };
@@ -291,19 +293,23 @@
       circuitA: { w: sum(circuits.strom_a), devices: consumers(circuits.strom_a), withoutPower: missingIn(circuits.strom_a) },
       circuitB: { w: sum(circuits.strom_b), devices: consumers(circuits.strom_b), withoutPower: missingIn(circuits.strom_b) },
       hasCircuits: circuits.strom_a.size + circuits.strom_b.size > 0,
+      plannedW: (allDevices || []).filter((d) => d.planned && hasW(d)).reduce((s, d) => s + d.power_w, 0),
     };
   }
 
   // Belegte Höheneinheiten eines Schranks: eine HE zählt EINMAL, sobald vorn ODER hinten etwas steckt; Tischgeräte auf
   // Fachböden (shelf_id gesetzt) belegen keine eigene HE. Dieselbe Zahl in Schrankliste, Schrank- und Raumansicht.
-  function usedUnits(devices) {
+  // Geplante Geräte zählen eigens: plannedUnits = HE, auf denen nur Geplantes steht.
+  function unitsOf(devices) {
     const occ = new Set();
     for (const d of devices || []) {
       if (!d || (d.shelf_id !== null && d.shelf_id !== undefined)) continue;
       for (let i = 0; i < (d.height_u || 0); i++) occ.add(d.position_u + i);
     }
-    return occ.size;
+    return occ;
   }
+  const usedUnits = (devices) => unitsOf((devices || []).filter((d) => d && !d.planned)).size;
+  const plannedUnits = (devices) => unitsOf(devices).size - usedUnits(devices);
 
   // Auf welcher Seite des Schranks liegt ein Port? Datenports liegen auf der Einbauseite. Strom-
   // anschlüsse eines Geräts (Netzteile) liegen auf der Rückseite des Geräts, also gegenüber der
@@ -425,7 +431,7 @@
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
     portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
-    powerSummary, usedUnits, portDisplay, portShort, modelPortName, peerPortText, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
+    powerSummary, usedUnits, plannedUnits, portDisplay, portShort, modelPortName, peerPortText, portFace, kindName, EXTRA_KIND_LABELS, EXTRA_KINDS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackModel = api;

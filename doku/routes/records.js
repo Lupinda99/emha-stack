@@ -522,7 +522,7 @@ module.exports = function register(app, deps) {
   // be linked instead of existing as two unrelated records.
   app.get("/api/customers/:id/rack-devices", async (req, res) => {
     const { rows } = await pool.query(
-      `SELECT d.id, d.name, r.id AS rack_id, r.name AS rack_name
+      `SELECT d.id, d.name || CASE WHEN d.planned THEN ' (geplant)' ELSE '' END AS name, r.id AS rack_id, r.name AS rack_name
      FROM devices d JOIN racks r ON r.id = d.rack_id
      WHERE r.customer_id = $1 ORDER BY r.name, d.position_u`,
       [req.params.id]

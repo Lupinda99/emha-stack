@@ -336,7 +336,7 @@ async function queryDeviceFileItems(pool, customerId) {
               COALESCE(l.name, '') AS location, r.name AS rack_name
          FROM devices d JOIN racks r ON r.id = d.rack_id
          LEFT JOIN locations l ON l.id = r.location_id
-        WHERE r.customer_id = $1
+        WHERE r.customer_id = $1 AND NOT d.planned
           AND NOT EXISTS (
             SELECT 1 FROM general_devices gd2
              WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text
@@ -426,7 +426,7 @@ function allDevicesBaseSql(activeOnly) {
       FROM devices d
       JOIN racks r ON r.id = d.rack_id
       JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL${activeSql}
-     WHERE NOT EXISTS (SELECT 1 FROM general_devices gd2
+     WHERE NOT d.planned AND NOT EXISTS (SELECT 1 FROM general_devices gd2
                         WHERE gd2.customer_id = r.customer_id AND gd2.linked_device_id = d.id::text)`;
 }
 
@@ -845,17 +845,17 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
     // Kabel, die von einem Schrank direkt zu diesem Gerät gehen („Gerät außerhalb anschließen“, public/racks-outside-ui.js).
     const { rows: cables } = gdRes.rows[0]
       ? await pool.query(
-        `SELECT c.id, c.port_a_id, c.vlan, c.end_room, r.id AS rack_id FROM connections c
+        `SELECT c.id, c.port_a_id, c.vlan, c.end_room, c.cable_no, c.planned, r.id AS rack_id FROM connections c
            JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
           WHERE c.end_device_id = $1 AND r.customer_id = $2 ORDER BY c.id`,
         [Number(m[1]), req.params.id]
       )
       : { rows: [] };
     const ends = await cableLog.describePorts(pool, cables.map((c) => c.port_a_id));
-    const plugged = cables.map((c) => ({ ...ends.get(c.port_a_id), portId: c.port_a_id, rackId: c.rack_id, room: c.end_room, vlan: c.vlan }));
+    const plugged = cables.map((c) => ({ ...ends.get(c.port_a_id), portId: c.port_a_id, rackId: c.rack_id, room: c.end_room, vlan: c.vlan, cableNo: c.cable_no || "", planned: c.planned === true }));
     if (!linkedId) return res.json({ linked: null, plugged });
     const rackRes = await pool.query(
-      `SELECT d.id, d.name, d.position_u, d.height_u, d.know_url, r.id AS rack_id, r.name AS rack_name
+      `SELECT d.id, d.name, d.position_u, d.height_u, d.know_url, d.planned, r.id AS rack_id, r.name AS rack_name
          FROM devices d JOIN racks r ON r.id = d.rack_id
         WHERE d.id = $1`,
       [linkedId]
@@ -873,6 +873,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
         knowUrl: row.know_url || null,
         rackId: row.rack_id,
         rackName: row.rack_name,
+        planned: row.planned === true,
       },
     });
   });

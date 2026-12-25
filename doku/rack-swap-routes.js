@@ -23,6 +23,7 @@
 
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
+const rackPlan = require("./lib/rack-plan");
 const assetModel = require("./assets");
 const M = require("./public/racks-model");
 const P = require("./public/racks-patch");
@@ -123,6 +124,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const { rows } = intOf(id) ? await pool.query(DEVICE_SQL, [intOf(id)]) : { rows: [] };
     if (!rows.length) reject(404, "Gerät nicht gefunden");
     if (rackShelf.isShelf(rows[0])) reject(400, "Ein Fachboden hat keine Anschlüsse. Bitte ein neues Gerät einbauen und das alte löschen.");
+    if (rows[0].planned) reject(400, `„${rows[0].name}“ ist nur geplant und lässt sich nicht tauschen. Bitte bearbeiten oder löschen.`);
     return rows[0];
   }
 
@@ -222,6 +224,9 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const { rows: portRows } = await client.query(`SELECT id, port_number, label, mark, mark_note FROM ports WHERE device_id = $1`, [newId]);
     const byNr = new Map(portRows.map((p) => [p.port_number, p]));
     const undo = { created: !!created, shelf_id: created && created.shelf ? created.shelf.id : null, moves: [], ports: [], inventory_id: null, relations: [], documents: [] };
+    // Ein bis eben nur geplantes Gerät ist mit dem Tausch eingebaut; Zurücknehmen macht es wieder geplant.
+    const installed = await rackPlan.markDone(client, { deviceIds: [newId], actor });
+    if (!created) undo.planned = installed.devices.map((d) => d.id);
 
     for (const { item, to } of ev.checked) {
       if (!to) continue;
@@ -496,6 +501,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
         await client.query(`UPDATE ports SET label = $2 WHERE id = $1 AND label IS NOT DISTINCT FROM $3`, [p.id, p.label, p.set.label]);
         await client.query(`UPDATE ports SET mark = $2, mark_note = $3 WHERE id = $1 AND mark = $4 AND mark_note = $5`, [p.id, p.mark, p.mark_note, p.set.mark, p.set.mark_note]);
       }
+      if ((undo.planned || []).length) await rackPlan.markPlanned(client, { deviceIds: undo.planned });
       if (undo.inventory_id) {
         await client.query(`UPDATE general_devices SET linked_device_id = $2 WHERE id = $1 AND linked_device_id = $3`, [undo.inventory_id, String(swap.old_device_id), String(swap.device_id)]);
       }

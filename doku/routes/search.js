@@ -7,6 +7,7 @@ const deviceAudit = require("../lib/device-audit");
 const documentsRoutes = require("../documents-routes");
 const assetsRoutes = require("../assets-routes");
 const searchLinks = require("../lib/search-links");
+const cableLog = require("../lib/cable-log");
 const { auditTextSearch } = require("../lib/audit-search");
 const { unrestricted } = require("../lib/rmm-scope");
 const overviewText = require("../lib/rmm-overview-text");
@@ -44,7 +45,7 @@ module.exports = function register(app, deps) {
     );
 
     const deviceRows = await pool.query(
-      `SELECT d.id, d.name, r.id AS rack_id, r.customer_id, c.name AS customer_name
+      `SELECT d.id, d.name, d.planned, r.id AS rack_id, r.customer_id, c.name AS customer_name
      FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
      WHERE ${inScope("r.customer_id")} AND d.name ILIKE $1 LIMIT 10`,
       [like]
@@ -52,7 +53,7 @@ module.exports = function register(app, deps) {
     deviceRows.rows.forEach((d) =>
       results.push({
         type: "Rack-Gerät",
-        label: d.name,
+        label: d.planned ? `${d.name} (geplant)` : d.name,
         customerId: d.customer_id,
         customerName: d.customer_name,
         link: searchLinks.rackDeviceHitLink(d.customer_id, d.id),
@@ -97,6 +98,24 @@ module.exports = function register(app, deps) {
         link: `/schrank/${o.rack_id}?weg=${o.port_id}`,
       })
     );
+
+    // Kabelnummern (2026-12-25): „107“, „Nr. 107“ oder „Kabel 107“; Treffer führt zum Weg des Kabels. Nur vom Anfang an – „12“ meint
+    // nicht jede 112 –, die genaue Nummer zuerst.
+    const cableNo = like.slice(1, -1).replace(/^(?:kabel(?:nummer)?|nr\.?)\s*(?:nr\.?\s*)?(?=\S)/i, "");
+    const cableRows = (await pool.query(
+      `SELECT x.*, r.id AS rack_id, r.customer_id, c.name AS customer_name
+         FROM connections x JOIN ports p ON p.id = x.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+         JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
+        WHERE ${inScope("r.customer_id")} AND x.cable_no <> '' AND x.cable_no ILIKE $1 ORDER BY length(x.cable_no), lower(x.cable_no), x.id LIMIT 10`,
+      [`${cableNo}%`]
+    )).rows;
+    for (const x of cableRows) {
+      const [from, to] = await cableLog.describeCable(pool, x);
+      results.push({
+        type: "Kabel", label: `Kabel ${x.cable_no}: ${cableLog.cableName(from, to)}${x.planned ? " (geplant)" : ""}`,
+        customerId: x.customer_id, customerName: x.customer_name, link: `/schrank/${x.rack_id}?weg=${x.port_a_id}`,
+      });
+    }
 
     for (const rt of RECORD_TYPE_REGISTRY) {
       // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against

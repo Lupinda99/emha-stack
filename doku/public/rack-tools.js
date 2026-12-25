@@ -426,57 +426,7 @@ async function printRackPatchlist(deviceId) {
 // --- Kabelliste: CSV und Druck ------------------------------------------------------------------
 //
 // Clientseitig aus den schon geladenen Zeilen (Spec §5.6) — kein zweiter Endpunkt für dieselben
-// Daten. Semikolon und UTF-8 mit BOM, weil die Datei in Excel mit deutscher Ländereinstellung
-// geöffnet wird: ohne BOM werden Umlaute zu Kästchen, mit Komma landet alles in einer Spalte.
-function rackCsvCell(value) {
-  let text = value === null || value === undefined ? "" : String(value);
-  // Eine Zelle, die mit =, +, - oder @ beginnt, wird von Excel als Formel gelesen. Ein
-  // vorangestelltes Apostroph macht daraus wieder Text.
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
-  if (/[";\r\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
-  return text;
-}
-
-function connectionVlanText(c) {
-  if (c.trunk) {
-    return `Trunk, native ${c.vlan || "—"}${c.tagged_vlans ? `, getaggt ${c.tagged_vlans}` : ""}`;
-  }
-  return c.vlan === null || c.vlan === undefined ? "" : String(c.vlan);
-}
-
-// Port einer Kundenverbindung wie überall sonst benannt („SFP 1“, „LAN 2“, „Port 5“) statt der internen Nummer.
-function connPortText(c, side) {
-  return window.dokuRackModel.peerPortText(c[`port_${side}_kind`], c[`port_${side}_number`], c[`port_${side}_ordinal`], c[`device_${side}_model`]);
-}
-
-// Schrank, Gerät, Port und Beschriftung am anderen Ende; bei einem Gerät außerhalb der Schränke steht statt der Beschriftung sein Raum.
-function connFarCells(c) {
-  return window.dokuRackPatch.isOutside(c)
-    ? ["außerhalb", c.end_name, "", c.end_room || ""]
-    : [c.rack_b_name, c.device_b_name, connPortText(c, "b"), c.port_b_label || ""];
-}
-
-function connectionsCsvText(connections) {
-  const header = [
-    "Schrank A", "Gerät A", "Port A", "Beschriftung A",
-    "Schrank B", "Gerät B", "Port B", "Beschriftung B",
-    "VLAN", "Geschwindigkeit", "Kabeltyp", "Notiz",
-  ];
-  const lines = [header.map(rackCsvCell).join(";")];
-  for (const c of connections) {
-    lines.push(
-      [
-        c.rack_a_name, c.device_a_name, connPortText(c, "a"), c.port_a_label || "",
-        ...connFarCells(c),
-        connectionVlanText(c), c.speed || "", c.cable_type || "", c.note || "",
-      ]
-        .map(rackCsvCell)
-        .join(";")
-    );
-  }
-  return "﻿" + lines.join("\r\n") + "\r\n";
-}
-
+// Daten. Spalten und Format: racks-patch.js cableListCsv, dieselben liegen „Alles exportieren“ bei.
 function rackFileSlug(text) {
   return String(text || "")
     .toLowerCase()
@@ -486,7 +436,7 @@ function rackFileSlug(text) {
 }
 
 function downloadConnectionsCsv(customerName, connections) {
-  const blob = new Blob([connectionsCsvText(connections)], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob([window.dokuRackPatch.cableListCsv(connections)], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

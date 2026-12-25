@@ -10,6 +10,8 @@
 //   ports.mark, mark_note  reserviert oder defekt, mit Grund (Migration 202612240900_schrank_tausch_pruefung.sql)
 //   connections.end_…      Kabel direkt zu einem Gerät, das in keinem Schrank hängt: kein zweiter Anschluss, sondern Gerät und Raum
 //                          (Migration 202612241500_kabel_geraet_ausserhalb.sql, unten „Gerät außerhalb des Schranks“)
+//   connections.cable_no   Nummer auf dem Etikett; planned (auch devices.planned) = eingetragen, aber noch nicht gesteckt bzw. eingebaut
+//                          (Migration 202612251930_schrank_kabelnummern_planung.sql)
 // Ein Patchfeld-Port gilt als durchgehend: wer vorn ankommt, geht hinten weiter (und umgekehrt). Daraus ergibt sich der
 // Weg „Dose 2.14 → PF1/14 → SW1/14" über beliebig viele Patchfelder.
 "use strict";
@@ -17,6 +19,7 @@
 (function (root) {
   const NODE = typeof module !== "undefined" && module.exports;
   const M = NODE ? require("./racks-model.js") : root.dokuRackModel;
+  const C = NODE ? require("./racks-cables.js") : root.dokuRackCables;
 
   // Mantelfarben (Wort, nie nur Farbe). Dieselbe Liste steht als CHECK in der Migration.
   const COLORS = [
@@ -36,7 +39,7 @@
   const COLOR_IDS = COLORS.map((c) => c.id);
   const colorLabel = (id) => (COLORS.find((c) => c.id === id) || { label: "" }).label;
 
-  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000, endName: 200, endRoom: 120 };
+  const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000, endName: 200, endRoom: 120, cableNo: 20 };
 
   const str = (v) => (v === null || v === undefined ? "" : String(v));
 
@@ -138,6 +141,57 @@
     return { cable_color: color, cable_type: type };
   }
 
+  // ------------------------------------------------------------------ Kabelnummern
+
+  // Was auf dem Etikett am Kabel steht: „107“ oder „K-012“, je Kunde einmalig (lib/cable-numbers.js). Rückgabe { error } oder { value }.
+  function cableNoFrom(raw) {
+    const value = str(raw).trim().replace(/\s+/g, " ");
+    if (value.length > LIMITS.cableNo) return { error: `Die Kabelnummer darf höchstens ${LIMITS.cableNo} Zeichen haben.` };
+    return { value };
+  }
+  const cableNoKey = (no) => str(no).trim().toLowerCase();
+  // Die nächste: die letzte Zahl im Text zählt hoch, führende Nullen bleiben („101“ → „102“, „K-009“ → „K-010“). Leer, wenn es nicht weitergeht
+  // (keine Zahl oder zu lang).
+  function nextCableNo(no) {
+    if (!/\d/.test(str(no))) return "";
+    const next = outletSeries(no, 2)[1];
+    return next.length > LIMITS.cableNo ? "" : next;
+  }
+  const byCableNo = (a, b) => str(a).localeCompare(str(b), "de", { numeric: true });
+  // Kabel nach Nummer, die ohne am Ende; nummeriert niemand, bleibt die Reihenfolge.
+  const inNumberOrder = (list, no = (c) => c.cable_no) => (list.some(no) ? [...list].sort((a, b) => !no(a) - !no(b) || byCableNo(no(a), no(b))) : list);
+  // In welcher Reihenfolge alle Kabel ohne Nummer ihre bekommen: Schrank nach Name, darin von oben nach unten, je Gerät der Reihe nach.
+  // Ein Kabel zählt beim ersten Anschluss, an dem man es antrifft.
+  function numberingOrder(g) {
+    const rackOrder = new Map([...g.racks.values()].sort((a, b) => byCableNo(a.name, b.name) || a.id - b.id).map((r, i) => [r.id, i]));
+    const devices = [...g.devices.values()].filter((d) => !d.outside).sort((a, b) =>
+      rackOrder.get(a.rack_id) - rackOrder.get(b.rack_id) || (a.position_u || 0) - (b.position_u || 0) || (M.sideOf(a) === "rear") - (M.sideOf(b) === "rear") || a.id - b.id);
+    const order = new Set();
+    for (const d of devices) {
+      for (const p of [...(d.ports || [])].sort((a, b) => a.port_number - b.port_number)) {
+        const c = g.connByPort.get(p.id);
+        if (c && !c.cable_no) order.add(c.id);
+      }
+    }
+    return [...order];
+  }
+
+  // ------------------------------------------------------------------ Geplant
+
+  const isPlanned = (x) => !!x && x.planned === true;
+  // Der Graph ohne Geplantes: so, wie der Schrank heute dasteht. Für alles, was sagt, was läuft oder ausfällt.
+  function installed(g) {
+    const some = [g.devices, g.conns].some((map) => [...map.values()].some(isPlanned));
+    if (!some) return g;
+    const now = (list) => (list || []).filter((x) => !isPlanned(x));
+    const devices = now(g.data.devices);
+    const ports = new Set(devices.flatMap((d) => (d.ports || []).map((p) => p.id)));
+    return buildGraph({
+      ...g.data, devices, connections: now(g.data.connections),
+      outlets: (g.data.outlets || []).filter((o) => ports.has(o.port_id) && (!o.peer_port_id || ports.has(o.peer_port_id))),
+    });
+  }
+
   // ------------------------------------------------------------------ Länge schätzen
 
   function roundUpLength(cm) {
@@ -233,7 +287,7 @@
     for (let i = 0; i < n; i++) {
       if (!m) out.push(`${s}-${i + 1}`);
       else {
-        const num = String(Number(m[2]) + i);
+        const num = String(BigInt(m[2]) + BigInt(i));
         out.push(`${m[1]}${num.padStart(m[2].length, "0")}${m[3]}`);
       }
     }
@@ -297,7 +351,7 @@
       connByPort.set(c.port_b_id, c);
     }
     const outletByPort = new Map((d.outlets || []).map((o) => [o.port_id, o]));
-    return { racks, devices, ports, conns, connByPort, outletByPort };
+    return { racks, devices, ports, conns, connByPort, outletByPort, data: d };
   }
 
   const isPatch = (g, portId) => {
@@ -380,7 +434,29 @@
     return `Dose ${o.label}${where ? ` (${where})` : ""}`;
   }
 
-  // Textzeile des Wegs: „Dose 2.14 (Büro 2) → PF1/14 → SW1/14"; ein Schrankwechsel steht in eckigen Klammern davor.
+  // Der Weg als Folge von Stationen und dem, was dazwischen liegt – für das Bild (racks-way-ui.js):
+  //   { type: "station", kind: "dose" | "panel" | "device" | "outside", portId, device, port, outlet }
+  //   { type: "leg", conn }   conn = das Kabel dazwischen, null = fest verlegt (Dose oder Strecke hinter dem Patchfeld)
+  function wayOf(g, path) {
+    const out = [];
+    let before = null;
+    for (const h of path.hops || []) {
+      const hit = h.type === "port" ? g.ports.get(h.portId) : null;
+      if (h.type === "port" && !hit) continue;
+      if (before) {
+        const c = h.type === "port" && before.type === "port" ? g.connByPort.get(h.portId) : null;
+        out.push({ type: "leg", conn: c && c === g.connByPort.get(before.portId) ? c : null });
+      }
+      out.push(hit
+        ? { type: "station", kind: hit.device.outside ? "outside" : hit.device.type === "patchpanel" ? "panel" : "device", portId: h.portId, device: hit.device, port: hit.port, outlet: null }
+        : { type: "station", kind: "dose", portId: null, device: null, port: null, outlet: h.outlet });
+      before = h;
+    }
+    return out;
+  }
+
+  // Textzeile des Wegs: „Dose 2.14 (Büro 2) → PF1/14 → SW1/14"; ein Schrankwechsel steht in eckigen Klammern davor, ein Weg über ein
+  // geplantes Kabel endet mit „(geplant)“.
   function pathText(g, path) {
     const parts = [];
     let lastRack = null;
@@ -396,7 +472,29 @@
       lastRack = rackId;
       parts.push(prefix + hopPortText(g, h.portId));
     }
-    return parts.join(" → ");
+    return parts.join(" → ") + ((path.connIds || []).some((id) => isPlanned(g.conns.get(id))) ? " (geplant)" : "");
+  }
+
+  // ------------------------------------------------------------------ Freie Anschlüsse eines Schranks
+
+  // Wie viele Anschlüsse noch frei sind (Kopf der Schrankansicht): am Patchfeld, am Switch und dessen SFP-Plätze. Reserviertes, Defektes und
+  // Geplantes ist nicht frei. null = gibt es dort nicht.
+  function openCounts(g, rackIds) {
+    const wanted = new Set(rackIds);
+    const n = { panel: null, switch: null, sfp: null };
+    for (const d of g.devices.values()) {
+      if (!wanted.has(d.rack_id) || isPlanned(d) || !["patchpanel", "switch"].includes(d.type)) continue;
+      for (const p of d.ports || []) {
+        const kind = kindOf(p.kind);
+        const key = d.type === "patchpanel" ? (kind === "power" ? "" : "panel") : kind === "rj45" ? "switch" : ["sfp", "fiber"].includes(kind) ? "sfp" : "";
+        if (key) n[key] = (n[key] || 0) + (isOpen(g, p.id) ? 1 : 0);
+      }
+    }
+    return n;
+  }
+  // „15 am Patchfeld, 11 am Switch, 2 SFP“; leer ohne Patchfeld und Switch.
+  function openCountsText(n) {
+    return [n.panel === null ? "" : `${n.panel} am Patchfeld`, n.switch === null ? "" : `${n.switch} am Switch`, n.sfp === null ? "" : `${n.sfp} SFP`].filter(Boolean).join(", ");
   }
 
   // ------------------------------------------------------------------ Patchliste und Beschriftung (Paket D)
@@ -430,6 +528,7 @@
         panels: portHops.filter((h) => isPatch(g, h.portId)).map(ref), actives: actives.map(ref),
         path: pathText(g, path), connIds: path.connIds,
         purpose: firstConn ? M.effectivePurpose(firstConn) : "",
+        numbers: path.connIds.map((id) => g.conns.get(id).cable_no).filter(Boolean), planned: path.connIds.some((id) => isPlanned(g.conns.get(id))),
       });
     }
     const cmpRef = (x, y) => {
@@ -467,10 +566,10 @@
       if (!c) continue;
       const a = hopPortText(g, c.port_a_id);
       const b = hopPortText(g, c.port_b_id);
-      const extra = [c.cable_color ? colorLabel(c.cable_color) : "", Number.isInteger(c.length_cm) ? (c.length_cm < 100 ? `${c.length_cm} cm` : `${String(c.length_cm / 100).replace(".", ",")} m`) : ""].filter(Boolean).join(" · ");
-      out.push({ id: c.id, endA: { here: a, there: b }, endB: { here: b, there: a }, extra, purpose: M.effectivePurpose(c) });
+      const extra = [c.cable_color ? colorLabel(c.cable_color) : "", C.lengthText(c.length_cm)].filter(Boolean).join(" · ");
+      out.push({ id: c.id, no: c.cable_no || "", endA: { here: a, there: b }, endB: { here: b, there: a }, extra, purpose: M.effectivePurpose(c) });
     }
-    return out;
+    return inNumberOrder(out, (r) => r.no);
   }
 
   // CSV mit Semikolon (Excel, deutsch); Felder in Anführungszeichen, Formel-Anfänge entschärft.
@@ -480,11 +579,26 @@
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return `"${s.replace(/"/g, '""')}"`;
   }
+  const csvText = (rows) => `\ufeff${rows.map((cells) => cells.map(csvCell).join(";")).join("\r\n")}\r\n`; // BOM: sonst liest Excel Umlaute falsch
+
+  // Kabelliste des Kunden: Zeilen aus GET /api/customers/:id/connections, mit Schrank, Gerät und Anschluss beider Enden.
+  const listPort = (c, side) => M.peerPortText(c[`port_${side}_kind`], c[`port_${side}_number`], c[`port_${side}_ordinal`], c[`device_${side}_model`]);
+  // Schrank, Gerät, Anschluss, Beschriftung des fernen Endes; bei einem Gerät außerhalb steht statt der Beschriftung sein Raum.
+  const listFar = (c) => (isOutside(c) ? ["außerhalb", c.end_name, "", c.end_room || ""] : [c.rack_b_name, c.device_b_name, listPort(c, "b"), c.port_b_label || ""]);
+  function cableListCsv(connections) {
+    const head = ["Nummer", "Schrank A", "Gerät A", "Port A", "Beschriftung A", "Schrank B", "Gerät B", "Port B", "Beschriftung B", "Zweck", "VLAN", "Geschwindigkeit", "Kabeltyp", "Farbe", "Länge", "Stand", "Notiz"];
+    return csvText([head, ...inNumberOrder(connections).map((c) => [
+      c.cable_no, c.rack_a_name, c.device_a_name, listPort(c, "a"), c.port_a_label, ...listFar(c), M.PURPOSE_LABELS[M.effectivePurpose(c)],
+      c.trunk ? `Trunk, native ${c.vlan || "—"}${c.tagged_vlans ? `, getaggt ${c.tagged_vlans}` : ""}` : c.vlan,
+      c.speed, c.cable_type, c.cable_color ? colorLabel(c.cable_color) : "", C.lengthText(c.length_cm), isPlanned(c) ? "geplant" : "gesteckt", c.note,
+    ])]);
+  }
 
   const api = {
     COLORS, COLOR_IDS, LIMITS, MARKS, MARK_LABELS, markOf, markText, markFieldsFrom, isOpen, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
-    outletText, patchRows, labelRows, csvCell, isPatch, isOutside, withOutsideEnds, outsideText, outsideEndFrom, portText,
+    outletText, patchRows, labelRows, csvCell, csvText, cableListCsv, listPort, listFar, isPatch, isOutside, withOutsideEnds, outsideText, outsideEndFrom, portText,
+    cableNoFrom, cableNoKey, nextCableNo, byCableNo, inNumberOrder, numberingOrder, isPlanned, installed, wayOf, openCounts, openCountsText,
   };
   if (NODE) module.exports = api;
   else root.dokuRackPatch = api;

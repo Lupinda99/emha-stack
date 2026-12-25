@@ -86,7 +86,7 @@ async function forCustomer(pool, centralId, { domain, perms, scope }) {
     pool.query(
       `SELECT (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) +
               (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
-                WHERE r.customer_id = $1
+                WHERE r.customer_id = $1 AND NOT d.planned
                   AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text)) AS n_devices`,
       [id]
     ),

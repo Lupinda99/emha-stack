@@ -21,6 +21,7 @@ function sanitizeFilename(name) {
   return String(name || "Netzwerkplan").replace(/[^a-zA-Z0-9äöüÄÖÜß _-]/g, "_").trim() || "Netzwerkplan";
 }
 
+// Geplante Geräte und Kabel (lib/rack-plan.js) fehlen: der Plan zeigt das Netz, wie es heute steht.
 // Alle Rohdaten für einen Kunden EINMAL laden (unabhängig vom Standort-Filter, der greift erst in
 // buildTopology) — die JSON-Route, der SVG- und der PDF-Export brauchen exakt dieselbe Abfrage.
 async function loadTopologyData(pool, customerId) {
@@ -30,20 +31,20 @@ async function loadTopologyData(pool, customerId) {
     pool.query(
       `SELECT d.id, d.rack_id, d.name, d.type
          FROM devices d JOIN racks r ON r.id = d.rack_id
-        WHERE r.customer_id = $1`,
+        WHERE r.customer_id = $1 AND NOT d.planned`,
       [customerId]
     ),
     pool.query(
       `SELECT p.id, p.device_id, p.port_number, p.kind, p.label
          FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
-        WHERE r.customer_id = $1`,
+        WHERE r.customer_id = $1 AND NOT d.planned`,
       [customerId]
     ),
     pool.query(
       `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan, c.cable_type, c.speed, c.note, c.trunk, c.tagged_vlans, c.end_device_id, c.end_name, c.end_room
          FROM connections c
          JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
-        WHERE ra.customer_id = $1`,
+        WHERE ra.customer_id = $1 AND NOT c.planned`,
       [customerId]
     ),
     pool.query(

@@ -29,7 +29,7 @@ async function computeTabCounts(pool, customerId, opts = {}) {
        EXISTS (SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL) AS found,
        (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) AS geraete,
        (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
-         WHERE r.customer_id = $1
+         WHERE r.customer_id = $1 AND NOT d.planned
            AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text)) AS schrank
        ${includeAlarme ? `, (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = $1 AND a.general_device_id IS NULL
                                 AND a.status NOT IN ('revoked', 'disabled')) AS nur_agent

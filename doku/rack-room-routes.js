@@ -150,7 +150,8 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     const rackIds = racks.map((r) => r.id);
     const devices = rackIds.length ? (await pool.query(
       `SELECT id, rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, power_source,
-              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm
+              mount_side, depth_mm, power_w, power_port_count, library_model, shelf_id, shelf_x_mm, width_mm, height_mm,
+              planned, plan_note, plan_done_at, plan_done_by
          FROM devices WHERE rack_id = ANY($1::int[]) ORDER BY rack_id, position_u, mount_side, shelf_x_mm NULLS FIRST`,
       [rackIds]
     )).rows : [];
@@ -161,7 +162,8 @@ module.exports = function registerRackRoomRoutes(app, deps) {
     )).rows : [];
     const connections = deviceIds.length ? (await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note,
-              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color, ${cableLog.END_COLUMNS("conn")}
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm, conn.cable_color, conn.cable_no, conn.planned, conn.plan_done_at, conn.plan_done_by,
+              ${cableLog.END_COLUMNS("conn")}
          FROM connections conn ${cableLog.END_JOIN("conn")}
         WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))
            OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1::int[]))`,
