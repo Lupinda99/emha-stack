@@ -19,9 +19,15 @@ const WITH_MODELS = [
   "/api/customers/:id/patch", "/api/customers/:id/connections", "/api/customers/:id/racks-ports", "/api/customers/:id/rack-rooms", "/api/customers/:id/outlets",
 ];
 
+// Eine Angabe der Suche: fehlt sie, ist sie leer; mehrfach (Liste) oder verschachtelt → null.
+function textOf(value) {
+  if (value === undefined) return "";
+  return typeof value === "string" ? value.trim() : null;
+}
+
 // Angaben der Suche prüfen → { error } oder { q, category, vendor, limit }.
 function searchFrom(query) {
-  const [q, category, vendor, limit] = ["q", "art", "hersteller", "limit"].map((k) => (query[k] === undefined ? "" : typeof query[k] === "string" ? query[k].trim() : null));
+  const [q, category, vendor, limit] = ["q", "art", "hersteller", "limit"].map((k) => textOf(query[k]));
   if ([q, category, vendor, limit].includes(null)) return { error: "Jede Angabe der Suche darf nur einmal vorkommen." };
   if (q.length > MAX_TEXT || vendor.length > MAX_TEXT) return { error: `Das Suchwort ist zu lang (höchstens ${MAX_TEXT} Zeichen).` };
   if (category && !CATEGORIES.some((c) => c.id === category)) return { error: "Unbekannte Art." };

@@ -350,6 +350,13 @@ function measureCableLengthMm(doc, item, tapeWidthMm) {
   return item.layout === "flag" ? cableFlagPlan(doc, item.label, tapeWidthMm).totalMm : cableWrapPlan(doc, item.label, tapeWidthMm).totalMm;
 }
 
+// Gestrichelte Falzlinien der Fahne; foldXs sind Abstände von der linken Kante x.
+function drawFoldLines(doc, x, y, h, foldXs, color) {
+  foldXs.forEach((foldX) => {
+    doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(color).lineWidth(0.5).stroke().undash().restore();
+  });
+}
+
 function renderCable(doc, x, y, w, h, item, opts = {}) {
   const tapeWidthMm = (h / 72) * 25.4;
   const foldLineColor = opts.blackWhite ? "#000" : "#999";
@@ -358,9 +365,7 @@ function renderCable(doc, x, y, w, h, item, opts = {}) {
     if (item.layout === "flag") {
       const wrapLenPt = mmToPt(lay.wrapLenMm);
       const flagLenPt = mmToPt(lay.flagLenMm);
-      [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
-        doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(foldLineColor).lineWidth(0.5).stroke().undash().restore();
-      });
+      drawFoldLines(doc, x, y, h, [wrapLenPt, wrapLenPt + flagLenPt], foldLineColor);
       drawCableNumber(doc, lay.plan, item, x + wrapLenPt, y, flagLenPt, h);
       drawCableNumber(doc, lay.plan, item, x + wrapLenPt + flagLenPt, y, flagLenPt, h);
     } else {
@@ -373,9 +378,7 @@ function renderCable(doc, x, y, w, h, item, opts = {}) {
     const { wrapLenMm, flagLenMm, fontSize } = cableFlagPlan(doc, item.label, tapeWidthMm);
     const wrapLenPt = mmToPt(wrapLenMm);
     const flagLenPt = mmToPt(flagLenMm);
-    [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
-      doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(foldLineColor).lineWidth(0.5).stroke().undash().restore();
-    });
+    drawFoldLines(doc, x, y, h, [wrapLenPt, wrapLenPt + flagLenPt], foldLineColor);
     for (const left of [x + wrapLenPt, x + wrapLenPt + flagLenPt]) textNoBreak(doc, item.label, left, y + (h - fontSize) / 2, { size: fontSize, width: flagLenPt });
   } else {
     const { fontSize, segmentMm } = cableWrapPlan(doc, item.label, tapeWidthMm);
@@ -401,15 +404,13 @@ function fitPatchLabels(format, ports, spacingMm) {
   let longest = "";
   let longestW = 0;
   ports.forEach((p) => {
-    doc.font("Helvetica-Bold").fontSize(PATCH_MIN_FONT_PT);
-    const w = doc.widthOfString(p);
+    const w = textWidthPt(doc, p, "Helvetica-Bold", PATCH_MIN_FONT_PT);
     if (w > longestW) { longestW = w; longest = p; }
   });
-  const neededMm = Math.ceil(((longestW / PATCH_SLOT_FILL / 72) * 25.4) * 2) / 2; // auf 0,5 mm aufrunden
   if (!longest) return { fontSize: maxSize, fits: true, neededSpacingMm: 0, longest };
+  const neededMm = Math.ceil(((longestW / PATCH_SLOT_FILL / 72) * 25.4) * 2) / 2; // auf 0,5 mm aufrunden
   const fontSize = fitFontSize(doc, longest, slotPt * PATCH_SLOT_FILL, { maxSize, minSize: PATCH_MIN_FONT_PT });
-  doc.font("Helvetica-Bold").fontSize(fontSize);
-  const fits = doc.widthOfString(longest) <= slotPt * PATCH_SLOT_FILL + 0.01;
+  const fits = textWidthPt(doc, longest, "Helvetica-Bold", fontSize) <= slotPt * PATCH_SLOT_FILL + 0.01;
   return { fontSize, fits, neededSpacingMm: neededMm, longest };
 }
 
@@ -443,5 +444,4 @@ module.exports = {
   renderCable,
   renderPatchStripPdf,
   fitPatchLabels,
-  PATCH_MIN_FONT_PT,
 };

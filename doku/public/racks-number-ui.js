@@ -31,6 +31,7 @@ function openCableNumbersDialog(ctx) {
   // Vorschlag: der Zähler; ohne ihn die Nummer nach der höchsten, sonst 101.
   const highest = P.inNumberOrder(conns.filter((c) => c.cable_no)).at(-1);
   const start = next || (highest && P.nextCableNo(highest.cable_no)) || "101";
+  const labelsHref = has ? rackLabelsHref("kabel", ctx.rackIds) : "";
   openDialog(`
     <h2>Kabel nummerieren</h2>
     <p class="muted">Die Nummer steht auf dem Etikett am Kabel. Jede gibt es bei diesem Kunden nur einmal; mit Strg+K findest du das Kabel dazu.</p>
@@ -46,7 +47,7 @@ function openCableNumbersDialog(ctx) {
       <label class="switch-line"><input type="checkbox" role="switch" name="auto"${next || !has ? " checked" : ""}> Neue Kabel bekommen von selbst die nächste Nummer</label>
       <div id="cn-error" class="form-error field-error"></div>
       <div class="actions">
-        ${has && rackLabelsHref("kabel", ctx.rackIds) ? `<a class="btn btn-ghost" href="${escapeHtml(rackLabelsHref("kabel", ctx.rackIds))}">Etiketten drucken</a>` : ""}
+        ${labelsHref ? `<a class="btn btn-ghost" href="${escapeHtml(labelsHref)}">Etiketten drucken</a>` : ""}
         <button type="button" class="btn btn-ghost" id="cn-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
       </div>

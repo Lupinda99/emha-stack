@@ -129,20 +129,24 @@ function createCatalog(file = FILE) {
     return models.get(id);
   }
 
-  // Reihenfolge: Modell- oder Artikelnummer genau, dann ihr Anfang, dann ein Wortanfang im Namen, dann irgendwo – sonst wie in der Datei
-  // (Hersteller, Modell in natürlicher Folge).
+  // Reihenfolge: Modell- oder Artikelnummer genau (0), dann ihr Anfang (1), dann ein Wortanfang im Namen (2), dann irgendwo (3) – sonst wie in
+  // der Datei (Hersteller, Modell in natürlicher Folge).
+  function rankOf(row, tokens) {
+    const names = [flat(row[2]), flat(row[3])].filter(Boolean);
+    // Der Hersteller im Suchwort („Cisco C9200L-24P“) sagt nichts über die Reihenfolge.
+    const whole = flat(tokens.filter((t) => !row[1].toLowerCase().includes(t)).join(""));
+    if (!whole || names.includes(whole)) return 0;
+    if (names.some((n) => n.startsWith(whole))) return 1;
+    return tokens.some((t) => ` ${row[2]} ${row[3]}`.toLowerCase().includes(` ${t}`)) ? 2 : 3;
+  }
+
   function search(query, { category = "", vendor = "", limit = 40 } = {}) {
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     const hits = [];
     for (const { row, text, tight } of load().entries) {
       if ((category && row[4] !== category) || (vendor && row[1] !== vendor)) continue;
       if (!tokens.every((t) => text.includes(t) || (flat(t).length > 2 && tight.includes(flat(t))))) continue;
-      const names = [flat(row[2]), flat(row[3])].filter(Boolean);
-      // Der Hersteller im Suchwort („Cisco C9200L-24P“) sagt nichts über die Reihenfolge.
-      const whole = flat(tokens.filter((t) => !row[1].toLowerCase().includes(t)).join(""));
-      const rank = !whole ? 0 : names.includes(whole) ? 0 : names.some((n) => n.startsWith(whole)) ? 1
-        : tokens.some((t) => ` ${row[2]} ${row[3]}`.toLowerCase().includes(` ${t}`)) ? 2 : 3;
-      hits.push({ row, rank });
+      hits.push({ row, rank: rankOf(row, tokens) });
     }
     hits.sort((a, b) => a.rank - b.rank);
     return { models: hits.slice(0, limit).map((h) => find(h.row[0])), total: hits.length };

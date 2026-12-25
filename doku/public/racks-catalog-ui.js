@@ -88,8 +88,7 @@ function rackCatalogFillFilter(p, info) {
   }
 }
 
-// Suche unter einer Modellauswahl (<select>): ein Treffer wird dort eingetragen und gewählt. `p` = Präfix der Kennungen, `prefix` = was in der
-// Auswahl vor der Modellkennung steht („lib:“, wenn dort auch eigene Vorlagen stehen).
+// Suchfeld unter einer Modellauswahl (<select>); verdrahtet von wireRackCatalogPick. `p` = Präfix der Kennungen.
 function rackCatalogPickHtml(p) {
   return `<details class="fold is-plain" id="${p}-catalog">
       <summary>Nicht dabei? Im Modellkatalog suchen</summary>
@@ -105,6 +104,8 @@ function rackCatalogOptionHtml(m) {
   return `<optgroup label="${RACK_CATALOG_GROUP}"><option value="${escapeHtml(m.id)}" selected>${escapeHtml(m.name)}</option></optgroup>`;
 }
 
+// Ein Treffer wird in der Auswahl eingetragen und gewählt. `prefix` = was dort vor der Modellkennung steht („lib:“, wenn auch eigene Vorlagen
+// in der Auswahl stehen).
 function wireRackCatalogPick(p, select, prefix = "") {
   const box = document.getElementById(`${p}-catalog`);
   if (!box || !select) return;

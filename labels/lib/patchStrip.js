@@ -29,14 +29,12 @@ function cleanLabel(v) {
 }
 
 function buildPatchPorts({ prefix, portStart, portCount, spacingMm, labels }) {
+  const spacing = clampFloat(spacingMm, MIN_SPACING_MM, MAX_SPACING_MM, 12.5);
   if (Array.isArray(labels) && labels.length > 0) {
-    const spacingCustom = clampFloat(spacingMm, MIN_SPACING_MM, MAX_SPACING_MM, 12.5);
-    const custom = labels.slice(0, MAX_PORTS).map(cleanLabel);
-    return { ports: custom, spacingMm: spacingCustom, custom: true, truncated: labels.length > MAX_PORTS };
+    return { ports: labels.slice(0, MAX_PORTS).map(cleanLabel), spacingMm: spacing, custom: true, truncated: labels.length > MAX_PORTS };
   }
   const start = clampInt(portStart, 1, 9999, 1);
   const count = clampInt(portCount, 1, MAX_PORTS, 24);
-  const spacing = clampFloat(spacingMm, MIN_SPACING_MM, MAX_SPACING_MM, 12.5);
   // No .trim() here on purpose: a trailing space (e.g. "Port ") is how the prefix separates
   // itself from the number — trimming it would silently glue them together as "Port1".
   const label = String(prefix || "").slice(0, 20);

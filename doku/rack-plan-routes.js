@@ -12,11 +12,11 @@
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
 const P = require("./public/racks-patch");
+const { MAX_PG_INTEGER } = require("./id-param");
 
-const MAX_ID = 2147483647;
 const intOf = (v) => {
   const n = typeof v === "number" ? v : /^\d{1,10}$/.test(String(v ?? "").trim()) ? Number(String(v).trim()) : NaN;
-  return Number.isInteger(n) && n > 0 && n <= MAX_ID ? n : null;
+  return Number.isInteger(n) && n > 0 && n <= MAX_PG_INTEGER ? n : null;
 };
 const idList = (raw) => [...new Set((Array.isArray(raw) ? raw : []).map(intOf))];
 

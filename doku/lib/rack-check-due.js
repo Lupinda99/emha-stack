@@ -16,9 +16,7 @@ const assets = require("../assets");
 const KIND = "rackcheck";
 const FIELD_KEY = "rack_check";
 const MIN_MONTHS = 1;
-const MAX_MONTHS = 60;
-// Was die Oberfläche anbietet; der Server nimmt jede ganze Zahl von MIN_MONTHS bis MAX_MONTHS.
-const CHOICES = [3, 6, 12, 24];
+const MAX_MONTHS = 60; // die Auswahl der Oberfläche (INTERVAL_CHOICES in racks-check.js) ist enger als das, was der Server nimmt
 
 const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" });
 
@@ -118,4 +116,4 @@ function toAblaufItem(row, today) {
   };
 }
 
-module.exports = { KIND, FIELD_KEY, MIN_MONTHS, MAX_MONTHS, CHOICES, DUE_SQL, berlinDay, parseMonths, addMonths, dueDay, dueWord, expiringRackChecks, toAblaufItem };
+module.exports = { KIND, FIELD_KEY, MIN_MONTHS, MAX_MONTHS, DUE_SQL, berlinDay, parseMonths, addMonths, dueDay, dueWord, expiringRackChecks, toAblaufItem };
