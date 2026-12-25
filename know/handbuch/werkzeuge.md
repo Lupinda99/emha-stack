@@ -82,7 +82,7 @@ Geräteseite der Dokumentation (Aktionen › Etikett drucken); die Geräte eines
 speichern“. Eine Vorlage wird geladen, sobald du sie in der Auswahl wählst; steht im Formular schon etwas, fragt Etiketten vorher, ob die Eingaben ersetzt werden dürfen. Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl. Eine
 Kalibrierseite hilft beim Ausrichten.
 
-**Kabel, Dosen und Patchfelder aus dem Schrank:** In der Dokumentation führt „Etiketten“ im Schrank direkt hierher; Kunde, Art und Schrank
+**Kabel, Dosen und Patchfelder aus dem Schrank:** Aus der Schrankansicht der Dokumentation führt ein Verweis direkt hierher; Kunde, Art und Schrank
 sind schon gewählt und die Liste ist übernommen. Von Hand geht es über **Mehr › Aus Dokumentation übernehmen**, wenn die Art
 Kabel-Etikett, Netzwerkdose oder Patchfeld-Streifen ist: Schrank wählen, suchen, ankreuzen, übernehmen. Das Kabel-Etikett trägt die
 Kabelnummer groß, „Stück je Kabel“ 2 druckt an jedes Ende eines (das zweite in Gegenrichtung), „Nur die Nummer drucken“ lässt den
