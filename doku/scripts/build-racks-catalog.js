@@ -186,12 +186,11 @@ const VENDORS = {
 
 // Von Hand nachgesehen: hier widersprechen die Anschlüsse der Sammlung dem Gerät (meist von einem anderen Modell übernommen).
 const WRONG = new Set([
-  "alcatel-lucent-os6465t-p24", "allied-telesis-gs970m-10", "arista-dcs-7050tx-48", "arista-dcs-7280cr-48-f", "arista-dcs-7280cr-48-dc-f",
-  "cisco-asa5505", "cisco-asa5516x-k8", "netgate-8300-security-gateway", "cisco-ws-c3850-12x48u-l", "cisco-ws-c2960cg-8tl", "cisco-c9200cx-12t-2x2g", "lancom-xs-6128qf",
-  "extreme-networks-5320-48p-8xe",
-  "extreme-networks-x460-g2-24x-10ge4", "extreme-networks-x460-g2-48x-10ge4", "dell-powerswitch-n1124p-on", "dell-powerswitch-s6100-on",
-  "qnap-ts-1685-d1521-16g-550w", "bachmann-6x-power-socket",
-  "hpe-flexfabric-5700-32xgt-8xg-2qsfpp", "hpe-flexfabric-5700-40xg-2qsfpp", "d-link-dxs-3400-24tc",
+  "alcatel-lucent-os6465t-p24", "allied-telesis-gs970m-10", "arista-dcs-7050tx-48", "arista-dcs-7280cr-48-dc-f", "arista-dcs-7280cr-48-f",
+  "bachmann-6x-power-socket", "cisco-asa5505", "cisco-asa5516x-k8", "cisco-c9200cx-12t-2x2g", "cisco-ws-c2960cg-8tl", "cisco-ws-c3850-12x48u-l",
+  "d-link-dxs-3400-24tc", "dell-powerswitch-n1124p-on", "dell-powerswitch-s6100-on", "extreme-networks-5320-48p-8xe",
+  "extreme-networks-x460-g2-24x-10ge4", "extreme-networks-x460-g2-48x-10ge4", "hpe-flexfabric-5700-32xgt-8xg-2qsfpp",
+  "hpe-flexfabric-5700-40xg-2qsfpp", "lancom-xs-6128qf", "netgate-8300-security-gateway", "qnap-ts-1685-d1521-16g-550w",
 ]);
 
 function classify(folder, fullName) {

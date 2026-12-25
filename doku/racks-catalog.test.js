@@ -100,7 +100,8 @@ test("Auf dem Fachboden richtet sich die Zeichnung nach den Maßen am Gerät", (
   }
 });
 
-// Bekannte Geräte: Artikel- oder Modellnummer, RJ45 samt Verwaltung, SFP, HE (0 = Tischgerät). Aus Datenblättern, nicht aus der Sammlung.
+// Bekannte Geräte: Artikel- oder Modellnummer, RJ45 samt Verwaltung, SFP, HE (0 = Tischgerät). Nach Kenntnis der Datenblätter eingetragen, nicht
+// aus der Sammlung abgeschrieben.
 const KNOWN = [
   ["USW-Pro-48-POE", 48, 4, 1], ["USW-Pro-24-POE", 24, 2, 1], ["USW-Pro-48", 48, 4, 1], ["FG-40F", 5, 0, 1], ["FG-60F", 10, 0, 1],
   ["C9200L-24P-4G", 25, 4, 1], ["C9200L-48P-4X", 49, 4, 1], ["C9300-48P", 49, 0, 1], ["CBS350-24P-4G", 24, 4, 1], ["CBS220-48T-4G", 48, 4, 1],
@@ -108,6 +109,13 @@ const KNOWN = [
   ["TL-SG3428X", 24, 4, 1], ["DGS-1210-28P", 24, 4, 1], ["CRS326-24G-2S+RM", 24, 2, 1], ["CRS354-48G-4S+2Q+RM", 49, 6, 1], ["EX2300-24T", 24, 4, 1], ["EX3400-48P", 49, 6, 1],
   ["MS120-8", 8, 2, 1], ["MS225-48LP", 49, 4, 1], ["MX68", 12, 0, 1], ["PowerEdge R640", 5, 0, 1], ["PowerEdge R440", 3, 0, 1], ["PowerEdge T350", 3, 0, 5],
   ["DS118", 1, 0, 0], ["TS-453D", 2, 0, 0], ["GS-3652X", 48, 4, 1], ["1790VAW", 4, 0, 0], ["XGS 136", 12, 2, 1], ["TZ370", 8, 0, 1], ["TZ470", 8, 2, 1],
+  ["US-24", 24, 2, 1], ["USW-24", 24, 2, 1], ["USW-48-POE", 48, 4, 1], ["USW-16-POE", 16, 2, 1], ["USW-Aggregation", 0, 8, 1], ["UDM-Pro", 9, 2, 1], ["UDM-SE", 9, 2, 1],
+  ["US-8-60W", 8, 0, 0], ["CBS250-24T-4G", 24, 4, 1], ["C1300-24T-4G", 24, 4, 1], ["C1200-48T-4G", 48, 4, 1], ["FS-124F", 24, 4, 1], ["FS-148F-POE", 48, 4, 1], ["FG-70F", 10, 0, 1],
+  ["GS-3152X", 48, 4, 1], ["GS-4554XP", 49, 6, 1], ["XGS1930-28", 24, 4, 1], ["TL-SG3428", 24, 4, 1], ["TL-SG2428P", 24, 4, 1], ["TL-SG105E", 5, 0, 0], ["TL-SG116E", 16, 0, 0],
+  ["EX3400-24T", 25, 6, 1], ["PowerEdge R650", 3, 0, 1], ["PowerEdge R750", 3, 0, 2], ["J9775A", 48, 4, 1], ["J9776A", 24, 4, 1], ["JL253A", 24, 4, 1], ["JL254A", 48, 4, 1],
+  ["JL354A", 24, 4, 1], ["JL355A", 48, 4, 1], ["XGS 107", 8, 1, 1], ["XGS 116", 8, 1, 1], ["XGS 126", 12, 2, 1], ["TZ270", 8, 0, 1], ["TZ570", 8, 2, 1], ["TZ670", 8, 2, 1],
+  ["NSa 2700", 17, 3, 1], ["RB5009UG+S+IN", 8, 1, 0], ["CRS328-24P-4S+RM", 24, 4, 1], ["CRS309-1G-8S+IN", 1, 8, 1], ["CCR2004-16G-2S+", 16, 2, 1], ["MS210-48LP", 49, 4, 1],
+  ["GS308E", 8, 0, 0], ["GS348", 48, 0, 1], ["GS728TP", 24, 4, 1], ["DGS-1100-24", 24, 0, 1], ["DGS-1210-10P", 8, 2, 1], ["DS120j", 1, 0, 0], ["TS-464", 2, 0, 0], ["RS1619xs+", 4, 0, 1],
 ];
 test("Stichprobe bekannter Geräte: Anschlüsse und Höhe stimmen mit dem Datenblatt überein", () => {
   const wrong = [];
