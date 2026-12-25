@@ -1026,6 +1026,11 @@ async function onPortClick(portId, ws) {
     // Beide Seiten sind beschriftbar (Spec §5.2) — auch die in einem anderen Schrank: deren
     // Port-Kennung steht im Gegenstellen-Index.
     const otherPort = other ? other.port.id : peer.id || null;
+    // Eine gespeicherte Beschriftung muss danach am Port stehen, egal wie der Dialog zugeht (Knopf, Esc, Klick daneben).
+    let labelChanged = false;
+    const markChanged = () => {
+      labelChanged = true;
+    };
     openDialog(`
       <h2>Verbindung</h2>
       <p class="conn-peer">${escapeHtml(found.device.name)}, ${escapeHtml(RM.portDisplay(found.port, found.device))}
@@ -1085,13 +1090,7 @@ async function onPortClick(portId, ws) {
         ${patchMayDelete() ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
       </div>
       ${meState.canWrite && !patchMayDelete() ? `<p class="muted text-sm">${PATCH_NO_DELETE}</p>` : ""}
-    `);
-    // Eine gespeicherte Beschriftung muss danach am Port stehen, nicht erst nach einem
-    // Seitenwechsel — deshalb beim Schließen neu laden, aber nur dann.
-    let labelChanged = false;
-    const markChanged = () => {
-      labelChanged = true;
-    };
+    `, { onClose: () => labelChanged && rackReload() });
     patchWirePortBlock(dialogContent, ws.ctx);
     wireRackPortLabelField("pl-a", found.port.id, markChanged);
     if (otherPort) wireRackPortLabelField("pl-b", otherPort, markChanged);
@@ -1113,8 +1112,8 @@ async function onPortClick(portId, ws) {
       } catch (err) {
         return stackDialog.fieldError(errorScope(errEl), err.message);
       }
+      markChanged(); // das Schließen lädt neu
       closeDialog();
-      rackReload();
     });
     wireRackConnNetFields("pe");
     wireRackOutsideFields("pe");
@@ -1124,10 +1123,7 @@ async function onPortClick(portId, ws) {
       closeDialog();
       patchStartMove(existingConn, portId, ws.ctx);
     });
-    document.getElementById("p-close").addEventListener("click", () => {
-      closeDialog();
-      if (labelChanged) rackReload();
-    });
+    document.getElementById("p-close").addEventListener("click", closeDialog);
     document.getElementById("p-disconnect")?.addEventListener("click", async () => {
       try {
         await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
@@ -1135,9 +1131,9 @@ async function onPortClick(portId, ws) {
         stackDialog.error(err.message);
         return;
       }
+      markChanged();
       closeDialog();
       showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (beim Kunden: Mehr › Papierkorb)");
-      rackReload();
     });
     return;
   }
@@ -1213,6 +1209,11 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
   const aPower = aFound.port.kind === "power";
   // Reservierte Enden nennt der Dialog mit ihrem Grund; mit dem Verbinden gelten sie als eingelöst.
   const reserved = [aId, bId].map((id) => patchUi.graph?.ports.get(id)).filter((hit) => hit && window.dokuRackPatch.markOf(hit.port) === "reserviert");
+  // Verbunden oder eine Beschriftung gespeichert (eigener Knopf je Seite, auch ohne zu verbinden): beim Schließen neu laden, egal wie.
+  let changed = false;
+  const markChanged = () => {
+    changed = true;
+  };
 
   openDialog(`
     <h2>Verbindung anlegen</h2>
@@ -1271,20 +1272,13 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     )}`
         : ""
     }
-  `);
-  // Wie beim Dialog eines schon belegten Ports: eine unabhängig gespeicherte Beschriftung muss bei
-  // „Abbrechen" trotzdem sichtbar werden — dafür reicht ein Re-Render mit den alten `devices` aus
-  // dem Closure nicht, es braucht das volle Neuladen.
-  let labelChanged = false;
-  const markLabelChanged = () => {
-    labelChanged = true;
-  };
+  `, { onClose: () => changed && rackReload() });
   if (meState.canWrite) {
     // Unabhängig vom Verbinden-Formular speicherbar (eigener Knopf je Seite) — wie im
     // Verbindungsdialog eines schon belegten Ports. So kommt die Beschriftung wirklich am Ende
     // des Anlegens, statt vorher als eigene Abfrage zu stehen (Nutzerwunsch 2026-09-23).
-    wireRackPortLabelField("cl-a", aId, markLabelChanged);
-    wireRackPortLabelField("cl-b", bId, markLabelChanged);
+    wireRackPortLabelField("cl-a", aId, markChanged);
+    wireRackPortLabelField("cl-b", bId, markChanged);
   }
   const trunkCheckbox = document.getElementById("conn-trunk");
   const taggedRow = document.getElementById("conn-tagged-row");
@@ -1295,10 +1289,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
       ? 'Native/Untagged VLAN <span class="muted">(optional)</span>'
       : 'VLAN <span class="muted">(optional)</span>';
   });
-  document.getElementById("conn-cancel").addEventListener("click", () => {
-    closeDialog();
-    if (labelChanged) rackReload();
-  });
+  document.getElementById("conn-cancel").addEventListener("click", closeDialog);
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -1331,8 +1322,8 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
         if (!(await stackDialog.confirm(`${err.message} Mit dem Stecken ist die Reservierung eingelöst.`, { title: "Trotzdem stecken?", confirmLabel: "Stecken", danger: false }))) return;
         await send(true);
       }
+      markChanged();
       closeDialog();
-      rackReload();
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("conn-error")), err.message);
     }
