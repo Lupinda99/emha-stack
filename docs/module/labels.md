@@ -46,7 +46,8 @@ Rolle an, wie vor der Rollenverwaltung.
   stehen sie hintereinander in einer Zeile (`renderTextCell`). Jedes Etikett bleibt auf seiner einen Seite.
 - **Zeilenobergrenze**: Kabel und Netzwerkdosen bis 1000 Zeilen je Durchgang (zwei Stück je Kabel ergeben bis 2000 Etiketten), alle anderen Arten 200.
   Gemessen (lokal, Endlosband 12 mm): 1000 Kabel mit zwei Stück erzeugen als PDF in unter einer Sekunde (1,7 MB), die Auswahl- und Zeilenliste im Browser
-  mit 1000 Zeilen baut sich in rund einer Sekunde auf. PNG ist nicht gemessen (Ghostscript fehlte); es läuft über dasselbe PDF mit Zeitlimit 60 s.
+  mit 1000 Zeilen baut sich in rund einer Sekunde auf. PNG (jedes Etikett einzeln über Ghostscript, Zeitlimit 60 s) geht bis 400 Etiketten
+  auf einmal (`MAX_PNG_LABELS`), darüber nennt der Server PDF als Weg.
 - Export für Etikettendrucker: PNG (Brother/Dymo-Software, mehrere als ZIP) und ZPL für
   Zebra-Drucker (feste Formate, 203 dpi).
 - **Vorlagen**: Typ, Format, Layout, Logo und Kunde speichern („Als Vorlage speichern“), laden, duplizieren, als Datei

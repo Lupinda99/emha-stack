@@ -217,6 +217,9 @@ test("CSV: bis 1000 Datenzeilen kommen an, die Zahl dahinter wird gemeldet", () 
 // --- ZPL: Kabel gibt es nur auf Endlosband, ZPL nur auf Einzeletiketten -------------------
 test("Kabel-Etikett und ZPL schließen sich aus: Server lehnt beide Wege ab", () => {
   const src = read("server.js");
+  // Sehr viele PNG sprengten das Zeitlimit; die Dateinamen (page-%03d) sortieren zudem nur bis 999 richtig.
+  const most = Number(/MAX_PNG_LABELS = (\d+)/.exec(src)[1]);
+  assert.ok(most >= 2 * MAX_ENTRIES && most < 1000);
   assert.match(src, /Kabel-Etiketten benötigen ein Endlosband-Format/);
   assert.match(src, /outputFormat === "zpl" && format\.kind !== "single"/);
   // und ZPL-Text selbst bleibt für Text-Etiketten (Dose) unberührt

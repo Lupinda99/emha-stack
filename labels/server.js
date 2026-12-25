@@ -371,7 +371,9 @@ app.post("/api/labels/pdf", async (req, res) => {
 
 // Zusätzliche Ausgabeformate für Bänder/Einzeletiketten (Bogen-Formate bleiben PDF-only — ein
 // Blatt für den Etikettendrucker exportieren ergibt keinen Sinn): PNG in Bandhöhe für Brother-/
-// Dymo-Beschriftungssoftware, ZPL-Text für Zebra-Drucker. Mehrere PNGs kommen als ZIP.
+// Dymo-Beschriftungssoftware, ZPL-Text für Zebra-Drucker. Mehrere PNGs kommen als ZIP. Jedes PNG wird einzeln gerastert (Zeitlimit in
+// lib/rasterize.js): mehr als MAX_PNG_LABELS auf einmal gibt es deshalb nur als PDF.
+const MAX_PNG_LABELS = 400;
 app.post("/api/labels/export", async (req, res) => {
   const format = getFormat(req.body.formatId);
   if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
@@ -396,6 +398,9 @@ app.post("/api/labels/export", async (req, res) => {
   }
   setLabelsCountHeaders(res, resolved.entries);
   if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+  if (outputFormat === "png" && resolved.entries.length > MAX_PNG_LABELS) {
+    return res.status(400).json({ error: `Als PNG gehen höchstens ${MAX_PNG_LABELS} Etiketten auf einmal, hier wären es ${resolved.entries.length}. Nimm PDF oder teile die Liste auf.` });
+  }
   logPrint(req, req.body.type, resolved.entries);
 
   if (outputFormat === "zpl") {
