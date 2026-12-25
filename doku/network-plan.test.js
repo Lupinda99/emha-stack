@@ -114,6 +114,17 @@ test("buildTopology: Internet-Knoten je Standort mit virtueller Kante zu Firewal
   assert.equal(virt[0].to, "r100");
 });
 
+test("Internet: Adressbereich und öffentliche Adresse stehen in zwei Zeilen, damit nichts aus dem Kästchen ragt", () => {
+  const data = baseFixture();
+  data.networkOverviews = [{ location_id: 1, ip_adressbereich: "192.168.100.0/24", oeffentliche_ip: "203.0.113.200" }];
+  const topo = buildTopology(data, { now: new Date("2026-09-24T12:00:00Z") });
+  const internet = topo.nodes.find((n) => n.kind === "internet");
+  assert.deepEqual(internet.lines, ["192.168.100.0/24", "203.0.113.200"]);
+  const svg = renderSvgDocument(layoutTopology(topo));
+  assert.match(svg, />192\.168\.100\.0\/24<\/text>/, "ungekürzt");
+  assert.match(svg, />203\.0\.113\.200<\/text>/);
+});
+
 test("buildTopology: Standort-Filter blendet andere Standorte vollständig aus", () => {
   const data = baseFixture();
   data.locations.push({ id: 2, name: "Zweigstelle" });

@@ -262,7 +262,8 @@ function buildTopology(data, opts) {
     const wiredHere = deviceNodeList.filter((n) => n.locationId === loc.id && !n.unwired);
     if (!overview && wiredHere.length === 0) continue;
     const id = `internet-${loc.id}`;
-    const sub = [overview && overview.ip_adressbereich, overview && overview.oeffentliche_ip].filter(Boolean).join(" · ");
+    // Adressbereich und öffentliche Adresse je in einer Zeile: zusammen passen sie nicht in das Kästchen.
+    const lines = [overview && overview.ip_adressbereich, overview && overview.oeffentliche_ip].filter(Boolean);
     nodes.set(id, {
       id,
       key: null,
@@ -271,7 +272,8 @@ function buildTopology(data, opts) {
       typeLabel: "Internet",
       icon: "internet",
       layer: 0,
-      ip: sub,
+      ip: lines.join(" · "),
+      lines,
       locationId: loc.id,
       locationName: loc.name,
       rackId: null,
@@ -626,16 +628,10 @@ function renderSvgDocument(layout, opts) {
         truncate(n.name, textW, 6.3)
       )}</text>`
     );
-    if (n.ip) {
-      parts.push(
-        `<text x="${textX}" y="${cy + 31}" font-size="9" font-family="monospace" fill="${colors.muted}">${esc(
-          truncate(n.ip, textW, 5.6)
-        )}</text>`
-      );
-    }
+    nodeLines(n).forEach((line, i) => parts.push(
+      `<text x="${textX}" y="${cy + 31 + i * 14}" font-size="9" font-family="monospace" fill="${colors.muted}">${esc(truncate(line, textW, 5.6))}</text>`
+    ));
     if (n.kind === "device") {
-      // Bei Internet (bisher der einzige Nicht-Gerät-Knoten) wäre eine dritte Zeile nur eine
-      // Wiederholung von "Internet" — Name + Symbol sagen das schon, deshalb keine dritte Zeile.
       const sign = statusSign(n.status);
       const sColor = statusColor(n.status, colors);
       const label = `${sign} ${(n.status && n.status.label) || ""}`.trim();
@@ -648,6 +644,9 @@ function renderSvgDocument(layout, opts) {
   parts.push("</g></svg>");
   return parts.join("");
 }
+
+// Zeilen unter dem Namen: beim Internet bis zu zwei (Bereich, öffentliche Adresse), beim Gerät seine IP – darunter steht dort der Status.
+const nodeLines = (n) => n.lines || (n.ip ? [n.ip] : []);
 
 function truncate(s, widthPx, avgCharPx) {
   const str = String(s || "");
@@ -726,12 +725,8 @@ function drawTopologyPdf(doc, layout, opts) {
     // doc.widthOfString() auf die verfügbare Breite kürzen, bevor gezeichnet wird.
     doc.font("Body-Bold").fontSize(Math.max(5.5, 8.5 * scale)).fillColor(colors.text)
       .text(fitPdfText(doc, n.name, textW), textX, ny + 5 * scale, { width: textW, lineBreak: false });
-    if (n.ip) {
-      doc.font("Body").fontSize(Math.max(5, 7 * scale)).fillColor(colors.muted)
-        .text(fitPdfText(doc, n.ip, textW), textX, ny + 5 * scale + 11 * scale, { width: textW, lineBreak: false });
-    }
-    // Bei Internet (bisher der einzige Nicht-Gerät-Knoten) wäre eine dritte Zeile nur eine
-    // Wiederholung von "Internet" — Name + Symbol sagen das schon, deshalb keine dritte Zeile.
+    nodeLines(n).forEach((line, i) => doc.font("Body").fontSize(Math.max(5, 7 * scale)).fillColor(colors.muted)
+      .text(fitPdfText(doc, line, textW), textX, ny + (16 + i * 10) * scale, { width: textW, lineBreak: false }));
     if (n.kind === "device") {
       const label = `${statusSign(n.status)} ${(n.status && n.status.label) || ""}`.trim();
       doc.font("Body").fontSize(Math.max(5, 7 * scale)).fillColor(statusColor(n.status, colors))

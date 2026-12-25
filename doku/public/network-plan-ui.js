@@ -217,22 +217,16 @@ function netplanNodeEl(customerId, n) {
   const iconY = n.y + (n.height - iconSize) / 2;
   g.appendChild(netplanIconEl(n.icon, iconX, iconY, iconSize));
   const textX = iconX + iconSize + 8;
-  const textW = n.width - (textX - n.x) - 8;
-  const name = svgEl("text", { class: "netplan-node-name", x: textX, y: n.y + 17 });
-  name.textContent = n.name;
-  g.appendChild(name);
-  if (n.ip) {
-    const ip = svgEl("text", { class: "netplan-node-ip", x: textX, y: n.y + 31 });
-    ip.textContent = n.ip;
-    g.appendChild(ip);
-  }
-  // Bei Internet (bisher der einzige Nicht-Gerät-Knoten) wäre eine dritte Zeile nur eine
-  // Wiederholung von "Internet" — Name + Symbol sagen das schon, deshalb keine dritte Zeile.
-  if (n.kind === "device") {
-    const status = svgEl("text", { class: `netplan-node-status ${netplanStatusClass(n.status)}`, x: textX, y: n.y + 45 });
-    status.textContent = `${netplanStatusSign(n.status)} ${(n.status && n.status.label) || ""}`.trim();
-    g.appendChild(status);
-  }
+  // data-fit: so breit darf die Zeile werden (netplanFitTexts kürzt sie, sobald die Zeichnung steht; der volle Text ist im Hinweis).
+  const line = (cls, y, text) => {
+    const el = svgEl("text", { class: cls, x: textX, y: n.y + y, "data-fit": n.width - (textX - n.x) - 8 });
+    el.textContent = text;
+    g.appendChild(el);
+  };
+  line("netplan-node-name", 17, n.name);
+  // Internet: Adressbereich und öffentliche Adresse untereinander, zusammen ragten sie aus dem Kästchen.
+  (n.lines || [n.ip]).filter(Boolean).forEach((text, i) => line("netplan-node-ip", 31 + i * 14, text));
+  if (n.kind === "device") line(`netplan-node-status ${netplanStatusClass(n.status)}`, 45, `${netplanStatusSign(n.status)} ${(n.status && n.status.label) || ""}`.trim());
   const title = svgEl("title");
   title.textContent = [n.name, n.typeLabel, n.ip, n.status ? n.status.label : ""].filter(Boolean).join(" · ");
   g.appendChild(title);
@@ -300,6 +294,20 @@ function netplanGroupEl(g) {
     wrap.appendChild(label);
   }
   return wrap;
+}
+
+// Zeilen auf die Breite ihres Kästchens kürzen. Gemessen wird am fertigen Text, deshalb erst nach dem Einsetzen in die Seite.
+function netplanFitTexts(svg) {
+  svg.querySelectorAll("text[data-fit]").forEach((el) => {
+    const max = Number(el.getAttribute("data-fit"));
+    let text = el.textContent;
+    let width = el.getComputedTextLength();
+    while (width > max && text.length > 1) {
+      text = text.slice(0, Math.min(text.length - 1, Math.max(1, Math.floor((text.length * max) / width))));
+      el.textContent = `${text.trimEnd()}…`;
+      width = el.getComputedTextLength();
+    }
+  });
 }
 
 function buildNetplanSvg(customerId, layout, { showLocationLabels }) {
@@ -390,6 +398,7 @@ async function renderNetworkPlan(customerId, query, opts = {}) {
 
   const svg = buildNetplanSvg(customerId, plan.layout, { showLocationLabels: locations.length > 1 && !activeLocation });
   canvas.appendChild(svg);
+  netplanFitTexts(svg);
   const viewport = createNetplanViewport(svg, plan.layout);
   wireNetplanInteraction(svg, viewport);
   document.getElementById("netplan-fit").addEventListener("click", () => viewport.fit());
