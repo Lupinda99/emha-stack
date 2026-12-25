@@ -2782,3 +2782,37 @@ den CHECK-Bedingungen von `doku_reminder_overrides`/`doku_reminder_log` und die 
 - **Am Schrank**: `GET /api/racks/:id` liefert `rack.check_months` und `check.due` (`months`, `due`, `since`, `never`, `days_left`); `check`
   gibt es auch ohne jede Prüfung, sobald ein Abstand gesetzt ist. Text und Wort in `racks-check.js` (`dueStatus`, `intervalText`).
 - Tests: `lib/rack-check-due.test.js`, `rack-check-due-db.test.js`, dazu Ergänzungen in `attention-perm`, `deadline-digest`, `customer-facts-ui`.
+
+## Schrank: Kabelnummern und Planung (2026-12-25)
+
+Migration `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connections.cable_no`, `customers.cable_no_next`,
+`connections.planned/plan_done_at/plan_done_by`, `devices.planned/plan_note/plan_done_at/plan_done_by`.
+
+- **Kabelnummern** (`lib/cable-numbers.js`): höchstens 20 Zeichen, je Kunde einmalig ohne Rücksicht auf Groß- und Kleinschreibung. Es gibt keinen
+  Index dafür (der Kunde hängt drei Tabellen weiter am Schrank), die Eindeutigkeit hält die Sperre der Kundenzeile. `cable_no_next` gesetzt = neue
+  Kabel bekommen die nächste, NULL = aus. `numbering(client, kunde, fail)` ist der Nummerierer einer Transaktion (`take`, `giveBack`, `save`) und
+  sperrt erst, wenn wirklich eine Nummer gebraucht wird. Nummern im Papierkorb werden beim Zählen übersprungen (`inTrash`); eingetippt werden
+  dürfen sie, dann kommt das alte Kabel ohne Nummer zurück (`settle`). Rückgängig des zuletzt gesteckten Kabels zählt zurück. Format, „die nächste“
+  (BigInt, führende Nullen) und Reihenfolge beim Nummerieren stehen in `racks-patch.js`.
+- **Sperrreihenfolge** jetzt überall: Schrank → Gerät → Tausch → Anschlüsse → Kunde (`FOR NO KEY UPDATE`), der Kunde immer zuletzt.
+- **Planung** (`lib/rack-plan.js`): Geplantes sind gewöhnliche Zeilen mit `planned`. Ein Kabel an einem geplanten Gerät ist immer geplant, ein Gerät auf
+  einem geplanten Boden auch (`followDevices`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese Funktionen auf.
+  Abhaken (`markDone`): ein Kabel nimmt die Geräte an beiden Enden samt ihrem Boden mit; Haken weg (`markPlanned`): ein Gerät nimmt seine Kabel mit.
+  Umstecken eines gesteckten Kabels auf ein geplantes Gerät gibt 409. Ein geplantes Gerät lässt sich nicht tauschen, ist aber als neues Gerät eines
+  Tauschs erlaubt (es gilt danach als eingebaut, Zurücknehmen macht es wieder geplant).
+- **„Geplant zählt nicht“** ist eine Regel für jede Auswertung: Rechenmodule nehmen `racks-patch.js installed(graph)` bzw. `isPlanned`, SQL
+  filtert `NOT planned`. So schon in Stromsumme, HE-Zählung, „Was hängt daran?“, Netzwerkplan, Switch-Abgleich, Prüfung vor Ort, Dienstpfaden
+  und Assistent. Neue Auswertungen über `devices` oder `connections` müssen sich entscheiden: Platz und Anschlüsse sind belegt, vorhanden ist es nicht.
+- **Routen** (`rack-plan-routes.js`): `PUT /api/customers/:id/cable-numbers { start, fill, auto }`, `POST /api/customers/:id/plan/done { devices,
+  cables, done }` (Antwort: alles, was sich dadurch geändert hat). Anlegen und Ändern nehmen `cable_no`, `planned` und `plan_note` an den
+  vorhandenen Routen. Verlauf: Handlungen `planned` und `plan-done`.
+- **Oberfläche**: `racks-way-ui.js` (`rackWayHtml`: der Weg als Bild, aus `wayOf`), `racks-number-ui.js` (Dialog, `rackLabelsHref` in die App
+  Etiketten), `racks-plan.js` und `racks-plan-ui.js` (Planliste `#/schrank/<id>?planung=1|alle`, Material zum Mitnehmen, Felder in den Dialogen).
+  Der Schalter „Geplant“ ist ein Eintrag in `rackShownPurposes` und steht nur da, wenn es geplante Kabel gibt.
+- **Suche**: „107“ und „Kabel 107“ (`routes/search.js`) führen auf `#/schrank/<id>?weg=<anschluss>`.
+- **Für die App Etiketten**: `GET /api/internal/customers/:centralId/cabling` (`lib/cabling-labels.js`, nur Dienst `labels`): Schränke, Kabel mit Nummer
+  und kurzen Enden („PF1/7“), Dosen und Patchfelder mit Aufdruck je Port. Keine Notizen, IP-Adressen oder Namen außerhalb des Schranks, die nicht am
+  Kabel stehen.
+- **Export**: „Räume und Schränke.pdf“ und Kabelliste.csv im Gesamtexport, Raum, Nummer und „geplant“ im Schrank-PDF.
+- **Hochkant auf dem Tablet** (`rackSideTight`): neben mehreren Schränken beginnt die Kabelübersicht eingeklappt, mit eigener Vorliebe im Browser.
+- Tests: `rack-plan-db.test.js`, `racks-plan.test.js`, `lib/cabling-labels.test.js`, dazu Ergänzungen in `racks-patch`, `racks-stage`, `racks-bulk`.

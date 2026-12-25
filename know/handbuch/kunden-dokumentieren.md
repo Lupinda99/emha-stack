@@ -327,6 +327,8 @@ Links steht der Schrank, **rechts am Rand die Kabelübersicht**, darüber eine s
 stehen bleibt. Nebeneinander gezeigte Schränke sehen genauso aus wie ein einzelner und teilen sich den Platz links; auch
 der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
 
+- **Kopf**: Unter dem Namen stehen belegte und geplante Höheneinheiten, die **freien Anschlüsse** („22 am Patchfeld, 18 am Switch“, ein
+  Klick zeigt, welche), was noch [geplant](#im-schrank-planen) ist und wann der Schrank zuletzt vor Ort geprüft wurde.
 - **Schrank**: Name, Kurzangaben und das Menü **⋯** eines Geräts stehen neben dem Schrank, die Blende gehört der
   Zeichnung. Zeigst du auf ein Schild, siehst du den vollen Namen und alle Angaben. **Klick auf den Namen** bearbeitet
   das Gerät, **Ziehen am Namen** verschiebt es (die Zielzeile ist markiert), **Rechtsklick** öffnet dasselbe Menü wie ⋯.
@@ -342,7 +344,8 @@ der Raum hat die Kabelübersicht rechts. Am Handy steht sie unter dem Schrank.
   dieses Kabel wird gezeichnet, und darunter stehen **Umstecken** (an jedem Ende), **Bearbeiten …** und **Trennen**. Die
   Suche findet Gerät, Anschluss („A 15“), VLAN und Notiz. Darunter klappen **Strom** und **Zeichen und Bedienung** auf, dazu
   der **Switch-Abgleich**, wenn ein Agent den Switch abfragt.
-  **Kabelübersicht »** in der Leiste blendet sie aus, wenn der Schrank mehr Platz haben soll.
+  **Kabelübersicht »** in der Leiste blendet sie aus, wenn der Schrank mehr Platz haben soll. Stehen auf einem hochkant gehaltenen Tablet
+  mehrere Schränke nebeneinander, beginnt sie ausgeblendet.
 - **VLAN-Farben** (sobald an einem Kabel ein VLAN steht) färbt belegte Anschlüsse nach ihrem VLAN; welche Farbe welches ist, steht unter „Zeichen und
   Bedienung“.
 
@@ -483,6 +486,21 @@ Kabel.
   Kabelfarbe, Kabeltyp, VLAN und Notiz.
 - Stromanschlüsse lassen sich nur mit Stromanschlüssen verbinden; Zweck ist dann Strom A, Strom B
   oder Sonstiges.
+
+## Kabelnummern
+
+Wer will, gibt jedem Kabel eine **Nummer**, dieselbe, die auf dem Etikett am Kabel steht. **Mehr › Kabel nummerieren …** (im Schrank, bei
+Schränken nebeneinander, im Raum) nummeriert alle Kabel des Kunden auf einmal, Schrank für Schrank von oben nach unten, und legt fest, ob
+neue Kabel von selbst die nächste Nummer bekommen. Gezählt wird die letzte Zahl: 101, 102 … oder K-001, K-002 …
+
+- Jede Nummer gibt es bei einem Kunden nur einmal, Stromkabel zählen mit. Beim einzelnen Kabel änderst oder leerst du sie unter
+  **Bearbeiten …**.
+- **Finden**: **Strg+K** und „107“ oder „Kabel 107“ öffnet den Schrank und zeigt den Weg des Kabels. Die Nummer steht außerdem in der
+  Kabelübersicht (auch in deren Suche), im Hinweis am Anschluss, in der Patchliste, auf dem Schrankblatt, in der Liste am Handy und im Export.
+- **Papierkorb**: Ein getrenntes Kabel behält seine Nummer, doku vergibt sie nicht von selbst neu. Hast du sie von Hand einem
+  anderen Kabel gegeben, kommt das alte ohne Nummer zurück; doku sagt es dann.
+- **Etiketten**: **Mehr › Etiketten: Kabel, Dosen, Patchfelder …** öffnet die App [Etiketten](kapitel:werkzeuge#etiketten) mit den Kabeln,
+  Dosen oder Patchfeldern dieser Schränke. Dort steht schon alles drin, du wählst nur noch das Band und druckst.
 
 ## Stromsumme
 
@@ -673,7 +691,7 @@ Schrank. **Fertig** beendet den Modus.
     einen vorgemerkten Anschluss nimmt die Vormerkung zurück. Nach dem Stecken bleibt der Dialog für
     das nächste Gerät offen.
   - **Liste / CSV**: eine Zeile je Kabel mit *Von Gerät, Von Port, Nach Gerät, Nach Port*, dazu nach
-    Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz. Einfügen (auch
+    Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz, Kabelnummer. Einfügen (auch
     direkt aus Excel kopiert) oder als CSV-Datei wählen; **Vorlage herunterladen** liefert die
     Kopfzeile mit Beispielzeilen aus den Geräten des Kunden. Die Namen müssen so heißen wie in doku;
     heißt ein Gerät in zwei Schränken gleich, gehört der Schrank dazu. Ein Port ist die Nummer oder
@@ -681,7 +699,8 @@ Schrank. **Fertig** beendet den Modus.
     gelten Werte bis 60 als Meter.
   Die Vorschau prüft jede Zeile (✓, !, ✕). Kabel, die genau so schon stecken, werden übersprungen;
   eine Liste lässt sich also gefahrlos noch einmal einlesen. Beim Anklicken muss jeder Fehler weg, bei
-  einer Liste kannst du Zeilen mit Fehler auslassen. Höchstens 200 Kabel je Durchgang. **Strg+Z** im
+  einer Liste kannst du Zeilen mit Fehler auslassen. **Nur planen** merkt alle Kabel nur vor
+  ([Im Schrank planen](#im-schrank-planen)). Höchstens 200 Kabel je Durchgang. **Strg+Z** im
   Patch-Modus nimmt den ganzen Durchgang zurück.
 - doku prüft vor dem Speichern: Anschluss belegt, gleiches Gerät, Strom nur mit Strom, Ports desselben
   Kunden. Ungewöhnliche Paare (RJ45 auf SFP, Kupfer auf Glasfaser) gehen mit **Trotzdem stecken**.
@@ -689,10 +708,10 @@ Schrank. **Fertig** beendet den Modus.
 
 ## Weg verfolgen
 
-Zu jedem belegten Anschluss zeigt die Verbindung den ganzen **Weg** als eine Zeile, etwa
-„Dose 2.14 (Büro 2) → PF1/14 → SW1/14“. Ein Patchfeld-Port gilt als durchgehend: vorn steckt das
-Patchkabel, hinten liegt das Installationskabel auf (Dose oder Strecke zu einem anderen Patchfeld).
-**Weg kopieren** legt die Zeile in die Zwischenablage, **Weg zeigen** hebt alle Anschlüsse und Kabel des
+Kabelübersicht, Verbindungsfenster und die Liste am Handy zeigen zu einem gewählten Kabel den ganzen **Weg** als Bild: Dose,
+Patchfeld und Gerät untereinander, dazwischen das Kabel in seiner Farbe mit Nummer, Art und Länge. Ein Patchfeld-Port gilt als
+durchgehend: vorn steckt das Patchkabel, hinten liegt das Installationskabel auf (Dose oder Strecke zu einem anderen Patchfeld).
+**Weg kopieren** legt ihn als Zeile in die Zwischenablage („Dose 2.14 (Büro 2) → PF1/14 → SW1/14“), **Weg zeigen** hebt alle Anschlüsse und Kabel des
 Wegs hervor (doppelter Rahmen, dicke Linie), auch in der Raumansicht und in 3D. Die Geräteakte eines
 Schrankgeräts listet unter **Verkabelung** den Weg je Port; die Suche findet Dosen (Treffer öffnet den
 Schrank mit hervorgehobenem Weg).
@@ -727,8 +746,8 @@ Rückseite …** die Liste seiner Ports mit Dose, Raum/Ort (Text), Standort und 
 - Abgenommenes geht in den **Papierkorb** (Eintrag „Dose/Strecke“) und kommt von dort zurück; eine
   Strecke nur als Ganzes, also nur, wenn hinten an beiden Enden noch nichts Neues aufliegt.
 - Dosen stehen im Verlauf, gehen mit Patchfeld oder Schrank in den Papierkorb und kommen mit ihm zurück
-  (Strecken auch dort nur mit beiden Enden), stehen im Gesamtexport (Dosenliste.csv) und verschwinden
-  mit dem Kunden.
+  (Strecken auch dort nur mit beiden Enden), stehen im Gesamtexport (Dosenliste.csv, dazu Kabelliste.csv
+  und „Räume und Schränke.pdf“) und verschwinden mit dem Kunden.
 
 ## Dose anschließen
 
@@ -768,6 +787,25 @@ auffüllen“ und das nächste Paar lassen ihn aus.
   ist die Reservierung eingelöst und verschwindet. Rückgängig bringt sie zurück.
 - Ein Klick auf einen markierten Anschluss nennt den Grund und bietet **Kabel stecken**, **Markierung ändern …** und
   **Aufheben** bzw. **Wieder in Ordnung** an.
+
+## Im Schrank planen
+
+Was erst noch kommt, merkst du im Schrank vor und hakst es vor Ort ab: ein neuer Switch, seine Kabel, der Umbau nächste Woche.
+
+- **Vormerken**: Der Schalter **Nur planen** steht beim Einbauen eines Geräts (dazu „Für wann oder wofür“), beim Verbinden, in „Viele
+  Kabel“ und im Patch-Modus. Dort gilt er für jedes Kabel, bis du ihn ausschaltest oder den Modus beendest. Kabel an einem geplanten Gerät
+  sind von selbst geplant.
+- **Im Schrank** ist Geplantes gestrichelt und trägt das Wort „geplant“, in 3D ist es durchscheinend. Es belegt seinen Platz und seine
+  Anschlüsse, zählt sonst aber nirgends als vorhanden: nicht in der Stromsumme, bei „Was hängt daran?“, im Netzwerkplan, im
+  Switch-Abgleich und bei der Prüfung vor Ort. Der Schalter **Geplant** neben „VLAN-Farben“ zeichnet geplante Kabel ein.
+- **Planliste**: Der Link **Planung** unter dem Namen des Schranks (oder **Mehr › Planung: Liste zum Abhaken**) zeigt Geräte und Kabel mit
+  Nummer, Anschlüssen, Länge und Farbe, am Handy zum Antippen. Darunter steht, welche **Kabel du mitnehmen** musst, gezählt nach Art, Länge
+  und Farbe. Es gibt sie auch für alle Schränke des Kunden, als CSV und zum Drucken.
+- **Abhaken** macht aus Geplantem Vorhandenes, sofort für alle. Mit einem Kabel gilt auch das Gerät an seinem Ende als eingebaut. Nimmst du
+  den Haken wieder weg, ist es wieder geplant, bei einem Gerät samt seinen Kabeln. Im Schrank geht dasselbe mit **Ist gesteckt** am Kabel und
+  **Ist eingebaut** im Menü „⋯“ des Geräts. Erledigtes bleibt 14 Tage in der Liste stehen.
+- Ein gestecktes Kabel lässt sich nicht auf ein geplantes Gerät umstecken, erst muss das Gerät eingebaut sein. Beim
+  [Tauschen](#geraet-tauschen) kannst du ein geplantes Gerät als neues wählen; es gilt danach als eingebaut.
 
 ## Was hängt daran?
 
@@ -844,8 +882,8 @@ Mehr › **Patchliste dieses Schranks …** (im Raum: **Patchliste des Raums …
 Patchfeld, aktives Gerät, Zweck und Weg (bei einer Strecke stehen beide Patchfeld-Anschlüsse und beide
 aktiven Geräte in ihren Spalten, getrennt durch „↔“), sortiert **nach Patchfeld** oder **nach Switch**, und druckt
 sie schwarz-weiß. **Kabel-Beschriftung drucken** gibt für jedes Kabel zwei kurze Schilder aus (beide
-Enden: „hier → dort“, dazu Farbe und Länge) zum Ausschneiden. Für Etikettendrucker gibt es in
-**labels** das Kabel-Etikett. Die Patchliste eines Geräts (Menü „⋯“) hat zusätzlich die Spalte
+Enden: „hier → dort“, dazu Nummer, Farbe und Länge) zum Ausschneiden. Für Etikettendrucker nimmst du
+[Etiketten](#kabelnummern). Die Patchliste eines Geräts (Menü „⋯“) hat zusätzlich die Spalte
 „Weg, Dose“, sobald ein Weg über mehr als ein Kabel führt oder eine Dose aufliegt.
 
 # Fristen im Blick

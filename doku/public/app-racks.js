@@ -246,7 +246,7 @@ function openEditRackDialog(rack) {
       <span class="hint" id="re-depth-hint">Damit prüft die Ansicht, ob ein Gerät vorn und eines hinten auf derselben HE hintereinander passen.</span>
       <label for="re-check">Vor Ort prüfen</label>
       ${rackCheckIntervalSelectHtml("re-check", rack.check_months || null)}
-      <span class="hint">Dann steht die nächste Prüfung unter „Fristen“, mit Erinnerung vorher.</span>
+      <span class="hint">Mit Abstand steht die nächste Prüfung unter „Fristen“, mit Erinnerung vorher.</span>
       <div id="re-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="re-cancel">Abbrechen</button>

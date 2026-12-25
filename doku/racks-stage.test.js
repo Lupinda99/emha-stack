@@ -433,7 +433,7 @@ test("Kopf und Schalter: freie Anschlüsse, Planung offen, „Geplant“ neben d
   assert.equal(ui.run("rackPlanStatusHtml([1]) + rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), "");
   s.one.connections.find((c) => c.id === 1).planned = true;
   ui.run("patchUi.graph.conns.get(1).planned = true; patchUi.data = { cable_no_next: '9', central_id: 'z 1' }; patchUi.graph.conns.get(1).cable_no = '9'");
-  assert.match(ui.run("rackPlanStatusHtml([1])"), /href="#\/schrank\/1\?planung=1">1 Kabel offen</);
+  assert.match(ui.run("rackPlanStatusHtml([1])"), /href="#\/schrank\/1\?planung=1">1 Kabel</);
   assert.match(ui.run("rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), /data-cable-purpose="geplant" aria-pressed="false"[\s\S]*Geplant <span class="chip-count">1</);
   assert.equal(ui.run("patchNextNo()"), "10");
   assert.match(ui.run("patchUi.on = true; patchNextCableHtml()"), /data-patch-numbers[^>]*>Nr\. 10<[\s\S]*data-patch-plan>/);

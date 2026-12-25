@@ -480,9 +480,9 @@ const patchDoneWord = (connection) => (window.dokuRackPatch.isPlanned(connection
 function patchRowWord(res) {
   const conns = res.results.map((r) => r.connection).filter(Boolean);
   const planned = conns.filter((c) => c.planned).length;
-  const nos = conns.map((c) => c.cable_no).filter(Boolean);
+  const nos = window.dokuRackPatch.cableNoRanges(conns.map((c) => c.cable_no));
   const word = !planned ? "gesteckt" : planned === conns.length ? "geplant" : `eingetragen, ${planned} davon nur geplant`;
-  return `${word}${nos.length > 1 ? ` (Nr. ${nos[0]} bis ${nos[nos.length - 1]})` : ""}`;
+  return `${word}${nos ? ` (Nr. ${nos})` : ""}`;
 }
 
 // Schritte ausführen; bei Hinweisen nachfragen („trotzdem"). Rückgabe die Antwort oder null. label steht im Rückgängig-Stapel; in den

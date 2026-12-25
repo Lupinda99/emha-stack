@@ -186,6 +186,11 @@ test("Kabelnummern: Format, die nächste, Reihenfolge beim Nummerieren und in Li
   // Längere Zahlen, als JavaScript genau kann: sie zählen trotzdem um eins weiter.
   assert.equal(P.nextCableNo("1234567890123456789"), "1234567890123456790");
   assert.deepEqual(P.inNumberOrder([{ cable_no: "" }, { cable_no: "10" }, { cable_no: "9" }]).map((c) => c.cable_no), ["9", "10", ""]);
+  // In Meldungen: nur was wirklich hintereinander liegt, steht als „von bis“.
+  assert.equal(P.cableNoRanges(["133", "9001", "", "132"]), "132 bis 133, 9001");
+  assert.equal(P.cableNoRanges(["K-009", "K-010", "K-012"]), "K-009 bis K-010, K-012");
+  assert.equal(P.cableNoRanges(["1", "3", "5", "7"]), "1, 3, 5 …");
+  assert.equal(P.cableNoRanges(["", null]), "");
   const plain = [{ cable_no: "" }, { cable_no: "" }];
   assert.equal(P.inNumberOrder(plain), plain);
   const g = P.buildGraph({

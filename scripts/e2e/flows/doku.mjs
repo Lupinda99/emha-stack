@@ -1,10 +1,34 @@
-// IT-Dokumentation: Kunde öffnen, Gerät, Zugangsdaten, RMM-Lagebild, Alarmregel, VLAN, Gerät im Schrank tauschen (Abläufe 4, 5, 6,
-// 8, 9, 17, 18).
+// IT-Dokumentation: Kunde öffnen, Gerät, Zugangsdaten, RMM-Lagebild, Alarmregel, VLAN, Gerät im Schrank tauschen, Kabel planen (Abläufe
+// 4, 5, 6, 8, 9, 17, 18, 19).
 // Schreibende Abläufe nur beim Testkunden (E2E_CUSTOMER), Namen mit Präfix e2e-netz-.
 import { assert, idOf, pageFetch, PREFIX, stamp } from "../lib/helpers.mjs";
 import { testCustomer } from "./customer.mjs";
 
 const isPost = (suffix) => (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(suffix);
+
+// Schrank mit Geräten zu je 8 Anschlüssen beim Testkunden. Der Bestand kommt über die Schnittstelle, geprüft wird der Weg durch die Oberfläche.
+async function testRack(t, page, customer, tag, devices) {
+  await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku?tab=racks`, { waitUntil: "domcontentloaded" });
+  const call = async (method, url, body, ok) => {
+    const r = await pageFetch(page, method, url, body);
+    assert(r.status === ok, `${method} ${url}: HTTP ${r.status} ${(r.json && r.json.error) || ""}`);
+    return r.json;
+  };
+  const remove = (label, url) => t.onCleanup(label, async () => {
+    const r = await pageFetch(page, "DELETE", url);
+    if (![200, 204, 404].includes(r.status)) throw new Error(`HTTP ${r.status}`);
+  });
+  const { location } = await call("POST", `/api/customers/${customer.id}/locations`, { name: `${PREFIX}standort-${tag}` }, 201);
+  remove("Standort in den Papierkorb legen", `/api/locations/${location.id}`);
+  const { rack: { id: rack } } = await call("POST", `/api/customers/${customer.id}/racks`, { name: `${PREFIX}schrank-${tag}`, height_u: 6, location_id: location.id }, 201);
+  remove("Schrank in den Papierkorb legen", `/api/racks/${rack}`);
+  for (const [i, [name, type]] of devices.entries()) {
+    await call("POST", `/api/racks/${rack}/devices`, { name, type, position_u: i + 1, height_u: 1, port_count: 8 }, 201);
+  }
+  const load = () => call("GET", `/api/racks/${rack}`, undefined, 200);
+  return { rack, call, load, first: await load() };
+}
+const portOf = (data, name, nr) => data.devices.find((d) => d.name === name)?.ports.find((p) => p.port_number === nr)?.id;
 
 export const flows = [
   {
@@ -172,34 +196,44 @@ export const flows = [
     },
   },
   {
+    nr: 19,
+    name: "Schrank: Kabel planen, vor Ort abhaken",
+    async run(t) {
+      const customer = await testCustomer(t);
+      const tag = stamp();
+      const names = { panel: `${PREFIX}patchfeld-${tag}`, sw: `${PREFIX}switch-${tag}` };
+      const page = await t.page();
+      const { rack, load, first } = await testRack(t, page, customer, tag, [[names.panel, "patchpanel"], [names.sw, "switch"]]);
+
+      await page.goto(`${t.origin("doku")}/#/schrank/${rack}?modus=patchen`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("switch", { name: /Nur planen/ }).check();
+      await page.locator(`.port[data-port-id="${portOf(first, names.panel, 5)}"]`).click();
+      const [stuck] = await Promise.all([
+        page.waitForResponse(isPost("/patch")),
+        page.locator(`.port[data-port-id="${portOf(first, names.sw, 5)}"]`).click(),
+      ]);
+      assert(stuck.status() < 300, `Planen: HTTP ${stuck.status()}`);
+      const cable = (await load()).connections[0];
+      assert(cable && cable.planned === true, "das Kabel ist nicht als geplant eingetragen");
+
+      await page.goto(`${t.origin("doku")}/#/schrank/${rack}?planung=1`, { waitUntil: "domcontentloaded" });
+      const step = page.getByRole("checkbox", { name: new RegExp(names.sw) });
+      await step.waitFor();
+      const [done] = await Promise.all([page.waitForResponse(isPost("/plan/done")), step.check()]);
+      assert(done.status() === 200, `Abhaken: HTTP ${done.status()}`);
+      await page.getByText("1 von 1 erledigt").waitFor();
+      assert((await load()).connections[0]?.planned === false, "das abgehakte Kabel gilt noch als geplant");
+    },
+  },
+  {
     nr: 18,
     name: "Schrank: Gerät tauschen und zurücknehmen",
     async run(t) {
       const customer = await testCustomer(t);
       const tag = stamp();
-      const names = { rack: `${PREFIX}schrank-${tag}`, panel: `${PREFIX}patchfeld-${tag}`, old: `${PREFIX}switch-alt-${tag}`, neu: `${PREFIX}switch-neu-${tag}` };
+      const names = { panel: `${PREFIX}patchfeld-${tag}`, old: `${PREFIX}switch-alt-${tag}`, neu: `${PREFIX}switch-neu-${tag}` };
       const page = await t.page();
-      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku?tab=racks`, { waitUntil: "domcontentloaded" });
-      const call = async (method, url, body, ok) => {
-        const r = await pageFetch(page, method, url, body);
-        assert(r.status === ok, `${method} ${url}: HTTP ${r.status} ${(r.json && r.json.error) || ""}`);
-        return r.json;
-      };
-      const remove = (label, url) => t.onCleanup(label, async () => {
-        const r = await pageFetch(page, "DELETE", url);
-        if (![200, 204, 404].includes(r.status)) throw new Error(`HTTP ${r.status}`);
-      });
-      // Der Bestand kommt über die Schnittstelle, geprüft wird der Weg durch die Oberfläche.
-      const { location } = await call("POST", `/api/customers/${customer.id}/locations`, { name: `${PREFIX}standort-${tag}` }, 201);
-      remove("Standort in den Papierkorb legen", `/api/locations/${location.id}`);
-      const { rack: { id: rack } } = await call("POST", `/api/customers/${customer.id}/racks`, { name: names.rack, height_u: 6, location_id: location.id }, 201);
-      remove("Schrank in den Papierkorb legen", `/api/racks/${rack}`);
-      const add = (name, type, position) => call("POST", `/api/racks/${rack}/devices`, { name, type, position_u: position, height_u: 1, port_count: 8 }, 201);
-      await add(names.panel, "patchpanel", 1);
-      await add(names.old, "switch", 2);
-      const load = () => call("GET", `/api/racks/${rack}`, undefined, 200);
-      const portOf = (data, name, nr) => data.devices.find((d) => d.name === name)?.ports.find((p) => p.port_number === nr)?.id;
-      const first = await load();
+      const { rack, call, load, first } = await testRack(t, page, customer, tag, [[names.panel, "patchpanel"], [names.old, "switch"]]);
       const { connection: { id: cable } } = await call("POST", "/api/connections", { port_a_id: portOf(first, names.panel, 3), port_b_id: portOf(first, names.old, 3), note: "e2e-netz" }, 201);
 
       await page.goto(`${t.origin("doku")}/#/schrank/${rack}`, { waitUntil: "domcontentloaded" });

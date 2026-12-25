@@ -75,7 +75,7 @@
   }
 
   // „2 Geräte und 5 Kabel“; leer, wenn beides null ist.
-  const itemsText = ({ devices, cables }) => [devices ? count(devices, "Gerät", "Geräte") : "", cables ? `${cables} Kabel` : ""].filter(Boolean).join(" und ");
+  const itemsText = ({ devices, cables }, and = " und ") => [devices ? count(devices, "Gerät", "Geräte") : "", cables ? `${cables} Kabel` : ""].filter(Boolean).join(and);
 
   // Offenes der Schränke, schnell gezählt (Kopf der Schrankansicht).
   function openOf(g, rackIds) {

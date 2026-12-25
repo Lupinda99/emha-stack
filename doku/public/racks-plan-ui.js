@@ -9,12 +9,12 @@
 
 const rackPlanHref = (rackId, all) => `#/schrank/${rackId}?planung=${all ? "alle" : "1"}`;
 
-// Seitenkopf der Schrankansicht: „Planung: 2 Geräte und 5 Kabel offen“, leer ohne Offenes.
+// Seitenkopf der Schrankansicht: „Planung: 2 Geräte, 5 Kabel“ (was noch offen ist, kurz, damit die Zeile reicht), leer ohne Offenes.
 function rackPlanStatusHtml(rackIds) {
   const g = patchUi.graph;
   if (!g) return "";
-  const text = window.dokuRackPlan.itemsText(window.dokuRackPlan.openOf(g, rackIds));
-  return text ? `<span>Planung: <a href="${rackPlanHref(rackIds[0], rackIds.length > 1)}">${text} offen</a></span>` : "";
+  const text = window.dokuRackPlan.itemsText(window.dokuRackPlan.openOf(g, rackIds), ", ");
+  return text ? `<span>Planung: <a href="${rackPlanHref(rackIds[0], rackIds.length > 1)}">${text}</a></span>` : "";
 }
 
 // --- Felder in den Dialogen -----------------------------------------------------------------------------------------------

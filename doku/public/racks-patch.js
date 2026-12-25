@@ -158,6 +158,16 @@
     return next.length > LIMITS.cableNo ? "" : next;
   }
   const { byCableNo, inNumberOrder } = C;
+  // „101 bis 124“; Lücken und einzelne Nummern für sich: „101 bis 110, 9001“. Höchstens drei Gruppen.
+  function cableNoRanges(nos) {
+    const runs = [];
+    for (const no of nos.filter(Boolean).sort(byCableNo)) {
+      const last = runs[runs.length - 1];
+      if (last && cableNoKey(nextCableNo(last.to)) === cableNoKey(no)) last.to = no;
+      else runs.push({ from: no, to: no });
+    }
+    return runs.slice(0, 3).map((r) => (r.from === r.to ? r.from : `${r.from} bis ${r.to}`)).join(", ") + (runs.length > 3 ? " …" : "");
+  }
   // In welcher Reihenfolge alle Kabel ohne Nummer ihre bekommen: Schrank nach Name, darin von oben nach unten, je Gerät der Reihe nach.
   // Ein Kabel zählt beim ersten Anschluss, an dem man es antrifft.
   function numberingOrder(g) {
@@ -596,7 +606,7 @@
     COLORS, COLOR_IDS, LIMITS, MARKS, MARK_LABELS, markOf, markText, markFieldsFrom, isOpen, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
     outletText, patchRows, labelRows, csvCell, csvText, cableListCsv, listPort, listFar, isPatch, isOutside, withOutsideEnds, outsideText, outsideEndFrom, portText,
-    cableNoFrom, cableNoKey, nextCableNo, byCableNo, inNumberOrder, numberingOrder, isPlanned, installed, wayOf, openCounts, openCountsText,
+    cableNoFrom, cableNoKey, nextCableNo, cableNoRanges, byCableNo, inNumberOrder, numberingOrder, isPlanned, installed, wayOf, openCounts, openCountsText,
   };
   if (NODE) module.exports = api;
   else root.dokuRackPatch = api;

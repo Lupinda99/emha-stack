@@ -1162,6 +1162,7 @@ function dryRunReport(customers) {
   lines.push(patchDemoLine());
   lines.push(schrankZustandDemoLine());
   lines.push(schrankPruefAbstandDemoLine());
+  lines.push(planungDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1193,7 +1194,8 @@ installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle
 und legt einen Bereitschaftsplan samt Alarmregel mit zwei Eskalationsstufen an (einmal, Marke am Kunden).
 Bei Musterbau kommt ein zweiter Schrank mit Geräten vorn und hinten, zwei Steckdosenleisten
 (Kreis A und B) und Kabeln verschiedener Zwecke dazu (einmal, am Schranknamen erkannt), darin Dosen,
-reservierte und defekte Anschlüsse und eine abgeschlossene Prüfung vor Ort.
+reservierte und defekte Anschlüsse und eine abgeschlossene Prüfung vor Ort. Die Kabel sind nummeriert, und
+ein Switch mit zwei Kabeln ist geplant.
 Die Geräte tragen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, für Hardwarealter in Tabelle und Monatsbericht)
 und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nachgezogen (nur leere Felder).
 
@@ -1641,6 +1643,7 @@ async function run() {
     await runPatchDemo(pool);
     await runSchrankZustandDemo(pool);
     await runSchrankPruefAbstandDemo(pool);
+    await runPlanungDemo(pool);
   } finally {
     await pool.end();
   }
@@ -2056,6 +2059,76 @@ async function runSchrankPruefAbstandDemo(pool) {
     [MUSTERBAU.name, DEMO_SCHRANK.name, ACTOR, DEMO_PRUEF_MONATE]
   );
   console.log(done.rowCount ? `Schrank-Prüfabstand: "${DEMO_SCHRANK.name}" wird alle ${DEMO_PRUEF_MONATE} Monate vor Ort geprüft.` : "Schrank-Prüfabstand: gibt es schon oder der Demo-Schrank fehlt (unverändert).");
+}
+
+// Kabelnummern und Planung (2026-12-25): alle Kabel des Demo-Kunden sind ab 101 nummeriert, und im Demo-Schrank vorn/hinten ist ein Switch
+// mit zwei Kabeln für die nächste Woche vorgemerkt (Planliste, gestrichelt im Schrank). Einmal: nummeriert dort schon jemand oder ist etwas
+// geplant, bleibt alles, wie es ist.
+const DEMO_PLANUNG = {
+  start: "101",
+  device: { name: "Switch Lager", type: "switch", position_u: 4, height_u: 1, mount_side: "front", depth_mm: 250, power_w: 25, port_count: 16, power_port_count: 1, library_model: "generic-switch-16" },
+  note: "Umbau Lager",
+  cables: [13, 14].map((n, i) => ({ panel: ["Patchfeld Büro 1. OG", n], port: i + 1, cable_type: "Cat6a", length_cm: 100, cable_color: "gruen" })),
+};
+function planungDemoLine() {
+  return `Bei ${MUSTERBAU.name}: Kabelnummern ab ${DEMO_PLANUNG.start} und im Demo-Schrank vorn/hinten ein geplanter "${DEMO_PLANUNG.device.name}" mit ${DEMO_PLANUNG.cables.length} geplanten Kabeln (einmal, wenn dort noch nichts nummeriert und nichts geplant ist).`;
+}
+
+async function runPlanungDemo(pool) {
+  const cableNumbers = require("./lib/cable-numbers");
+  const rack = (await pool.query(
+    `SELECT r.id, r.customer_id, c.cable_no_next FROM racks r JOIN customers c ON c.id = r.customer_id
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL AND r.name = $2
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $3 AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY r.id LIMIT 1`, [MUSTERBAU.name, DEMO_SCHRANK.name, ACTOR])).rows[0];
+  if (!rack) return;
+  const CABLES = `connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id`;
+  const used = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM ${CABLES} WHERE r.customer_id = $1 AND (c.cable_no <> '' OR c.planned OR c.plan_done_at IS NOT NULL)) AS cables,
+            EXISTS (SELECT 1 FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 AND (d.planned OR d.plan_done_at IS NOT NULL)) AS devices,
+            EXISTS (SELECT 1 FROM devices d WHERE d.rack_id = $2 AND d.shelf_id IS NULL AND d.mount_side = $3 AND $4::int BETWEEN d.position_u AND d.position_u + d.height_u - 1) AS place`,
+    [rack.customer_id, rack.id, DEMO_PLANUNG.device.mount_side, DEMO_PLANUNG.device.position_u]);
+  if (rack.cable_no_next || used.rows[0].cables || used.rows[0].devices) {
+    console.log("Kabelnummern und Planung: gibt es schon (unverändert).");
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let planned = 0;
+    if (!used.rows[0].place) {
+      const d = DEMO_PLANUNG.device;
+      const { rows } = await client.query(
+        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source, scan_token,
+                              mount_side, depth_mm, power_w, power_port_count, library_model, planned, plan_note)
+         VALUES ($1, $2, $3, $4, $5, $6, 0, false, '', '', $7, $8, $9, $10, $11, $12, true, $13) RETURNING id`,
+        [rack.id, d.name, d.type, d.position_u, d.height_u, d.port_count, demoScanToken(MUSTERBAU.name, d.name, "rack"), d.mount_side, d.depth_mm, d.power_w, d.power_port_count,
+         d.library_model, DEMO_PLANUNG.note]);
+      const portIds = new Map();
+      for (const p of demoSchrankPorts(d)) {
+        portIds.set(p.port_number, (await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, $3) RETURNING id`, [rows[0].id, p.port_number, p.kind])).rows[0].id);
+      }
+      for (const c of DEMO_PLANUNG.cables) {
+        const { rowCount } = await client.query(
+          `INSERT INTO connections (port_a_id, port_b_id, cable_type, note, created_by, purpose, length_cm, cable_color, planned)
+           SELECT p.id, $1, $2, '', $3, '', $4, $5, true FROM ports p JOIN devices d ON d.id = p.device_id
+            WHERE d.rack_id = $6 AND d.name = $7 AND p.port_number = $8 AND p.mark = ''
+              AND NOT EXISTS (SELECT 1 FROM connections c WHERE p.id IN (c.port_a_id, c.port_b_id)) ORDER BY p.id LIMIT 1`,
+          [portIds.get(c.port), c.cable_type, ACTOR, c.length_cm, c.cable_color, rack.id, ...c.panel]);
+        planned += rowCount;
+      }
+    }
+    // Reihenfolge der Nummern: Schrank, darin von oben nach unten, je Gerät der Reihe nach.
+    const order = (await client.query(`SELECT c.id FROM ${CABLES} WHERE r.customer_id = $1 ORDER BY r.name, d.position_u, p.port_number, c.id`, [rack.customer_id])).rows.map((c) => c.id);
+    const { numbered } = await cableNumbers.numberAll(client, rack.customer_id, { start: DEMO_PLANUNG.start, order, auto: true });
+    await client.query("COMMIT");
+    console.log(`Kabelnummern angelegt: ${numbered.length} Kabel ab ${DEMO_PLANUNG.start}; geplant: ${used.rows[0].place ? "nichts (HE belegt)" : `"${DEMO_PLANUNG.device.name}" mit ${planned} Kabeln`}.`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Portnummern eines Demo-Schrankgeräts mit Art (wie die Route sie anlegt).
@@ -3012,4 +3085,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { DEMO_SCHRANK, DEMO_BODEN, DEMO_RAUM, raumDemoLine, runRaumDemo, demoBodenPorts, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
+module.exports = { DEMO_SCHRANK, DEMO_BODEN, DEMO_RAUM, DEMO_PLANUNG, runPlanungDemo, raumDemoLine, runRaumDemo, demoBodenPorts, demoSchrankPorts, demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
