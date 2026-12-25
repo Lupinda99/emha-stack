@@ -128,10 +128,12 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     return rows[0];
   }
 
-  // Überall dieselbe Reihenfolge – Schrank, altes Gerät, Vorbereitung, Anschlüsse –, wie beim Löschen eines Geräts: sonst warten zwei
-  // Leute aufeinander. Rückgabe: die Vorbereitung zu diesem Gerät oder null.
-  async function lockOld(client, old) {
+  // Überall dieselbe Reihenfolge – Schrank, Geräte, Vorbereitung, Anschlüsse –, wie beim Löschen eines Geräts: sonst warten zwei
+  // Leute aufeinander. `targetId`: das neue Gerät, wenn es schon im Schrank steckt (ein geplantes wird mit dem Tausch eingebaut).
+  // Rückgabe: die Vorbereitung zu diesem Gerät oder null.
+  async function lockOld(client, old, targetId = null) {
     await client.query(`SELECT id FROM racks WHERE id = $1 FOR UPDATE`, [old.rack_id]);
+    await rackPlan.lockDevices(client, { deviceIds: [old.id, targetId].filter(Boolean) });
     const { rows } = await client.query(`SELECT rack_id FROM devices WHERE id = $1 FOR UPDATE`, [old.id]);
     if (!rows.length || rows[0].rack_id !== old.rack_id) reject(409, "Das alte Gerät wurde inzwischen gelöscht oder umgezogen. Bitte neu laden.");
     return (await client.query(`SELECT * FROM device_swaps WHERE device_id = $1 AND status = 'geplant' FOR UPDATE`, [old.id])).rows[0] || null;
@@ -224,9 +226,10 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     const { rows: portRows } = await client.query(`SELECT id, port_number, label, mark, mark_note FROM ports WHERE device_id = $1`, [newId]);
     const byNr = new Map(portRows.map((p) => [p.port_number, p]));
     const undo = { created: !!created, shelf_id: created && created.shelf ? created.shelf.id : null, moves: [], ports: [], inventory_id: null, relations: [], documents: [] };
-    // Ein bis eben nur geplantes Gerät ist mit dem Tausch eingebaut; Zurücknehmen macht es wieder geplant.
+    // Ein bis eben nur geplantes Gerät ist mit dem Tausch eingebaut, ebenso der geplante Boden, auf den das neue kommt; Zurücknehmen
+    // macht beide wieder geplant.
     const installed = await rackPlan.markDone(client, { deviceIds: [newId], actor });
-    if (!created) undo.planned = installed.devices.map((d) => d.id);
+    undo.planned = installed.devices.map((d) => d.id).filter((id) => !created || (id !== newId && id !== undo.shelf_id));
 
     for (const { item, to } of ev.checked) {
       if (!to) continue;
@@ -341,7 +344,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
     }
 
     const done = await inTx(res, async (client) => {
-      const planned = await lockOld(client, old);
+      const planned = await lockOld(client, old, target.device_id);
       return swapTx(client, { old, planned, target, prep, ...moves, keepInventory, actor });
     });
     if (!done) return;
@@ -403,7 +406,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       return answer(err, res);
     }
     const done = await inTx(res, async (client) => {
-      const planned = await lockOld(client, old);
+      const planned = await lockOld(client, old, target.device_id);
       if (!planned || planned.id !== plan.id) reject(409, "Dieser Tausch wurde gerade von jemand anderem abgeschlossen oder verworfen. Bitte neu laden.");
       if (planKey(planned) !== planKey(plan)) reject(409, "Die Zuordnung wurde gerade geändert. Bitte neu laden.");
       return swapTx(client, { old, planned, target, prep, ...planMoves(planned), keepInventory: plan.target.keep_inventory !== false, actor, ask: !(req.body && req.body.confirm) });
@@ -454,6 +457,7 @@ module.exports = function registerRackSwapRoutes(app, deps) {
       const { rows: neu } = await client.query(DEVICE_SQL, [swap.device_id]);
       const { rows: bin } = await client.query(`SELECT id FROM record_trash WHERE id = $1 AND table_name = 'devices' AND record_id = $2`, [undo.trash_id || 0, swap.old_device_id]);
       if (!bin.length) reject(409, "Das alte Gerät liegt nicht mehr im Papierkorb. Der Tausch lässt sich nicht mehr zurücknehmen.");
+      await rackPlan.lockDevices(client, { deviceIds: [swap.device_id, ...(undo.planned || [])] });
       await lockPortsOf(client, [swap.device_id]);
       const now = await attachedTo(client, swap.device_id);
       const notes = [];
@@ -501,6 +505,8 @@ module.exports = function registerRackSwapRoutes(app, deps) {
         await client.query(`UPDATE ports SET label = $2 WHERE id = $1 AND label IS NOT DISTINCT FROM $3`, [p.id, p.label, p.set.label]);
         await client.query(`UPDATE ports SET mark = $2, mark_note = $3 WHERE id = $1 AND mark = $4 AND mark_note = $5`, [p.id, p.mark, p.mark_note, p.set.mark, p.set.mark_note]);
       }
+      // War das neue Gerät inzwischen zurückgeplant, galten seine Kabel auch als geplant: am alten stecken sie wieder.
+      await rackPlan.followDevices(client, undo.moves.map((m) => m.conn_id).filter(Boolean));
       if ((undo.planned || []).length) await rackPlan.markPlanned(client, { deviceIds: undo.planned });
       if (undo.inventory_id) {
         await client.query(`UPDATE general_devices SET linked_device_id = $2 WHERE id = $1 AND linked_device_id = $3`, [undo.inventory_id, String(swap.old_device_id), String(swap.device_id)]);

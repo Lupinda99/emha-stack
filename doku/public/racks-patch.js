@@ -42,6 +42,9 @@
   const LIMITS = { outletLabel: 40, outletRoom: 120, outletNote: 500, ops: 200, rowCount: 96, markNote: 200, markPorts: 1000, endName: 200, endRoom: 120, cableNo: 20 };
 
   const str = (v) => (v === null || v === undefined ? "" : String(v));
+  // Einzeilig: Steuerzeichen (ein Nullzeichen lehnt Postgres ab) und mehrfache Leerzeichen werden zu einem Leerzeichen.
+  // eslint-disable-next-line no-control-regex
+  const oneLine = (v) => str(v).replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
 
   // Handelsübliche Patchkabel-Längen in cm: die Schätzung rundet auf die nächste auf.
   const STANDARD_LENGTHS_CM = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 2500, 3000, 4000, 5000];
@@ -145,7 +148,7 @@
 
   // Was auf dem Etikett am Kabel steht: „107“ oder „K-012“, je Kunde einmalig (lib/cable-numbers.js). Rückgabe { error } oder { value }.
   function cableNoFrom(raw) {
-    const value = str(raw).trim().replace(/\s+/g, " ");
+    const value = oneLine(raw);
     if (value.length > LIMITS.cableNo) return { error: `Die Kabelnummer darf höchstens ${LIMITS.cableNo} Zeichen haben.` };
     return { value };
   }
@@ -606,7 +609,7 @@
     COLORS, COLOR_IDS, LIMITS, MARKS, MARK_LABELS, markOf, markText, markFieldsFrom, isOpen, STANDARD_LENGTHS_CM, colorLabel, compat, checkConnect, conflictsFirst, rearOf, cableDefaultsFrom, roundUpLength,
     estimateLengthCm, pickSeries, rowPlan, outletFieldsFrom, outletSeries, buildGraph, tracePath, pathText, hopPortText,
     outletText, patchRows, labelRows, csvCell, csvText, cableListCsv, listPort, listFar, isPatch, isOutside, withOutsideEnds, outsideText, outsideEndFrom, portText,
-    cableNoFrom, cableNoKey, nextCableNo, cableNoRanges, byCableNo, inNumberOrder, numberingOrder, isPlanned, installed, wayOf, openCounts, openCountsText,
+    oneLine, cableNoFrom, cableNoKey, nextCableNo, cableNoRanges, byCableNo, inNumberOrder, numberingOrder, isPlanned, installed, wayOf, openCounts, openCountsText,
   };
   if (NODE) module.exports = api;
   else root.dokuRackPatch = api;

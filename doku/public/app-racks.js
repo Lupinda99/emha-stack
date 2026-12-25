@@ -719,7 +719,7 @@ function renderRackView(rack, devices, connections, templates) {
         ? "<span>Prüfung vor Ort: Anschluss anklicken oder rechts antippen, was mit der Doku übereinstimmt und was abweicht.</span>"
         : `<span>${usedU} von ${rack.height_u} HE belegt${plannedU ? `, ${plannedU} geplant` : ""}</span>${rackOpenPortsHtml(rack.id)}${rackPlanStatusHtml([rack.id])}${rackCheckStatusHtml(rack.id)}${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
-      actions: checking ? rackCheckActionsHtml() : `
+      actions: checking ? rackCheckActionsHtml(devices) : `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "rack-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),

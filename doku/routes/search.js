@@ -100,14 +100,15 @@ module.exports = function register(app, deps) {
     );
 
     // Kabelnummern (2026-12-25): „107“, „Nr. 107“ oder „Kabel 107“; Treffer führt zum Weg des Kabels. Nur vom Anfang an – „12“ meint
-    // nicht jede 112 –, die genaue Nummer zuerst.
-    const cableNo = like.slice(1, -1).replace(/^(?:kabel(?:nummer)?|nr\.?)\s*(?:nr\.?\s*)?(?=\S)/i, "");
+    // nicht jede 112 –, die genaue Nummer zuerst. Heißt eine Nummer selbst „Kabel 9“, findet auch das.
+    const typed = like.slice(1, -1);
+    const cableNo = typed.replace(/^(?:kabel(?:nummer)?|nr\.?)\s*(?:nr\.?\s*)?(?=\S)/i, "");
     const cableRows = (await pool.query(
       `SELECT x.*, r.id AS rack_id, r.customer_id, c.name AS customer_name
          FROM connections x JOIN ports p ON p.id = x.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
          JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
-        WHERE ${inScope("r.customer_id")} AND x.cable_no <> '' AND x.cable_no ILIKE $1 ORDER BY length(x.cable_no), lower(x.cable_no), x.id LIMIT 10`,
-      [`${cableNo}%`]
+        WHERE ${inScope("r.customer_id")} AND x.cable_no <> '' AND (x.cable_no ILIKE $1 OR x.cable_no ILIKE $2) ORDER BY length(x.cable_no), lower(x.cable_no), x.id LIMIT 10`,
+      [`${cableNo}%`, `${typed}%`]
     )).rows;
     for (const x of cableRows) {
       const [from, to] = await cableLog.describeCable(pool, x);

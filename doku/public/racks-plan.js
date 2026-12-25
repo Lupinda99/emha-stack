@@ -14,7 +14,8 @@
   const DONE_DAYS = 14;
   const listed = (x, now) => P.isPlanned(x) || (!!x.plan_done_at && now - new Date(x.plan_done_at).getTime() < DONE_DAYS * 86400000);
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const state = (x) => ({ done: !P.isPlanned(x), at: x.plan_done_at || null, by: x.plan_done_by || "" });
+  // Wieder geplant (Haken am Gerät weg): der alte Haken bleibt in der Datenbank stehen, zählt hier aber nicht.
+  const state = (x) => (P.isPlanned(x) ? { done: false, at: null, by: "" } : { done: true, at: x.plan_done_at || null, by: x.plan_done_by || "" });
 
   function placeText(g, d) {
     const shelf = d.shelf_id && g.devices.get(d.shelf_id);

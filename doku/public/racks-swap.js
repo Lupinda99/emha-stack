@@ -77,7 +77,7 @@
       return {
         portId: port.id, port, conn, rear, label, reserved, peerId,
         peer: peerId ? P.hopPortText(g, peerId) : "",
-        facts: conn ? [purpose === "daten" ? "" : M.PURPOSE_LABELS[purpose], P.colorLabel(conn.cable_color), CABLES.vlanText(conn), CABLES.lengthText(conn.length_cm), text(conn.note)].filter(Boolean).join(" · ") : "",
+        facts: conn ? [P.isPlanned(conn) ? "nur geplant" : "", purpose === "daten" ? "" : M.PURPOSE_LABELS[purpose], P.colorLabel(conn.cable_color), CABLES.vlanText(conn), CABLES.lengthText(conn.length_cm), text(conn.note)].filter(Boolean).join(" · ") : "",
         busy: !!conn || !!rear, rearPeerId: (outlet && outlet.peer_port_id) || null,
         sig: [conn ? `k${conn.id}` : "", outlet ? `d${outlet.id}` : ""].filter(Boolean).join("+"),
       };
@@ -210,6 +210,7 @@
         peer: peer ? P.portText(g, item.peerId) : "",
         peer_rack: peer && peer.device.rack_id !== home ? (g.racks.get(peer.device.rack_id) || { name: "" }).name : "",
         rear: item.rear ? item.rear.text : "", facts: item.facts, power: kindOf(item.port) === "power", sig: item.sig, ...(held ? { held } : {}),
+        ...(P.isPlanned(item.conn) ? { planned: true } : {}), // zieht mit um, umzustecken gibt es daran nichts
       };
       const was = before.get(item.portId);
       return was && was.to === step.to && was.sig === step.sig && was.done_at ? { ...step, done_by: was.done_by, done_at: was.done_at } : step;
@@ -221,7 +222,7 @@
     const now = new Map(stepsOf(g, old, null, itemsOf(g, old).map((item) => ({ item, to: null }))).map((s) => [s.port_id, s]));
     return steps.map((s) => {
       const n = now.get(s.port_id);
-      return n && n.sig === s.sig ? { ...s, peer: n.peer, peer_rack: n.peer_rack, rear: n.rear, facts: n.facts } : s;
+      return n && n.sig === s.sig ? { ...s, peer: n.peer, peer_rack: n.peer_rack, rear: n.rear, facts: n.facts, planned: n.planned } : s;
     });
   }
 

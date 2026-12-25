@@ -4,7 +4,8 @@
 //   PUT    /api/customers/:id/cable-numbers   { start, fill, auto }  fill: alle Kabel ohne Nummer nummerieren, auto: neue Kabel bekommen
 //                                             die nächste von selbst (false = aufhören, vergebene bleiben)
 //   POST   /api/customers/:id/plan/done       { devices: [id], cables: [id], done }  abhaken bzw. Haken zurücknehmen. Antwort: alles, was
-//                                             sich dadurch geändert hat – mit einem Kabel auch die Geräte an seinen Enden
+//                                             sich dadurch geändert hat – mit einem Kabel auch die Geräte an seinen Enden – und unter `now`
+//                                             der jetzige Stand des Genannten (hat es gerade schon jemand anders abgehakt, steht es nur dort)
 //
 // Beide unter /api/customers/:id/…: Kundenkreis und Papierkorb-Riegel lösen den Kunden aus dem Pfad; Schreiben braucht doku.write.
 "use strict";
@@ -12,6 +13,7 @@
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
 const P = require("./public/racks-patch");
+const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
 const { MAX_PG_INTEGER } = require("./id-param");
 
 const intOf = (v) => {
@@ -37,8 +39,9 @@ module.exports = function registerRackPlanRoutes(app, { pool, logAudit, currentU
       return out;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      if (!(err instanceof PlanError)) throw err;
-      res.status(err.status).json({ error: err.message });
+      if (isDeadlock(err)) res.status(409).json({ error: DEADLOCK_TEXT });
+      else if (err instanceof PlanError) res.status(err.status).json({ error: err.message });
+      else throw err;
       return null;
     } finally {
       client.release();
@@ -96,11 +99,13 @@ module.exports = function registerRackPlanRoutes(app, { pool, logAudit, currentU
       );
       if (devices.rows.length !== deviceIds.length || cables.rows.length !== cableIds.length) throw new PlanError(404, "Das Gerät oder Kabel gibt es nicht mehr. Bitte neu laden.");
       const changed = b.done ? await rackPlan.markDone(client, { deviceIds, cableIds, actor }) : await rackPlan.markPlanned(client, { deviceIds, cableIds, ticked: true });
-      return { ...changed, log: await rackPlan.logEntries(client, changed, b.done) };
+      const nowOf = async (table, ids) => (await client.query(`SELECT * FROM ${table} WHERE id = ANY($1::int[]) ORDER BY id`, [ids])).rows;
+      return { ...changed, now: { devices: await nowOf("devices", deviceIds), cables: await nowOf("connections", cableIds) }, log: await rackPlan.logEntries(client, changed, b.done) };
     });
     if (!out) return;
     for (const entry of out.log) await logAudit(pool, { customerId: customer.id, customerName: customer.name, actor, ...entry });
     const facts = (x) => ({ id: x.id, planned: x.planned, plan_done_at: x.plan_done_at, plan_done_by: x.plan_done_by });
-    res.json({ devices: out.devices.map(facts), cables: out.cables.map(facts) });
+    const list = (x) => ({ devices: x.devices.map(facts), cables: x.cables.map(facts) });
+    res.json({ ...list(out), now: list(out.now) });
   });
 };

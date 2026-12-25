@@ -92,6 +92,14 @@ if (!enabled) {
     assert.ok((await get(f.rack)).last, "die neueste ist dabei");
   });
 
+  test("Ein Schrank ohne eingetragene Anschlüsse lässt sich abschließen, sonst bliebe seine Frist für immer offen", async () => {
+    const rack = await k.addRack(k.kunde, "Nur Blenden");
+    const id = (await start(rack)).body.check.id;
+    const done = await k.json("POST", `/api/rack-checks/${id}/finish`, { check_months: 12 });
+    assert.deepEqual([done.status, done.body.due.months], [200, 12]);
+    assert.equal(k.audits.at(-2).detail, "Vor Ort geprüft: keine Anschlüsse eingetragen");
+  });
+
   test("Zu zweit: „Rest stimmt“ mit altem Stand lässt stehen, was der Kollege gerade beantwortet hat, und liefert es mit", async () => {
     const id = (await start(f.rack)).body.check.id;
     const ports = await f.ports(f.sw);

@@ -164,9 +164,16 @@ function typeLabel(kind, typeName) {
 
 // Text der Sammelmail eines Laufs. `events`: [{kind, id, fieldKey, stage, item}] — `item` hat
 // customer/customerId/title/typeName/field/date/daysLeft. null, wenn nichts fällig ist (dann geht
-// auch keine Mail raus).
-function buildReminderMail(events, { baseUrl, brandName } = {}) {
-  if (!events || events.length === 0) return null;
+// auch keine Mail raus). Hat eine Frist mehrere Stufen auf einmal erreicht (gerade erst eingetragen, oder der Takt stand), steht sie
+// einmal da, mit der engsten.
+function buildReminderMail(all, { baseUrl, brandName } = {}) {
+  if (!all || all.length === 0) return null;
+  const tightest = new Map();
+  for (const e of all) {
+    const key = `${e.kind}:${e.id}:${e.fieldKey || ""}`;
+    if (!tightest.has(key) || e.stage < tightest.get(key).stage) tightest.set(key, e);
+  }
+  const events = [...tightest.values()];
   const byCustomer = new Map();
   for (const e of events) {
     const key = e.item.customerId;
@@ -188,7 +195,7 @@ function buildReminderMail(events, { baseUrl, brandName } = {}) {
   if (baseUrl) lines.push("", `Alle Fristen: ${baseUrl}/#/ablauf`);
   if (brandName) lines.push("", brandName);
   return {
-    subject: `Fristen-Erinnerung: ${events.length} ${events.length === 1 ? "Frist" : "Fristen"} erreichen die Vorlaufstufe`,
+    subject: `Fristen-Erinnerung: ${events.length} ${events.length === 1 ? "Frist erreicht" : "Fristen erreichen"} die Vorlaufstufe`,
     text: lines.join("\n"),
   };
 }

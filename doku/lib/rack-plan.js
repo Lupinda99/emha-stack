@@ -5,18 +5,30 @@
 //   - Ein Kabel an einem geplanten Gerät ist selbst nur geplant; ein Gerät auf einem geplanten Fachboden auch.
 //   - Abhaken heißt „steht bzw. steckt jetzt wirklich so da“: ein abgehaktes Kabel macht die Geräte an seinen Enden mit eingebaut, ein
 //     abgehaktes Gerät seinen Fachboden. Haken weg = wieder nur geplant, beim Gerät mit allem, was daran steckt.
+//   - Was nur deshalb geplant ist, weil sein Gerät bzw. Boden es ist, trägt plan_hold: es war schon eingebaut bzw. gesteckt und ist es wieder,
+//     sobald das Gerät steht – samt altem Haken. So kostet ein versehentlich weggenommener Haken nichts.
 //
-// Sperren in der Reihenfolge aller Schrank-Routen: Geräte, dann Anschlüsse.
+// Sperren in der Reihenfolge aller Schrank-Routen: Geräte (nach Kennung), dann Anschlüsse. lockDevices gehört deshalb vor jede Sperre von
+// Anschlüssen, wenn danach markDone oder markPlanned kommt.
 const cableLog = require("./cable-log");
 
 const PLAN_COLUMNS = "planned, plan_done_at, plan_done_by";
+const DEVICE_ROW = `id, name, rack_id, plan_note, ${PLAN_COLUMNS}`;
 
 // SQL-Bedingung: eines der beiden Enden sitzt an einem geplanten Gerät.
 const AT_PLANNED = (a, b) => `EXISTS (SELECT 1 FROM ports pp JOIN devices pd ON pd.id = pp.device_id WHERE pp.id IN (${a}, ${b}) AND pd.planned)`;
+const PORTS_OF = "(SELECT id FROM ports WHERE device_id = ANY($1::int[]))";
 
-// Nach dem Wiederherstellen von Kabeln: was an einem inzwischen geplanten Gerät hängt, ist wieder nur geplant.
-const followDevices = (client, connIds) => client.query(
-  `UPDATE connections SET planned = true, plan_done_at = NULL, plan_done_by = '' WHERE id = ANY($1::int[]) AND NOT planned AND ${AT_PLANNED("port_a_id", "port_b_id")}`, [connIds]
+// Geräte samt ihren Fachböden und allem, was auf ihnen steht, dazu die Geräte an den Enden der Kabel.
+const lockDevices = (client, { deviceIds = [], cableIds = [] }) => client.query(
+  `WITH near AS (
+     SELECT unnest($1::int[]) AS id
+     UNION SELECT p.device_id FROM connections c JOIN ports p ON p.id IN (c.port_a_id, c.port_b_id) WHERE c.id = ANY($2::int[]))
+   SELECT id FROM devices
+    WHERE id IN (SELECT id FROM near) OR shelf_id IN (SELECT id FROM near)
+       OR id IN (SELECT d.shelf_id FROM devices d JOIN near n ON n.id = d.id)
+    ORDER BY id FOR NO KEY UPDATE`,
+  [deviceIds, cableIds]
 );
 
 const lockPorts = (client, deviceIds, cableIds) => client.query(
@@ -25,45 +37,70 @@ const lockPorts = (client, deviceIds, cableIds) => client.query(
   [deviceIds, cableIds]
 );
 
+// Kabel nach ihren Geräten richten (zurückgeholt, umgesteckt): an einem geplanten Gerät gelten sie als geplant, danach wieder als gesteckt.
+async function followDevices(client, connIds) {
+  await client.query(`UPDATE connections SET planned = true, plan_hold = true WHERE id = ANY($1::int[]) AND NOT planned AND ${AT_PLANNED("port_a_id", "port_b_id")}`, [connIds]);
+  await client.query(`UPDATE connections SET planned = false, plan_hold = false WHERE id = ANY($1::int[]) AND plan_hold AND NOT ${AT_PLANNED("port_a_id", "port_b_id")}`, [connIds]);
+}
+
+// Alles, was an diesen Geräten steckt, gilt nur noch als geplant bzw. steckt wieder.
+const holdCables = async (client, ids) => (await client.query(
+  `UPDATE connections SET planned = true, plan_hold = true WHERE NOT planned AND (port_a_id IN ${PORTS_OF} OR port_b_id IN ${PORTS_OF}) RETURNING *`, [ids]
+)).rows;
+const releaseCables = async (client, ids) => (await client.query(
+  `UPDATE connections SET planned = false, plan_hold = false
+    WHERE plan_hold AND (port_a_id IN ${PORTS_OF} OR port_b_id IN ${PORTS_OF}) AND NOT ${AT_PLANNED("port_a_id", "port_b_id")} RETURNING *`, [ids]
+)).rows;
+
+// Geräte nach ihrem Fachboden richten (umgestellt, zurückgeholt), samt ihren Kabeln.
+async function followShelf(client, deviceIds) {
+  const onPlanned = `EXISTS (SELECT 1 FROM devices s WHERE s.id = d.shelf_id AND s.planned)`;
+  const held = (await client.query(`UPDATE devices d SET planned = true, plan_hold = true WHERE d.id = ANY($1::int[]) AND NOT d.planned AND ${onPlanned} RETURNING ${DEVICE_ROW}`, [deviceIds])).rows;
+  const free = (await client.query(`UPDATE devices d SET planned = false, plan_hold = false WHERE d.id = ANY($1::int[]) AND d.plan_hold AND NOT ${onPlanned} RETURNING ${DEVICE_ROW}`, [deviceIds])).rows;
+  const all = [...held, ...free];
+  if (all.length) {
+    await lockPorts(client, all.map((d) => d.id), []);
+    await holdCables(client, held.map((d) => d.id));
+    await releaseCables(client, free.map((d) => d.id));
+  }
+  return all;
+}
+
 // Als eingebaut bzw. gesteckt eintragen. Rückgabe { devices, cables } = die Zeilen, die sich geändert haben.
 async function markDone(client, { deviceIds = [], cableIds = [], actor }) {
-  const ends = await client.query(
-    `SELECT DISTINCT p.device_id AS id FROM connections c JOIN ports p ON p.id IN (c.port_a_id, c.port_b_id) WHERE c.id = ANY($1::int[])`, [cableIds]
-  );
-  const direct = [...new Set([...deviceIds, ...ends.rows.map((r) => r.id)])];
+  await lockDevices(client, { deviceIds, cableIds });
   const { rows: devices } = await client.query(
-    `UPDATE devices SET planned = false, plan_done_at = now(), plan_done_by = $2
-      WHERE planned AND id IN (SELECT id FROM devices WHERE id = ANY($1::int[]) UNION SELECT shelf_id FROM devices WHERE id = ANY($1::int[])) RETURNING id, name, rack_id, plan_note, ${PLAN_COLUMNS}`,
-    [direct, actor]
+    `WITH direct AS (
+       SELECT unnest($1::int[]) AS id
+       UNION SELECT p.device_id FROM connections c JOIN ports p ON p.id IN (c.port_a_id, c.port_b_id) WHERE c.id = ANY($2::int[]))
+     UPDATE devices SET planned = false, plan_hold = false, plan_done_at = now(), plan_done_by = $3
+      WHERE planned AND (id IN (SELECT id FROM direct) OR id IN (SELECT d.shelf_id FROM devices d JOIN direct x ON x.id = d.id)) RETURNING ${DEVICE_ROW}`,
+    [deviceIds, cableIds, actor]
   );
-  await lockPorts(client, [], cableIds);
+  devices.push(...(await client.query(
+    `UPDATE devices SET planned = false, plan_hold = false WHERE shelf_id = ANY($1::int[]) AND plan_hold RETURNING ${DEVICE_ROW}`, [devices.map((d) => d.id)]
+  )).rows);
+  const ids = devices.map((d) => d.id);
+  await lockPorts(client, ids, cableIds);
   const { rows: cables } = await client.query(
-    `UPDATE connections SET planned = false, plan_done_at = now(), plan_done_by = $2 WHERE id = ANY($1::int[]) AND planned RETURNING *`, [cableIds, actor]
+    `UPDATE connections SET planned = false, plan_hold = false, plan_done_at = now(), plan_done_by = $2 WHERE id = ANY($1::int[]) AND planned RETURNING *`, [cableIds, actor]
   );
-  return { devices, cables };
+  return { devices, cables: [...cables, ...(await releaseCables(client, ids))] };
 }
 
 // Nur noch geplant. `ticked`: nur, was einmal geplant war und abgehakt wurde (Haken in der Planliste zurücknehmen).
 async function markPlanned(client, { deviceIds = [], cableIds = [], ticked = false }) {
-  const only = ticked ? "AND plan_done_at IS NOT NULL" : "";
-  const { rows: devices } = await client.query(
-    `UPDATE devices SET planned = true, plan_done_at = NULL, plan_done_by = '' WHERE id = ANY($1::int[]) AND NOT planned ${only} RETURNING id, name, rack_id, plan_note, ${PLAN_COLUMNS}`, [deviceIds]
-  );
+  const again = (table, ret) => `UPDATE ${table} SET planned = true, plan_hold = false, plan_done_at = NULL, plan_done_by = ''
+    WHERE id = ANY($1::int[]) AND NOT planned ${ticked ? "AND plan_done_at IS NOT NULL" : ""} RETURNING ${ret}`;
+  await lockDevices(client, { deviceIds });
+  const { rows: devices } = await client.query(again("devices", DEVICE_ROW), [deviceIds]);
+  devices.push(...(await client.query(
+    `UPDATE devices SET planned = true, plan_hold = true WHERE shelf_id = ANY($1::int[]) AND NOT planned RETURNING ${DEVICE_ROW}`, [devices.map((d) => d.id)]
+  )).rows);
   const ids = devices.map((d) => d.id);
-  if (ids.length) {
-    devices.push(...(await client.query(
-      `UPDATE devices SET planned = true, plan_done_at = NULL, plan_done_by = '' WHERE shelf_id = ANY($1::int[]) AND NOT planned RETURNING id, name, rack_id, plan_note, ${PLAN_COLUMNS}`, [ids]
-    )).rows);
-  }
-  const all = devices.map((d) => d.id);
-  await lockPorts(client, all, cableIds);
-  const { rows: cables } = await client.query(
-    `UPDATE connections SET planned = true, plan_done_at = NULL, plan_done_by = ''
-      WHERE NOT planned AND ((id = ANY($1::int[]) ${only})
-         OR port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($2::int[])) OR port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($2::int[]))) RETURNING *`,
-    [cableIds, all]
-  );
-  return { devices, cables };
+  await lockPorts(client, ids, cableIds);
+  const { rows: cables } = await client.query(again("connections", "*"), [cableIds]);
+  return { devices, cables: [...cables, ...(await holdCables(client, ids))] };
 }
 
 // Einträge für den Verlauf nach markDone/markPlanned: je Gerät und je Kabel einer.
@@ -79,4 +116,4 @@ async function logEntries(client, { devices, cables }, done) {
   return out;
 }
 
-module.exports = { AT_PLANNED, followDevices, markDone, markPlanned, logEntries };
+module.exports = { AT_PLANNED, lockDevices, followDevices, followShelf, markDone, markPlanned, logEntries };

@@ -495,6 +495,9 @@ const CHILDREN = {
     async restore(client, children, ctx) {
       const { recordId, customerId } = ctx;
       const portMap = (ctx.portMap = new Map());
+      // Der Fachboden ist inzwischen nur noch geplant: das Gerät darauf gilt es dann auch, und unten seine Kabel.
+      await rackPlan.lockDevices(client, { deviceIds: [recordId] });
+      await rackPlan.followShelf(client, [recordId]);
       for (const p of children.ports || []) {
         const newId = await insertKeepingId(client, "ports", { ...p, device_id: recordId });
         portMap.set(Number(p.id), newId);
@@ -607,9 +610,15 @@ async function keepInTrash(client, table, row, { customerId, deletedBy }, displa
 async function restoreConnections(client, connections, portMap, ctx) {
   const skipped = [];
   const back = [];
+  const portNow = (id) => (id == null ? null : portMap.get(Number(id)) ?? Number(id));
+  // Erst alle Anschlüsse sperren, dann nachsehen und nummerieren (Anschlüsse vor Kunde, wie beim Stecken): sonst steckt gleichzeitig
+  // jemand ein zweites Kabel in einen, der gerade wieder belegt wird.
+  const ends = [...new Set(connections.flatMap((c) => [portNow(c.port_a_id), portNow(c.port_b_id)]).filter((id) => id !== null))];
+  if (ends.length) await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [ends]);
+  const settle = cableNumbers.settling(client, ctx.customerId);
   for (const c of connections) {
-    const a = portMap.get(Number(c.port_a_id)) ?? Number(c.port_a_id);
-    const b = c.port_b_id == null ? null : portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
+    const a = portNow(c.port_a_id);
+    const b = portNow(c.port_b_id);
     const row = { ...c, port_a_id: a, port_b_id: b };
     // Gerät außerhalb des Schranks: inzwischen gelöscht oder bei einem anderen Kunden → es bleibt beim Namen.
     if (row.end_device_id != null) {
@@ -630,7 +639,7 @@ async function restoreConnections(client, connections, portMap, ctx) {
     else if (busy.rows.length > 0) await keep("Port inzwischen belegt");
     else if (held) await keep("Port inzwischen reserviert");
     else {
-      const lost = await cableNumbers.settle(client, ctx.customerId, row);
+      const lost = await settle(row);
       if (lost) skipped.push(lost);
       back.push(await insertKeepingId(client, "connections", row));
     }
@@ -848,15 +857,16 @@ async function moveToTrashTx(pool, opts) {
 // würde die Sequenz zurückdrehen, wenn eine HÖHERE id noch (in einem anderen Papierkorbeintrag)
 // aussteht — die nächste neu angelegte Zeile bekäme dann genau diese id zugewiesen und kollidierte
 // beim späteren Wiederherstellen des anderen Eintrags. GREATEST(max(id), aktueller last_value, 1)
-// hält die Sequenz auf dem höheren der beiden Werte.
+// hält die Sequenz auf dem höheren der beiden Werte. Steht sie schon hoch genug, bleibt sie unberührt: zwischen Lesen und setval kann
+// jemand anders die nächste Kennung geholt haben, die gäbe es sonst zweimal.
 async function restoreSequence(client, table) {
   const seqRes = await client.query(`SELECT pg_get_serial_sequence($1, 'id') AS seq`, [table]);
   const seqName = seqRes.rows[0].seq;
   if (!seqName) return; // jede der Tabellen hat eine id-SERIAL-Sequenz; nur zur Vorsicht.
   const maxRes = await client.query(`SELECT COALESCE(max(id), 0) AS max_id FROM ${table}`);
-  const lastValRes = await client.query(`SELECT last_value FROM ${seqName}`);
-  const target = Math.max(Number(maxRes.rows[0].max_id), Number(lastValRes.rows[0].last_value), 1);
-  await client.query(`SELECT setval($1::regclass, $2)`, [seqName, target]);
+  const { last_value: last, is_called: used } = (await client.query(`SELECT last_value, is_called FROM ${seqName}`)).rows[0];
+  const target = Number(maxRes.rows[0].max_id);
+  if (target > Number(last) || (!used && target === Number(last))) await client.query(`SELECT setval($1::regclass, $2)`, [seqName, target]);
 }
 
 // Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
@@ -940,7 +950,7 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
     if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
     const { rows: marked } = await client.query(`SELECT mark, mark_note FROM ports WHERE id = ANY($1::int[]) AND mark <> '' ORDER BY id`, [[row.port_a_id, row.port_b_id]]);
     if (marked.length) throw new TrashConflictError(`Ein Anschluss dieser Verbindung ist inzwischen ${rackPatch.markText(marked[0])}. Bitte erst die Markierung aufheben.`);
-    const lost = await cableNumbers.settle(client, customerId, row);
+    const lost = await cableNumbers.settling(client, customerId)(row);
     if (lost) notes.push(lost);
   }
   if (table === "patch_outlets") {

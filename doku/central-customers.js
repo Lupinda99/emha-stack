@@ -731,7 +731,8 @@ function deadlineTitle(item) {
   return item.title;
 }
 
-async function buildDeadlines(pool, { customerCentralId = null, days = 90, domain = "localhost", collectAblauf, hideCredentials = false, now = Date.now() } = {}) {
+// `forReport`: für den Monatsbericht an den Kunden (tickets). Unsere eigene Prüfung des Schranks ist keine Frist des Kunden.
+async function buildDeadlines(pool, { customerCentralId = null, days = 90, domain = "localhost", collectAblauf, hideCredentials = false, forReport = false, now = Date.now() } = {}) {
   const index = await customerIndex(pool);
   let customerId = null;
   if (customerCentralId) {
@@ -744,6 +745,7 @@ async function buildDeadlines(pool, { customerCentralId = null, days = 90, domai
   const items = [];
   for (const item of raw) {
     if (hideCredentials && item.kind === "credential") continue;
+    if (forReport && item.kind === "rackcheck") continue;
     const date = String(item.date || "").slice(0, 10);
     const daysLeft = daysUntilIso(date, now);
     if (daysLeft === null || daysLeft > days) continue;
@@ -1644,7 +1646,7 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
       const groups = String(req.header("X-Console-Groups") || "").split("|").filter(Boolean);
       // Fremder Kunde: dieselbe Antwort wie ein unbekannter (buildDeadlines ohne Treffer).
       if (rawCustomer && scope && !scope.hasCentral(rawCustomer)) return res.json({ items: [], days, customer: rawCustomer });
-      return buildDeadlines(pool, { customerCentralId: rawCustomer || null, days, domain, collectAblauf, hideCredentials: groups.includes("doku-no-secrets") })
+      return buildDeadlines(pool, { customerCentralId: rawCustomer || null, days, domain, collectAblauf, hideCredentials: groups.includes("doku-no-secrets"), forReport: req.serviceCaller === "tickets" })
         .then((data) => res.json({ ...data, items: keepInScope(scope, data.items, (it) => it.customer && it.customer.id) }))
         .catch(next);
     }

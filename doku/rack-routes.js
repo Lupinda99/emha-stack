@@ -42,6 +42,7 @@ const registerRackCheckRoutes = require("./rack-check-routes");
 const registerRackPlanRoutes = require("./rack-plan-routes");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
+const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
 // Abstand der nächsten Prüfung (2026-12-25): Prüfung des Werts und Text für den Verlauf.
 const rackCheckDue = require("./lib/rack-check-due");
 const checkText = require("./public/racks-check");
@@ -121,9 +122,11 @@ function vlanFrom(raw) {
 // Wofür oder für wann ein Gerät geplant ist („Januar“, „Umbau Lager“). Fehlt die Angabe, bleibt sie, wie sie war.
 const MAX_PLAN_NOTE = 80;
 function planNoteFrom(raw, before = "") {
-  const value = raw === undefined ? before : String(raw || "").trim();
+  const value = raw === undefined ? before : rackPatch.oneLine(raw);
   return value.length > MAX_PLAN_NOTE ? { error: `„Geplant für“ darf höchstens ${MAX_PLAN_NOTE} Zeichen haben.` } : { value };
 }
+
+const planOf = ({ planned, plan_done_at, plan_done_by }) => ({ planned, plan_done_at, plan_done_by });
 
 // Ablehnung beim Einbauen eines Geräts: HTTP-Status und deutsche Meldung.
 class DeviceError extends Error {
@@ -1171,6 +1174,7 @@ module.exports = function registerRackRoutes(app, deps) {
           }
         }
       }
+      await rackPlan.lockDevices(client, { deviceIds: [device.id, shelfRow && shelfRow.id].filter(Boolean) }); // nach dem Schrank, vor den Anschlüssen
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
                             sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,
@@ -1260,12 +1264,21 @@ module.exports = function registerRackRoutes(app, deps) {
       if (plan.planned !== device.planned) {
         const changed = plan.planned ? await rackPlan.markPlanned(client, { deviceIds: [device.id] }) : await rackPlan.markDone(client, { deviceIds: [device.id], actor: currentUser(req) });
         planLog = await rackPlan.logEntries(client, changed, !plan.planned);
-        Object.assign(updated, (({ planned, plan_done_at, plan_done_by }) => ({ planned, plan_done_at, plan_done_by }))(changed.devices.find((d) => d.id === device.id) || updated));
+        Object.assign(updated, planOf(changed.devices.find((d) => d.id === device.id) || updated));
+      }
+      // Auf einen geplanten Boden gestellt (oder von ihm herunter): das Gerät richtet sich danach.
+      if ((updated.shelf_id || null) !== (device.shelf_id || null)) {
+        const moved = await rackPlan.followShelf(client, [device.id]);
+        if (moved.length) {
+          Object.assign(updated, planOf(moved[0]));
+          planLog.push(...(await rackPlan.logEntries(client, { devices: moved, cables: [] }, !moved[0].planned)));
+        }
       }
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
       if (err.portConflict) return res.status(409).json({ error: err.message, ports: [] });
+      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       console.error("device update error", err);
       return res.status(500).json({ error: "Gerät konnte nicht geändert werden" });
     } finally {
@@ -1778,11 +1791,11 @@ module.exports = function registerRackRoutes(app, deps) {
         return res.status(err.status).json({ error: err.message });
       }
     }
-    const wantedNo = b.cable_no === undefined ? { value: before.cable_no } : rackPatch.cableNoFrom(b.cable_no);
-    if (wantedNo.error) return res.status(400).json({ error: wantedNo.error });
+    // Die Nummer nur, wenn sie im Rumpf steht: sonst bliebe die von eben stehen, obwohl gerade jemand alle Kabel nummeriert hat.
+    const wantedNo = b.cable_no === undefined ? null : rackPatch.cableNoFrom(b.cable_no);
+    if (wantedNo && wantedNo.error) return res.status(400).json({ error: wantedNo.error });
     const text = (key, max) => (b[key] === undefined ? before[key] : String(b[key] || "").trim().slice(0, max));
     const next = {
-      cable_no: wantedNo.value,
       purpose: extras.purpose,
       length_cm: extras.length_cm,
       vlan,
@@ -1796,14 +1809,19 @@ module.exports = function registerRackRoutes(app, deps) {
       end_room: end.end_room,
     };
 
-    // Nummer und „nur geplant“ hängen an anderen Zeilen (Zähler des Kunden, Geräte an den Enden): alles in einer Transaktion, die
-    // Anschlüsse zuerst gesperrt wie beim Stecken.
+    // Nummer und „nur geplant“ hängen an anderen Zeilen (Zähler des Kunden, Geräte an den Enden): alles in einer Transaktion, gesperrt in
+    // der üblichen Reihenfolge – Geräte (nur wenn sich „geplant“ ändert), Anschlüsse, Kunde.
     let row;
     let planLog = [];
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      if (typeof b.planned === "boolean") await rackPlan.lockDevices(client, { cableIds: [before.id] });
       await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[before.port_a_id, before.port_b_id]]);
+      const { rows: now } = await client.query(`SELECT cable_no FROM connections WHERE id = $1 FOR UPDATE`, [before.id]);
+      if (!now.length) throw new DeviceError(404, "Verbindung nicht gefunden");
+      before.cable_no = now[0].cable_no;
+      next.cable_no = wantedNo ? wantedNo.value : before.cable_no;
       if (next.cable_no !== before.cable_no) {
         const problem = await cableNumbers.changeProblem(client, before.customer_id, before.id, next.cable_no);
         if (problem) throw new DeviceError(409, problem);
@@ -1824,6 +1842,7 @@ module.exports = function registerRackRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof DeviceError) return res.status(err.status).json({ error: err.message });
+      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -1860,10 +1879,11 @@ module.exports = function registerRackRoutes(app, deps) {
     {
       const ctx = ctxRes.rows[0];
       const [a, b] = await cableLog.describeCable(pool, ctx);
-      await trash.moveToTrashTx(pool, {
+      const bin = await trash.moveToTrashTx(pool, {
         table: "connections", id: req.params.id, customerId: ctx.customer_id, actor: currentUser(req),
         displayName: cableLog.cableName(a, b),
       });
+      if (!bin) return res.status(404).json({ error: "Verbindung nicht gefunden" });
       await logAudit(pool, {
         customerId: ctx.customer_id,
         customerName: ctx.customer_name,

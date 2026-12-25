@@ -4,7 +4,7 @@
 //
 // customers.cable_no_next ist der Zähler: gesetzt = neue Kabel bekommen die nächste Nummer von selbst, leer = der Kunde nummeriert nicht.
 // Übersprungen werden auch Nummern im Papierkorb – kommt das Kabel zurück, hat es seine noch. Eingetippt werden dürfen sie: dann kommt
-// das Kabel aus dem Papierkorb ohne Nummer zurück (settle).
+// das Kabel aus dem Papierkorb ohne Nummer zurück (settling).
 //
 // Vergeben wird unter Sperre der Kundenzeile, und die immer zuletzt: Schrank, Gerät, Anschlüsse, Kunde. FOR NO KEY UPDATE, damit
 // gleichzeitige Einträge mit Verweis auf den Kunden (Papierkorb, Verlauf) nicht warten.
@@ -102,14 +102,25 @@ async function changeProblem(client, customerId, connId, no) {
   return holder && holder !== connId ? takenText(client, no, holder) : "";
 }
 
-// Ein Kabel kommt aus dem Papierkorb zurück: trägt inzwischen ein anderes seine Nummer, kommt es ohne. Rückgabe Hinweis oder "".
-async function settle(client, customerId, row) {
-  if (!row.cable_no) return "";
-  await lockCounter(client, customerId);
-  if (!(await inUse(client, customerId)).has(P.cableNoKey(row.cable_no))) return "";
-  const text = `Kabelnummer ${row.cable_no} (hat inzwischen ein anderes Kabel)`;
-  row.cable_no = "";
-  return text;
+// Kabel kommen aus dem Papierkorb zurück: trägt inzwischen ein anderes die Nummer, kommt eines ohne. Rückgabe die Funktion dafür, je
+// Kabel aufzurufen (row wird geändert), Antwort Hinweis oder "". Gesperrt und gelesen wird einmal für alle.
+function settling(client, customerId) {
+  let used = null;
+  return async (row) => {
+    if (!row.cable_no) return "";
+    if (!used) {
+      await lockCounter(client, customerId);
+      used = await inUse(client, customerId);
+    }
+    const key = P.cableNoKey(row.cable_no);
+    if (!used.has(key)) {
+      used.set(key, row.id);
+      return "";
+    }
+    const text = `Kabelnummer ${row.cable_no} (hat inzwischen ein anderes Kabel)`;
+    row.cable_no = "";
+    return text;
+  };
 }
 
 // Kabel ohne Nummer nummerieren und den Zähler stellen. `order` = Kennungen in der Reihenfolge, in der gezählt wird
@@ -142,4 +153,4 @@ async function numberAll(client, customerId, { start, order, auto }) {
   return { numbered, next: counter };
 }
 
-module.exports = { numbering, changeProblem, settle, numberAll, inUse, inTrash };
+module.exports = { numbering, changeProblem, settling, numberAll, inUse, inTrash };

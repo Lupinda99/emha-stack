@@ -120,14 +120,14 @@ test("Stufenberechnung: Standardstufen 60/30/7, jede Stufe löst für sich aus, 
   assert.equal(state.log[2].stage_days, 7);
 });
 
-test("Stufenberechnung: mehrere gleichzeitig erreichte Stufen (Nachholen) landen in einer Mail", async () => {
+test("Stufenberechnung: mehrere gleichzeitig erreichte Stufen (Nachholen) sind eine Zeile in einer Mail, gemerkt werden alle", async () => {
   // Resttage -5 (überfällig) erreicht alle drei Standardstufen auf einmal.
   const { j, calls } = job({ items: [item({ date: "2026-09-23" })] });
   const r = await j.runOnce({ now: DAY1_MORNING });
   assert.equal(r.total, 3);
-  assert.match(calls[0].text, /Vorlauf 60 Tage/);
-  assert.match(calls[0].text, /Vorlauf 30 Tage/);
+  assert.equal(calls[0].text.match(/Vorlauf \d/g).length, 1, "dieselbe Frist steht nicht dreimal da");
   assert.match(calls[0].text, /Vorlauf 7 Tage/);
+  assert.match(calls[0].subject, /: 1 Frist erreicht /);
 });
 
 test("Stufenberechnung: Resttage 45 erreicht nur Stufe 60, nicht 30/7", async () => {

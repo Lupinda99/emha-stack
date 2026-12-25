@@ -28,6 +28,7 @@ const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
+const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
 const rackModel = require("./public/racks-model");
 const P = require("./public/racks-patch");
 
@@ -183,14 +184,15 @@ module.exports = function registerRackPatchRoutes(app, deps) {
   });
 
   // Ports dieses Kunden sperren und beschreiben (Gerät, Art, Patchfeld); Name wie am Gerät für Meldungen. Fremde Ports
-  // werden weder gesperrt noch geliefert (Review 3, K3). `lock: false` nur beschreiben.
+  // werden weder gesperrt noch geliefert (Review 3, K3). `lock: false` nur beschreiben. Erst sperren, dann lesen: was während des
+  // Wartens am Gerät geändert wurde (nur geplant, eingebaut), zählt schon.
   async function lockPorts(client, customerId, portIds, { lock = true } = {}) {
     const ids = [...new Set(portIds)].sort((a, b) => a - b);
     if (!ids.length) return new Map();
+    const OWN = `FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id`;
+    if (lock) await client.query(`SELECT p.id ${OWN} FOR UPDATE OF p`, [ids, customerId]);
     const { rows } = await client.query(
-      `SELECT p.id, p.kind, p.port_number, p.device_id, p.mark, p.mark_note, d.type, d.name AS device_name, d.library_model, d.planned, r.customer_id, r.id AS rack_id, r.name AS rack_name
-         FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
-        WHERE p.id = ANY($1::int[]) AND r.customer_id = $2 ORDER BY p.id${lock ? " FOR UPDATE OF p" : ""}`,
+      `SELECT p.id, p.kind, p.port_number, p.device_id, p.mark, p.mark_note, d.type, d.name AS device_name, d.library_model, d.planned, r.customer_id, r.id AS rack_id, r.name AS rack_name ${OWN}`,
       [ids, customerId]
     );
     const names = await cableLog.portNames(client, rows);
@@ -250,7 +252,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
 
   // Ein eben getrenntes Kabel zurückholen: das Original aus dem Papierkorb, wenn der Nachweis dieses Trennens gilt und der Eintrag noch
   // genau dieses Kabel zwischen diesen Anschlüssen ist. Holt es gerade jemand anders zurück (SKIP LOCKED), wird neu gesteckt. Rückgabe
-  // die Zeile oder null.
+  // { connection, notes } – notes: was dabei nicht wie vorher ist (die Nummer hat inzwischen ein anderes Kabel) – oder null.
   async function takeBack(client, customerId, o, actor, session) {
     const t = o.token ? readUndoToken(o.token) : null;
     if (!t || t.k !== "cut" || t.u !== actor || !session || t.s !== session || t.a !== o.a || t.b !== o.b) return null;
@@ -259,8 +261,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           AND NOT EXISTS (SELECT 1 FROM connections WHERE id = $3) FOR UPDATE SKIP LOCKED`, [t.t, customerId, t.c]
     );
     if (!bin.length) return null;
-    await trash.restoreFromTrash(client, t.t);
-    return (await client.query(`SELECT * FROM connections WHERE id = $1`, [t.c])).rows[0];
+    const { skipped } = await trash.restoreFromTrash(client, t.t);
+    return { connection: (await client.query(`SELECT * FROM connections WHERE id = $1`, [t.c])).rows[0], notes: skipped };
   }
 
   // Mehrere Schritte in einer Transaktion: alles oder nichts. Antwort { results, undo } – `undo` sind die Schritte, die
@@ -402,7 +404,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           }
           const keep = c.port_a_id === o.from ? c.port_b_id : c.port_a_id;
           const pt = portOf(o.to);
-          if (pt.planned && !c.planned) {
+          // Ein Rückgängig darf zurück an ein Gerät, das inzwischen nur noch geplant ist: das Kabel gilt dann wie dessen übrige als geplant.
+          if (pt.planned && !c.planned && !o.undoOk) {
             problems.push(`${at}„${pt.device_name}“ ist nur geplant, ein gestecktes Kabel lässt sich dorthin nicht umstecken. Bitte das Gerät erst als eingebaut abhaken.`);
             return;
           }
@@ -452,14 +455,15 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const e = o.end || { end_device_id: null, end_name: "", end_room: "" };
           const far = o.end ? cableLog.outsideEnd(e) : null;
           const kept = await redeem(o.a, o.b);
-          const conn = (await takeBack(client, customerId, o, actor, session)) || (await client.query(
+          const back = await takeBack(client, customerId, o, actor, session);
+          const conn = back ? back.connection : (await client.query(
             `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm, cable_color,
                                       end_device_id, end_name, end_room, cable_no, planned)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17 OR ${rackPlan.AT_PLANNED("$1", "$2")}) RETURNING *`,
             [o.a, o.b, o.vlan, o.cable_type, o.speed, o.note, actor, o.trunk, o.tagged_vlans, o.purpose, o.length_cm, o.cable_color, e.end_device_id, e.end_name, e.end_room,
               await numbers.take(o.no, { soft: !!o.token }), o.planned]
           )).rows[0];
-          results.push({ op: "connect", connection: conn });
+          results.push({ op: "connect", connection: conn, ...(back && back.notes.length ? { notes: back.notes } : {}) });
           undo.unshift({ op: "disconnect", id: conn.id, undo_token: undoToken("created", conn, actor, session), marks: kept.marks });
           audits.push({ entityName: pairName(o.a, o.b, far), action: conn.planned ? "planned" : "created", detail: detail(o.a, o.b, [cableLog.numberText(conn), label, kept.text].filter(Boolean).join(" · "), far) });
         } else if (o.op === "disconnect") {
@@ -471,6 +475,8 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const bin = await trash.moveToTrash(client, {
             table: "connections", id: c.id, customerId, actor, displayName: pairName(c.port_a_id, c.port_b_id, far),
           });
+          // Zwischen Lesen und Löschen hat es jemand im Verbindungsdialog getrennt.
+          if (!bin) throw new PatchError(404, "Verbindung nicht gefunden (inzwischen getrennt?). Bitte neu laden.");
           const fresh = !!o.undoOk;
           await reserveAgain(o, [c.port_a_id, c.port_b_id]);
           results.push({ op: "disconnect", id: c.id });
@@ -482,7 +488,9 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         } else {
           const c = o.conn;
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
-          const { rows } = await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2 RETURNING *`, [o.to, c.id]);
+          await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2`, [o.to, c.id]);
+          await rackPlan.followDevices(client, [c.id]);
+          const { rows } = await client.query(`SELECT * FROM connections WHERE id = $1`, [c.id]);
           results.push({ op: "move", connection: rows[0] });
           await reserveAgain(o, [o.from]);
           const kept = await redeem(o.to);
@@ -498,6 +506,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof PatchError) return res.status(err.status).json({ error: err.message, ...err.extra });
+      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -549,6 +558,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof PatchError) return res.status(err.status).json({ error: err.message });
+      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -720,6 +730,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         if (err.extra.needPermission) return requirePermission(req, res, err.extra.needPermission);
         return res.status(err.status).json({ error: err.message, ...err.extra });
       }
+      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();

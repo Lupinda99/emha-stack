@@ -187,6 +187,16 @@ test("Route: Parameter werden geprüft (customer, days), gültig kommt die Norma
   assert.equal(dflt.body.days, 90, "ohne days gilt 90");
 });
 
+test("Route: die Prüfung eines Schranks sieht der Kundenstamm, nicht der Monatsbericht an den Kunden (tickets)", async () => {
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  const check = { kind: "rackcheck", id: 4, fieldKey: "rack_check", typeId: null, customerId: 7, customer: "Musterbau GmbH", typeName: "Schrankprüfung", title: "Verteiler EG", field: "Prüfung vor Ort", date: "2026-10-03", daysLeft: 2, url: "/schrank/4" };
+  const mw = router({ collectAblauf: collectFrom([...rows(), check]) });
+  const kinds = async (app) => (await call(mw, { headers: kit.headers(app, "doku"), query: { customer: CENTRAL_A } })).body.items.map((i) => i.kind);
+  assert.ok((await kinds("customers")).includes("rackcheck"));
+  const report = await kinds("tickets");
+  assert.ok(!report.includes("rackcheck") && report.includes("license"));
+});
+
 test("Route: X-Console-Groups mit doku-no-secrets blendet Zugangsdaten aus, ohne Header bleiben sie (Systemaufruf)", async () => {
   const mw = router();
   const auth = require("@emha/stack-core/service-auth-testkit").headers("customers", "doku");

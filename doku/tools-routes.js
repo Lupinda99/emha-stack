@@ -245,7 +245,7 @@ function register(app, deps) {
     (SELECT count(*) FROM general_devices    x WHERE x.customer_id = c.id AND btrim(x.ip_adresse) <> '')::int AS devices_with_ip,
     -- Schrankgeräte ohne Doku-Datensatz: dieselbe Zählung wie „nur im Schrank“ in customer-tab-counts.js (Reifegrad zählt sie mit).
     (SELECT count(*) FROM devices d JOIN racks r ON r.id = d.rack_id
-      WHERE r.customer_id = c.id
+      WHERE r.customer_id = c.id AND NOT d.planned
         AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = c.id AND gd2.linked_device_id = d.id::text))::int AS rack_only_devices,
     (SELECT count(*) FROM it_users           x WHERE x.customer_id = c.id)::int                              AS users,
     (SELECT count(*) FROM licenses           x WHERE x.customer_id = c.id)::int                              AS licenses,

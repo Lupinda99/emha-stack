@@ -34,6 +34,7 @@
   // „36 stimmen, 2 Abweichungen, 12 nicht geprüft“
   // carried = Abweichungen aus der vorigen Prüfung, die diesmal niemand angesehen hat.
   function countText(n, carried = 0) {
+    if (!n.total && !carried) return "keine Anschlüsse eingetragen";
     const open = n.total - n.done;
     return [`${plural(n.ok, "Anschluss stimmt", "Anschlüsse stimmen")}`, n.issues ? plural(n.issues, "Abweichung", "Abweichungen") : `keine ${carried ? "neue " : ""}Abweichung`, carried ? `${carried} von früher noch offen` : "", open ? `${open} nicht geprüft` : ""].filter(Boolean).join(", ");
   }
@@ -90,7 +91,8 @@
 
   // Abstand der Prüfung vor Ort in Worten: für den Verlauf, die Auswahl und den Satz am Schrank.
   const intervalText = (months) => (!months ? "ohne Erinnerung" : months === 1 ? "jeden Monat" : `alle ${months} Monate`);
-  const germanDay = (iso) => String(iso || "").replace(/^(\d{4})-(\d{2})-(\d{2}).*$/, "$3.$2.$1");
+  // „2027-03-05“ → „5.3.2027“, wie toLocaleDateString in derselben Zeile.
+  const germanDay = (iso) => String(iso || "").replace(/^(\d{4})-0?(\d+)-0?(\d+).*$/, "$3.$2.$1");
 
   // Termin der nächsten Prüfung, wie ihn GET /api/racks/:id liefert ({ due, days_left, never }): überfällig oder noch Zeit, mit dem
   // Satz dazu. Überfällig steht mit Ausrufezeichen und Wort da, nie nur als Farbe.
@@ -103,8 +105,8 @@
     return { overdue: false, text: `nächste Prüfung ${germanDay(due.due)}`, day: germanDay(due.due) };
   }
 
-  // Häufige Antworten auf „Was ist anders?“, je nachdem, was die Doku sagt.
-  const suggestions = (busy) => (busy ? ["Hier steckt kein Kabel", "Kabel geht woanders hin", "Andere Farbe oder Länge"] : ["Hier steckt ein Kabel", "Anschluss ist beschädigt", "Beschriftung fehlt"]);
+  // Häufige Antworten auf „Was ist anders?“, je nachdem, was die Doku sagt (planned: dort ist ein Kabel nur geplant).
+  const suggestions = (busy, planned = false) => (planned ? ["Das geplante Kabel steckt schon", "Hier steckt ein anderes Kabel", "Anschluss ist beschädigt"] : busy ? ["Hier steckt kein Kabel", "Kabel geht woanders hin", "Andere Farbe oder Länge"] : ["Hier steckt ein Kabel", "Anschluss ist beschädigt", "Beschriftung fehlt"]);
 
   const api = { MAX_NOTE, INTERVAL_CHOICES, intervalText, germanDay, dueStatus, countResults, countText, expected, plugged, deviceProgress, portRows, issues, suggestions };
   if (NODE) module.exports = api;

@@ -78,7 +78,7 @@
       items.push({
         kind: "mounted", key: `m${d.id}`, id: d.id, name: d.name, type: d.type, position_u: d.position_u, library_model: d.library_model || null,
         category: lib ? lib.category : categoryOf(d.type, d.name), vendor: "",
-        sub: ["Steckt schon in diesem Schrank", TYPE_WORDS[d.type] || d.type, `HE ${d.position_u}`, d.free === 1 ? "1 freier Anschluss" : `${d.free} freie Anschlüsse`].join(" · "),
+        sub: [d.planned ? "In diesem Schrank geplant" : "Steckt schon in diesem Schrank", TYPE_WORDS[d.type] || d.type, `HE ${d.position_u}`, d.free === 1 ? "1 freier Anschluss" : `${d.free} freie Anschlüsse`].join(" · "),
       });
     }
     const adopted = new Set();

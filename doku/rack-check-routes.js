@@ -22,6 +22,7 @@ const cableLog = require("./lib/cable-log");
 const C = require("./public/racks-check");
 const checkDue = require("./lib/rack-check-due");
 const assets = require("./assets");
+const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
 
 const KEEP = 5; // abgeschlossene Prüfungen je Schrank, die aufgehoben werden
 const intOf = (v) => {
@@ -46,8 +47,9 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
       return out;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      if (!(err instanceof CheckError)) throw err;
-      res.status(err.status).json({ error: err.message });
+      if (isDeadlock(err)) res.status(409).json({ error: DEADLOCK_TEXT });
+      else if (err instanceof CheckError) res.status(err.status).json({ error: err.message });
+      else throw err;
       return null;
     } finally {
       client.release();
@@ -155,7 +157,8 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
       const { rows } = await client.query(`SELECT * FROM rack_checks WHERE id = $1 FOR UPDATE`, [intOf(req.params.id)]);
       if (!rows.length || rows[0].finished_at) throw new CheckError(409, "Diese Prüfung ist schon abgeschlossen oder verworfen. Bitte neu laden.");
       const count = C.countResults(rows[0].results, await portIdsOf(client, rows[0].rack_id));
-      if (!count.done) throw new CheckError(400, "Noch ist kein Anschluss geprüft.");
+      // Ein Schrank ohne eingetragene Anschlüsse lässt sich trotzdem prüfen (Geräte da, Platz richtig), sonst bliebe seine Frist für immer offen.
+      if (!count.done && count.total) throw new CheckError(400, "Noch ist kein Anschluss geprüft.");
       const { rows: before } = await client.query(`SELECT results FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1`, [rows[0].rack_id]);
       const still = Object.entries(before.length ? before[0].results : {}).filter(([portId, x]) => x.r === "abw" && !rows[0].results[portId]);
       const results = JSON.stringify({ ...Object.fromEntries(still), ...rows[0].results });

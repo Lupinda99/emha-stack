@@ -40,7 +40,7 @@ function openSwapChoose(device, rack, devices, ws) {
   const mounted = others
     .filter((d) => d.rack_id === undefined || d.rack_id === rack.id)
     .filter((d) => !window.dokuRackShelf.isShelf(d) && d.ports.length)
-    .map((d) => ({ id: d.id, name: d.name, type: d.type, position_u: d.position_u, library_model: d.library_model, free: d.ports.filter((p) => p.kind !== "power" && window.dokuRackPatch.isOpen(g, p.id)).length }));
+    .map((d) => ({ id: d.id, name: d.name, type: d.type, position_u: d.position_u, library_model: d.library_model, planned: window.dokuRackPatch.isPlanned(d), free: d.ports.filter((p) => p.kind !== "power" && window.dokuRackPatch.isOpen(g, p.id)).length }));
   openRackQuickAdd(rack, others, {
     positionU: device.position_u, side: M.sideOf(device), shelfId: device.shelf_id ?? null,
     swap: { device, mounted, onChoose: (target) => openSwapMap({ device, rack, devices, ws, target }) },
@@ -383,9 +383,12 @@ const rackByPerson = (user) => (rackPerson(user) === "du" ? "von dir" : `von ${r
 
 function drawSwapList(swap, drift, fresh) {
   const planned = swap.status === "geplant";
-  const total = swap.moves.length;
-  const done = swap.moves.filter((m) => m.done_at).length;
-  const list = [...swap.moves].sort((a, b) => (swapList.sort === "neu" ? (a.to ?? Infinity) - (b.to ?? Infinity) : 0)).filter((m) => !swapList.open || !m.done_at);
+  // Ein nur geplantes Kabel zieht in der Doku mit um, umzustecken gibt es daran nichts.
+  const steps = swap.moves.filter((m) => !m.planned);
+  const waiting = swap.moves.length - steps.length;
+  const total = steps.length;
+  const done = steps.filter((m) => m.done_at).length;
+  const list = [...steps].sort((a, b) => (swapList.sort === "neu" ? (a.to ?? Infinity) - (b.to ?? Infinity) : 0)).filter((m) => !swapList.open || !m.done_at);
   const seg = (key, value, label) => `<button type="button" class="seg-btn${swapList[key] === value ? " is-active" : ""}" aria-pressed="${swapList[key] === value}" data-swap-${key}="${value}">${label}</button>`;
   const changed = drift && [drift.added, drift.changed, drift.noted, drift.removed].some((x) => x.length);
   setHeaderPath([swap.customer_name, `#/kunden/${swap.customer_id}`], swap.rack_name);
@@ -415,6 +418,7 @@ function drawSwapList(swap, drift, fresh) {
         </div>
       </div>
       ${total ? list.length ? `<ul class="patch-m-list">${list.map(swapStepHtml).join("")}</ul>` : `<p class="muted">Alles umgesteckt.</p>` : `<p class="muted">An diesem Gerät steckte nichts.</p>`}
+      ${waiting ? `<p class="muted">Dazu ${waiting === 1 ? "ein geplantes Kabel, es zieht" : `${waiting} geplante Kabel, sie ziehen`} mit um und ${waiting === 1 ? "steht" : "stehen"} in der <a href="${rackPlanHref(swap.rack_id)}">Planliste</a>.</p>` : ""}
     </section>
     ${planned && meState.canWrite ? `<p class="no-print"><button type="button" class="btn btn-ghost" id="swl-discard">Vorbereitung verwerfen</button></p>` : ""}`;
 
