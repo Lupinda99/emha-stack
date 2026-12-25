@@ -313,7 +313,7 @@ function rackMiniHtml(r) {
   const U = 3, W = 46, height = (Number(r.height_u) || 0) * U + 4;
   const isRear = (s) => s.side === "rear";
   const bars = (r.slots || []).filter((s) => s.u > 0 && s.h > 0).sort((a, b) => isRear(b) - isRear(a)).map((s) =>
-    `<rect class="${RACK_MINI_TYPES.has(s.type) ? `t-${s.type}` : "t-other"}${isRear(s) ? " is-rear" : ""}" x="4" y="${2 + (s.u - 1) * U}" width="${W - 8}" height="${s.h * U - 0.7}" rx="0.5"/>`).join("");
+    `<rect class="${RACK_MINI_TYPES.has(s.type) ? `t-${s.type}` : "t-other"}${isRear(s) ? " is-rear" : ""}${s.planned ? " is-planned" : ""}" x="4" y="${2 + (s.u - 1) * U}" width="${W - 8}" height="${s.h * U - 0.7}" rx="0.5"/>`).join("");
   return `<svg class="rack-mini" viewBox="0 0 ${W} ${height}" width="${W}" height="${Math.round(height * 0.9)}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="rack-mini-frame" x="0.75" y="0.75" width="${W - 1.5}" height="${height - 1.5}" rx="1.5"/>${bars}</svg>`;
 }
 
@@ -400,7 +400,7 @@ async function renderRacksSection(container, customerId) {
           <span class="rack-card-text">
             <span class="name">${escapeHtml(r.name)}</span>
             <span class="meta">${r.used_u} von ${r.height_u} HE belegt</span>
-            <span class="meta">${r.device_count} ${r.device_count === 1 ? "Gerät" : "Geräte"}</span>
+            <span class="meta">${r.device_count} ${r.device_count === 1 ? "Gerät" : "Geräte"}${r.planned_count ? `, ${r.planned_count} geplant` : ""}</span>
             ${room ? `<span class="meta">${escapeHtml(room.row_names[r.room_row - 1] || "")}, Platz ${r.room_pos}</span>` : ""}
           </span>
         </a>`

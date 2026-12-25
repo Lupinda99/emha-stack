@@ -115,6 +115,7 @@ function drawRoomView(data) {
   const t = metrics.total;
   const between = new Set(RR.betweenRows(racks, connections).map((b) => b.id));
   const in3d = roomViewSide === "3d";
+  rackSide.tight = false; // die Fläche des Raums zoomt, sie braucht keinen festen Platz
   const ws = {
     units: rows.flatMap((row) => row.racks).map((r) => ({ rack: { ...r, customer_id: room.customer_id }, devices: r.devices, side: roomViewSide === "rear" ? "rear" : "front" })),
     devices: racks.flatMap((r) => r.devices), connections, customerId: room.customer_id,
@@ -139,7 +140,7 @@ function drawRoomView(data) {
   const facts = [
     room.location_name ? `Standort ${escapeHtml(room.location_name)}` : "",
     `${n(racks.length, "Schrank", "Schränke")} in ${n(rows.length, "Reihe", "Reihen")}`,
-    `${t.usedU} von ${t.heightU} HE belegt`,
+    `${t.usedU} von ${t.heightU} HE belegt${t.plannedU ? `, ${t.plannedU} geplant` : ""}`,
     `${t.powerW.toLocaleString("de-DE")} W${t.withoutPower ? ` <span class="muted">(${n(t.withoutPower, "Gerät", "Geräte")} ohne Angabe)</span>` : ""}`,
   ].filter(Boolean);
   const max = window.dokuRackCanvas.MAX_SIDE_BY_SIDE;
@@ -152,16 +153,17 @@ function drawRoomView(data) {
       crumbs: [["Kunden", "#/kunden"], [room.customer_name, `#/kunden/${room.customer_id}`], ["Schränke", `#/kunden/${room.customer_id}/it-doku?tab=racks`], room.name],
       title: room.name,
       lineHtml: placeStarHtml("room", room.id),
-      statusHtml: facts.map((f) => `<span>${f}</span>`).join(""),
+      statusHtml: facts.map((f) => `<span>${f}</span>`).join("") + (racks.length ? rackPlanStatusHtml(racks.map((r) => r.id)) : ""),
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
-          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "room-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "room-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "room-bulk-btn" }, { label: "Kabel nummerieren …", id: "room-numbers-btn" }] : []),
           { label: "Patchliste des Raums …", id: "room-patchlist-btn" },
           { label: "Dosenliste des Kunden …", id: "room-outlets-btn" },
           { group: "Drucken" },
           { label: "Raumblatt (Reihen vorn, Kabel zwischen Schränken)", id: "room-sheet-btn" },
-          { label: "Kabel-Beschriftung", id: "room-cablelabels-btn" },
+          { label: "Kabel-Beschriftung (Papier)", id: "room-cablelabels-btn" },
+          ...(racks.length && rackLabelsHref("kabel", racks.map((r) => r.id)) ? [{ label: "Etiketten: Kabel, Dosen, Patchfelder …", href: rackLabelsHref("kabel", racks.map((r) => r.id)) }] : []),
           { group: "Raum" },
           { label: "Änderungsverlauf", href: `#/verlauf/${room.customer_id}` },
           ...(meState.canWrite ? [{ label: "Raum bearbeiten", id: "room-edit-btn" }, { label: "Vorhandenen Schrank hineinstellen …", id: "room-add-existing-btn" }] : []),
@@ -175,7 +177,7 @@ function drawRoomView(data) {
     <div class="rack-bars no-print">
       <div class="rack-toolbar">
         <div class="segmented" role="group" aria-label="Ansicht des Raums">${sideBtn("front", "Vorn")}${sideBtn("rear", "Hinten")}${sideBtn("3d", "3D")}</div>
-        ${in3d ? "" : rackCableLegendHtml(connections.filter((c) => between.has(c.id)))}
+        ${in3d ? "" : rackCableLegendHtml(connections.filter((c) => between.has(c.id))) + rackPlannedChipHtml(connections.filter((c) => between.has(c.id)))}
         <div class="rack-toolbar-end">${rackSideToggleHtml()}</div>
       </div>
       <div data-rack-path>${patchPathBarHtml()}</div>
@@ -207,7 +209,7 @@ function roomRackTableHtml(rows, metrics) {
       return `<tr>
         <td><a href="#/schrank/${r.id}">${escapeHtml(r.name)}</a></td>
         <td>${escapeHtml(row.name)}, Platz ${r.room_pos}</td>
-        <td class="num">${m.usedU} / ${m.heightU}</td>
+        <td class="num">${m.usedU} / ${m.heightU}${m.plannedU ? ` <span class="muted">(+${m.plannedU} geplant)</span>` : ""}</td>
         <td class="num">${m.freeU}</td>
         <td class="num">${m.devices}</td>
         <td class="num">${m.powerW.toLocaleString("de-DE")} W${m.withoutPower ? ` <span class="muted" title="${m.withoutPower} ohne Leistungsangabe">(+${m.withoutPower} ohne Angabe)</span>` : ""}</td>
@@ -268,7 +270,7 @@ function rrRacksSvg(dr, side, { drag, linked }) {
           // Geräte mit Buchsen: der Name läge über den Anschlüssen — er steht im Tooltip.
           const label = !panel && !b.shelf && b.own && b.h >= fontPx + 2 && !withPorts.has(d.id) ? `<text class="rr-dev-name" x="${b.x + 4}" y="${b.y + b.h / 2}">${escapeHtml(roomFitName(d.name, b.w - 8, fontPx))}</text>` : "";
           const where = b.desk ? `auf Fachboden${shelfOf.get(d.shelf_id) ? ` „${shelfOf.get(d.shelf_id)}“` : ""}` : `HE ${d.position_u}${d.height_u > 1 ? `–${d.position_u + d.height_u - 1}` : ""}, ${M.SIDE_LABELS[M.sideOf(d)]}`;
-          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${linked.has(d.id) ? " is-linked" : ""}" data-device-id="${d.id}" style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
+          return `<g class="rr-dev${b.own ? "" : " is-other"}${b.shelf ? " is-shelf" : ""}${linked.has(d.id) ? " is-linked" : ""}${d.planned ? " is-planned" : ""}" data-device-id="${d.id}" style="--rr-type: var(--type-${escapeHtml(d.type)})"><title>${escapeHtml(d.name)} (${escapeHtml(where)}${d.planned ? ", nur geplant" : ""})</title><rect class="rr-dev-box" x="${b.x}" y="${b.y}" width="${b.w}" height="${Math.max(1, b.h)}" rx="1"/>${panel}${label}</g>`;
         })
         .join("") + shelfNames;
       // Geräte ohne Herstellerzeichnung (z. B. generische Patchfelder): Buchsen und Nummern wie in der Schrankansicht.
@@ -299,7 +301,7 @@ function rrSocketSvg(p) {
   const w = Math.max(2.5, p.w);
   const h = Math.max(2.5, p.h);
   const used = patchUi.graph && patchUi.graph.connByPort.get(p.portId);
-  return `<rect class="rr-socket${used ? " is-used" : ""}" x="${Math.round((p.x - w / 2) * 10) / 10}" y="${Math.round((p.y - h / 2) * 10) / 10}" width="${w}" height="${h}" rx="0.8"/>`;
+  return `<rect class="rr-socket${used ? (used.planned ? " is-planned" : " is-used") : ""}" x="${Math.round((p.x - w / 2) * 10) / 10}" y="${Math.round((p.y - h / 2) * 10) / 10}" width="${w}" height="${h}" rx="0.8"/>`;
 }
 
 // Portnummer in der Buchse (nur Netzwerkanschlüsse mit Nummer), so groß, wie sie hineinpasst.
@@ -309,7 +311,7 @@ function rrPortNrSvg(p) {
   const size = Math.round(Math.min(p.h * 0.72, (p.w * 0.95) / (t.length * 0.62)) * 100) / 100;
   if (!(size > 0)) return "";
   const used = patchUi.graph && patchUi.graph.connByPort.get(p.portId);
-  return `<text class="rr-port-nr${used ? " is-used" : ""}" x="${p.x}" y="${p.y}" font-size="${size}">${t}</text>`;
+  return `<text class="rr-port-nr${used && !used.planned ? " is-used" : ""}" x="${p.x}" y="${p.y}" font-size="${size}">${t}</text>`;
 }
 
 function roomRowHtml(row, data) {
@@ -318,7 +320,8 @@ function roomRowHtml(row, data) {
   const side = roomViewSide === "rear" ? "rear" : "front";
   // Eingezeichnet: das gewählte Kabel, ein gezeigter Weg und die Zwecke, deren Schalter an ist (Vorgabe: keine).
   const way = new Set(patchPathFor(patchUi.pathPortId)?.path.connIds);
-  const conns = data.connections.filter((c) => c.id === rackSelectedCableId || way.has(c.id) || rackShownPurposes.has(M.effectivePurpose(c)));
+  const conns = data.connections.filter((c) => c.id === rackSelectedCableId || way.has(c.id) || rackCableShown(c));
+  const planned = new Set(conns.filter((c) => c.planned).map((c) => c.id));
   const sel = data.connections.find((c) => c.id === rackSelectedCableId);
   const linked = new Set(sel ? row.racks.flatMap((r) => r.devices).filter((d) => d.ports.some((p) => p.id === sel.port_a_id || p.id === sel.port_b_id)).map((d) => d.id) : []);
   // Mit Griff (Schreibrecht): über dem Schranknamen Platz für den Griff lassen, damit er weder Namen noch Geräte verdeckt.
@@ -328,7 +331,7 @@ function roomRowHtml(row, data) {
     .map((k) => {
       const dash = M.PURPOSE_DASH[k.purpose];
       const title = k.stub ? `${M.PURPOSE_LABELS[k.purpose]}: nach ${k.text || "außerhalb dieser Reihe"}` : `${M.PURPOSE_LABELS[k.purpose]}: Kabel zwischen Schränken`;
-      return `<g class="rack-cable ${window.dokuRackCables.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(title)}</title>
+      return `<g class="rack-cable ${window.dokuRackCables.purposeClass(k.purpose)}${rackSelectedCableId === k.id ? " is-selected" : ""}${planned.has(k.id) ? " is-planned" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(`${planned.has(k.id) ? "Geplant, " : ""}${title}`)}</title>
         <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>
         <path class="rack-cable-hit" d="${k.hit}"/>
         ${k.ends.map((e) => `<circle class="rack-cable-end" cx="${e.x}" cy="${e.y}" r="2.5"/>`).join("")}
@@ -427,6 +430,7 @@ function wireRoomView(data, ws) {
   patchHighlightPath(view);
   document.getElementById("room-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ctx));
   document.getElementById("room-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ctx));
+  document.getElementById("room-numbers-btn")?.addEventListener("click", () => openCableNumbersDialog(ctx));
   document.getElementById("room-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ctx.rackIds, title: room.name }));
   document.getElementById("room-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: ctx.rackIds, title: room.name }));
   document.getElementById("room-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(room.customer_id, room.customer_name, ctx));

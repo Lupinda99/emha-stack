@@ -8,7 +8,8 @@
 // ein Router oder die Firewall aus, bleibt das Netz dahinter stehen, nur eben ohne Internet. Ist kein Router verkabelt, gilt
 // das am besten verbundene übrige Gerät als Mitte. Kabel für Management, HA und Storage zählen nur für Geräte, die gar kein
 // anderes haben: über die Fernwartungskarte läuft kein Server weiter. USB-, Konsolen- und serielle Kabel sind kein Netz.
-// Gezählt wird nur, was in der Doku steht. Anschlüsse und Stromquellen, die nur als Text angegeben sind, stehen eigens dabei.
+// Gezählt wird nur, was in der Doku steht und eingebaut ist; Geplantes zählt nicht. Anschlüsse und Stromquellen, die nur als Text
+// angegeben sind, stehen eigens dabei.
 "use strict";
 
 (function (root) {
@@ -159,7 +160,8 @@
   //   named = wie viele Geräte dieses als Stromquelle nennen),
   //   inventory: [Inventar-ids der betroffenen Geräte], none (nach der Doku hängt gar nichts daran) }.
   // Zeile = { id, name, type, rackId, rack, via } – via nennt den Anschluss am ausgefallenen Gerät bzw. das Gerät dazwischen.
-  function impactOf(g, deviceId) {
+  function impactOf(all, deviceId) {
+    const g = P.installed(all);
     const self = g.devices.get(deviceId);
     if (!self) return null;
     const { edges, leaves } = network(g);

@@ -186,14 +186,15 @@
       const own = (connections || []).filter((c) => portIds.has(c.port_a_id) || portIds.has(c.port_b_id));
       const power = M.powerSummary(r.devices || [], own);
       const used = usedUnits(r.devices);
-      return { id: r.id, name: r.name, heightU: r.height_u, usedU: used, freeU: Math.max(0, r.height_u - used), devices: (r.devices || []).length, powerW: power.totalW, withoutPower: power.withoutPower };
+      const planned = M.plannedUnits(r.devices); // vergeben, aber noch nicht belegt
+      return { id: r.id, name: r.name, heightU: r.height_u, usedU: used, plannedU: planned, freeU: Math.max(0, r.height_u - used - planned), devices: (r.devices || []).filter((d) => !d.planned).length, powerW: power.totalW, withoutPower: power.withoutPower };
     });
     const sum = (k) => per.reduce((n, x) => n + x[k], 0);
     const cls = classify(racks, connections);
     return {
       racks: per,
       total: {
-        racks: per.length, heightU: sum("heightU"), usedU: sum("usedU"), freeU: sum("freeU"), devices: sum("devices"),
+        racks: per.length, heightU: sum("heightU"), usedU: sum("usedU"), plannedU: sum("plannedU"), freeU: sum("freeU"), devices: sum("devices"),
         powerW: sum("powerW"), withoutPower: sum("withoutPower"), cablesBetween: cls.between.length, cablesOut: cls.outside.length,
       },
     };
@@ -220,7 +221,7 @@
         if (before(to, from)) [from, to] = [to, from];
         const purpose = M.effectivePurpose(conn);
         return {
-          id: conn.id, purpose, purposeLabel: M.PURPOSE_LABELS[purpose], mark: M.PURPOSE_MARKS[purpose], from, to,
+          id: conn.id, no: conn.cable_no || "", planned: conn.planned === true, purpose, purposeLabel: M.PURPOSE_LABELS[purpose], mark: M.PURPOSE_MARKS[purpose], from, to,
           length: Number.isInteger(conn.length_cm) ? (conn.length_cm < 100 ? `${conn.length_cm} cm` : `${String(conn.length_cm / 100).replace(".", ",")} m`) : "",
           cableType: conn.cable_type || "", note: conn.note || "",
         };

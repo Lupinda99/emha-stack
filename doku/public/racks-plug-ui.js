@@ -154,10 +154,11 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
       return;
     }
     closeDialog();
-    if (patchUi.on) patchUi.status = `Gesteckt: ${way}. Strg+Z nimmt es zurück.`;
+    const done = `${patchDoneWord(res.results[0].connection)}: ${way}`;
+    if (patchUi.on) patchUi.status = `${done}. Strg+Z nimmt es zurück.`;
     await ctx.reload();
     if (!patchUi.on) {
-      stackDialog.notice(`Gesteckt: ${way}`);
+      stackDialog.notice(done);
       if (view.querySelector("#rack-side")) rackSelectCable(res.results[0].connection.id, { scroll: true });
     }
   });

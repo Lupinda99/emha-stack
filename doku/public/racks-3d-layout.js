@@ -842,8 +842,11 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     }
     const center = pt((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
     const focus = occupiedBounds(frame, boxes, { min, max });
+    // In einem Anschluss mit geplantem Kabel steckt noch nichts.
+    const planned = new Set((connections || []).filter((c) => c.planned).map((c) => c.id));
     const connectedPorts = new Map();
     for (const k of cables) {
+      if (planned.has(k.id)) continue;
       connectedPorts.set(k.portA, k.purpose);
       if (k.portB !== null) connectedPorts.set(k.portB, k.purpose);
     }
@@ -980,7 +983,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     for (const d of devices) {
       const b = boxOf.get(d.id);
       if (!b || b.desk) continue;
-      const lines = (onShelf.get(d.id) || [d]).map((x) => ST.shortName(x.name));
+      const lines = (onShelf.get(d.id) || [d]).map((x) => `${x.planned ? "geplant: " : ""}${ST.shortName(x.name)}`);
       const height = b.heightU * UNIT_MM;
       const max = Math.max(1, Math.floor(height / 21));
       out.push({
@@ -1013,6 +1016,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
   function deviceSummary(device, box, typeLabels) {
     const sideWord = M.SIDE_LABELS[box.side];
     const parts = [
+      ...(device.planned ? ["nur geplant"] : []),
       (typeLabels && typeLabels[device.type]) || device.type,
       hePart(box),
       sideWord,
@@ -1031,13 +1035,13 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
       .map((d) => ({ d, box: boxOf.get(d.id) }))
       .filter((x) => x.box)
       .sort((x, y) => x.box.positionU - y.box.positionU || (x.box.side === "front" ? -1 : 1))
-      .map(({ d, box }) => ({ id: d.id, name: d.name, meta: `${hePart(box)} · ${M.SIDE_LABELS[box.side]}`, summary: deviceSummary(d, box, typeLabels) }));
+      .map(({ d, box }) => ({ id: d.id, name: d.name, meta: `${d.planned ? "geplant · " : ""}${hePart(box)} · ${M.SIDE_LABELS[box.side]}`, summary: deviceSummary(d, box, typeLabels) }));
   }
 
   function cableSummary(row) {
     if (!row) return "";
     const length = row.length ? ` · ${row.length}` : "";
-    return `${row.purposeLabel}: ${row.from.text} → ${row.to.text}${length}`;
+    return `${row.no ? `Kabel ${row.no}, ` : ""}${row.planned ? "geplant, " : ""}${row.purposeLabel}: ${row.from.text} → ${row.to.text}${length}`;
   }
 
   const api = {

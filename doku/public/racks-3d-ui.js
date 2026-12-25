@@ -76,7 +76,7 @@ function rack3dCableListHtml(devices, connections) {
     .map(
       (r) => `<button type="button" class="rack-cable-row" data-rack3d-cable="${r.id}" aria-pressed="false" aria-label="${escapeHtml(window.dokuRack3dLayout.cableSummary(r))}">
         <span class="rack-cable-badge ${window.dokuRackCables.purposeClass(r.purpose)}" title="${escapeHtml(r.purposeLabel)}">${M.PURPOSE_MARKS[r.purpose]}</span>
-        <span class="rack-cable-ends">${escapeHtml(r.from.text)} → ${escapeHtml(r.to.text)}${r.length ? ` <span class="muted">· ${escapeHtml(r.length)}</span>` : ""}</span>
+        <span class="rack-cable-ends">${rackPlanTagHtml(r.planned)} ${r.no ? `<b>Nr. ${escapeHtml(r.no)}</b> ` : ""}${escapeHtml(r.from.text)} → ${escapeHtml(r.to.text)}${r.length ? ` <span class="muted">· ${escapeHtml(r.length)}</span>` : ""}</span>
       </button>`
     )
     .join("")}</div>`;
@@ -134,7 +134,7 @@ function rack3dInfoHtml(sel, rack, devices, connections) {
   const row = window.dokuRackCables.cableRows(devices, connections, rackPeerFor).find((r) => r.id === sel.id);
   if (!row) return "";
   return `<div class="rack-3d-info-text"><span class="rack-cable-badge ${window.dokuRackCables.purposeClass(row.purpose)}" title="${escapeHtml(row.purposeLabel)}">${M.PURPOSE_MARKS[row.purpose]}</span>
-      <strong>${escapeHtml(row.purposeLabel)}</strong> <span class="muted">${escapeHtml(row.from.text)} → ${escapeHtml(row.to.text)}${row.length ? ` · ${escapeHtml(row.length)}` : ""}${row.cableType ? ` · ${escapeHtml(row.cableType)}` : ""}${row.vlan ? ` · ${escapeHtml(row.vlan)}` : ""}</span></div>
+      <strong>${escapeHtml([row.no ? `Kabel ${row.no}` : "", row.purposeLabel].filter(Boolean).join(", "))}</strong> ${rackPlanTagHtml(row.planned)} <span class="muted">${escapeHtml(row.from.text)} → ${escapeHtml(row.to.text)}${row.length ? ` · ${escapeHtml(row.length)}` : ""}${row.cableType ? ` · ${escapeHtml(row.cableType)}` : ""}${row.vlan ? ` · ${escapeHtml(row.vlan)}` : ""}</span></div>
       <div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-rack3d-act="to2d">In 2D öffnen</button>
       <button type="button" class="btn btn-ghost btn-sm" data-rack3d-act="open">Verbindung ansehen</button>
       <button type="button" class="btn btn-ghost btn-sm" data-rack3d-act="clear">Auswahl aufheben</button></div>`;

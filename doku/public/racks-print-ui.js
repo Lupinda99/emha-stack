@@ -31,13 +31,13 @@ function rackSheetElevationHtml(rack, allDevices, side) {
   const boxes = ordered
     .map((d) => {
       const isOwn = M.sideOf(d) === side;
-      const facts = [TYPE_LABELS[d.type] || d.type, Number.isInteger(d.power_w) ? `${d.power_w} W` : ""].filter(Boolean).join(" · ");
+      const facts = [d.planned ? "geplant" : "", TYPE_LABELS[d.type] || d.type, Number.isInteger(d.power_w) ? `${d.power_w} W` : ""].filter(Boolean).join(" · ");
       const desks = desksOf.get(d.id) || [];
       const deskText = desks.length
         ? `<span class="rs-desks">darauf: ${desks.map((x) => `${escapeHtml(x.name)} (${Math.round(x.shelf_x_mm || 0)} mm)`).join(", ")}</span>`
         : "";
       // Der Name steht in einer Zeile und endet bei Platzmangel mit „…“ (bei mehreren HE in zwei); der volle Name steht in der Geräteliste.
-      return `<div class="rs-dev${isOwn ? "" : " is-other"}${d.height_u > 1 ? " is-tall" : ""}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
+      return `<div class="rs-dev${isOwn ? "" : " is-other"}${d.height_u > 1 ? " is-tall" : ""}${d.planned ? " is-planned" : ""}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
         <span class="rs-name"><strong>${escapeHtml(d.name)}</strong></span> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>${deskText}
         ${isOwn ? rackSheetPanelHtml(d, side) : ""}
       </div>`;
@@ -63,7 +63,7 @@ function rackSheetDevicesHtml(devices) {
         .map((d) => {
           const shelf = SH.isDesk(d) ? onShelf(d) : null;
           const he = shelf ? `auf „${escapeHtml(shelf.name)}“` : d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u);
-          return `<tr><td>${he}</td><td>${M.SIDE_LABELS[M.sideOf(shelf || d)]}</td><td>${escapeHtml(d.name)}</td><td>${escapeHtml(TYPE_LABELS[d.type] || d.type)}</td><td>${Number.isInteger(d.power_w) ? `${d.power_w} W` : ""}</td></tr>`;
+          return `<tr><td>${he}</td><td>${M.SIDE_LABELS[M.sideOf(shelf || d)]}</td><td>${escapeHtml(d.name)}${d.planned ? ` (nur geplant${d.plan_note ? `: ${escapeHtml(d.plan_note)}` : ""})` : ""}</td><td>${escapeHtml(TYPE_LABELS[d.type] || d.type)}</td><td>${Number.isInteger(d.power_w) ? `${d.power_w} W` : ""}</td></tr>`;
         })
         .join("")}</tbody>
     </table>`;
@@ -71,7 +71,8 @@ function rackSheetDevicesHtml(devices) {
 
 function rackSheetHtml(rack, devices, connections) {
   const C = window.dokuRackCables;
-  const rows = C.cableRows(devices, connections, typeof rackPeerFor === "function" ? rackPeerFor : null);
+  const rows = C.inNumberOrder(C.cableRows(devices, connections, typeof rackPeerFor === "function" ? rackPeerFor : null), (r) => r.no);
+  const numbered = rows.some((r) => r.no);
   const today = new Date().toLocaleDateString("de-DE");
   const facts = [`${rack.height_u} HE`, rack.depth_mm ? `${rack.depth_mm} mm tief` : "", `Stand ${today}${rackCheckedText()}`].filter(Boolean).join(" · ");
   return `<div class="rack-sheet">
@@ -87,15 +88,16 @@ function rackSheetHtml(rack, devices, connections) {
     ${
       rows.length
         ? `<table class="data-table rs-cables">
-        <thead><tr><th>Von</th><th>Port</th><th>Nach</th><th>Port</th><th>Zweck</th><th>Typ</th><th>Länge</th><th>VLAN</th></tr></thead>
+        <thead><tr>${numbered ? "<th>Nr.</th>" : ""}<th>Von</th><th>Port</th><th>Nach</th><th>Port</th><th>Zweck</th><th>Typ</th><th>Länge</th><th>VLAN</th></tr></thead>
         <tbody>${rows
           .map(
             (r) => `<tr>
+            ${numbered ? `<td>${escapeHtml(r.no)}</td>` : ""}
             <td>${escapeHtml(r.from.device)}${r.from.side === "rear" ? " (hinten)" : ""}</td>
             <td>${escapeHtml(r.from.port)}</td>
             <td>${escapeHtml(r.to.device)}${r.to.side === "rear" ? " (hinten)" : ""}</td>
             <td>${escapeHtml(r.to.port)}</td>
-            <td>${r.mark} · ${escapeHtml(r.purposeLabel)}</td>
+            <td>${r.mark} · ${escapeHtml(r.purposeLabel)}${r.planned ? ", geplant" : ""}</td>
             <td>${escapeHtml([r.cableType, r.speed].filter(Boolean).join(", "))}</td>
             <td>${escapeHtml(r.length)}</td>
             <td>${escapeHtml(r.vlan)}</td>

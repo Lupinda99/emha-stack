@@ -58,6 +58,13 @@ function freePortsByDevice(devices, connections) {
     .filter((entry) => entry.device.ports.length > 0);
 }
 
+// „frei: 15 am Patchfeld, 11 am Switch“ im Seitenkopf; ein Klick zeigt, welche. Leer ohne Patchfeld und Switch.
+function rackOpenPortsHtml(rackId) {
+  const P = window.dokuRackPatch;
+  const text = patchUi.graph ? P.openCountsText(P.openCounts(patchUi.graph, [rackId])) : "";
+  return text ? `<span>frei: <button type="button" class="btn btn-ghost btn-sm" id="rack-open-ports" title="Welche Anschlüsse sind frei?">${text}</button></span>` : "";
+}
+
 function openFreePortDialog(devices, connections) {
   const entries = freePortsByDevice(devices, connections);
   openDialog(`
@@ -385,6 +392,7 @@ function rackShowIn2d(sel, rack, devices, connections, templates) {
     device = devices.find((d) => d.ports.some((p) => p.id === local)) || null;
     port = device ? device.ports.find((p) => p.id === local) : null;
     rackSelectedCableId = sel.id;
+    rackSelectedAtPort = false;
   }
   if (!device) return;
   rackView3d = false;
@@ -419,6 +427,7 @@ function findPort(devices, portId) {
 // Rückrufe einer Arbeitsfläche. reload = Daten neu holen (die Seite bleibt, wo sie war), render = mit denselben Daten ganz
 // neu zeichnen, hash(on) = Adresse mit bzw. ohne Patch-Modus.
 function rackWorkCtx(ws, { reload, render, hash }) {
+  rackSide.tight = rackSideTight(ws.units.length > 1);
   const ctx = {
     rackIds: ws.units.map((x) => x.rack.id),
     reload: whileHere(reload),
@@ -430,6 +439,7 @@ function rackWorkCtx(ws, { reload, render, hash }) {
       else {
         patchUi.pending = null;
         patchUi.moving = null;
+        patchUi.plan = false;
       }
       patchUi.status = "";
       patchUi.filterFree = false;
@@ -505,7 +515,7 @@ function rackBarsHtml(ws, { left, in3d = false }) {
     <div class="rack-toolbar">
       ${left}
       ${rackCableLegendHtml(ws.connections)}
-      ${in3d ? "" : `${vlan}
+      ${in3d ? "" : `${vlan}${rackPlannedChipHtml(ws.connections)}
       <div class="rack-toolbar-end">${rackZoomToolsHtml(ws.units.length > 1)}${rackCheck.on ? "" : rackSideToggleHtml()}</div>`}
     </div>
     ${in3d ? "" : `<div data-rack-strip>${rackStripHtml(ws)}</div>`}
@@ -612,6 +622,7 @@ function rackDeviceMenuItems(m, device, ws) {
     const hiddenPorts = g.ports.filter((p) => ids.has(p.id));
     if (hiddenPorts.length) items.push({ label: `Anschlüsse von „${g.name}“ (${M.SIDE_LABELS[M.sideOf(g)]} eingebaut) …`, onClick: () => openCoveredPortsDialog(g, hiddenPorts, ws.connections, ws.ctx) });
   }
+  items.push(...rackPlanMenuItems(device, ws.ctx));
   if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
   if (meState.canWrite && window.dokuRackShelf.isDesk(device)) {
     items.push({ label: "Auf Fachboden umstellen …", onClick: () => openDeskMoveDialog(device, rack, devices) });
@@ -620,7 +631,7 @@ function rackDeviceMenuItems(m, device, ws) {
     items.push({ label: "Tischgerät auf diesen Boden stellen …", onClick: () => openRackQuickAdd(rack, devices, { shelfId: device.id, side: m.side, onDone: rackReload }) });
   }
   items.push(...rackSwapMenuItems(device, rack, devices, ws));
-  if (device.ports.length > 0) items.push({ label: "Was hängt daran? …", onClick: () => openRackImpactDialog(device.id, ws.ctx) });
+  if (device.ports.length > 0 && !device.planned) items.push({ label: "Was hängt daran? …", onClick: () => openRackImpactDialog(device.id, ws.ctx) });
   if (device.ports.length > 0) items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
   if (meState.canWrite && device.type === "patchpanel" && device.ports.length > 0) {
     items.push({ label: "Dosen und Rückseite …", onClick: () => openPatchOutletDialog(device.id, ws.ctx) });
@@ -691,6 +702,7 @@ function renderRackView(rack, devices, connections, templates) {
   if (checking && patchMobileNarrow()) return renderRackCheckMobile(ws, { crumbs, title: rack.name });
   // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt (gemeinsame Zählung, racks-model.js).
   const usedU = RM.usedUnits(devices);
+  const plannedU = RM.plannedUnits(devices);
   const patching = patchUi.on && !rackView3d;
 
   view.innerHTML = `
@@ -702,18 +714,21 @@ function renderRackView(rack, devices, connections, templates) {
       lineHtml: placeStarHtml("rack", rack.id),
       statusHtml: checking
         ? "<span>Prüfung vor Ort: Anschluss anklicken oder rechts antippen, was mit der Doku übereinstimmt und was abweicht.</span>"
-        : `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackCheckStatusHtml()}${rackNeighboursHtml(rack, rackRoomContext)}`,
+        : `<span>${usedU} von ${rack.height_u} HE belegt${plannedU ? `, ${plannedU} geplant` : ""}</span>${rackOpenPortsHtml(rack.id)}${rackPlanStatusHtml([rack.id])}${rackCheckStatusHtml()}${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
       actions: checking ? rackCheckActionsHtml() : `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "rack-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "rack-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Kabel nummerieren …", id: "rack-numbers-btn" }] : []),
+          { label: "Planung: Liste zum Abhaken", href: rackPlanHref(rack.id) },
           { label: "Patchliste dieses Schranks …", id: "rack-patchlist-btn" },
           { label: "Dosenliste des Kunden …", id: "rack-outlets-btn" },
           { group: "Drucken" },
           { label: "Ansicht drucken", id: "print-btn" },
           { label: "Schrankblatt (vorn, hinten, Kabelliste)", id: "rack-sheet-btn" },
-          { label: "Kabel-Beschriftung", id: "rack-cablelabels-btn" },
+          { label: "Kabel-Beschriftung (Papier)", id: "rack-cablelabels-btn" },
+          ...(rackLabelsHref("kabel", [rack.id]) ? [{ label: "Etiketten: Kabel, Dosen, Patchfelder …", href: rackLabelsHref("kabel", [rack.id]) }] : []),
           { label: "QR-Code", id: "qr-btn" },
           { group: "Schrank" },
           ...(meState.canWrite ? [{ label: "Vor Ort prüfen …", href: `#/schrank/${rack.id}?modus=pruefen` }] : []),
@@ -790,6 +805,7 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("rack-pair-btn")?.addEventListener("click", () => openRackPairPicker(rack, [rack.id], [rackViewSide]));
   document.getElementById("rack-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ws.ctx));
   document.getElementById("rack-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ws.ctx));
+  document.getElementById("rack-numbers-btn")?.addEventListener("click", () => openCableNumbersDialog(ws.ctx));
   document.getElementById("rack-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: [rack.id], title: rack.name }));
   document.getElementById("rack-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: [rack.id], title: rack.name }));
   document.getElementById("rack-outlets-btn")?.addEventListener("click", () => openPatchOutletListDialog(rack.customer_id, rack.customer_name, ws.ctx));
@@ -805,7 +821,7 @@ function renderRackView(rack, devices, connections, templates) {
       stackDialog.error(err.message);
     }
   });
-  document.getElementById("free-port-btn").addEventListener("click", () => openFreePortDialog(devices, connections));
+  view.querySelectorAll("#free-port-btn, #rack-open-ports").forEach((b) => b.addEventListener("click", () => openFreePortDialog(devices, connections)));
   document.getElementById("qr-btn").addEventListener("click", () => openQrDialog(rack));
   document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
   document.getElementById("print-btn").addEventListener("click", () => window.print());
@@ -834,6 +850,7 @@ async function openEditDeviceDialog(device, rack) {
     <form id="rename-form">
       <label for="rn-name">Name</label>
       <input id="rn-name" name="name" type="text" required autofocus value="${escapeHtml(device.name)}">
+      ${rackPlanDeviceFieldsHtml("rn", device)}
       <label for="rn-type">Typ</label>
       <select id="rn-type" name="type">${typeOptions(device.type)}</select>
       <label for="rn-height">Höhe (HE)</label>
@@ -895,6 +912,7 @@ async function openEditDeviceDialog(device, rack) {
   togglePortlessFields(typeSelect, portsFieldset);
   typeSelect.addEventListener("change", () => togglePortlessFields(typeSelect, portsFieldset));
   wireRackLibraryModelField("rn");
+  wireRackPlanDeviceFields("rn");
   document.getElementById("rn-cancel").addEventListener("click", closeDialog);
   document.getElementById("rename-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -927,6 +945,7 @@ async function openEditDeviceDialog(device, rack) {
           library_model: fd.get("library_model") || "",
           ...(typeMismatch ? { confirm_type_mismatch: true } : {}),
           ...rackDeviceExtraValues(fd),
+          ...rackPlanDeviceValues(fd, device),
         }),
       });
     } catch (err) {
@@ -1031,11 +1050,10 @@ async function onPortClick(portId, ws) {
     const markChanged = () => {
       labelChanged = true;
     };
+    const way = patchPortBlockHtml(portId);
     openDialog(`
-      <h2>Verbindung</h2>
-      <p class="conn-peer">${escapeHtml(found.device.name)}, ${escapeHtml(RM.portDisplay(found.port, found.device))}
-        →
-        ${otherText}</p>
+      <h2>${existingConn.cable_no ? `Kabel ${escapeHtml(existingConn.cable_no)}` : "Verbindung"}</h2>
+      ${way || `<p class="conn-peer">${escapeHtml(found.device.name)}, ${escapeHtml(RM.portDisplay(found.port, found.device))} → ${otherText}</p>`}
       ${
         meState.canWrite
           ? `<form id="p-extra-form">
@@ -1044,26 +1062,12 @@ async function onPortClick(portId, ws) {
                ${isPower ? "" : rackConnNetFieldsHtml("pe", existingConn)}
                <label for="pe-note">Notiz <span class="muted">(optional)</span></label>
                <input id="pe-note" name="note" type="text" maxlength="2000" value="${escapeHtml(existingConn.note || "")}" placeholder="z.B. Access Point Flur 2">
+               ${rackPlanCableFieldHtml([existingConn.port_a_id, existingConn.port_b_id], existingConn.planned)}
                <div id="pe-error" class="form-error field-error"></div>
                <div class="actions"><button type="submit" class="btn btn-primary btn-sm">Änderungen speichern</button></div>
              </form>`
-          : `<p><span class="rack-cable-badge ${window.dokuRackCables.purposeClass(purpose)}">${RM.PURPOSE_MARKS[purpose]}</span> ${RM.PURPOSE_LABELS[purpose]}${
-              Number.isInteger(existingConn.length_cm) ? ` · ${window.dokuRackCables.lengthText(existingConn.length_cm)}` : ""
-            }</p>
-      ${
-        existingConn.trunk
-          ? `<p class="muted">Trunk · native VLAN ${existingConn.vlan || "—"}${
-              existingConn.tagged_vlans ? " · getaggt " + escapeHtml(existingConn.tagged_vlans) : ""
-            }</p>`
-          : existingConn.vlan
-          ? `<p class="muted">VLAN ${existingConn.vlan}</p>`
-          : ""
+          : way ? "" : `<p>${escapeHtml(rackCableText(existingConn, { purposeAlways: true }))}</p>`
       }
-      ${existingConn.speed ? `<p class="muted">${escapeHtml(existingConn.speed)}</p>` : ""}
-      ${existingConn.cable_type ? `<p class="muted">Kabel: ${escapeHtml(existingConn.cable_type)}</p>` : ""}
-      ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}`
-      }
-      ${patchPortBlockHtml(portId)}
       <hr>
       <h3>Beschriftung</h3>
       ${rackPortLabelFieldHtml(
@@ -1101,6 +1105,8 @@ async function onPortClick(portId, ws) {
       const errEl = document.getElementById("pe-error");
       if (values.error) return stackDialog.fieldError(errorScope(errEl), values.error);
       values.note = fd.get("note");
+      const { planned } = rackPlanCableValue(fd);
+      if (ev.target.querySelector('[name="planned"]') && planned !== (existingConn.planned === true)) values.planned = planned;
       if (!isPower) Object.assign(values, rackConnNetValues(fd));
       if (outside) {
         values.end = rackOutsideValues(fd);
@@ -1223,36 +1229,10 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     ${reserved.map((hit) => `<p class="text-sm">! ${escapeHtml(`${hit.device.name}, ${RM.portDisplay(hit.port, hit.device)}: ${window.dokuRackPatch.markText(hit.port)}`)} — mit dem Verbinden ist die Reservierung eingelöst.</p>`).join("")}
     <form id="conn-form">
       ${rackConnPurposeFieldsHtml("conn", null, { power: aPower })}
-      <div id="conn-net-fields"${aPower ? " hidden" : ""}>
-      <div class="checkbox-row">
-        <input id="conn-trunk" name="trunk" type="checkbox">
-        <label for="conn-trunk">Trunk (mehrere VLANs)</label>
-      </div>
-      <label for="conn-vlan" id="conn-vlan-label">VLAN <span class="muted">(optional)</span></label>
-      <input id="conn-vlan" name="vlan" type="number" min="1" max="4094" list="conn-vlan-datalist">
-      <datalist id="conn-vlan-datalist">
-        ${rackVlansCache
-          .map((v) => `<option value="${escapeHtml(v.vlan_id)}">${escapeHtml(v.vlan_id)}${v.name ? " – " + escapeHtml(v.name) : ""}</option>`)
-          .join("")}
-      </datalist>
-      <div id="conn-tagged-row" class="hidden">
-        <label for="conn-tagged">Getaggte VLANs <span class="muted">(kommagetrennt, optional)</span></label>
-        <input id="conn-tagged" name="tagged_vlans" type="text" placeholder="z.B. 10,20,30">
-        ${
-          rackVlansCache.length > 0
-            ? `<p class="mt-1 mb-0 mx-0 text-xs muted">Angelegte VLANs: ${rackVlansCache
-                .map((v) => `${escapeHtml(v.vlan_id)}${v.name ? " (" + escapeHtml(v.name) + ")" : ""}`)
-                .join(", ")}</p>`
-            : ""
-        }
-      </div>
-      <label for="conn-speed">Geschwindigkeit <span class="muted">(optional)</span></label>
-      <select id="conn-speed" name="speed">${selectOptions(SPEED_OPTIONS)}</select>
-      <label for="conn-cable">Kabeltyp <span class="muted">(optional)</span></label>
-      <select id="conn-cable" name="cable_type">${selectOptions(CABLE_TYPES, "Cat7")}</select>
-      </div>
+      ${aPower ? "" : rackConnNetFieldsHtml("conn", { cable_type: "Cat7" })}
       <label for="conn-note">Notiz <span class="muted">(optional)</span></label>
       <input id="conn-note" name="note" type="text" placeholder="z.B. Access Point Flur 2">
+      ${rackPlanCableFieldHtml([aId, bId], false)}
       <div id="conn-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="conn-cancel">Abbrechen</button>
@@ -1280,15 +1260,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     wireRackPortLabelField("cl-a", aId, markChanged);
     wireRackPortLabelField("cl-b", bId, markChanged);
   }
-  const trunkCheckbox = document.getElementById("conn-trunk");
-  const taggedRow = document.getElementById("conn-tagged-row");
-  const vlanLabel = document.getElementById("conn-vlan-label");
-  trunkCheckbox.addEventListener("change", () => {
-    taggedRow.classList.toggle("hidden", !trunkCheckbox.checked);
-    vlanLabel.innerHTML = trunkCheckbox.checked
-      ? 'Native/Untagged VLAN <span class="muted">(optional)</span>'
-      : 'VLAN <span class="muted">(optional)</span>';
-  });
+  wireRackConnNetFields("conn");
   document.getElementById("conn-cancel").addEventListener("click", closeDialog);
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -1302,14 +1274,9 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
           port_a_id: aId,
           port_b_id: bId,
           ...extras,
-          // Ein Stromkabel hat weder VLAN noch Geschwindigkeit noch Netzwerk-Kabeltyp (die Felder sind dann
-          // ausgeblendet, die Vorgabe „Cat7" soll nicht an einem Stromkabel landen).
-          vlan: aPower ? "" : fd.get("vlan"),
-          speed: aPower ? "" : fd.get("speed"),
-          cable_type: aPower ? "" : fd.get("cable_type"),
+          ...(aPower ? {} : rackConnNetValues(fd)), // ein Stromkabel hat weder VLAN noch Netzwerk-Kabeltyp
           note: fd.get("note"),
-          trunk: !aPower && fd.get("trunk") === "on",
-          tagged_vlans: aPower ? "" : fd.get("tagged_vlans"),
+          ...rackPlanCableValue(fd),
           confirm,
         }),
       });
@@ -1361,6 +1328,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <input id="d-position" name="position_u" type="number" min="1" max="${rack.height_u}" required>
       <div class="hint">Vorschlag: erster freier Platz wird automatisch vorbelegt.</div>
       ${rackDeviceExtraFieldsHtml("d", { mount_side: rackViewSide }, rack)}
+      ${rackPlanDeviceFieldsHtml("d", null)}
       <div id="d-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="d-cancel">Abbrechen</button>
@@ -1428,6 +1396,7 @@ function openAddDeviceDialog(rack, devices, templates) {
     updateSuggestedPosition();
   });
 
+  wireRackPlanDeviceFields("d");
   document.getElementById("d-cancel").addEventListener("click", closeDialog);
   document.getElementById("device-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -1446,6 +1415,7 @@ function openAddDeviceDialog(rack, devices, templates) {
           position_u: fd.get("position_u"),
           ...(libraryModel ? { library_model: libraryModel } : {}),
           ...rackDeviceExtraValues(fd),
+          ...rackPlanDeviceValues(fd),
         }),
       });
       closeDialog();

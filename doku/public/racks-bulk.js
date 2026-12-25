@@ -100,10 +100,11 @@
     length: ["laenge", "kabellaenge"],
     vlan: ["vlan"],
     note: ["notiz", "bemerkung", "hinweis", "kommentar"],
+    no: ["kabelnummer", "kabelnr", "nummer"], // „Nr.“ allein ist meist nur die laufende Zeile
   };
   const NEEDED = ["fromDev", "fromPort", "toDev", "toPort"];
   const POSITIONAL_4 = ["fromDev", "fromPort", "toDev", "toPort"];
-  const POSITIONAL_6 = ["fromRack", "fromDev", "fromPort", "toRack", "toDev", "toPort", "purpose", "color", "type", "length", "vlan", "note"];
+  const POSITIONAL_6 = ["fromRack", "fromDev", "fromPort", "toRack", "toDev", "toPort", "purpose", "color", "type", "length", "vlan", "note", "no"];
 
   function headerMap(cells) {
     const map = {};
@@ -255,12 +256,13 @@
   }
 
   // Paare prüfen, der Reihe nach auf dem gedachten Zustand. `items`: [{ a, b (Port-IDs oder null), errors: [Text],
-  // fields: { purpose, cable_color, cable_type, length_cm, vlan, note } (null = Vorgabe) }]. `defaults` = Angaben
+  // fields: { purpose, cable_color, cable_type, length_cm, vlan, note, cable_no } (null = Vorgabe) }]. `defaults` = Angaben
   // aus „Nächstes Kabel“ { purpose, cable_color, cable_type }. `estimate(a, b)` liefert eine geschätzte Länge in cm oder null.
   // Rückgabe je Eintrag { …item, aText, bText, errors, warnings, exists, op }: `exists` = genau dieses Kabel steckt schon
   // (wird übersprungen, kein Fehler); `op` = Schritt für den Server, nur wenn die Zeile gesteckt werden kann.
   function checkItems(g, items, { defaults = {}, estimate = null, where = (it, i) => `Nr. ${i + 1}` } = {}) {
     const used = new Map();
+    const numbers = new Map([...g.conns.values()].filter((c) => c.cable_no).map((c) => [P.cableNoKey(c.cable_no), "an einem anderen Kabel"]));
     return items.map((it, i) => {
       const errors = [...(it.errors || [])];
       const warnings = [];
@@ -291,6 +293,11 @@
         else used.set(id, where(it, i));
       }
       const f = it.fields || {};
+      if (f.cable_no) {
+        const key = P.cableNoKey(f.cable_no);
+        if (numbers.has(key)) errors.push(`Die Kabelnummer ${f.cable_no} gibt es schon ${numbers.get(key)}.`);
+        else numbers.set(key, `in ${where(it, i)}`);
+      }
       const power = ia.kind === "power" && ib.kind === "power";
       const purpose = purposeFor(ia.kind, ib.kind, f.purpose || defaults.purpose || "daten");
       // Ein ausdrücklich genannter Zweck, der zu den Anschlüssen nicht passt, ist ein Fehler der Liste – nicht still ändern.
@@ -316,6 +323,7 @@
       };
       if (f.vlan) out.op.vlan = f.vlan;
       if (f.note) out.op.note = f.note;
+      if (f.cable_no) out.op.cable_no = f.cable_no;
       return out;
     });
   }
@@ -334,14 +342,15 @@
       const color = parseColor(r.color);
       const length = r.lengthM ? parseLength(r.lengthM, "m") : r.lengthCm ? parseLength(r.lengthCm, "cm") : parseLength(r.length);
       const vlan = parseVlan(r.vlan);
-      for (const x of [purpose, color, length, vlan]) if (x.error) errors.push(x.error);
+      const no = P.cableNoFrom(r.no);
+      for (const x of [purpose, color, length, vlan, no]) if (x.error) errors.push(x.error);
       const type = String(r.type || "").trim();
       if (type.length > 100) errors.push("Kabelart darf höchstens 100 Zeichen haben.");
       const note = String(r.note || "").trim();
       if (note.length > 2000) errors.push("Notiz darf höchstens 2000 Zeichen haben.");
       return {
         ...r, a: fp && fp.port ? fp.port.id : null, b: tp && tp.port ? tp.port.id : null, errors,
-        fields: { purpose: purpose.value || null, cable_color: color.value === undefined ? null : color.value, cable_type: type || null, length_cm: length.value || null, vlan: vlan.value || null, note },
+        fields: { purpose: purpose.value || null, cable_color: color.value === undefined ? null : color.value, cable_type: type || null, length_cm: length.value || null, vlan: vlan.value || null, note, cable_no: no.value || null },
       };
     });
     return checkItems(g, items, { ...opts, where: (it) => `Zeile ${it.line}` });
@@ -403,7 +412,7 @@
 
   // ------------------------------------------------------------------ Vorlage
 
-  const TEMPLATE_HEAD = ["Von Schrank", "Von Gerät", "Von Port", "Nach Schrank", "Nach Gerät", "Nach Port", "Zweck", "Farbe", "Kabelart", "Länge (m)", "VLAN", "Notiz"];
+  const TEMPLATE_HEAD = ["Von Schrank", "Von Gerät", "Von Port", "Nach Schrank", "Nach Gerät", "Nach Port", "Zweck", "Farbe", "Kabelart", "Länge (m)", "VLAN", "Notiz", "Kabelnummer"];
 
   // Vorlage mit den echten Namen des Kunden: Kopfzeile und bis zu drei Beispielzeilen (erstes Patchfeld → erster Switch,
   // freie Anschlüsse). Semikolon, für Excel.
@@ -418,7 +427,7 @@
       const fb = free(sw);
       const rackName = (d) => (g.racks.get(d.rack_id) || { name: "" }).name;
       for (let i = 0; i < Math.min(3, fa.length, fb.length); i++) {
-        lines.push([rackName(panel), panel.name, M.portShort(fa[i], panel), rackName(sw), sw.name, M.portShort(fb[i], sw), "Daten", "", "Cat6a", "", "", ""].map(P.csvCell).join(";"));
+        lines.push([rackName(panel), panel.name, M.portShort(fa[i], panel), rackName(sw), sw.name, M.portShort(fb[i], sw), "Daten", "", "Cat6a", "", "", "", ""].map(P.csvCell).join(";"));
       }
     }
     return `${lines.join("\r\n")}\r\n`;

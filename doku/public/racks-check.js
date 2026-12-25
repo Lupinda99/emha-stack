@@ -41,25 +41,29 @@
   function expectedParts(g, portId) {
     const hit = g.ports.get(portId);
     if (!hit) return { main: "", more: "" };
-    const c = g.connByPort.get(portId);
+    const known = g.connByPort.get(portId);
+    const c = P.isPlanned(known) ? null : known; // ein geplantes Kabel steckt noch nicht
     const rear = P.rearOf(g, portId);
     const mark = P.markText(hit.port);
     const label = String(hit.port.label || "").trim();
     const own = label && label !== M.modelPortName(hit.port, hit.device) ? `„${label}“` : "";
     const extra = [own, rear ? `hinten ${rear.text}` : ""];
     const join = (list) => list.filter(Boolean).join(" · ");
-    if (!c) return { main: mark ? `frei, ${mark}` : "frei", more: join(extra) };
+    if (!c) return { main: mark ? `frei, ${mark}` : "frei", more: join([known ? "Kabel nur geplant" : "", ...extra]) };
     const other = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
     const peer = g.ports.get(other);
     const rack = peer && peer.device.rack_id !== hit.device.rack_id ? (g.racks.get(peer.device.rack_id) || {}).name : "";
-    return { main: `→ ${P.hopPortText(g, other)}${rack ? ` (${rack})` : ""}`, more: join([P.colorLabel(c.cable_color), CABLES.lengthText(c.length_cm), CABLES.vlanText(c), ...extra, mark]) };
+    return { main: `→ ${P.hopPortText(g, other)}${rack ? ` (${rack})` : ""}`, more: join([c.cable_no ? `Nr. ${c.cable_no}` : "", P.colorLabel(c.cable_color), CABLES.lengthText(c.length_cm), CABLES.vlanText(c), ...extra, mark]) };
   }
   // Dasselbe in einer Zeile.
   const expected = (g, portId) => Object.values(expectedParts(g, portId)).filter(Boolean).join(" · ");
 
-  // Geräte eines Schranks in der Reihenfolge der Handy-Liste (racks-patch-mobile.js deviceRows) mit ihrem Stand.
+  // Ob laut Doku ein Kabel steckt (ein geplantes noch nicht).
+  const plugged = (g, portId) => g.connByPort.has(portId) && !P.isPlanned(g.connByPort.get(portId));
+
+  // Geräte eines Schranks in der Reihenfolge der Handy-Liste (racks-patch-mobile.js deviceRows) mit ihrem Stand, ohne die geplanten.
   function deviceProgress(g, rows, results) {
-    return rows.map((row) => ({ ...row, ...countResults(results, g.devices.get(row.id).ports.map((p) => p.id)) }));
+    return rows.filter((row) => !row.planned).map((row) => ({ ...row, ...countResults(results, g.devices.get(row.id).ports.map((p) => p.id)) }));
   }
 
   // Anschlüsse eines Geräts: { id, name, display, power, expect, busy, result }.
@@ -67,7 +71,7 @@
     const d = g.devices.get(deviceId);
     if (!d) return [];
     return [...d.ports].sort((a, b) => a.port_number - b.port_number).map((p) => ({
-      id: p.id, name: M.portShort(p, d), display: M.portDisplay(p, d), power: p.kind === "power", expect: expectedParts(g, p.id), busy: g.connByPort.has(p.id), result: (results || {})[p.id] || null,
+      id: p.id, name: M.portShort(p, d), display: M.portDisplay(p, d), power: p.kind === "power", expect: expectedParts(g, p.id), busy: plugged(g, p.id), result: (results || {})[p.id] || null,
     }));
   }
 
@@ -85,7 +89,7 @@
   // Häufige Antworten auf „Was ist anders?“, je nachdem, was die Doku sagt.
   const suggestions = (busy) => (busy ? ["Hier steckt kein Kabel", "Kabel geht woanders hin", "Andere Farbe oder Länge"] : ["Hier steckt ein Kabel", "Anschluss ist beschädigt", "Beschriftung fehlt"]);
 
-  const api = { MAX_NOTE, countResults, countText, expected, deviceProgress, portRows, issues, suggestions };
+  const api = { MAX_NOTE, countResults, countText, expected, plugged, deviceProgress, portRows, issues, suggestions };
   if (NODE) module.exports = api;
   else root.dokuRackCheck = api;
 })(typeof window !== "undefined" ? window : globalThis);

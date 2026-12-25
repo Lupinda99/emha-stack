@@ -70,11 +70,12 @@
   }
 
   // Vergleich eines Geräts mit dem gemeldeten Stand. Rückgabe { deviceId, name, at, problem, open: [am Switch aktiv, hier frei],
-  // idle: [eingetragen, ohne Verbindung], off: [eingetragen, am Switch abgeschaltet], same, known } – Einträge { portId, name, mark }.
+  // planned: [am Switch aktiv, hier erst geplant], idle: [eingetragen, ohne Verbindung], off: [eingetragen, am Switch abgeschaltet], same,
+  // known } – Einträge { portId, name, mark }.
   function compare(g, deviceId, status) {
     const d = g.devices.get(deviceId);
     if (!d) return null;
-    const out = { deviceId, name: d.name, at: status.collected_at, problem: "", open: [], idle: [], off: [], same: 0, known: 0 };
+    const out = { deviceId, name: d.name, at: status.collected_at, problem: "", open: [], planned: [], idle: [], off: [], same: 0, known: 0 };
     if (!status.ok) return { ...out, problem: "Der Switch hat zuletzt nicht geantwortet." };
     const { map, problem } = mapInterfaces(d, status.interfaces);
     if (problem) return { ...out, problem };
@@ -82,9 +83,10 @@
       const s = p.kind === "power" ? null : map.get(p.port_number);
       if (!s) continue;
       out.known++;
-      const cable = g.connByPort.has(p.id);
+      const conn = g.connByPort.get(p.id);
+      const cable = !!conn && !P.isPlanned(conn);
       const row = { portId: p.id, name: M.portShort(p, d), mark: P.markOf(p) };
-      if (s.up && !cable) out.open.push(row);
+      if (s.up && !cable) out[conn ? "planned" : "open"].push(row);
       else if (cable && !s.enabled) out.off.push(row);
       else if (cable && !s.up) out.idle.push(row);
       else out.same++;

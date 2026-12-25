@@ -84,7 +84,7 @@ function rackPortHtml(d, port, label, placed, geom, connections) {
   const box = S.portBox(placed, geom.w, geom.h, { drawn: geom.drawn });
   const nr = S.nrFont(port.kind === "power" ? box.w * 0.85 : box.w, box.h, label.length, window.devicePixelRatio);
   const cls = ["port", "is-placed", port.kind === "sfp" ? "sfp" : "", port.kind === "power" ? "power" : "", isExtra ? "is-extra" : "",
-    placed.orient ? `is-jack-${placed.orient}` : "", nr ? "" : "is-bare", conn ? "connected" : isPending ? "pending" : ""].filter(Boolean).join(" ");
+    placed.orient ? `is-jack-${placed.orient}` : "", nr ? "" : "is-bare", conn ? "connected" : isPending ? "pending" : "", conn && conn.planned ? "is-planned" : ""].filter(Boolean).join(" ");
   // Herstellermodell: der Name aus der Vorlage („LAN 1", „DSL", „FON 2 (seitlich)") statt „Port 5".
   const kindWord = placed.name
     ? (/^\d+$/.test(placed.name) ? `Port ${placed.name}` : placed.name)
@@ -96,7 +96,7 @@ function rackPortHtml(d, port, label, placed, geom, connections) {
   // Reserviert oder defekt (racks-marks-ui.js): Zeichen am Anschluss, Wort und Grund im aria-label und im Hinweis.
   const marked = window.dokuRackPatch.markText(port);
   const state = conn
-    ? [`verbunden${peer ? ` → ${peer}` : ""}`, window.dokuRackCables.vlanText(conn), conn.speed, marked].filter(Boolean).join(", ")
+    ? [`${conn.planned ? "geplant" : "verbunden"}${peer ? ` → ${peer}` : ""}`, window.dokuRackCables.vlanText(conn), conn.speed, marked].filter(Boolean).join(", ")
     : isPending ? RACK_START_WORD : marked || "frei";
   const name = `${kindLabel}${ownLabel}`;
   const color = vlanColorMode && conn && conn.vlan ? `;--port-fill:${vlanColor(conn.vlan)}` : "";
@@ -126,17 +126,22 @@ function rackDeviceHtml(m, d, geo, { ghost = false, desk = null } = {}) {
     const strip = !simple && face.items.some((it) => it.t === "lab");
     area = `<div class="port-area is-panel tone-${tone}${strip ? " has-strip" : ""}${simple ? " is-simple" : ""}${perMm < 2.6 ? " is-tiny" : ""}">${drawing}${portsHtml}</div>`;
   } else if (portsHtml) area = `<div class="port-area">${portsHtml}</div>`;
-  const cls = ["device", ghost ? "is-ghost" : "", desk ? "is-desk" : "", shelf ? "is-shelf" : "", face ? "has-panel" : ""].filter(Boolean).join(" ");
+  const cls = ["device", ghost ? "is-ghost" : "", desk ? "is-desk" : "", shelf ? "is-shelf" : "", face ? "has-panel" : "", d.planned ? "is-planned" : ""].filter(Boolean).join(" ");
   const place = `--top:${top}px;--h:${h}px${desk ? `;--dl:${desk.left};--dw:${desk.width}` : ""}`;
   // Gerät ohne Zeichnung und ohne Anschlüsse auf dieser Seite: die Blende trägt seine Art als Wort.
   const plain = !area && !shelf && !ghost ? `<span class="device-plain">${escapeHtml(desk ? d.name : TYPE_LABELS[d.type] || d.type)}</span>` : "";
-  return `<div class="${cls}" data-device-id="${d.id}" style="${place};--type-color:var(--type-${d.type})">${area}${plain}</div>`;
+  // Das Wort steht auch am Schild daneben; hier, wo es neben den Anschlüssen Platz hat.
+  const xs = layout.ports.filter((pl) => pl.rackFace === m.side).map((pl) => pl.x);
+  const room = !xs.length || Math.max(...xs) < 0.8 ? "" : Math.min(...xs) > 0.2 ? " is-left" : null;
+  const plan = d.planned && !ghost && h >= 22 && w >= 120 && room !== null ? `<span class="rack-plan-tag${room}">geplant</span>` : "";
+  return `<div class="${cls}" data-device-id="${d.id}" style="${place};--type-color:var(--type-${d.type})">${area}${plain}${plan}</div>`;
 }
 
 // Kurzangaben eines Geräts unter dem Namen: IP als Verweis ins Inventar, Art, PoE, Leistung, Wissensdatenbank.
 function rackTagFactsHtml(m, d, { ghost, onShelf = 0 }) {
-  if (ghost) return `<span>${m.side === "front" ? "hinten" : "vorn"}${onShelf ? `, ${onShelf === 1 ? "1 Gerät" : `${onShelf} Geräte`} darauf` : " eingebaut"}</span>`;
+  if (ghost) return `<span>${m.side === "front" ? "hinten" : "vorn"}${onShelf ? `, ${onShelf === 1 ? "1 Gerät" : `${onShelf} Geräte`} darauf` : d.planned ? " geplant" : " eingebaut"}</span>`;
   const facts = [];
+  if (d.planned) facts.push(`<span class="rack-tag-plan">geplant${d.plan_note ? `: ${escapeHtml(d.plan_note)}` : ""}</span>`);
   if (d.inventory) {
     facts.push(`<a class="device-inv-link" href="#/kunden/${m.rack.customer_id}/geraete/${d.inventory.id}" title="${escapeHtml(`Inventar öffnen: ${inventoryTitle(d.inventory)}`)}">${escapeHtml(d.inventory.ip_adresse || "Inventar")}</a>`);
   }
@@ -367,7 +372,10 @@ window.addEventListener("resize", () => {
   clearTimeout(rackStageTimer);
   rackStageTimer = setTimeout(() => {
     rackBarsSync(); // auch im Raum, der keine Fläche dieser Art hat
-    if (rackStage && rackStage.host.isConnected) rackStage.draw();
+    if (!rackStage || !rackStage.host.isConnected) return;
+    // Tablet gedreht: die Kabelübersicht klappt ein oder aus.
+    if (rackSideTight(rackStage.many) !== rackSide.tight) rackPatchCtx.render();
+    else rackStage.draw();
   }, 120);
 });
 
@@ -413,7 +421,7 @@ function rackStageWires(stage) {
   const C = window.dokuRackCables;
   const path = new Set(patchPathFor(patchUi.pathPortId)?.path.connIds);
   const picked = (id) => id === rackSelectedCableId || path.has(id);
-  const wanted = ws.connections.filter((c) => picked(c.id) || rackShownPurposes.has(M.effectivePurpose(c)));
+  const wanted = ws.connections.filter((c) => picked(c.id) || rackCableShown(c));
   const sel = ws.connections.find((c) => c.id === rackSelectedCableId);
   if (sel) rackCableEnds(inner, sel).forEach((el) => el.classList.add("is-linked"));
   if (!wanted.length) return;
@@ -465,7 +473,7 @@ function rackStageWires(stage) {
     const conn = ws.connections.find((c) => c.id === k.id);
     const purpose = M.effectivePurpose(conn);
     const dash = M.PURPOSE_DASH[purpose];
-    return `<g class="rack-cable ${C.purposeClass(purpose)}${k.id === rackSelectedCableId ? " is-selected" : ""}${path.has(k.id) ? " is-path" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(`${M.PURPOSE_LABELS[purpose]}: ${patchPortText(conn.port_a_id)} ↔ ${patchPortText(conn.port_b_id)}`)}</title>
+    return `<g class="rack-cable ${C.purposeClass(purpose)}${k.id === rackSelectedCableId ? " is-selected" : ""}${path.has(k.id) ? " is-path" : ""}${conn.planned ? " is-planned" : ""}" data-conn-id="${k.id}"><title>${escapeHtml(`${conn.planned ? "Geplant, " : ""}${M.PURPOSE_LABELS[purpose]}: ${patchPortText(conn.port_a_id)} ↔ ${patchPortText(conn.port_b_id)}`)}</title>
       <path class="rack-cable-line" d="${k.d}"${dash ? ` stroke-dasharray="${dash}"` : ""}/><path class="rack-cable-hit" d="${k.hit || k.d}"/>
       ${k.ends.map((e) => `<circle class="rack-cable-end" cx="${e.x}" cy="${e.y}" r="2.5"/>`).join("")}
       ${k.mark ? `<text class="rack-cable-mark" x="${k.mark.x}" y="${k.mark.y}">${M.PURPOSE_MARKS[purpose]}</text>` : ""}
@@ -540,13 +548,15 @@ function rackPortTipHtml(portId) {
   const hit = g && g.ports.get(portId);
   if (!hit) return "";
   const M = window.dokuRackModel;
+  const P = window.dokuRackPatch;
   const c = g.connByPort.get(portId);
-  const mark = window.dokuRackPatch.markOf(hit.port);
+  const mark = P.markOf(hit.port);
   const name = M.portDisplay(hit.port, hit.device);
-  const lines = [`<div class="rack-tip-head"><strong>${escapeHtml(hit.device.name)}</strong> <span>${escapeHtml(name)}</span><span class="rack-tip-state">${c ? "belegt" : mark || "frei"}</span></div>`];
+  const lines = [`<div class="rack-tip-head"><strong>${escapeHtml(hit.device.name)}</strong> <span>${escapeHtml(name)}</span><span class="rack-tip-state">${c ? (P.isPlanned(c) ? "geplant" : "belegt") : mark || "frei"}</span></div>`];
   if (hit.port.label && hit.port.label !== name) lines.push(`<div class="muted">${escapeHtml(hit.port.label)}</div>`);
+  if (P.isPlanned(hit.device)) lines.push(`<div class="muted">Gerät ist nur geplant${hit.device.plan_note ? ` (${escapeHtml(hit.device.plan_note)})` : ""}</div>`);
   // Der Zustand steht schon rechts oben; hier der Grund, an einem belegten Anschluss die ganze Markierung.
-  const why = c ? window.dokuRackPatch.markText(hit.port) : mark && hit.port.mark_note;
+  const why = c ? P.markText(hit.port) : mark && hit.port.mark_note;
   if (why) lines.push(`<div class="rack-tip-note">${escapeHtml(why)}</div>`);
   if (c) {
     const otherId = c.port_a_id === portId ? c.port_b_id : c.port_a_id;
@@ -554,8 +564,7 @@ function rackPortTipHtml(portId) {
     const rack = other && other.device.rack_id !== hit.device.rack_id ? g.racks.get(other.device.rack_id) : null;
     if (other?.device.outside) lines.push(`<div class="rack-tip-to">→ <strong>${escapeHtml(other.device.name)}</strong> <span class="muted">${escapeHtml([other.port.room, "nicht im Schrank"].filter(Boolean).join(" · "))}</span></div>`);
     else if (other) lines.push(`<div class="rack-tip-to">→ <strong>${escapeHtml(other.device.name)}</strong> ${escapeHtml(M.portDisplay(other.port, other.device))}${rack ? ` <span class="muted">in ${escapeHtml(rack.name)}</span>` : ""}</div>`);
-    const facts = rackCableFacts({ purpose: M.effectivePurpose(c), vlan: window.dokuRackCables.vlanText(c), speed: c.speed, cableType: c.cable_type, length: window.dokuRackCables.lengthText(c.length_cm), color: c.cable_color, note: c.note }, { purposeAlways: true });
-    lines.push(`<div class="muted">${escapeHtml(facts.join(" · "))}</div>`);
+    lines.push(`<div class="muted">${escapeHtml(rackCableText(c, { purposeAlways: true }))}</div>`);
     // Führt der Weg weiter (Dose, Strecke, zweites Kabel), steht er ganz da.
     const { path, text } = patchPathFor(portId);
     if (path.connIds.length > 1 || path.outletPortIds.length) lines.push(`<div class="rack-tip-way">${escapeHtml(text)}</div>`);
@@ -566,7 +575,8 @@ function rackPortTipHtml(portId) {
   }
   // Was der Switch selbst sagt (racks-portstatus-ui.js); ein aktiver Anschluss ohne eingetragenes Kabel fällt auf.
   const live = rackPortStatusWord(portId);
-  if (live) lines.push(rackPortInUse(portId) ? `<div class="rack-tip-note">! ${live}, aber kein Kabel eingetragen</div>` : `<div class="muted">${live}</div>`);
+  const early = P.isPlanned(c) && live === "am Switch aktiv";
+  if (live) lines.push(rackPortInUse(portId) ? `<div class="rack-tip-note">! ${live}, aber kein Kabel eingetragen</div>` : early ? `<div class="rack-tip-note">! ${live} – das geplante Kabel steckt wohl schon</div>` : `<div class="muted">${live}</div>`);
   if (patchUi.on && (patchUi.pending || patchUi.moving)) {
     const st = patchPortState(portId);
     if (st.state === "unpassend" || st.state === "hinweis") lines.push(`<div class="rack-tip-note">${st.state === "hinweis" ? "! " : "✕ "}${escapeHtml(st.word.replace(/^passt (nicht|mit Hinweis): /, ""))}</div>`);

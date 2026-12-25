@@ -52,7 +52,7 @@ function pairUnitHeadHtml(data, i) {
   const seg = (s, label) => `<button type="button" class="seg-btn${data.sides[i] === s ? " is-active" : ""}" aria-pressed="${data.sides[i] === s}" data-pair-side="${i}:${s}">${label} <span class="chip-count">${n(s)}</span></button>`;
   return `<header class="rack-unit-head">
     <h2><a href="#/schrank/${rack.id}${data.sides[i] === "rear" ? "?seite=hinten" : ""}" title="Nur diesen Schrank zeigen">${escapeHtml(rack.name)}</a></h2>
-    <span class="muted">${M.usedUnits(devices)} von ${rack.height_u} HE</span>
+    <span class="muted">${M.usedUnits(devices)} von ${rack.height_u} HE${M.plannedUnits(devices) ? `, ${M.plannedUnits(devices)} geplant` : ""}</span>
     <div class="rack-unit-side no-print"><div class="segmented" role="group" aria-label="${escapeHtml(`Seite von ${rack.name}`)}">${seg("front", "Vorn")}${seg("rear", "Hinten")}</div></div>
     <button type="button" class="btn btn-ghost btn-sm btn-icon no-print" data-pair-drop="${i}" aria-label="${escapeHtml(`${rack.name} aus der Ansicht nehmen`)}" title="Aus der Ansicht nehmen">${stackIcon("close", 14)}</button>
   </header>`;
@@ -83,15 +83,17 @@ function drawRackPair(data) {
     ${pageHeadHtml({
       crumbs, title,
       cls: "rack-head",
-      statusHtml: `<span>${racks.length === 2 ? "2 Schränke nebeneinander" : escapeHtml(names.join(", "))}</span>${room ? `<span>${escapeHtml(room.name)}</span>` : ""}`,
+      statusHtml: `<span>${racks.length === 2 ? "2 Schränke nebeneinander" : escapeHtml(names.join(", "))}</span>${room ? `<span>${escapeHtml(room.name)}</span>` : ""}${rackPlanStatusHtml(ids)}`,
       actionsCls: "no-print",
       actions: `
         ${toolsMenuHtml([
-          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "pair-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "pair-bulk-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Dose anschließen …", id: "pair-plug-btn" }, { label: "Viele Kabel stecken (Anklicken oder CSV) …", id: "pair-bulk-btn" }, { label: "Kabel nummerieren …", id: "pair-numbers-btn" }] : []),
+          { label: "Planung: Liste zum Abhaken", href: rackPlanHref(ids[0], true) },
           { label: "Patchliste dieser Schränke …", id: "pair-patchlist-btn" },
           { group: "Drucken" },
           { label: "Ansicht drucken", id: "pair-print-btn" },
-          { label: "Kabel-Beschriftung", id: "pair-cablelabels-btn" },
+          { label: "Kabel-Beschriftung (Papier)", id: "pair-cablelabels-btn" },
+          ...(rackLabelsHref("kabel", ids) ? [{ label: "Etiketten: Kabel, Dosen, Patchfelder …", href: rackLabelsHref("kabel", ids) }] : []),
           ...(mayRoom ? [{ sep: true }, { label: "In einen Raum legen …", id: "pair-room-btn" }] : []),
         ])}
         ${racks.length < C.MAX_SIDE_BY_SIDE ? `<button type="button" class="btn btn-secondary" id="pair-add-btn">Weiteren Schrank daneben …</button>` : ""}
@@ -119,6 +121,7 @@ function drawRackPair(data) {
   document.getElementById("pair-add-btn")?.addEventListener("click", () => openRackPairPicker(racks[racks.length - 1], ids, sides));
   document.getElementById("pair-plug-btn")?.addEventListener("click", () => openOutletPlugDialog(ws.ctx));
   document.getElementById("pair-bulk-btn")?.addEventListener("click", () => openPatchBulkDialog(ws.ctx));
+  document.getElementById("pair-numbers-btn")?.addEventListener("click", () => openCableNumbersDialog(ws.ctx));
   document.getElementById("pair-print-btn")?.addEventListener("click", () => window.print());
   document.getElementById("pair-patchlist-btn")?.addEventListener("click", () => openPatchListDialog({ rackIds: ids, title: label }));
   document.getElementById("pair-cablelabels-btn")?.addEventListener("click", () => printPatchCableLabels({ rackIds: ids, title: label }));

@@ -535,12 +535,14 @@ export function buildSceneGraph(model, palette, textures, opts = {}) {
     const tones = tonesOf(box.type);
     // Gehäuse in Blechgrau statt in der Farbe der Geräteart: die steht auf dem Schild, und die Fronten fallen auf.
     const chassis = box.layout && box.layout.tone === "light" ? rk.plateLight : box.shelf ? rk.metal : Lay.mixHex(rk.plate, rk.metal, 0.3);
-    const body = lambert(chassis);
-    const plain = lambert(box.layout && box.layout.panel ? (box.layout.tone === "light" ? rk.plateLight : rk.plate) : chassis);
+    // Nur geplant: durchscheinend, das Schild sagt es in Worten.
+    const see = dev && dev.planned ? { transparent: true, opacity: 0.35 } : {};
+    const body = lambert(chassis, see);
+    const plain = lambert(box.layout && box.layout.panel ? (box.layout.tone === "light" ? rk.plateLight : rk.plate) : chassis, see);
     const faceMat = (face) => {
       if (!textures) return plain;
       const spec = Lay.faceTexture(box, dev, scene.ports.filter((p) => p.deviceId === box.id), face, scene.connectedPorts);
-      return basic("#ffffff", { map: trackT(textures.face(spec, tones, { name: !opts.tags && !box.shelf })) });
+      return basic("#ffffff", { map: trackT(textures.face(spec, tones, { name: !opts.tags && !box.shelf })), ...see });
     };
     const geo = trackG(geometryFromMesh(Lay.bevelBoxMesh(box.widthMm, box.heightMm, box.depthMm, Lay.BEVEL_MM)));
     const live = [body, faceMat("front"), faceMat("rear")];
@@ -572,9 +574,11 @@ export function buildSceneGraph(model, palette, textures, opts = {}) {
   // --- Kabel: Röhren (Strichmuster nach Zweck, Ecken gebogen), dazu Marke mit Kurzzeichen und eine unsichtbare
   // dickere Röhre zum Anklicken, die bei Auswahl als Markierung sichtbar wird
   const cableMats = new Map();
-  const cableMat = (purpose) => {
-    if (!cableMats.has(purpose)) cableMats.set(purpose, lambert(palette.purposes[purpose] || palette.muted));
-    return cableMats.get(purpose);
+  const planned = new Set((model.connections || []).filter((c) => c.planned).map((c) => c.id));
+  const cableMat = (k) => {
+    const key = `${k.purpose}${planned.has(k.id) ? " geplant" : ""}`;
+    if (!cableMats.has(key)) cableMats.set(key, lambert(palette.purposes[k.purpose] || palette.muted, planned.has(k.id) ? { transparent: true, opacity: 0.4 } : {}));
+    return cableMats.get(key);
   };
   const markers = new Map();
   const markerMat = (purpose, mark) => {
@@ -591,7 +595,7 @@ export function buildSceneGraph(model, palette, textures, opts = {}) {
   const PM = globalThis.dokuRackModel ? globalThis.dokuRackModel.PURPOSE_MARKS : {};
   const meshOfPath = (points, opts, mat) => new THREE.Mesh(trackG(geometryFromMesh(Lay.cableTubes(points, opts))), mat);
   for (const k of scene.cables) {
-    const visible = meshOfPath(k.points, { dash: PD[k.purpose] || "", stub: !!k.stub }, cableMat(k.purpose));
+    const visible = meshOfPath(k.points, { dash: PD[k.purpose] || "", stub: !!k.stub }, cableMat(k));
     visible.userData = { kind: "cable", id: k.id };
     add(visible);
     const hit = meshOfPath(k.points, { radius: Lay.PICK_R_MM, bend: Lay.TUBE_BEND_MM }, highlightMat);

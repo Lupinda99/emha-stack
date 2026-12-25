@@ -404,3 +404,42 @@ test("Patch-Modus: zeigt das Fenster am Anschluss die Angaben, markiert die Kabe
   assert.match(atPort, /rack-link is-selected" data-conn-id="1" aria-expanded="false"/);
   assert.doesNotMatch(atPort, /rack-link-detail/);
 });
+
+test("Geplantes: Gerät und Anschluss tragen das Wort, die Zeile in der Kabelübersicht auch, dazu „Ist gesteckt“", () => {
+  const s = sample();
+  const conn = s.one.connections.find((c) => c.id === 1);
+  Object.assign(conn, { planned: true, cable_no: "107" });
+  const d = s.one.devices.find((x) => x.ports.some((p) => p.id === conn.port_b_id));
+  Object.assign(d, { planned: true, plan_note: "Januar" });
+  const ui = open(s);
+  const html = ui.run(`rackUnitHtml(rackUnitModel(__ws.units[0], false), { u: 40, faceW: 500, tagW: 200, lane: 10, simple: false, connections: new Map([[${conn.port_a_id}, __ws.connections.find((c) => c.id === 1)]]) })`, { __ws: s.one });
+  assert.match(html, new RegExp(`class="device[^"]* is-planned" data-device-id="${d.id}"`));
+  assert.match(html, /rack-tag-plan">geplant: Januar</);
+  assert.match(html, new RegExp(`class="port[^"]*connected is-planned" data-port-id="${conn.port_a_id}"[^>]*aria-label="[^"]*geplant`));
+  const side = ui.run("rackSelectedCableId = 1; rackSelectedAtPort = false; rackSideHtml(__ws)", { __ws: s.one });
+  assert.match(side, /rack-plan-tag">geplant<\/span><b>Nr\. 107<\/b>/);
+  assert.match(side, /aria-label="[^"]*Kabel 107, geplant, /);
+  assert.match(side, /data-link-done>Ist gesteckt</);
+  // Der Weg als Bild: Stationen als Liste, das Kabel dazwischen mit seinen Angaben.
+  assert.match(side, /<ol class="rack-way"/);
+  assert.match(side, /rack-way-leg is-cable is-planned"[^>]*>Kabel 107 · /);
+  const reader = open(s, { canWrite: false });
+  assert.doesNotMatch(reader.run("rackSelectedCableId = 1; rackSelectedAtPort = false; rackSideHtml(__ws)", { __ws: s.one }), /data-link-done/);
+});
+
+test("Kopf und Schalter: freie Anschlüsse, Planung offen, „Geplant“ neben den Zwecken, nächste Nummer", () => {
+  const s = sample();
+  const ui = open(s);
+  assert.equal(ui.run("rackPlanStatusHtml([1]) + rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), "");
+  s.one.connections.find((c) => c.id === 1).planned = true;
+  ui.run("patchUi.graph.conns.get(1).planned = true; patchUi.data = { cable_no_next: '9', central_id: 'z 1' }; patchUi.graph.conns.get(1).cable_no = '9'");
+  assert.match(ui.run("rackPlanStatusHtml([1])"), /href="#\/schrank\/1\?planung=1">1 Kabel offen</);
+  assert.match(ui.run("rackPlannedChipHtml(__ws.connections)", { __ws: s.one }), /data-cable-purpose="geplant" aria-pressed="false"[\s\S]*Geplant <span class="chip-count">1</);
+  assert.equal(ui.run("patchNextNo()"), "10");
+  assert.match(ui.run("patchUi.on = true; patchNextCableHtml()"), /data-patch-numbers[^>]*>Nr\. 10<[\s\S]*data-patch-plan>/);
+  assert.match(ui.run("patchUi.plan = true; patchStripHtml([1])"), /patch-strip is-planning"[\s\S]*Planen</);
+  assert.equal(ui.run("patchConnectOp(__ws.devices[0].ports[0].id, __ws.devices[1].ports[0].id).planned", { __ws: s.one }), true);
+  ui.win.stack = { url: (app) => `https://${app}.test` };
+  assert.equal(ui.run("rackLabelsHref('kabel', [1, 2])"), "https://labels.test/?doku=z+1&art=kabel&schrank=1%2C2");
+  assert.equal(ui.run("patchUi.data.central_id = null; rackLabelsHref('kabel', [1])"), "");
+});

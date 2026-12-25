@@ -1070,6 +1070,12 @@ function routeAfterCustomer(hash, parts, query, queryString) {
       rackCheck.on = false;
       return dispatchRoute(renderSwapList(parts[1], query.get("umstecken")));
     }
+    // Planliste (2026-12-25, racks-plan-ui.js): ?planung=1 dieser Schrank, ?planung=alle alle Schränke des Kunden.
+    if (query.get("planung")) {
+      patchUi.on = false;
+      rackCheck.on = false;
+      return dispatchRoute(renderPlanList(parts[1], { all: query.get("planung") === "alle" }));
+    }
     // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
     const seite = query.get("seite");
     // Patchen (2026-12-21, racks-patch-ui.js): ?modus=patchen schaltet den Patch-Modus ein (nur mit Schreibrecht),

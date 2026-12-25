@@ -108,6 +108,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
           </div>
         </div>
       </fieldset>
+      ${swap ? "" : rackPlanDeviceFieldsHtml("qa", null)}
       <p id="qa-preview" class="rack-qa-preview" role="status" aria-live="polite"></p>
       <div id="qa-window" class="rack-qa-window" aria-hidden="true"></div>
       <div id="qa-error" class="form-error field-error"></div>
@@ -344,6 +345,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     syncOwnPorts();
     updatePreview();
   }));
+  wireRackPlanDeviceFields("qa");
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -359,6 +361,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     }
     const body = Q.requestBody(chosenDesk, place);
     if (swap) return swap.onChoose(body);
+    Object.assign(body, rackPlanDeviceValues(new FormData(ev.target)));
     try {
       await api(`/api/racks/${rack.id}/devices`, { method: "POST", body: JSON.stringify(body) });
     } catch (err) {

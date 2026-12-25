@@ -38,6 +38,7 @@ function patchMobileStatusHtml(brief, rackName) {
   const status = short(PM.statusForTouch(patchUi.status));
   if (status) return escapeHtml(status);
   if (brief) return "";
+  if (patchUi.plan) return "Nur planen ist an: Gerät antippen, dann einen freien Anschluss, danach das Ziel. Das Kabel ist vorgemerkt, abgehakt wird vor Ort.";
   return meState.canWrite
     ? "Gerät antippen, dann einen freien Anschluss – danach das Ziel. Ein belegter Anschluss zeigt Gegenstelle und Weg."
     : "Gerät antippen: Anschlüsse mit Nummer, Zustand und Weg.";
@@ -51,18 +52,19 @@ function patchMobileDefaultsHtml() {
   const d = patchDefaults();
   const opt = (v, label, sel) => `<option value="${escapeHtml(v)}"${v === sel ? " selected" : ""}>${escapeHtml(label)}</option>`;
   return `<details class="fold is-plain patch-m-defaults" data-pm-defaults${patchMobile.defaultsOpen ? " open" : ""}>
-    <summary>Vorgaben für neue Kabel</summary>
+    <summary>Vorgaben für neue Kabel${patchUi.plan ? ` <span class="fold-count">nur planen</span>` : ""}</summary>
     <div class="form-grid patch-m-fields">
       <label class="field"><span>Zweck</span><select data-patch-default="purpose">${M.CABLE_PURPOSES.map((p) => opt(p, M.PURPOSE_LABELS[p], d.purpose)).join("")}</select></label>
       <label class="field"><span>Farbe</span><select data-patch-default="cable_color">${opt("", "—", d.cable_color)}${P.COLORS.map((c) => opt(c.id, c.label, d.cable_color)).join("")}</select></label>
       <label class="field"><span>Kabelart</span><select data-patch-default="cable_type">${opt("", "—", d.cable_type)}${CABLE_TYPES.map((t) => opt(t, t, d.cable_type)).join("")}</select></label>
       <label class="field"><span>Länge</span><select data-patch-default="length">${opt("auto", "aus der Lage schätzen", d.length)}${opt("none", "ohne Angabe", d.length)}${PATCH_LENGTHS.map((cm) => opt(String(cm), window.dokuRackCables.lengthText(cm), d.length)).join("")}</select></label>
     </div>
+    <div class="cluster">${patchPlanSwitchHtml()}<button type="button" class="btn btn-ghost" data-patch-numbers>${patchNextNo() ? `Nächste Nummer: ${escapeHtml(patchNextNo())}` : "Kabel nummerieren …"}</button></div>
   </details>`;
 }
 
 function patchMobileDeviceRowHtml(row) {
-  const sub = [row.place, row.rear ? "hinten eingebaut" : ""].filter(Boolean).join(" · ");
+  const sub = [row.planned ? "nur geplant" : "", row.place, row.rear ? "hinten" : ""].filter(Boolean).join(" · ");
   return `<li><button type="button" class="patch-m-row" data-pm-device="${row.id}">
       <span class="patch-m-main"><span class="patch-m-name">${escapeHtml(row.name)}</span>${sub ? `<span class="patch-m-sub">${escapeHtml(sub)}</span>` : ""}</span>
       <span class="patch-m-count">${row.busy}/${row.total} belegt</span>
@@ -104,12 +106,12 @@ function patchMobileDevicesHtml(racks) {
 
 function patchMobilePortRowHtml(row, dev, pathIds) {
   const st = patchPortState(row.id);
-  const word = (st.state === "frei" && row.mark) || PATCH_MOBILE_WORDS[st.state] || st.state;
+  const word = (st.state === "frei" && row.mark) || (row.planned && st.state === "belegt" ? "geplant" : "") || PATCH_MOBILE_WORDS[st.state] || st.state;
   // Zweite Zeile: was am Anschluss hängt. Belegt → der ganze Weg; frei mit Dose/Strecke hinten → das; dazu die Beschriftung.
   const lines = [];
   // Bei benannten Anschlüssen (Herstellermodell) ist die Beschriftung oft der Name selbst — nicht doppelt zeigen.
   if (row.label && row.label !== row.name) lines.push(row.label);
-  if (row.busy) lines.push(row.path && row.path.includes("→") ? row.path : `→ ${row.peer}`);
+  if (row.busy) lines.push(`${row.no ? `Nr. ${row.no} · ` : ""}${(row.path && row.path.includes("→") ? row.path : `→ ${row.peer}`).replace(/ \(geplant\)$/, "")}`);
   else if (row.rear) lines.push(`hinten: ${row.rear}`);
   // Grund der Markierung; während ein Ziel gesucht wird, nennt ihn schon die Zeile darunter.
   if (row.markText && (row.busy || st.state === "frei") && row.markText !== word) lines.push(row.busy ? row.markText : row.markText.replace(/^\w+: /, ""));
@@ -119,7 +121,7 @@ function patchMobilePortRowHtml(row, dev, pathIds) {
   const aria = `${row.display} — ${st.word}${row.rear ? ` · hinten: ${row.rear}` : ""}${pathIds.has(row.id) ? " · liegt auf dem gezeigten Weg" : ""}`;
   const inner = `<span class="patch-m-nr">${escapeHtml(row.name)}</span>
       <span class="patch-m-main">
-        <span class="patch-m-state">${st.state === "frei" ? rackMarkHtml(row.mark, "is-key") : `<span class="patch-key pt pt-${st.state}" aria-hidden="true"></span> `}${escapeHtml(word)}</span>
+        <span class="patch-m-state">${st.state === "frei" ? rackMarkHtml(row.mark, "is-key") : `<span class="patch-key pt pt-${st.state}${row.planned ? " is-planned" : ""}" aria-hidden="true"></span> `}${escapeHtml(word)}</span>
         ${lines.map((l) => `<span class="patch-m-sub">${escapeHtml(l)}</span>`).join("")}
       </span>`;
   const onPath = pathIds.has(row.id);

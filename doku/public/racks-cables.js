@@ -145,6 +145,10 @@
     return { cables: out, leftWidth, rightWidth, labelWidth: hasStubs ? o.labelWidth : 0 };
   }
 
+  // Kabelnummern sortieren wie Zahlen (9 vor 10). Eine Liste nach Nummer, die ohne am Ende; nummeriert niemand, bleibt die Reihenfolge.
+  const byCableNo = (a, b) => String(a || "").localeCompare(String(b || ""), "de", { numeric: true });
+  const inNumberOrder = (list, no = (c) => c.cable_no) => (list.some(no) ? [...list].sort((a, b) => !no(a) - !no(b) || byCableNo(no(a), no(b))) : list);
+
   function lengthText(cm) {
     if (!Number.isInteger(cm)) return "";
     if (cm < 100) return `${cm} cm`;
@@ -200,6 +204,8 @@
       const purpose = M.effectivePurpose(c);
       rows.push({
         id: c.id,
+        no: c.cable_no || "",
+        planned: c.planned === true,
         purpose,
         purposeLabel: M.PURPOSE_LABELS[purpose],
         mark: M.PURPOSE_MARKS[purpose],
@@ -260,7 +266,7 @@
       const purpose = M.effectivePurpose(c);
       const peerText = peer && !outside ? peer.portText || `Port ${peer.port}` : "";
       groups.get(key).cables.push({
-        id: c.id, purpose, purposeLabel: M.PURPOSE_LABELS[purpose], mark: M.PURPOSE_MARKS[purpose], nr: a.p.port_number,
+        id: c.id, no: c.cable_no || "", planned: c.planned === true, purpose, purposeLabel: M.PURPOSE_LABELS[purpose], mark: M.PURPOSE_MARKS[purpose], nr: a.p.port_number,
         from: { portId: a.p.id, short: M.portShort(a.p, a.d), label: a.p.label || "" },
         to: b
           ? { portId: b.p.id, short: M.portShort(b.p, b.d), label: b.p.label || "" }
@@ -287,8 +293,8 @@
       .filter((s) => s.count > 0);
   }
 
-  // Suche in der Kabelübersicht: jedes Wort muss vorkommen (Gerät, Schrank, Anschluss, Beschriftung, Zweck, VLAN, Kabel,
-  // Notiz). „a 15“ findet Patchfeld A, Anschluss 15: Zahlen und Wörter bis zwei Zeichen zählen nur als ganzes Wort, sonst
+  // Suche in der Kabelübersicht: jedes Wort muss vorkommen (Gerät, Schrank, Anschluss, Kabelnummer, Beschriftung, Zweck, VLAN,
+  // Kabel, Notiz, „geplant“). „a 15“ findet Patchfeld A, Anschluss 15: Zahlen und Wörter bis zwei Zeichen zählen nur als ganzes Wort, sonst
   // träfe „a“ jeden Namen und „19“ jeden „1930“. Ein passender Gerätename zeigt alle Kabel des Paars.
   const wordsOf = (text) => String(text || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const hit = (parts, w) => parts.some((p) => (/^\d+$/.test(w) || w.length <= 2 ? wordsOf(p).includes(w) : String(p || "").toLowerCase().includes(w)));
@@ -297,7 +303,7 @@
     if (!words.length) return sections;
     const found = (g) => {
       const rest = words.filter((w) => !hit([g.a.name, g.a.rack, g.b.name, g.b.rack], w));
-      return g.cables.filter((k) => rest.every((w) => hit([k.from.short, k.to.short, k.from.label, k.to.label, k.purposeLabel, k.vlan, k.speed, k.cableType, k.length, k.note], w)));
+      return g.cables.filter((k) => rest.every((w) => hit([k.from.short, k.to.short, k.no, k.planned ? "geplant" : "", k.from.label, k.to.label, k.purposeLabel, k.vlan, k.speed, k.cableType, k.length, k.note], w)));
     };
     return sections
       .map((s) => {
@@ -322,7 +328,7 @@
     return `cable-${String(purpose).replace(/_/g, "-")}`;
   }
 
-  const api = { layoutCables, assignTracks, cableRows, cableGroups, filterCableGroups, purposeCounts, purposeClass, lengthText, vlanText };
+  const api = { layoutCables, assignTracks, cableRows, cableGroups, filterCableGroups, purposeCounts, purposeClass, lengthText, vlanText, byCableNo, inNumberOrder };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackCables = api;
 })(typeof window !== "undefined" ? window : globalThis);

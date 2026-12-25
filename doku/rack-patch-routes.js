@@ -136,7 +136,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         [customerId]
       ),
       () => db.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name, id`, [customerId]),
-      () => db.query(`SELECT cable_no_next FROM customers WHERE id = $1`, [customerId]),
+      () => db.query(`SELECT cable_no_next, central_id FROM customers WHERE id = $1`, [customerId]),
     ];
     const answers = [];
     if (db === pool) answers.push(...(await Promise.all(queries.map((q) => q()))));
@@ -149,7 +149,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     }
     return {
       racks: racks.rows, devices: [...byDevice.values()], connections: connections.rows, outlets: outlets.rows, locations: locations.rows,
-      cable_no_next: counter.rows.length ? counter.rows[0].cable_no_next : null,
+      cable_no_next: counter.rows.length ? counter.rows[0].cable_no_next : null, central_id: counter.rows.length ? counter.rows[0].central_id : null,
     };
   }
 

@@ -18,6 +18,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 const { CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 // Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
 const { safeDateSql } = require("./lib/field-validate");
+const { cablingOf } = require("./lib/cabling-labels");
 const trash = require("./trash");
 const demoCustomers = require("./lib/demo-customers");
 const { scanShortUrl } = require("./lib/scan-token");
@@ -46,6 +47,7 @@ const CUSTOMER_PATH_CALLERS = {
   users: ["tickets"],
   "emergency-facts": ["emergency"],
   "billing-counts": ["tickets"],
+  cabling: ["labels"],
 };
 
 // central_id -> lokale customers.id, nur unter lebenden (nicht in dokus eigenem Papierkorb
@@ -1653,6 +1655,12 @@ function keepInScope(scope, items, centralOf) {
   });
 }
 
+// Verkabelung für Etiketten: Kabel, Dosen, Patchfelder. Unbekannter oder inaktiver Kunde: null (→ 404).
+async function buildCabling(pool, centralId, { patchData }) {
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
+  return customerId ? cablingOf(await patchData(pool, customerId)) : null;
+}
+
 // Eigene, frühe Middleware+Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich ein
 // Dienst-Token mit erlaubtem Absender (CUSTOMER_PATH_CALLERS, nicht das App-eigene INTERNAL_SECRET), und sie müssen in server.js
 // VOR der normalen Internal-Auth-Sperre eingehängt werden — sonst kennt der Kundenstamm nie das
@@ -1670,14 +1678,15 @@ function keepInScope(scope, items, centralOf) {
 // `/api/internal/customers` eingehängt zu sein (server.js) — `req.path` ist dann bereits relativ
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
-// die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
+// die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts, cabling) werden von dieser
 // Funktion überhaupt beantwortet.
 // scopeFor(req, trusted) → Promise<Scope|null> (Kundenkreis, P6): nennt der Absender einen Benutzer
 // (X-Console-Actor), ist ein Kunde außerhalb seines Kreises „unbekannt" (dieselbe leere 404). null =
 // kein Benutzer → ungefiltert; verantwortlich ist dann die aufrufende Route der anderen App.
-function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz, scopeFor = null }) {
+// patchData(pool, kunde) kommt aus rack-patch-routes.js (Verkabelung für die App Etiketten, lib/cabling-labels.js).
+function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz, patchData, scopeFor = null }) {
   return function internalCustomersMiddleware(req, res, next) {
-    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
+    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts|cabling)$/.exec(req.path);
     if (!m) return next();
     if (!secretMatches(req, CUSTOMER_PATH_CALLERS[m[2]])) return res.status(404).end();
     // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
@@ -1707,6 +1716,8 @@ function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLice
         ? buildUsers(pool, centralId)
         : kind === "emergency-facts"
           ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
+          : kind === "cabling"
+            ? buildCabling(pool, centralId, { patchData })
           : kind === "billing-counts"
             ? buildBillingCounts(pool, centralId, { isDemo: async (id) => (await demoCustomers.among(pool, [id])).has(id) })
             : buildDevices(pool, centralId, { domain });

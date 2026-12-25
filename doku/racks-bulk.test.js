@@ -40,7 +40,7 @@ test("Liste: Kopfzeile in beliebiger Reihenfolge, ohne Kopfzeile vier oder sechs
   const t = B.readTable("Nach Port;Nach Gerät;Von Port;Von Gerät;Länge (m);Farbe\n3;Switch 1;1;Patchfeld A;2;Blau");
   assert.equal(t.error, "");
   assert.equal(t.header, true);
-  assert.deepEqual({ ...t.rows[0] }, { line: 2, fromRack: "", fromDev: "Patchfeld A", fromPort: "1", toRack: "", toDev: "Switch 1", toPort: "3", purpose: "", color: "Blau", type: "", lengthM: "2", lengthCm: "", length: "", vlan: "", note: "" });
+  assert.deepEqual({ ...t.rows[0] }, { line: 2, fromRack: "", fromDev: "Patchfeld A", fromPort: "1", toRack: "", toDev: "Switch 1", toPort: "3", purpose: "", color: "Blau", type: "", lengthM: "2", lengthCm: "", length: "", vlan: "", note: "", no: "" });
   const four = B.readTable("Patchfeld A,1,Switch 1,1\nPatchfeld A,2,Switch 1,2");
   assert.equal(four.header, false);
   assert.equal(four.rows.length, 2);
@@ -184,4 +184,22 @@ test("Einbindung: Skripte in der richtigen Reihenfolge, Knopf im Patch-Modus und
   for (const [f, id] of [["app-racks.js", "rack-bulk-btn"], ["racks-room-ui.js", "room-bulk-btn"], ["racks-pair-ui.js", "pair-bulk-btn"]]) {
     assert.equal(pub(f).split(id).length - 1, 2, f);
   }
+});
+
+test("Kabelnummern: eigene Spalte, doppelte in der Liste und schon vergebene lehnen ab, „Nr.“ ist nur die laufende Zeile", () => {
+  const port = (id, nr) => ({ id, port_number: nr, kind: "rj45", label: "" });
+  const g = P.buildGraph({
+    racks: [{ id: 1, name: "V" }],
+    devices: [
+      { id: 1, name: "PF", type: "patchpanel", rack_id: 1, ports: [port(11, 1), port(12, 2), port(13, 3), port(14, 4)] }, { id: 2, name: "SW", type: "switch", rack_id: 1, ports: [port(21, 1), port(22, 2), port(23, 3), port(24, 4)] },
+    ],
+    connections: [{ id: 5, port_a_id: 14, port_b_id: 24, cable_no: "K-1" }],
+  });
+  const read = (text) => B.resolveRows(g, B.readTable(text).rows, {});
+  const rows = read("Nr.;Von Gerät;Von Port;Nach Gerät;Nach Port;Kabelnummer\n1;PF;1;SW;1;K-7\n2;PF;2;SW;2;k-7\n3;PF;3;SW;3;k-1");
+  assert.equal(rows[0].op.cable_no, "K-7");
+  assert.deepEqual([rows[1].errors, rows[2].errors], [["Die Kabelnummer k-7 gibt es schon in Zeile 2."], ["Die Kabelnummer k-1 gibt es schon an einem anderen Kabel."]]);
+  assert.equal(read("Nr.;Von Gerät;Von Port;Nach Gerät;Nach Port\n1;PF;1;SW;1")[0].op.cable_no, undefined);
+  assert.match(read(`Von Gerät;Von Port;Nach Gerät;Nach Port;Kabelnummer\nPF;1;SW;1;${"9".repeat(21)}`)[0].errors[0], /höchstens 20 Zeichen/);
+  assert.ok(B.TEMPLATE_HEAD.includes("Kabelnummer"));
 });

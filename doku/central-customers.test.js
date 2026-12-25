@@ -640,6 +640,24 @@ if (!enabled) {
     });
   });
 
+  test("internalCustomersRouter: Verkabelung für Etiketten nur für labels, unbekannter Kunde 404", async () => {
+    const pool = fakePool([[/FROM customers WHERE central_id/, [{ id: 7 }]]]);
+    const asked = [];
+    const patchData = async (_db, id) => {
+      asked.push(id);
+      return { racks: [{ id: 1, name: "V" }], devices: [], connections: [], outlets: [] };
+    };
+    await withRouter(internalCustomersRouter({ getPool: () => pool, domain: "example.test", patchData }), async (base) => {
+      const res = await getJson(`${base}/central-x/cabling`, svcHeaders("labels"));
+      assert.equal(res.status, 200);
+      assert.deepEqual([res.json, asked], [{ racks: [{ id: 1, name: "V" }], cables: [], outlets: [], panels: [] }, [7]]);
+      assert.equal((await getJson(`${base}/central-x/cabling`, svcHeaders("tickets"))).status, 404);
+    });
+    await withRouter(internalCustomersRouter({ getPool: () => fakePool([[/FROM customers/, []]]), domain: "example.test", patchData }), async (base) => {
+      assert.equal((await getJson(`${base}/unbekannt/cabling`, svcHeaders("labels"))).status, 404);
+    });
+  });
+
   test("internalCustomersRouter: ohne Secret in der Umgebung antwortet jede Route 404", async () => {
     const pool = fakePool([]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "", domain: "example.test" });

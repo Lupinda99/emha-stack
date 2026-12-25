@@ -95,6 +95,7 @@ async function openRackOutsideDialog(portId, ctx) {
       ${power ? "" : rackConnNetFieldsHtml("oe", { cable_type: d.cable_type })}
       <label for="oe-note">Notiz <span class="muted">(optional)</span></label>
       <input id="oe-note" name="note" type="text" maxlength="2000">
+      ${rackPlanCableFieldHtml([portId], patchUi.plan)}
       <div id="oe-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="oe-cancel">Abbrechen</button>
@@ -119,13 +120,13 @@ async function openRackOutsideDialog(portId, ctx) {
     go.disabled = true;
     const res = await patchRun(
       customerId,
-      [{ op: "connect", port_a_id: portId, end, ...cable, ...(power ? {} : rackConnNetValues(fd)), note: fd.get("note"), reserved: reserved ? [portId] : [] }],
+      [{ op: "connect", port_a_id: portId, end, ...cable, ...(power ? {} : rackConnNetValues(fd)), note: fd.get("note"), ...rackPlanCableValue(fd), reserved: reserved ? [portId] : [] }],
       { label: `${patchPortText(portId)} ↔ ${end.name || items.find((x) => x.id === end.device_id)?.name || "Gerät außerhalb"}` }
     );
     go.disabled = false;
     if (!res) return;
     const { connection } = res.results[0];
-    const text = `Gesteckt: ${patchPortText(portId)} → ${P.outsideText(connection)}`;
+    const text = `${patchDoneWord(connection)}: ${patchPortText(portId)} → ${P.outsideText(connection)}`;
     closeDialog();
     patchUi.pending = null;
     pendingPortId = null;

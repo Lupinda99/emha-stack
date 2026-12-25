@@ -201,6 +201,7 @@
    eigene Töne je Thema statt der Kartenfarben. */
 :root {
   --rack-inside: color-mix(in srgb, var(--text) 84%, var(--muted));
+  --rack-plan: color-mix(in srgb, var(--accent-solid) 42%, white); /* Umriss von Geplantem, auf dem dunklen Schrank */
   --rack-line: color-mix(in srgb, var(--muted) 30%, var(--rack-inside));
   --rack-plate: color-mix(in srgb, var(--text) 58%, var(--muted));
   --rack-plate-light: color-mix(in srgb, var(--muted) 22%, var(--card));
@@ -286,6 +287,7 @@
 .rack-bars { margin-bottom: var(--space-3); }
 /* Die Statuszeile (Belegung, Platz, Nachbarn) nutzt die Breite, statt nach 60 Zeichen umzubrechen. */
 .rack-head .page-status { max-width: none; }
+.rack-head .page-status .btn-sm { padding-inline: var(--space-1); }
 @media screen and (min-width: 641px) {
   .rack-bars { position: sticky; top: var(--shell-header-h, var(--header-h, 64px)); z-index: 20; margin-bottom: 0; padding-block: var(--space-2) var(--space-3); background: var(--bg); }
 }
@@ -363,7 +365,7 @@
 .device-name.is-static { cursor: default; }
 .rack-tag-facts { overflow: hidden; padding-right: 22px; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; text-overflow: ellipsis; }
 .rack-tag-facts.is-extra { display: none; }
-.rack-tag-facts a { color: var(--accent); }
+.rack-tag-facts a, .rack-tag-plan { color: var(--accent); }
 .device-more-btn {
   flex: none;
   display: grid;
@@ -464,6 +466,12 @@
 .device.is-ghost { border-style: dashed; background: none; pointer-events: none; }
 .device.is-ghost .port { pointer-events: auto; }
 .device.is-ghost .rk-panel { opacity: 0.45; }
+/* Nur geplant: gestrichelt umrandet, Zeichnung und freie Anschlüsse blass, dazu das Wort – neben den Anschlüssen, wo dort Platz ist,
+   und immer am Namensschild. */
+.device.is-planned:not(.is-ghost) { outline: 2px dashed var(--rack-plan); outline-offset: -2px; }
+.device.is-planned .rk-panel, .device.is-planned .port:not(.connected, .pending, .pt-gewaehlt, .pt-passend, .pt-hinweis) { opacity: 0.5; }
+.device > .rack-plan-tag { position: absolute; right: 5%; top: 50%; z-index: 2; transform: translateY(-50%); border: 1px solid var(--rack-plan); background: var(--accent-solid); color: var(--accent-contrast); pointer-events: none; }
+.device > .rack-plan-tag.is-left { right: auto; left: 5%; }
 /* Fachboden: oben frei, unten die Platte; Tischgeräte stehen als eigene Geräte darauf (--dl, --dw = Lage und Breite als Anteil). */
 .device.is-shelf { border: 0; border-bottom: max(3px, calc(var(--u) * 0.12)) solid var(--rack-metal); background: none; pointer-events: none; }
 .device.is-desk { left: calc(var(--dl) * 100%); right: auto; width: calc(var(--dw) * 100%); border-radius: 2px; }
@@ -503,6 +511,8 @@
 .port.power { border-radius: 50%; }
 .port.is-extra { border-style: dotted; }
 .port.connected { border-style: solid; border-color: var(--port-fill); background: var(--port-fill); color: var(--accent-contrast); font-weight: var(--fw-semibold); }
+/* Geplantes Kabel: gestrichelter Umriss statt gefüllt. */
+.port.connected.is-planned { border: 1.5px dashed var(--port-fill); background: var(--card); color: var(--text); }
 .port.pending { border-style: solid; border-color: var(--text); background: var(--text); color: var(--card); }
 /* Zeigen, Tastatur, gewähltes Kabel: Ring mit Abstand, damit er auf belegten wie auf freien Anschlüssen zu sehen ist. */
 .port:focus-visible { z-index: 4; outline: 2px solid var(--text); outline-offset: 1px; }
@@ -550,6 +560,7 @@
 /* Zeichenerklärung: dieselbe dunkle Buchse wie in der Zeichnung. */
 .patch-key { display: inline-block; box-sizing: border-box; width: 15px; height: 14px; border: 1px solid var(--rack-metal); border-radius: 2px; background: var(--rack-hole); vertical-align: -2px; }
 .patch-key.pt-belegt { border-color: var(--pn-used); background: var(--pn-used); }
+.patch-key.pt-belegt.is-planned { border: 1.5px dashed var(--rack-plan); background: var(--rack-hole); }
 .patch-key.pt-passend { border: 2px solid color-mix(in srgb, var(--accent-solid) 42%, white); }
 .patch-key.pt-hinweis { border: 1.5px dashed white; }
 .patch-key.pt-gewaehlt { outline: 2px solid var(--warn-fill); outline-offset: 1px; }
@@ -599,10 +610,16 @@
 .rack-cable.is-path .rack-cable-line { stroke-width: 3; opacity: 1; }
 /* Im Patch-Modus hat der Anschluss Vorrang: Linien fangen dort keine Klicks. */
 .rack-wires.is-quiet .rack-cable-hit { pointer-events: none; }
+/* Geplantes Kabel: gepunktet mit hohlen Enden, der Buchstabe nennt den Zweck. */
+.rack-cable.is-planned .rack-cable-line, .rack-cable-swatch.is-planned line { stroke-dasharray: 0.5 5; stroke-linecap: round; }
+.rack-cable.is-planned .rack-cable-line { stroke-width: 2.5; }
+.rack-cable.is-planned .rack-cable-end { fill: var(--card); stroke: currentColor; stroke-width: 1.5; }
 .rack-cable-legend { margin: 0; }
 /* Heller Untergrund: die Linie liegt sonst auf der Füllfarbe des aktiven Chips (Daten dunkelblau auf dunkelblau). */
 .rack-cable-swatch { color: var(--cable); flex-shrink: 0; background: var(--card); border-radius: 3px; padding: 2px 3px; box-sizing: content-box; }
 .rack-cable-swatch line { stroke: currentColor; stroke-width: 2; }
+.rack-cable-swatch.is-planned { color: var(--text); }
+.rack-plan-tag { display: inline-block; padding: 0 6px; border: 1px dashed var(--accent); border-radius: 999px; color: var(--accent); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); line-height: 1.45; white-space: nowrap; }
 .rack-cable-mark-text { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
 .rack-cable-badge {
   display: inline-flex;
@@ -670,11 +687,28 @@
 .rack-link-arrow { padding-inline: var(--space-1-5); color: var(--muted); }
 /* Angaben dürfen umbrechen; erst nach drei Zeilen (lange Notiz) wird gekürzt, die aufgeklappte Zeile zeigt alles. */
 .rack-link-facts { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; padding-left: var(--space-3); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); line-height: 1.35; }
+.rack-link-facts b { color: var(--text); font-weight: var(--fw-semibold); }
+.rack-link-facts .rack-plan-tag { margin-right: var(--space-1); }
 .rack-link-detail { grid-column: 1 / -1; margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-left: 3px solid var(--warn-fill); font-size: var(--fs-sm); }
 .rack-link-detail p { margin: var(--space-1) 0 var(--space-2); overflow-wrap: anywhere; }
-.rack-link-end { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; overflow-wrap: anywhere; }
-.rack-link-end > .btn { flex: none; }
-.rack-link-way { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+/* Weg eines Kabels als Bild (racks-way-ui.js): Stationen untereinander, dazwischen der Strich in der Farbe des Kabels. Rund = Dose oder
+   Gerät außerhalb, offenes Quadrat = Patchfeld, volles Quadrat = Gerät. */
+.rack-way { margin: var(--space-1) 0 var(--space-3); padding: 0; list-style: none; font-size: var(--fs-sm); }
+.rack-way-at, .rack-way-leg { position: relative; padding-left: 26px; overflow-wrap: anywhere; }
+.rack-way-at { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-height: 26px; }
+.rack-way-at > span { padding-block: 3px; }
+.rack-way-at > .btn { flex: none; min-height: 26px; padding-block: 0; }
+@media (max-width: 640px) { .rack-way-at > .btn { min-height: 44px; margin-block: -9px; } }
+.rack-way-at::before { content: ""; position: absolute; left: 0; top: 6px; z-index: 1; box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: 3px; background: var(--card); }
+.rack-way-at.is-round::before { border-radius: 50%; }
+.rack-way-at.is-full::before { background: var(--accent); }
+.rack-way-at:not(:last-child)::after, .rack-way-leg::before { content: ""; position: absolute; left: 6px; width: 2px; background: var(--border-strong); }
+.rack-way-at:not(:last-child)::after { inset-block: 20px 0; }
+.rack-way-leg { padding-block: 2px 6px; color: var(--muted); font-size: var(--fs-xs); }
+.rack-way-leg::before { inset-block: -6px; }
+.rack-way-leg.is-cable::before { left: 5px; width: 4px; background: var(--mantel, var(--muted)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent); }
+.rack-way-leg.is-cable.is-planned::before { background: repeating-linear-gradient(var(--mantel, var(--muted)) 0 4px, transparent 4px 8px); box-shadow: none; }
 
 .rack-side-foot { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
 .rack-side-foot .fold > summary { font-size: var(--fs-sm); }
@@ -735,6 +769,7 @@
   .rack-stage {
     overflow: visible;
     --rack-inside: white;
+    --rack-plan: black;
     --rack-line: color-mix(in srgb, var(--muted) 30%, white);
     --rack-plate: color-mix(in srgb, var(--muted) 16%, white);
     --rack-bay: color-mix(in srgb, var(--muted) 34%, white);
@@ -1864,6 +1899,7 @@
 .rack-mini .t-ups { fill: var(--type-ups); }
 .rack-mini .t-other { fill: var(--type-other); }
 .rack-mini .is-rear { fill-opacity: 0.4; }
+.rack-mini .is-planned { fill: none; stroke: var(--muted); stroke-dasharray: 2 1.5; }
 .alert-row { border-color: var(--border); border-radius: var(--radius-sm); }
 @media (max-width: 640px) {
   /* Geräteliste (Paket T2, 2026-09-24): Standort/Garantie sind in der Kartenansicht verzichtbar —
@@ -2432,6 +2468,8 @@
 .port-area.is-panel .port { --port-fill: var(--pn-used); border-color: transparent; background: transparent; color: color-mix(in srgb, var(--pn-ink-dark) 76%, var(--pn-jack)); }
 .port-area.is-panel .port.connected { border-color: var(--port-fill); background: var(--port-fill); color: var(--accent-contrast); }
 .port-area.is-panel .port:is(.pending, .pt-gewaehlt) { border-color: var(--text); background: var(--text); color: var(--card); }
+/* Geplantes Kabel: Umriss statt Füllung, auch bei den Buchsenformen unten (deshalb die zusätzliche Klasse). */
+.port-area.is-panel .port.is-placed.connected.is-planned { border: 1.5px dashed var(--rack-plan); background: color-mix(in srgb, var(--rack-hole) 70%, transparent); color: white; }
 /* „Passt“ leuchtet auf der dunklen Buchse: heller Rand und volle Nummer. */
 .port-area.is-panel .port.pt-passend { border: 2px solid color-mix(in srgb, var(--accent-solid) 42%, white); background: transparent; color: white; font-weight: var(--fw-semibold); }
 .port-area.is-panel .port.pt-hinweis { border: 1.5px dashed var(--pn-ink-dark); background: transparent; color: var(--pn-ink-dark); }
@@ -2476,6 +2514,8 @@
 .rr-dev-box { fill: var(--rr-type, var(--type-other)); fill-opacity: 0.22; stroke: var(--rr-type, var(--type-other)); stroke-width: 1; }
 .rr-dev.is-shelf .rr-dev-box { fill-opacity: 0.08; }
 .rr-dev.is-other .rr-dev-box { fill: none; stroke: var(--muted); stroke-dasharray: 3 2; }
+.rr-dev.is-planned:not(.is-other) .rr-dev-box { fill-opacity: 0; stroke-width: 1.5; stroke-dasharray: 5 3; }
+.rr-dev.is-planned .rr-panel { opacity: 0.4; }
 .rr-dev-name { fill: var(--text); font-size: var(--fs-3xs); dominant-baseline: middle; pointer-events: none; }
 .rr-shelf-name { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .rr-panel { pointer-events: none; }
@@ -2519,6 +2559,20 @@
 .swap-step { display: flex; align-items: flex-start; gap: var(--space-3); margin: 0; cursor: pointer; font-weight: var(--fw-normal); }
 .swap-way { font-family: var(--font-mono); font-weight: var(--fw-semibold); }
 .swap-step.is-done .swap-way { color: var(--muted); text-decoration: line-through; }
+
+/* ---- Planung (racks-plan-ui.js) --------------------------------------------------------------------------------- */
+.rack-plan-fields { display: grid; gap: var(--space-2); margin-block: var(--space-3); }
+.patch-strip.is-planning { border-style: dashed; }
+.rack-number-form > * + .check, .rack-number-form > * + .switch-line { margin-top: var(--space-3); }
+/* Zweck, Länge, Nummer und Farbe nebeneinander, wo Platz ist. */
+.rack-conn-extra { grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); }
+.plan-section { margin-bottom: var(--space-4); }
+.plan-section h2 { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
+.plan-section .swap-list-head { margin-bottom: 0; }
+.plan-what { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.plan-no { font-variant-numeric: tabular-nums; }
+.swap-step.is-done .plan-what { color: var(--muted); text-decoration: line-through; }
+.plan-material { max-width: 40rem; }
 
 /* ---- Schrank vor Ort prüfen (racks-check-ui.js) ----------------------------------------------------------------- */
 .rack-work.is-checking { --rack-side-w: clamp(320px, 27vw, 460px); }
@@ -2577,8 +2631,9 @@
    Zustände der Anschlüsse stehen oben bei der Schrankansicht (.port.pt-*), hier Wege, Dialoge und Listen. */
 .rr-dev.is-path .rr-dev-box { stroke: var(--text); stroke-width: 2.5; stroke-dasharray: none; }
 .patch-path-bar .patch-path-text { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.patch-path-line { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .patch-port-block { margin: var(--space-2) 0; }
+/* Am Handy trifft der Finger auch die kleinen Knöpfe in Dialogen (Weg kopieren, Beschriftung speichern …). */
+@media (max-width: 640px) { .dialog-card :is(.cluster, #p-extra-form .actions) > .btn-sm { min-height: 44px; } }
 /* Anschluss eines Geräts wählen (Finger): große Knöpfe (≥ 44 px), Zustand als Wort im Knopf. */
 .patch-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
 .btn.patch-pick { min-height: 48px; flex-direction: column; gap: 0; padding: var(--space-1); font-family: var(--font-mono); position: relative; border: 1px solid var(--border); }

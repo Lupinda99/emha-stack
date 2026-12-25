@@ -157,9 +157,7 @@
     const next = outletSeries(no, 2)[1];
     return next.length > LIMITS.cableNo ? "" : next;
   }
-  const byCableNo = (a, b) => str(a).localeCompare(str(b), "de", { numeric: true });
-  // Kabel nach Nummer, die ohne am Ende; nummeriert niemand, bleibt die Reihenfolge.
-  const inNumberOrder = (list, no = (c) => c.cable_no) => (list.some(no) ? [...list].sort((a, b) => !no(a) - !no(b) || byCableNo(no(a), no(b))) : list);
+  const { byCableNo, inNumberOrder } = C;
   // In welcher Reihenfolge alle Kabel ohne Nummer ihre bekommen: Schrank nach Name, darin von oben nach unten, je Gerät der Reihe nach.
   // Ein Kabel zählt beim ersten Anschluss, an dem man es antrifft.
   function numberingOrder(g) {
@@ -492,9 +490,9 @@
     }
     return n;
   }
-  // „15 am Patchfeld, 11 am Switch, 2 SFP“; leer ohne Patchfeld und Switch.
+  // „15 am Patchfeld, 11 am Switch, 2 SFP“; leer ohne Patchfeld und Switch, SFP nur, wenn noch einer frei ist.
   function openCountsText(n) {
-    return [n.panel === null ? "" : `${n.panel} am Patchfeld`, n.switch === null ? "" : `${n.switch} am Switch`, n.sfp === null ? "" : `${n.sfp} SFP`].filter(Boolean).join(", ");
+    return [n.panel === null ? "" : `${n.panel} am Patchfeld`, n.switch === null ? "" : `${n.switch} am Switch`, n.sfp ? `${n.sfp} SFP` : ""].filter(Boolean).join(", ");
   }
 
   // ------------------------------------------------------------------ Patchliste und Beschriftung (Paket D)

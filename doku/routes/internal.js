@@ -66,6 +66,8 @@ module.exports = function register(app, deps) {
       healthScore: (customerId, url) => require("../lib/health-score-store").summaryTile(deps.pool, customerId, { url }),
       // Kachel „Grundschutz" und Feld `grundschutz` (Paket G2). Erst beim Request ausgewertet (pool, TDZ).
       grundschutz: (customerId, url) => require("../lib/compliance-store").summaryTile(deps.pool, customerId, { url }),
+      // Kabel, Dosen und Patchfelder für die App Etiketten. Erst beim Request ausgewertet (rack-routes.js wird später registriert, TDZ).
+      patchData: (...args) => deps.rackPatchData(...args),
       // Kundenkreis (P6): mit X-Console-Actor ist ein fremder Kunde unbekannt (404).
       scopeFor: callerScope,
     })

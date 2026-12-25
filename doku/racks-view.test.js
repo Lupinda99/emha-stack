@@ -50,8 +50,8 @@ test("Live-Prüfung 12-19: Portnamen je Art in Auswahl und Texten, Stromkabel oh
   assert.match(tools, /portDisplay\(asPort\(p\)/, "Gegenstellen-Auswahl nennt SFP/Strom je Art ab 1 wie die Ansicht");
   assert.ok(!tools.includes("Strom Nr."), "nicht mehr die durchlaufende Portnummer der Datenbank");
   const app = read("public/app-racks.js");
-  assert.match(app, /id="conn-net-fields"\$\{aPower \? " hidden" : ""\}/, "Stromkabel: VLAN, Geschwindigkeit, Kabeltyp ausgeblendet");
-  assert.match(app, /cable_type: aPower \? "" : fd\.get\("cable_type"\)/, "kein Cat7 an einem Stromkabel");
+  assert.match(app, /\$\{aPower \? "" : rackConnNetFieldsHtml\("conn"/, "Stromkabel: ohne VLAN, Geschwindigkeit, Kabeltyp");
+  assert.match(app, /\.\.\.\(aPower \? \{\} : rackConnNetValues\(fd\)\)/, "kein Cat7 an einem Stromkabel");
   assert.ok(!/Port \$\{[a-zA-Z.]*port\.port_number\}/.test(app.replace(/portDisplay/g, "")), "Texte nennen Ports über portDisplay");
   assert.match(read("public/racks-stage-ui.js"), /onDone: async \(\) => \{\s*await rackReload\(\);[\s\S]*?next\.focus\(\{ preventScroll: true \}\)/, "nach dem Einbau: Fokus auf die nächste freie HE, ohne dass die Seite springt");
 });

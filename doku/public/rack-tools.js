@@ -373,6 +373,7 @@ async function printRackPatchlist(deviceId) {
     return w && (w.connIds.length > 1 || w.outletPortIds.length) ? window.dokuRackPatch.pathText(g, w) : "";
   };
   const withWays = !!g && data.ports.some((p) => wayText(p.id));
+  const numbered = data.ports.some((p) => p.cable_no);
   area.innerHTML = `
     <div class="patchlist-sheet">
       <h1>Patchliste · ${escapeHtml(data.device.name)}</h1>
@@ -384,7 +385,7 @@ async function printRackPatchlist(deviceId) {
           ? `<p>Dieses Gerät hat keine Ports.</p>`
           : `<table class="print-table">
         <thead><tr>
-          <th>Port</th><th>Art</th><th>Beschriftung</th><th>Gegenstelle</th><th>Zweck</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>${withWays ? "<th>Weg, Dose</th>" : ""}
+          <th>Port</th><th>Art</th><th>Beschriftung</th>${numbered ? "<th>Kabel-Nr.</th>" : ""}<th>Gegenstelle</th><th>Zweck</th><th>VLAN</th><th>Geschw.</th><th>Kabel</th>${withWays ? "<th>Weg, Dose</th>" : ""}
         </tr></thead>
         <tbody>
           ${data.ports
@@ -393,9 +394,10 @@ async function printRackPatchlist(deviceId) {
             <td>${p.nr >= window.dokuRackLibrary.EXTRA_BASE ? escapeHtml(window.dokuRackModel.portKindText(p.kind, p.nr, data.ports.filter((q) => q.kind === p.kind && q.nr <= p.nr).length)) : p.nr}</td>
             <td>${window.dokuRackModel.kindName(p.kind)}</td>
             <td>${escapeHtml(p.label || "")}</td>
+            ${numbered ? `<td>${escapeHtml(p.cable_no)}</td>` : ""}
             <td>${
               p.peer
-                ? escapeHtml([patchPeerText(p.peer), window.dokuRackPatch.markText(p)].filter(Boolean).join(" · "))
+                ? escapeHtml([patchPeerText(p.peer), p.planned ? "nur geplant" : "", window.dokuRackPatch.markText(p)].filter(Boolean).join(" · "))
                 : escapeHtml(window.dokuRackPatch.markText(p) || "frei")
             }</td>
             <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>
@@ -435,12 +437,15 @@ function rackFileSlug(text) {
     .replace(/^-+|-+$/g, "") || "kunde";
 }
 
-function downloadConnectionsCsv(customerName, connections) {
-  const blob = new Blob([window.dokuRackPatch.cableListCsv(connections)], { type: "text/csv;charset=utf-8" });
+const downloadConnectionsCsv = (customerName, connections) => rackDownloadCsv(`verbindungen-${customerName}`, window.dokuRackPatch.cableListCsv(connections));
+
+// CSV-Text als Datei speichern: „verbindungen-musterbau-gmbh-2026-12-25.csv“.
+function rackDownloadCsv(name, text) {
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `verbindungen-${rackFileSlug(customerName)}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `${rackFileSlug(name)}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -66,6 +66,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     staged: [], // [{ a, b }]
     csv: "",
     status: keep.status || "",
+    plan: keep.plan ?? patchUi.plan,
   };
   const d = patchDefaults();
   const defaults = { purpose: d.purpose, cable_color: d.cable_color, cable_type: d.cable_type };
@@ -99,7 +100,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
       </div>
     </div>
     <div data-bulk-pane="csv" hidden>
-      <p class="text-sm">Eine Zeile je Kabel. Spalten: <strong>Von Gerät, Von Port, Nach Gerät, Nach Port</strong>; dazu nach Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz. Die Namen müssen so heißen wie in der Doku. Getrennt mit Semikolon, Komma oder Tab — eine aus Excel kopierte Tabelle lässt sich direkt einfügen.</p>
+      <p class="text-sm">Eine Zeile je Kabel. Spalten: <strong>Von Gerät, Von Port, Nach Gerät, Nach Port</strong>; dazu nach Wunsch Von Schrank, Nach Schrank, Zweck, Farbe, Kabelart, Länge, VLAN, Notiz, Kabelnummer. Die Namen müssen so heißen wie in der Doku. Getrennt mit Semikolon, Komma oder Tab — eine aus Excel kopierte Tabelle lässt sich direkt einfügen.</p>
       <div class="cluster">
         <button type="button" class="btn btn-secondary btn-sm" data-bulk-template>Vorlage herunterladen</button>
         <button type="button" class="btn btn-secondary btn-sm" data-bulk-file-btn>CSV-Datei wählen …</button>
@@ -116,6 +117,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     <div data-bulk-preview aria-live="polite"></div>
     <label class="check" data-bulk-skip-row hidden><input type="checkbox" data-bulk-skip> Zeilen mit Fehler auslassen und den Rest stecken</label>
     <label class="check" data-bulk-ack-row hidden><input type="checkbox" data-bulk-ack> Hinweise gelesen, trotzdem stecken</label>
+    <label class="switch-line"><input type="checkbox" role="switch" data-bulk-plan${st.plan ? " checked" : ""}> Nur planen – noch nicht gesteckt</label>
     <div class="actions">
       <button type="button" class="btn btn-ghost" data-bulk-close>Schließen</button>
       <button type="button" class="btn btn-primary" data-bulk-go disabled>Kabel stecken</button>
@@ -163,7 +165,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
         const hinted = !selected && sug && sug[side] === p.id && si < 0 && !conn;
         const state = conn ? "belegt" : si >= 0 ? "passend" : selected ? "gewaehlt" : "frei";
         const mark = window.dokuRackPatch.markOf(p);
-        const word = conn ? "belegt" : si >= 0 ? `Nr. ${si + 1}` : selected ? "gewählt" : hinted ? "nächster" : mark || "frei";
+        const word = conn ? (conn.planned ? "geplant" : "belegt") : si >= 0 ? `Nr. ${si + 1}` : selected ? "gewählt" : hinted ? "nächster" : mark || "frei";
         const other = conn ? (conn.port_a_id === p.id ? conn.port_b_id : conn.port_b_id === p.id ? conn.port_a_id : null) : null;
         const title = conn ? `belegt → ${B.portText(g, other)}` : si >= 0 ? "vorgemerkt — Klick nimmt die Vormerkung zurück" : selected ? "gewählt — jetzt den Anschluss auf der anderen Seite wählen" : window.dokuRackPatch.markText(p) || "frei";
         return `<button type="button" class="btn patch-pick pt pt-${state}${hinted ? " is-hint" : ""}" data-bulk-port="${p.id}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${M.portDisplay(p, dev)} — ${title}`)}"${conn ? ' aria-disabled="true"' : ""}>
@@ -176,7 +178,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     const sum = B.summary(checked);
     if (!checked.length) return "";
     const csv = st.tab === "csv";
-    const head = `<p><strong>${sum.ok} Kabel bereit</strong>${sum.bad ? ` · <span class="st-danger">✕ ${sum.bad} mit Fehler</span>` : ""}${sum.warn ? ` · ! ${sum.warn} mit Hinweis` : ""}${sum.exists ? ` · = ${sum.exists} stecken schon (werden übersprungen)` : ""}</p>`;
+    const head = `<p><strong>${sum.ok} Kabel bereit</strong>${sum.bad ? ` · <span class="st-danger">✕ ${sum.bad} mit Fehler</span>` : ""}${sum.warn ? ` · ! ${sum.warn} mit Hinweis` : ""}${sum.exists ? ` · = ${sum.exists} schon eingetragen (werden übersprungen)` : ""}</p>`;
     // Fehler zuerst, dann Hinweise, dann der Rest; die Nummer bleibt die der Liste.
     const rank = (x) => (!x.op && !x.exists ? 0 : x.warnings.length ? 1 : x.exists ? 3 : 2);
     const ordered = checked.map((x, i) => ({ x, i })).sort((p, r) => rank(p.x) - rank(r.x) || p.i - r.i);
@@ -187,8 +189,8 @@ async function openPatchBulkDialog(ctx, keep = {}) {
           const to = x.bText || [x.toRack, x.toDev, x.toPort].filter(Boolean).join(" › ");
           const op = x.op;
           const purpose = op ? M.PURPOSE_LABELS[op.purpose || "daten"] : "";
-          const facts = op ? [purpose, window.dokuRackPatch.colorLabel(op.cable_color), op.cable_type, op.length_cm ? C.lengthText(op.length_cm) : "", op.vlan ? `VLAN ${op.vlan}` : ""].filter(Boolean).join(" · ") : "";
-          const check = x.exists ? "= steckt schon" : !op ? `✕ ${escapeHtml(x.errors.join(" "))}` : x.warnings.length ? `! ${escapeHtml(x.warnings.join(" "))}` : "✓ passt";
+          const facts = op ? [op.cable_no ? `Nr. ${op.cable_no}` : "", purpose, window.dokuRackPatch.colorLabel(op.cable_color), op.cable_type, op.length_cm ? C.lengthText(op.length_cm) : "", op.vlan ? `VLAN ${op.vlan}` : ""].filter(Boolean).join(" · ") : "";
+          const check = x.exists ? "= schon eingetragen" : !op ? `✕ ${escapeHtml(x.errors.join(" "))}` : x.warnings.length ? `! ${escapeHtml(x.warnings.join(" "))}` : "✓ passt";
           return `<tr class="${!op && !x.exists ? "is-error" : ""}"><td>${csv ? x.line : i + 1}</td><td>${escapeHtml(from)}</td><td>${escapeHtml(to)}</td><td>${escapeHtml(facts)}</td><td>${check}</td>${csv ? "" : `<td><button type="button" class="btn btn-ghost btn-sm" data-bulk-drop="${i}" aria-label="Vormerkung ${i + 1} entfernen" title="Vormerkung entfernen">✕</button></td>`}</tr>`;
         })
         .join("")}</tbody></table></div>`;
@@ -231,7 +233,7 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     q("[data-bulk-ack-row]").hidden = !sum.warn;
     const blocked = sum.bad > 0 && !(csv && skip.checked);
     go.disabled = !sum.ok || blocked || (sum.warn > 0 && !ack.checked);
-    go.textContent = sum.ok ? `${sum.ok} Kabel stecken` : "Kabel stecken";
+    go.textContent = `${sum.ok ? `${sum.ok} ` : ""}Kabel ${st.plan ? "planen" : "stecken"}`;
   };
 
   const stage = (a, b) => {
@@ -344,27 +346,31 @@ async function openPatchBulkDialog(ctx, keep = {}) {
     st.csv = text;
     draw();
   });
+  q("[data-bulk-plan]").addEventListener("change", (ev) => {
+    st.plan = ev.target.checked;
+    draw();
+  });
   ack.addEventListener("change", draw);
   skip.addEventListener("change", draw);
   q("[data-bulk-close]").addEventListener("click", closeDialog);
 
   go.addEventListener("click", async () => {
     if (go.disabled) return;
-    const ops = checked.filter((x) => x.op).map((x) => x.op);
+    const ops = checked.filter((x) => x.op).map((x) => ({ ...x.op, ...(st.plan ? { planned: true } : {}) }));
     if (!ops.length) return;
     go.disabled = true;
-    const res = await patchRun(customerId, ops, { label: `Viele Kabel stecken (${ops.length} Kabel)`, confirmed: ack.checked });
+    const res = await patchRun(customerId, ops, { label: `Viele Kabel ${st.plan ? "planen" : "stecken"} (${ops.length} Kabel)`, confirmed: ack.checked });
     if (!res) {
       go.disabled = false;
       return;
     }
     const sum = B.summary(checked);
-    const done = `${ops.length} Kabel gesteckt${sum.exists ? `, ${sum.exists} steckten schon` : ""}${st.tab === "csv" && sum.bad ? `, ${sum.bad} Zeilen mit Fehler ausgelassen` : ""}.`;
+    const done = `${ops.length} Kabel ${patchRowWord(res)}${sum.exists ? `, ${sum.exists} waren schon eingetragen` : ""}${st.tab === "csv" && sum.bad ? `, ${sum.bad} Zeilen mit Fehler ausgelassen` : ""}.`;
     patchUi.status = `${done} Strg+Z im Patch-Modus nimmt alle zurück.`;
     closeDialog();
     await ctx.reload();
     // Zum Anklicken bleibt der Dialog offen (nächstes Patchfeld); nach einer Liste ist man fertig.
-    if (st.tab === "click") openPatchBulkDialog(ctx, { devA: st.dev.a, devB: st.dev.b, tab: "click", status: `${done} Weiter mit dem nächsten Gerät oder schließen.` });
+    if (st.tab === "click") openPatchBulkDialog(ctx, { devA: st.dev.a, devB: st.dev.b, plan: st.plan, tab: "click", status: `${done} Weiter mit dem nächsten Gerät oder schließen.` });
     else stackDialog.notice(done);
   });
 

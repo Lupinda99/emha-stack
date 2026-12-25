@@ -62,7 +62,7 @@ function openRackCheckIssue(portId, ws) {
   const g = patchUi.graph;
   const hit = g.ports.get(portId);
   if (!hit) return;
-  const busy = g.connByPort.has(portId);
+  const busy = C.plugged(g, portId);
   const known = rackCheckResults()[portId];
   openDialog(`
     <h2>${escapeHtml(hit.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(hit.port, hit.device))} weicht ab</h2>
@@ -239,7 +239,7 @@ function rackCheckMark(inner) {
   if (!rackCheck.on) return;
   const C = window.dokuRackCheck;
   const results = rackCheckResults();
-  inner.querySelectorAll(".port[data-port-id]").forEach((el) => {
+  inner.querySelectorAll(".device:not(.is-planned) .port[data-port-id]").forEach((el) => {
     const r = results[el.dataset.portId];
     el.classList.toggle("is-checked", !!r);
     if (r) el.insertAdjacentHTML("beforeend", `<i class="port-check${r.r === "abw" ? " is-issue" : ""}" aria-hidden="true">${r.r === "ok" ? "✓" : "!"}</i>`);
@@ -247,7 +247,7 @@ function rackCheckMark(inner) {
   });
   inner.querySelectorAll(".rack-tag-row[data-device-id]").forEach((row) => {
     const d = patchUi.graph.devices.get(Number(row.dataset.deviceId));
-    if (!d || !d.ports.length || row.parentElement.querySelectorAll(".rack-tag-row").length > 1) return;
+    if (!d || d.planned || !d.ports.length || row.parentElement.querySelectorAll(".rack-tag-row").length > 1) return;
     const n = C.countResults(results, d.ports.map((p) => p.id));
     row.insertAdjacentHTML("afterend", `<div class="check-word">${n.done === n.total ? (n.issues ? `! ${n.issues} weicht ab` : "✓ geprüft") : `${n.done}/${n.total} geprüft`}</div>`);
   });
@@ -260,6 +260,7 @@ function rackCheckPort(portId, ws) {
   const hit = g.ports.get(portId);
   const anchor = ws.ctx.anchorFor?.(portId);
   if (!hit || !anchor) return;
+  if (hit.device.planned) return stackDialog.notice(`„${hit.device.name}“ ist nur geplant und wird nicht mitgeprüft.`);
   if (rackCheck.deviceId !== hit.device.id) {
     rackCheck.deviceId = hit.device.id;
     rackCheck.openOnly = false;
@@ -298,7 +299,7 @@ function rackCheckLeave(ws, { patch = false } = {}) {
 
 async function finishRackCheck(ws) {
   const C = window.dokuRackCheck;
-  const ids = ws.devices.flatMap((d) => d.ports.map((p) => p.id));
+  const ids = ws.devices.filter((d) => !d.planned).flatMap((d) => d.ports.map((p) => p.id));
   const n = C.countResults(rackCheckResults(), ids);
   const open = n.total - n.done;
   if (open && !(await stackDialog.confirm(`${open === 1 ? "Ein Anschluss ist" : `${open} Anschlüsse sind`} noch nicht geprüft.`, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) return;

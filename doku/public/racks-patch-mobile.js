@@ -35,7 +35,7 @@
       const place = placeOf(g, dev);
       const busy = dev.ports.filter((p) => g.connByPort.has(p.id)).length;
       rows.push({
-        id: dev.id, name: dev.name, type: dev.type, u: place.u, onShelf: place.onShelf, place: place.text,
+        id: dev.id, name: dev.name, type: dev.type, planned: P.isPlanned(dev), u: place.u, onShelf: place.onShelf, place: place.text,
         rear: M.sideOf(dev) === "rear", total: dev.ports.length, busy, free: dev.ports.length - busy,
       });
     }
@@ -78,7 +78,7 @@
       const path = busy || rear ? P.pathText(g, P.tracePath(g, p.id)) : "";
       const row = {
         id: p.id, name: M.portShort(p, dev), display: M.portDisplay(p, dev), kind: p.kind || "rj45", label: String(p.label || "").trim(),
-        busy, connId: conn ? conn.id : null,
+        busy, planned: P.isPlanned(conn), no: conn ? conn.cable_no || "" : "", connId: conn ? conn.id : null,
         peer: busy ? P.hopPortText(g, conn.port_a_id === p.id ? conn.port_b_id : conn.port_a_id) : "",
         rear: rear ? rear.text : "", path, mark: P.markOf(p), markText: P.markText(p),
       };

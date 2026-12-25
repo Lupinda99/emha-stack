@@ -160,6 +160,7 @@ function rackPortMenuItems(portId, ws) {
   const marks = (kind) => () => openPortMarksDialog(hit.device.id, ctx, { portIds: [portId], mark: kind });
   const items = [];
   if (conn) {
+    if (conn.planned) items.push({ label: "Ist gesteckt", onClick: () => rackPlanTick({ cables: [conn.id] }, true, ctx) });
     items.push({ label: "Verbindung bearbeiten …", onClick: () => ctx.openDetails(portId) });
     if (patchMayDelete()) items.push({ label: "Umstecken", onClick: () => patchStartMove(conn, portId, ctx) });
   } else if (mark !== "defekt") {

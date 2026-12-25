@@ -16,14 +16,20 @@ const rackSide = {
   query: "",
   open: new Map(), // Gruppe → aufgeklappt? (nur was von Hand geändert wurde)
   folds: new Set(), // offene Klappzeilen darunter: "strom", "zeichen"
+  tight: false, // mehrere Schränke auf einem hochkant gehaltenen Tablet
 };
 
-// Ausgeblendet lassen ist eine Vorliebe dieses Browsers (mehr Platz für den Schrank).
+// Ausgeblendet lassen ist eine Vorliebe dieses Browsers (mehr Platz für den Schrank). Hochkant auf dem Tablet bliebe neben der
+// Kabelübersicht für den zweiten Schrank kein Platz: dort beginnt sie eingeklappt, mit eigener Vorliebe.
+const RACK_TIGHT_PX = 1000;
+const rackSideTight = (many) => many && window.innerWidth < RACK_TIGHT_PX && !patchMobileNarrow();
+const rackSideKey = () => (rackSide.tight ? `${RACK_SIDE_KEY}_hochkant` : RACK_SIDE_KEY);
 function rackSideVisible() {
   try {
-    return localStorage.getItem(RACK_SIDE_KEY) !== "0";
+    const kept = localStorage.getItem(rackSideKey());
+    return kept === null ? !rackSide.tight : kept !== "0";
   } catch {
-    return true;
+    return !rackSide.tight;
   }
 }
 
@@ -37,7 +43,7 @@ function wireRackSideToggle(container, onToggle) {
   container.querySelector("[data-rack-side-toggle]")?.addEventListener("click", (ev) => {
     const on = !rackSideVisible();
     try {
-      localStorage.setItem(RACK_SIDE_KEY, on ? "1" : "0");
+      localStorage.setItem(rackSideKey(), on ? "1" : "0");
     } catch {
       /* privater Modus: gilt nur für diese Seite */
     }
@@ -65,38 +71,34 @@ function rackSideCableHtml(group, k) {
   const C = window.dokuRackCables;
   const outside = group.kind === "outside"; // Gerät, das in keinem Schrank hängt: sein Raum steht vorn in den Angaben
   const facts = [outside ? k.to.label : "", k.from.label && k.from.label !== k.from.short ? k.from.label : "", ...rackCableFacts(k)].filter(Boolean).join(" · ");
+  const no = k.no ? `<b>Nr. ${escapeHtml(k.no)}</b>${facts || k.purpose !== "daten" ? " · " : ""}` : "";
   const on = k.id === rackSelectedCableId;
   const mark = k.purpose === "daten" ? "" : `<span class="rack-cable-badge ${C.purposeClass(k.purpose)}" aria-hidden="true">${k.mark}</span>`;
-  const label = `${group.a.name} ${k.from.short} nach ${outside ? `Gerät außerhalb: ${k.to.short}${k.to.label ? `, ${k.to.label}` : ""}` : `${group.b.name} ${k.to.short}`}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${rackCableFacts(k, { purposeAlways: true }).join(", ")}`;
+  const label = `${group.a.name} ${k.from.short} nach ${outside ? `Gerät außerhalb: ${k.to.short}${k.to.label ? `, ${k.to.label}` : ""}` : `${group.b.name} ${k.to.short}`}${group.b.rack && group.b.rack !== group.a.rack ? ` in ${group.b.rack}` : ""}, ${[k.no ? `Kabel ${k.no}` : "", k.planned ? "geplant" : "", ...rackCableFacts(k, { purposeAlways: true })].filter(Boolean).join(", ")}`;
   const open = on && !rackSelectedAtPort;
-  return `<li><button type="button" class="rack-link${on ? " is-selected" : ""}" data-conn-id="${k.id}" aria-expanded="${open}" aria-label="${escapeHtml(label)}">
+  return `<li><button type="button" class="rack-link${on ? " is-selected" : ""}${k.planned ? " is-planned" : ""}" data-conn-id="${k.id}" aria-expanded="${open}" aria-label="${escapeHtml(label)}">
       <span class="rack-link-from">${escapeHtml(k.from.short)}</span><span class="rack-link-arrow" aria-hidden="true">→</span><span class="rack-link-to">${escapeHtml(k.to.short)}</span>
-      <span class="rack-link-facts">${mark}${escapeHtml(facts)}</span></button>${open ? rackSideDetailHtml(group, k) : ""}</li>`;
+      <span class="rack-link-facts">${rackPlanTagHtml(k.planned)}${no}${mark}${escapeHtml(facts)}</span></button>${open ? rackSideDetailHtml(group, k) : ""}</li>`;
 }
 
-// Aufgeklappte Zeile: beide Enden mit vollem Namen, der ganze Weg, die Aktionen. „Umstecken“ steht an dem Ende, das man löst.
+// Aufgeklappte Zeile: der ganze Weg als Bild und die Aktionen. „Umstecken“ steht an dem Ende dieses Kabels, das man löst.
 function rackSideDetailHtml(group, k) {
   const g = patchUi.graph;
-  const move = patchMayDelete() && g && g.conns.has(k.id);
-  const local = (portId) => findPort(rackSide.ws.devices, portId);
-  const end = (dev, side) => {
-    const hit = g && g.ports.get(side.portId);
-    const port = hit ? window.dokuRackModel.portDisplay(hit.port, hit.device) : side.short;
-    return `<div class="rack-link-end"><span><strong>${escapeHtml(dev.name)}</strong> ${escapeHtml(port)}${rackSide.ws.units.length > 1 || !local(side.portId) ? ` <span class="muted">${escapeHtml(dev.rack)}</span>` : ""}</span>
-      ${move && local(side.portId) ? `<button type="button" class="btn btn-ghost btn-sm" data-link-move="${side.portId}" title="Dieses Ende lösen und auf einen anderen Anschluss setzen">Umstecken</button>` : ""}</div>`;
-  };
-  const far = () => {
-    const inventoryId = g && g.ports.get(k.to.portId)?.device.inventory_id;
-    return `<div class="rack-link-end"><span><strong>${escapeHtml(k.to.short)}</strong> <span class="muted">${escapeHtml([k.to.label, "nicht im Schrank"].filter(Boolean).join(" · "))}</span></span>
-      ${inventoryId ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${rackSide.ws.customerId}/geraete/${inventoryId}">Gerät öffnen</a>` : ""}</div>`;
+  const conn = g && g.conns.get(k.id);
+  const move = patchMayDelete() && conn;
+  const { ws } = rackSide;
+  const local = (portId) => findPort(ws.devices, portId);
+  const action = (s) => {
+    if (s.kind === "outside") return s.device.inventory_id ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${ws.customerId}/geraete/${s.device.inventory_id}">Gerät öffnen</a>` : "";
+    const own = conn && [conn.port_a_id, conn.port_b_id].includes(s.portId);
+    return move && own && local(s.portId) ? `<button type="button" class="btn btn-ghost btn-sm" data-link-move="${s.portId}" title="Dieses Ende lösen und auf einen anderen Anschluss setzen">Umstecken</button>` : "";
   };
   const way = patchPathFor(k.from.portId);
   const longWay = way && (way.path.connIds.length > 1 || way.path.outletPortIds.length);
   return `<div class="rack-link-detail">
-      ${end(group.a, k.from)}${group.kind === "outside" ? far() : end(group.b, k.to)}
-      <p class="muted">${escapeHtml(rackCableFacts(k, { purposeAlways: true }).join(" · "))}</p>
-      ${longWay ? `<p class="rack-link-way" data-patch-path-text>${escapeHtml(way.text)}</p>` : ""}
+      ${rackWayHtml(k.from.portId, { connId: k.id, action })}
       <div class="cluster">
+        ${k.planned && meState.canWrite ? `<button type="button" class="btn btn-primary btn-sm" data-link-done>Ist gesteckt</button>` : ""}
         <button type="button" class="btn btn-secondary btn-sm" data-link-edit>${meState.canWrite ? "Bearbeiten …" : "Ansehen …"}</button>
         ${longWay ? `<button type="button" class="btn btn-ghost btn-sm" data-link-way>Weg zeigen</button>` : ""}
         ${move ? `<button type="button" class="btn btn-ghost btn-sm" data-link-cut>Trennen</button>` : ""}
@@ -151,6 +153,7 @@ function rackSideKeyHtml() {
   return `${patchUi.on ? "" : `<h4>Bedienung</h4><ul class="rack-key is-lines">${help.map((t) => `<li>${t}</li>`).join("")}</ul>`}
     ${list("Anschlüsse", [
       key("frei", "frei"), key("belegt", "belegt"),
+      ...(ws.connections.some((c) => c.planned) ? [`<li><span class="patch-key pt pt-belegt is-planned" aria-hidden="true"></span> geplant</li>`] : []),
       ...(patchUi.on ? [key("gewaehlt", "ausgewählt"), key("passend", "passt"), key("hinweis", "passt mit Hinweis"), key("unpassend", "passt nicht")] : []),
       ...["reserviert", "defekt"].filter((m) => marks[m]).map((m) => `<li>${rackMarkHtml(m, "is-key")} ${m} (${marks[m]})</li>`),
       ...(rear.dose ? [`<li><i class="port-rear is-dose is-key" aria-hidden="true"></i> hinten: Dose (${rear.dose})</li>`] : []),
@@ -305,6 +308,7 @@ function rackSideWire(container) {
     const local = [conn.port_a_id, conn.port_b_id].find((id) => findPort(ws.devices, id));
     const move = ev.target.closest("[data-link-move]");
     if (move) patchStartMove(conn, Number(move.dataset.linkMove), ctx);
+    else if (ev.target.closest("[data-link-done]")) rackPlanTick({ cables: [conn.id] }, true, ctx);
     else if (ev.target.closest("[data-link-cut]")) patchCut(conn, local, ctx);
     else if (ev.target.closest("[data-link-edit]")) ctx.openDetails(local);
     else if (ev.target.closest("[data-link-way]")) {

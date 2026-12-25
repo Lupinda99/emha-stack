@@ -23,7 +23,7 @@ function rackSwapMenuItems(device, rack, devices, ws) {
   if (plan) {
     items.push({ label: `Umsteckliste (${plan.steps_done} von ${plan.steps} erledigt) …`, href: rackSwapHref(plan, rack.id) });
     if (meState.canWrite) items.push({ label: "Vorbereiteten Tausch ändern …", onClick: () => openSwapPlan(plan.id, device, rack, devices, ws) });
-  } else if (meState.canWrite) items.push({ label: "Gerät tauschen …", onClick: () => openSwapChoose(device, rack, devices, ws) });
+  } else if (meState.canWrite && !device.planned) items.push({ label: "Gerät tauschen …", onClick: () => openSwapChoose(device, rack, devices, ws) });
   if (done) {
     items.push({ label: "Umsteckliste vom letzten Tausch", href: rackSwapHref(done, rack.id) });
     if (patchMayDelete()) items.push({ label: "Tausch zurücknehmen …", onClick: () => undoRackSwap(done, ws.ctx) });
