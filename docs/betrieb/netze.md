@@ -301,7 +301,7 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | profile | postgresql | `db` | eigene Datenbank |
 | profile | settings | `edge` | Benachrichtigungen, Sicherheit, Kollegen |
 | lookup | customers, settings, status, tickets | `edge` | Kundenstamm, Rechte/Logo, Monitore anlegen, Alarm → Ticket |
-| labels | customers, doku, settings | `edge` | Kundenstamm, Geräte aus doku, Rechte |
+| labels | customers, doku, settings | `edge` | Kundenstamm, Geräte und Verkabelung aus doku, Rechte |
 | share | customers, settings | `edge` | Kundenstamm, Ereignisse, Mail/Rechte |
 | pass | customers, settings | `edge` | Ereignis secret.viewed, Rechte |
 | speak | customers, settings | `edge` | Kundenstamm-Abgleich; Bundesland der Feiertags-Vorbelegung |
