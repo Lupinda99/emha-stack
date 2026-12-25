@@ -44,6 +44,7 @@ function fullAttention() {
     // Ohne RMM-Bezug: Lizenz, Garantie, Asset, Zugangsdaten-Erneuerung.
     expiringLicenses: async () => [{ id: 4, customer_id: 7, produkt: "M365", ablaufdatum: daysFromNow(10) }],
     expiringWarranties: () => [{ id: 5, customer_id: 7, name: "Drucker", warranty_until: daysFromNow(12) }],
+    expiringRackChecks: () => [{ id: 8, customer_id: 7, name: "Verteiler EG", due: daysFromNow(-4) }],
     expiringAssets: async () => [{ id: 6, field: "Zertifikat", customerId: 7, title: "Wildcard", typeName: "Zertifikat", date: daysFromNow(14), daysLeft: 14 }],
     expiringCredentials: async () => [{ customer_id: 7, rotate_date: daysFromNow(20) }],
     // Mit RMM-Bezug, von außen hereingereicht.
@@ -65,7 +66,7 @@ test("Queue: Befunde mit RMM-Bezug tragen rmm.view, Ablaufbefunde nicht", async 
   assert.ok(Object.keys(perm).some((k) => k.startsWith("doku:rmm-orphaned:")), "Geräte ohne Agent fehlen im Test");
   for (const [id, value] of Object.entries(perm)) if (id.startsWith("doku:rmm-orphaned:")) assert.equal(value, "rmm.view");
   // offen
-  for (const id of ["doku:license:4", "doku:warranty:5", "doku:asset:6", "doku:credentials-rotation:7"]) {
+  for (const id of ["doku:license:4", "doku:warranty:5", "doku:rackcheck:8", "doku:asset:6", "doku:credentials-rotation:7"]) {
     assert.ok(id in perm, `${id} fehlt im Test`);
     assert.equal(perm[id], null, `${id} ist kein RMM-Befund`);
   }
@@ -132,4 +133,17 @@ test("Cockpit: eine neue Kachel bleibt gesperrt, bis sie ausdrücklich in die Li
     healthScore: async (_id, url) => ({ health: {}, item: { kind: "count", label: "Neue Kachel", value: "1", url } }),
   });
   assert.equal(summary.items.find((i) => i.label === "Neue Kachel").perm, "rmm.view");
+});
+
+test("Queue: eine überfällige Schrankprüfung bleibt stehen, mit Schrankname, Datum und Link auf den Schrank (kein RMM-Recht nötig)", async () => {
+  const { items } = await fullAttention();
+  const r = items.find((i) => i.id === "doku:rackcheck:8");
+  assert.ok(r, "Eintrag fehlt");
+  assert.equal(r.perm, undefined);
+  assert.equal(r.kind, "frist");
+  assert.equal(r.severity, "critical", "überfällig ist kritisch");
+  assert.deepEqual([r.object.type, r.object.label], ["Schrankprüfung", "Verteiler EG"]);
+  assert.match(r.problem, /^Prüfung vor Ort überfällig seit \d{2}\.\d{2}\.\d{4}$/);
+  assert.match(r.action.url, /#\/schrank\/8$/);
+  assert.equal(r.action.label, "Schrank öffnen");
 });

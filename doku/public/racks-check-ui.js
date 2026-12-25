@@ -296,15 +296,56 @@ function rackCheckLeave(ws, { patch = false } = {}) {
   ws.ctx.render();
 }
 
+// Auswahl des Abstands (Monate) mit dem Wert des Schranks vorbelegt. Ein anderer gespeicherter Wert bleibt wählbar.
+// finish: „nicht erinnern / in 3 Monaten“ beim Abschließen, sonst „nie / alle 3 Monate“ im Dialog Schrank bearbeiten.
+function rackCheckIntervalSelectHtml(id, current, { finish = false } = {}) {
+  const choices = [...new Set([...window.dokuRackCheck.INTERVAL_CHOICES, ...(current ? [current] : [])])].sort((a, b) => a - b);
+  const text = (m) => (finish ? `in ${m} ${m === 1 ? "Monat" : "Monaten"}` : window.dokuRackCheck.intervalText(m));
+  return `<select id="${id}" name="check_months">
+    <option value=""${current ? "" : " selected"}>${finish ? "nicht erinnern" : "nie"}</option>
+    ${choices.map((m) => `<option value="${m}"${m === current ? " selected" : ""}>${text(m)}</option>`).join("")}
+  </select>`;
+}
+const rackCheckIntervalValue = (select) => (select && select.value ? Number(select.value) : null);
+
+// Abschließen: ein Dialog mit der Auswahl „Nächste Prüfung“ (vorbelegt mit dem Wert des Schranks). Er ersetzt die frühere Rückfrage
+// „Trotzdem abschließen?“ und nennt dort, wie viele Anschlüsse noch fehlen, damit es nicht einen Klick mehr braucht. Antwort: null =
+// abgebrochen, sonst { months } (null = nicht erinnern).
+function askFinishRackCheck(rack, open) {
+  return new Promise((resolve) => {
+    let answer = null;
+    openDialog(`
+      <h2>Prüfung abschließen</h2>
+      ${open ? `<p>${open === 1 ? "Ein Anschluss ist" : `${open} Anschlüsse sind`} noch nicht geprüft.</p>` : ""}
+      <form id="rack-check-finish-form">
+        <label for="rcf-months">Nächste Prüfung</label>
+        ${rackCheckIntervalSelectHtml("rcf-months", rack.check_months || null, { finish: true })}
+        <span class="hint">Der Termin steht dann unter „Fristen“, mit Erinnerung vorher.</span>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="rcf-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary" id="rcf-ok">Abschließen</button>
+        </div>
+      </form>`, { onClose: () => resolve(answer) });
+    document.getElementById("rcf-cancel").addEventListener("click", closeDialog);
+    document.getElementById("rack-check-finish-form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      answer = { months: rackCheckIntervalValue(document.getElementById("rcf-months")) };
+      closeDialog();
+    });
+    document.getElementById("rcf-ok").focus();
+  });
+}
+
 async function finishRackCheck(ws) {
   const C = window.dokuRackCheck;
   const ids = ws.devices.flatMap((d) => d.ports.map((p) => p.id));
   const n = C.countResults(rackCheckResults(), ids);
-  const open = n.total - n.done;
-  if (open && !(await stackDialog.confirm(`${open === 1 ? "Ein Anschluss ist" : `${open} Anschlüsse sind`} noch nicht geprüft.`, { title: "Trotzdem abschließen?", confirmLabel: "Abschließen", danger: false }))) return;
+  const rack = ws.units[0].rack;
+  const answer = await askFinishRackCheck(rack, n.total - n.done);
+  if (!answer) return;
   try {
-    const { count, carried } = await api(`/api/rack-checks/${rackCheck.check.id}/finish`, { method: "POST", body: "{}" });
-    stackDialog.notice(`Prüfung abgeschlossen: ${C.countText(count, carried)}.`);
+    const { count, carried, due } = await api(`/api/rack-checks/${rackCheck.check.id}/finish`, { method: "POST", body: JSON.stringify({ check_months: answer.months }) });
+    stackDialog.notice(`Prüfung abgeschlossen: ${C.countText(count, carried)}.${due ? ` Nächste Prüfung ${C.germanDay(due.due)}.` : ""}`);
   } catch (err) {
     return stackDialog.error(err.message);
   }
@@ -358,12 +399,20 @@ if (window.matchMedia) {
 // Für die Köpfe der Ausdrucke: „ · vor Ort geprüft 24.12.2026“.
 const rackCheckedText = () => (rackCheck.summary && rackCheck.summary.last ? ` · vor Ort geprüft ${new Date(rackCheck.summary.last.finished_at).toLocaleDateString("de-DE")}` : "");
 
-// Statuszeile: „vor Ort geprüft 24.12.2026 von anna“, dahinter offene Abweichungen.
-function rackCheckStatusHtml() {
-  const last = rackCheck.summary && rackCheck.summary.last;
-  if (!last) return "";
-  const n = last.issues;
-  return `<span>vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} ${escapeHtml(rackByPerson(last.finished_by))}${n ? ` <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
+// Statuszeile: „vor Ort geprüft 24.12.2026 von anna · nächste Prüfung 24.12.2027“, dahinter offene Abweichungen. Ist die nächste Prüfung
+// fällig, steht dort „! Prüfung vor Ort fällig seit 12 Tagen“ (wer schreiben darf, mit Verweis auf die Prüfung). Ohne Abstand wie bisher;
+// mit Abstand erscheint die Zeile auch, wenn noch nie geprüft wurde.
+function rackCheckStatusHtml(rackId) {
+  const sum = rackCheck.summary;
+  const last = sum && sum.last;
+  const due = window.dokuRackCheck.dueStatus(sum && sum.due);
+  if (!last && !due) return "";
+  const n = last ? last.issues : 0;
+  const dueText = !due ? "" : due.overdue
+    ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${meState.canWrite && rackId ? `<a href="#/schrank/${rackId}?modus=pruefen">${due.text}</a>` : due.text}</span>`
+    : ` · ${due.text}`;
+  const lastText = last ? `vor Ort geprüft ${new Date(last.finished_at).toLocaleDateString("de-DE")} ${escapeHtml(rackByPerson(last.finished_by))}` : "noch nie vor Ort geprüft";
+  return `<span>${lastText}${dueText}${n ? ` <button type="button" class="btn btn-ghost btn-sm" id="rack-check-issues">! ${n} ${n === 1 ? "Abweichung" : "Abweichungen"} offen</button>` : ""}</span>`;
 }
 
 function rackCheckBarHtml(rackIds) {

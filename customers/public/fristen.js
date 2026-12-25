@@ -15,6 +15,7 @@
     asset: "Asset",
     m365: "Microsoft 365",
     warranty: "Garantie",
+    rackcheck: "Schrankprüfung",
     domain: "Domain",
     certificate: "Zertifikat",
     review: "Notfallkarte",

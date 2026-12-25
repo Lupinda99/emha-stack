@@ -1,6 +1,6 @@
 // Fristen-Zentrale (Paket P17 fristen): was in den Apps abläuft, an einer Stelle. Fan-out an
 // `GET /api/internal/deadlines?customer=<zentrale Kennung>&days=<n>` von doku (Lizenzen, Zugangsdaten-
-// Erneuerung, Asset-Ablauffelder, Garantie), status (Domain, Zertifikat), tickets (Verträge) und
+// Erneuerung, Asset-Ablauffelder, Garantie, Prüfung der Schränke vor Ort), status (Domain, Zertifikat), tickets (Verträge) und
 // emergency (Notfallkarte, Gültig bis, Übung). Jedes Modul antwortet in der Normalform
 // {kind, title, due, daysLeft, url, severity, customer}; hier wird zusammengeführt und sortiert.
 //
@@ -23,7 +23,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SEVERITIES = ["critical", "warning", "info"];
 
 // Arten, die ein Modul liefern darf — die Oberfläche kennt für jede ein Wort (public/fristen.js).
-const KINDS = ["contract", "license", "credential", "asset", "m365", "warranty", "domain", "certificate", "review", "validity", "exercise"];
+const KINDS = ["contract", "license", "credential", "asset", "m365", "warranty", "rackcheck", "domain", "certificate", "review", "validity", "exercise"];
 
 function berlinToday(now = Date.now()) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now));

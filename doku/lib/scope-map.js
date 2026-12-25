@@ -217,7 +217,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     K("/api/fristen/override", async (p, req) => {
       const b = req.body || {};
       const kind = String(b.kind || "");
-      return ["asset", "license", "credential", "m365", "warranty"].includes(kind) ? owner(kind, b.recordId) : null;
+      return ["asset", "license", "credential", "m365", "warranty", "rackcheck"].includes(kind) ? owner(kind, b.recordId) : null;
     }, { method: "PUT" }),
     K("/api/rmm/customer-automation", field("query", "customer"), { method: "GET" }),
     K("/api/customers/:id/inventory-uploads/:uploadId/*", async (p) =>

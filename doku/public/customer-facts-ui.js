@@ -162,12 +162,14 @@ function coExpiringHref(customerId, x) {
   return `#${x.url}`;
 }
 // „Lizenz“ allein sagt genug; bei den übrigen Arten nennt das Feld, was fällig ist („Garantie bis“, „Erneuerung fällig“).
-const coExpiringKind = (x) => (x.kind === "license" || x.kind === "warranty" ? x.typeName : [x.typeName, x.field].filter(Boolean).join(" · "));
+const coExpiringKind = (x) => (x.kind === "license" || x.kind === "warranty" || x.kind === "rackcheck" ? x.typeName : [x.typeName, x.field].filter(Boolean).join(" · "));
 // Restzeit in Worten, bis 30 Tage mit Zeichen und Farbe (Stufen wie assets.js expiryLevel: bis 14 Tage kritisch).
-function coTimeLeftHtml(days) {
+// Ein Termin (Schrankprüfung) läuft nicht ab, er ist fällig: „überfällig seit …“, „heute fällig“.
+function coTimeLeftHtml(days, kind) {
   const dayWord = (n) => (n === 1 ? "Tag" : "Tagen");
-  if (days < 0) return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> seit ${-days} ${dayWord(-days)} abgelaufen</span>`;
-  if (days === 0) return `<span class="st-text st-crit"><span aria-hidden="true">!</span> läuft heute ab</span>`;
+  const termin = kind === "rackcheck";
+  if (days < 0) return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${termin ? `überfällig seit ${-days} ${dayWord(-days)}` : `seit ${-days} ${dayWord(-days)} abgelaufen`}</span>`;
+  if (days === 0) return `<span class="st-text st-crit"><span aria-hidden="true">!</span> ${termin ? "heute fällig" : "läuft heute ab"}</span>`;
   if (days <= 30) return `<span class="st-text ${days <= 14 ? "st-crit" : "st-warn"}"><span aria-hidden="true">!</span> in ${days} ${dayWord(days)}</span>`;
   return `in ${days} Tagen`;
 }
@@ -178,7 +180,7 @@ function coExpiringCardHtml({ customerId, expiring }) {
   return `<section class="card" id="co-expiring"><div class="card-head"><h2>Läuft ab</h2><span class="card-meta"><a href="#/fristen?tage=${days}&amp;kunde=${customerId}">Alle ${total}</a></span></div>
     <ul class="dash-list">${items.slice(0, CO_EXPIRING_SHOWN).map((x) => `<li>
       <span class="dash-list-main"><a href="${escapeHtml(coExpiringHref(customerId, x))}">${escapeHtml(x.title)}</a></span>
-      <span class="dash-list-meta muted">${coTimeLeftHtml(x.daysLeft)} · ${escapeHtml(coExpiringKind(x))}</span></li>`).join("")}</ul></section>`;
+      <span class="dash-list-meta muted">${coTimeLeftHtml(x.daysLeft, x.kind)} · ${escapeHtml(coExpiringKind(x))}</span></li>`).join("")}</ul></section>`;
 }
 
 // --- Kein Agent --------------------------------------------------------------------------------------

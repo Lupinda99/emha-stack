@@ -12,6 +12,8 @@
   const CABLES = NODE ? require("./racks-cables.js") : root.dokuRackCables;
 
   const MAX_NOTE = 300;
+  // Abstände, die die Auswahl „Nächste Prüfung“ anbietet (Monate); der Server nimmt jede ganze Zahl von 1 bis 60.
+  const INTERVAL_CHOICES = [3, 6, 12, 24];
 
   // Zählung über die Anschlüsse, die es (noch) gibt.
   function countResults(results, portIds) {
@@ -82,10 +84,25 @@
     }).sort((a, b) => a.gone - b.gone || a.device.localeCompare(b.device, "de", { numeric: true }) || a.nr - b.nr);
   }
 
+  // Abstand der Prüfung vor Ort in Worten: für den Verlauf, die Auswahl und den Satz am Schrank.
+  const intervalText = (months) => (!months ? "ohne Erinnerung" : months === 1 ? "jeden Monat" : `alle ${months} Monate`);
+  const germanDay = (iso) => String(iso || "").replace(/^(\d{4})-(\d{2})-(\d{2}).*$/, "$3.$2.$1");
+
+  // Termin der nächsten Prüfung, wie ihn GET /api/racks/:id liefert ({ due, days_left, never }): überfällig oder noch Zeit, mit dem
+  // Satz dazu. Überfällig steht mit Ausrufezeichen und Wort da, nie nur als Farbe.
+  function dueStatus(due) {
+    if (!due || !due.due) return null;
+    const left = due.days_left;
+    if (Number.isInteger(left) && left <= 0) {
+      return { overdue: true, text: left === 0 ? "Prüfung vor Ort heute fällig" : `Prüfung vor Ort fällig seit ${-left} ${left === -1 ? "Tag" : "Tagen"}`, day: germanDay(due.due) };
+    }
+    return { overdue: false, text: `nächste Prüfung ${germanDay(due.due)}`, day: germanDay(due.due) };
+  }
+
   // Häufige Antworten auf „Was ist anders?“, je nachdem, was die Doku sagt.
   const suggestions = (busy) => (busy ? ["Hier steckt kein Kabel", "Kabel geht woanders hin", "Andere Farbe oder Länge"] : ["Hier steckt ein Kabel", "Anschluss ist beschädigt", "Beschriftung fehlt"]);
 
-  const api = { MAX_NOTE, countResults, countText, expected, deviceProgress, portRows, issues, suggestions };
+  const api = { MAX_NOTE, INTERVAL_CHOICES, intervalText, germanDay, dueStatus, countResults, countText, expected, deviceProgress, portRows, issues, suggestions };
   if (NODE) module.exports = api;
   else root.dokuRackCheck = api;
 })(typeof window !== "undefined" ? window : globalThis);

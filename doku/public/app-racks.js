@@ -237,6 +237,9 @@ function openEditRackDialog(rack) {
       <label for="re-depth">Innentiefe in mm <span class="muted">(optional)</span></label>
       <input id="re-depth" name="depth_mm" type="number" min="100" max="2000" step="1" value="${rack.depth_mm ?? ""}" aria-describedby="re-depth-hint">
       <span class="hint" id="re-depth-hint">Damit prüft die Ansicht, ob ein Gerät vorn und eines hinten auf derselben HE hintereinander passen.</span>
+      <label for="re-check">Vor Ort prüfen</label>
+      ${rackCheckIntervalSelectHtml("re-check", rack.check_months || null)}
+      <span class="hint">Dann steht die nächste Prüfung unter „Fristen“, mit Erinnerung vorher.</span>
       <div id="re-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="re-cancel">Abbrechen</button>
@@ -252,7 +255,7 @@ function openEditRackDialog(rack) {
     try {
       // Ist die Liste noch nicht da (oder gab es keine), steht kein Auswahlfeld im Formular —
       // dann wird `location_id` nicht mitgeschickt und der Server lässt den Standort, wie er ist.
-      const body = { name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm") };
+      const body = { name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm"), check_months: rackCheckIntervalValue(document.getElementById("re-check")) };
       if (fd.get("location_id") !== null) body.location_id = fd.get("location_id");
       await api(`/api/racks/${rack.id}`, { method: "PATCH", body: JSON.stringify(body) });
       closeDialog();
@@ -701,7 +704,7 @@ function renderRackView(rack, devices, connections, templates) {
       lineHtml: placeStarHtml("rack", rack.id),
       statusHtml: checking
         ? "<span>Prüfung vor Ort: Anschluss anklicken oder rechts antippen, was mit der Doku übereinstimmt und was abweicht.</span>"
-        : `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackCheckStatusHtml()}${rackNeighboursHtml(rack, rackRoomContext)}`,
+        : `<span>${usedU} von ${rack.height_u} HE belegt</span>${rackCheckStatusHtml(rack.id)}${rackNeighboursHtml(rack, rackRoomContext)}`,
       actionsCls: "no-print",
       actions: checking ? rackCheckActionsHtml() : `
         ${toolsMenuHtml([

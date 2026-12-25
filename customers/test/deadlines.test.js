@@ -134,6 +134,14 @@ test("sanitizeDeadlineItems: unbekannte Art, kaputtes Datum, fremde Links und Ze
   assert.deepEqual(D.sanitizeDeadlineItems({ items: "kaputt" }, "doku", NOW), []);
 });
 
+test("sanitizeDeadlineItems: die Schrankprüfung vor Ort (rackcheck) ist eine bekannte Art, überfällig bleibt überfällig und kritisch", () => {
+  const out = D.sanitizeDeadlineItems({ items: [{ kind: "rackcheck", title: "Verteiler EG", due: "2026-09-20", url: "https://doku.beispiel.test/#/schrank/4", customer: { id: CENTRAL, name: "K" } }] }, "doku", NOW);
+  assert.equal(out.length, 1);
+  assert.deepEqual([out[0].kind, out[0].title, out[0].url], ["rackcheck", "Verteiler EG", "https://doku.beispiel.test/#/schrank/4"]);
+  assert.ok(out[0].daysLeft < 0);
+  assert.equal(out[0].severity, "critical");
+});
+
 test("sanitizeDeadlineItems: höchstens 300 Zeilen je Modul", () => {
   const items = Array.from({ length: 400 }, (_, i) => ({ kind: "asset", title: `A${i}`, due: dayIn(i % 60) }));
   assert.equal(D.sanitizeDeadlineItems({ items }, "doku", NOW).length, 300);
@@ -221,11 +229,12 @@ test("Resttage als Wort: heute, morgen, in n Tagen, überfällig seit n Tagen", 
 });
 
 test("Art als Wort für jede bekannte Art, unbekannte fällt auf einen neutralen Text", () => {
-  for (const kind of ["contract", "license", "credential", "asset", "m365", "warranty", "domain", "certificate", "review", "validity", "exercise"]) {
+  for (const kind of ["contract", "license", "credential", "asset", "m365", "warranty", "rackcheck", "domain", "certificate", "review", "validity", "exercise"]) {
     assert.ok(F.kindLabel(kind).length > 2, kind);
   }
   assert.equal(F.kindLabel("contract"), "Vertrag");
   assert.equal(F.kindLabel("warranty"), "Garantie");
+  assert.equal(F.kindLabel("rackcheck"), "Schrankprüfung");
   assert.equal(F.kindLabel("irgendwas"), "Frist");
 });
 

@@ -110,10 +110,27 @@ test("Läuft ab: alle Arten von Fristen, jede führt an ihren Ort; ohne Termine 
   assert.match(t, /Firewall ! läuft heute ab · Zugang · Erneuerung fällig/);
   assert.match(t, /example\.de ! in 12 Tagen · Domain · Läuft ab am/);
   assert.match(t, /SRV-01 in 40 Tagen · Garantie /);
+
   for (const href of ["#/kunden/3/it-doku?tab=licenses&amp;open=6", "#/kunden/3/zugaenge?open=4", "#/kunden/3/assets/8", "#/kunden/3/geraete/7", "#/kunden/3/it-doku?tab=m365"]) {
     assert.ok(html.includes(`href="${href}"`), href);
   }
   assert.match(html, /href="#\/fristen\?tage=90&amp;kunde=3">Alle 9<\/a>/);
+});
+
+test("Läuft ab: eine Schrankprüfung ist fällig, nicht abgelaufen – Wort und Zeichen, Link auf den Schrank", () => {
+  const html = F.coExpiringCardHtml({
+    customerId: "3",
+    expiring: { days: 90, total: 3, items: [
+      { kind: "rackcheck", id: 9, typeName: "Schrankprüfung", title: "Verteiler EG", field: "Prüfung vor Ort", daysLeft: -12, url: "/schrank/9" },
+      { kind: "rackcheck", id: 10, typeName: "Schrankprüfung", title: "Verteiler OG", field: "Prüfung vor Ort", daysLeft: 0, url: "/schrank/10" },
+      { kind: "rackcheck", id: 11, typeName: "Schrankprüfung", title: "Verteiler UG", field: "Prüfung vor Ort", daysLeft: 20, url: "/schrank/11" },
+    ] },
+  });
+  const t = text(html);
+  assert.match(t, /Verteiler EG ✕ überfällig seit 12 Tagen · Schrankprüfung(?! ·)/);
+  assert.match(t, /Verteiler OG ! heute fällig · Schrankprüfung/);
+  assert.match(t, /Verteiler UG ! in 20 Tagen · Schrankprüfung/);
+  for (const id of [9, 10, 11]) assert.ok(html.includes(`href="#/schrank/${id}"`), id);
 });
 
 test("Ohne Agent: leiser Hinweis, der Knopf nur mit Recht", () => {

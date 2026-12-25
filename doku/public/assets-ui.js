@@ -846,7 +846,7 @@ async function renderAblaufView(query) {
   // Spec §4.1 — beide gelten, damit ein Link aus der Spezifikation nicht auf „Alle Kunden" landet.
   const rawCustomer = String(query.get("kunde") || query.get("customerId") || "");
   const customerId = /^\d+$/.test(rawCustomer) ? rawCustomer : "";
-  const art = ["asset", "license", "credential", "m365", "warranty"].includes(String(query.get("art") || "")) ? String(query.get("art")) : "";
+  const art = ["asset", "license", "credential", "m365", "warranty", "rackcheck"].includes(String(query.get("art") || "")) ? String(query.get("art")) : "";
 
   const params = new URLSearchParams({ days: String(days) });
   if (customerId) params.set("customerId", customerId);
@@ -883,6 +883,7 @@ async function renderAblaufView(query) {
         <option value="credential" ${art === "credential" ? "selected" : ""}>nur Zugänge</option>
         <option value="m365" ${art === "m365" ? "selected" : ""}>nur Microsoft-365-Verlängerungen</option>
         <option value="warranty" ${art === "warranty" ? "selected" : ""}>nur Garantien (Geräte)</option>
+        <option value="rackcheck" ${art === "rackcheck" ? "selected" : ""}>nur Schrankprüfungen vor Ort</option>
       </select>
     </div></form>
 

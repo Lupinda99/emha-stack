@@ -9,7 +9,9 @@
 //                                        geantwortet, bleibt dessen Antwort, und kept nennt den Anschluss. open_only („Rest stimmt“)
 //                                        lässt stehen, was schon beantwortet ist. An einer abgeschlossenen nur: Abweichung erledigt
 //   POST   /api/rack-checks/:id/finish   abschließen; am Schrank steht danach, wann und von wem geprüft wurde. Offene Abweichungen der
-//                                        vorigen Prüfung, die diesmal niemand angesehen hat, bleiben offen
+//                                        vorigen Prüfung, die diesmal niemand angesehen hat, bleiben offen. Optional { check_months }:
+//                                        „Nächste Prüfung“ in Monaten (leer = keine Erinnerung, fehlt = Wert des Schranks bleibt),
+//                                        gespeichert im selben Zug; zurück kommt die neue Fälligkeit (lib/rack-check-due.js)
 //   DELETE /api/rack-checks/:id          laufende Prüfung verwerfen
 //
 // Höchstens eine laufende Prüfung je Schrank (Index uq_rack_checks_open): wer dazukommt, prüft an derselben weiter. Die Zeile
@@ -18,6 +20,8 @@
 
 const cableLog = require("./lib/cable-log");
 const C = require("./public/racks-check");
+const checkDue = require("./lib/rack-check-due");
+const assets = require("./assets");
 
 const KEEP = 5; // abgeschlossene Prüfungen je Schrank, die aufgehoben werden
 const intOf = (v) => {
@@ -137,6 +141,13 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
 
   app.post("/api/rack-checks/:id/finish", async (req, res) => {
     const actor = currentUser(req);
+    // Der Abstand wird geprüft, bevor etwas gespeichert wird (nie halb abgeschlossen und dann abgelehnt).
+    let months;
+    if (req.body && req.body.check_months !== undefined) {
+      months = checkDue.parseMonths(req.body.check_months);
+      if (months.error) return res.status(400).json({ error: months.error });
+    }
+    let intervalChanged = false;
     const out = await inTx(res, async (client) => {
       const { rows } = await client.query(`SELECT * FROM rack_checks WHERE id = $1 FOR UPDATE`, [intOf(req.params.id)]);
       if (!rows.length || rows[0].finished_at) throw new CheckError(409, "Diese Prüfung ist schon abgeschlossen oder verworfen. Bitte neu laden.");
@@ -151,12 +162,22 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
             AND id NOT IN (SELECT id FROM rack_checks WHERE rack_id = $1 AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT ${KEEP})`,
         [rows[0].rack_id]
       );
+      if (months) {
+        const { rows: old } = await client.query(`SELECT check_months FROM racks WHERE id = $1 FOR UPDATE`, [rows[0].rack_id]);
+        if (old.length && (old[0].check_months || null) !== months.value) {
+          await client.query(`UPDATE racks SET check_months = $2 WHERE id = $1`, [rows[0].rack_id, months.value]);
+          intervalChanged = true;
+        }
+      }
       return { check: done[0], count, carried: still.length };
     });
     if (!out) return;
     const rackCtx = await rackCustomerContext(out.check.rack_id);
-    if (rackCtx) await log(rackCtx, `Vor Ort geprüft: ${C.countText(out.count, out.carried)}`, "reviewed", actor);
-    res.json({ check: out.check, count: out.count, carried: out.carried });
+    if (rackCtx) {
+      await log(rackCtx, `Vor Ort geprüft: ${C.countText(out.count, out.carried)}`, "reviewed", actor);
+      if (intervalChanged) await log(rackCtx, `Prüfung vor Ort: ${C.intervalText(months.value)}`, "updated", actor);
+    }
+    res.json({ check: out.check, count: out.count, carried: out.carried, due: await dueOf(out.check.rack_id) });
   });
 
   app.delete("/api/rack-checks/:id", async (req, res) => {
@@ -166,12 +187,25 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
     res.status(204).end();
   });
 
-  // Für die Schrankansicht: läuft gerade eine Prüfung, und wann war die letzte?
+  // Wann ist die nächste Prüfung fällig? null ohne Abstand (lib/rack-check-due.js). days_left nach Berliner Kalendertag, damit die
+  // Oberfläche nicht mit der Uhr des Geräts rechnet.
+  async function dueOf(rackId, last) {
+    const { rows } = await pool.query(`SELECT check_months, created_at FROM racks WHERE id = $1`, [rackId]);
+    if (!rows.length) return null;
+    const lastCheck = last === undefined ? (await checksOf(rackId)).last : last;
+    const due = checkDue.dueDay({ months: rows[0].check_months, lastFinishedAt: lastCheck && lastCheck.finished_at, createdAt: rows[0].created_at });
+    return due && { ...due, days_left: assets.daysUntil(due.due) };
+  }
+
+  // Für die Schrankansicht: läuft gerade eine Prüfung, wann war die letzte, wann ist die nächste fällig? Auch ohne jede Prüfung,
+  // wenn ein Abstand gesetzt ist: dann steht dort, seit wann der Schrank fällig ist.
   async function checkSummary(rackId) {
     const { open, last } = await checksOf(rackId);
-    if (!open && !last) return null;
+    const due = await dueOf(rackId, last);
+    if (!open && !last && !due) return null;
     const ids = await portIdsOf(pool, rackId);
     return {
+      due,
       open: open && { id: open.id, started_by: open.started_by, started_at: open.started_at, ...C.countResults(open.results, ids) },
       last: last && { id: last.id, finished_by: last.finished_by, finished_at: last.finished_at, issues: Object.values(last.results).filter((x) => x.r === "abw").length },
     };
