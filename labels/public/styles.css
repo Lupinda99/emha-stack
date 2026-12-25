@@ -105,7 +105,7 @@
 #csv-errors { margin-top: var(--space-2); padding-left: var(--space-4); color: var(--danger); font-size: var(--fs-sm); }
 
 /* --- Aus doku übernehmen (Paket C, 2026-09-24) -------------------------------- */
-#doku-import-panel { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+#doku-import-panel { margin: var(--space-3) 0 var(--space-4); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 #doku-import-panel .label-row { margin-top: 0; }
 #doku-customer-select { min-width: 260px; }
 #doku-import-status { margin-top: var(--space-2); }

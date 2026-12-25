@@ -101,7 +101,8 @@ function buildTextEntries(type, rawEntries) {
       if (!doseNr) { skipped++; continue; }
       lines = [doseNr];
       const patchport = clean(e.patchport);
-      if (patchport) lines.push(`Patchfeld: ${patchport}`);
+      // Heißt es schon „Patchfeld Büro/7“, steht das Wort nicht noch einmal davor.
+      if (patchport) lines.push(/^patch/i.test(patchport) ? patchport : `Patchfeld: ${patchport}`);
       const raum = clean(e.raum);
       if (raum) lines.push(`Raum: ${raum}`);
     } else if (type === "shelf") {

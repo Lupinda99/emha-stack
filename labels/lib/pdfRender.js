@@ -26,6 +26,27 @@ function fitFontSize(doc, text, maxWidthPt, { maxSize = 14, minSize = 6, font = 
   return size;
 }
 
+const CAP_HEIGHT = 0.72; // Versalhöhe der Helvetica im Verhältnis zur Schriftgröße
+function textWidthPt(doc, text, font, size) {
+  doc.font(font).fontSize(size);
+  return doc.widthOfString(text);
+}
+
+// Eine Zeile Text ab der Oberkante `top`. PDFKit beginnt eine neue Seite, sobald die Zeilenhöhe unten übersteht — auf einem schmalen Band
+// schon dann, wenn die Schrift selbst noch hineinpasst. Der untere Rand ist deshalb für diesen einen Aufruf aufgehoben.
+function textNoBreak(doc, str, x, top, { font = "Helvetica-Bold", size, color = "#000", width, align = "center" }) {
+  doc.font(font).fontSize(size).fillColor(color);
+  const saved = doc.page.margins.bottom;
+  doc.page.margins.bottom = -size * 2;
+  doc.text(str, x, top, { width, align, lineBreak: false });
+  doc.page.margins.bottom = saved;
+}
+// Dasselbe mit der Grundlinie statt der Oberkante: unterschiedlich große Schriften in einer Zeile stehen dann auf einer Linie.
+function textOnBaseline(doc, str, x, baseline, opts) {
+  doc.font(opts.font || "Helvetica-Bold");
+  textNoBreak(doc, str, x, baseline - (doc._font.ascender / 1000) * opts.size, opts);
+}
+
 // Places one entry's code (QR or a 1D/2D barcode) + title/subtitle inside the box [x, y, w, h]
 // (pt). Shared by every format kind (sheet cell, single die-cut label, tape segment) so the
 // visual layout is identical regardless of which physical product it ends up printed on.
@@ -56,19 +77,13 @@ function renderQrCell(doc, x, y, w, h, item, opts = {}) {
       : 0;
     const subtitleH = item.subtitle ? doc.heightOfString(item.subtitle, { width: textW }) : 0;
     const blockH = titleH + (item.subtitle ? subtitleH + 2 : 0);
-    let textY = y + (h - blockH) / 2;
-    // Re-apply the title's font/size right before drawing it: fitFontSize's subtitle measurement
-    // just above really does call doc.font()/doc.fontSize() now (needed for accurate width
-    // checks — see fitFontSize's own comment), which leaves the shared `doc` state on the
-    // subtitle's font/size, not the title's. Found live: any entry with a subtitle rendered its
-    // title in Helvetica at the (smaller) subtitle size instead of bold at the title size;
-    // entries with no subtitle looked fine purely because nothing overwrote the state afterward.
-    doc.font("Helvetica-Bold").fontSize(titleSize).fillColor("#000");
-    doc.text(item.title || "", textX, textY, { width: textW, lineBreak: false });
-    if (item.subtitle) {
-      doc.font("Helvetica").fontSize(subtitleSize).fillColor(subtitleColor);
-      doc.text(item.subtitle, textX, textY + titleH + 2, { width: textW, lineBreak: false });
-    }
+    // Schmales Band: beide Zeilen so weit verkleinern, dass sie zusammen auf die Bandbreite passen.
+    const k = Math.min(1, (h * 0.96) / blockH);
+    const textY = y + (h - blockH * k) / 2;
+    // Font and size are set per line (textNoBreak): fitFontSize's subtitle measurement just above leaves the shared `doc` state on
+    // the subtitle's font/size. Found live: any entry with a subtitle rendered its title in Helvetica at the (smaller) subtitle size.
+    textNoBreak(doc, item.title || "", textX, textY, { size: titleSize * k, width: textW, align: "left" });
+    if (item.subtitle) textNoBreak(doc, item.subtitle, textX, textY + (titleH + 2) * k, { font: "Helvetica", size: subtitleSize * k, color: subtitleColor, width: textW, align: "left" });
   }
   if (showLogo) doc.image(opts.logoBuffer, x + w - pad - logoSize, y + pad, { fit: [logoSize, logoSize] });
 }
@@ -150,44 +165,94 @@ function measureTapeLengthMm(doc, item, tapeWidthMm) {
 
 // Purely-text labels (Gerätename, Netzwerkdose, Regal-/Lagerplatz): 1-3 centered lines, no QR,
 // first line larger/bold. Plugs into the same sheet/single/tape engines as renderQrCell.
+//
+// Die Zeilen müssen zusammen in die Höhe passen — auf einem Band ist das die Bandbreite. Ist es zu eng, wird erst die große erste Zeile
+// kleiner, dann alle im selben Verhältnis. Unter TEXT_MIN_PT liest das keiner mehr: dann stehen sie hintereinander in einer Zeile. (Bis
+// 2026-12-25 liefen drei Zeilen auf 12 mm oben und unten aus dem Band, und die letzte landete auf einer eigenen Seite.)
+const TEXT_MIN_PT = 5;
+const TEXT_FILL = 0.94; // so viel der Höhe darf der Text samt Unterlänge einnehmen
+const TEXT_LEAD = 1.7; // die erste Zeile bleibt höchstens so viel größer als die übrigen, wenn es eng wird
+const DESCENT = 0.22; // Unterlänge (g, p, y) und …
+const LINE_AFTER = 0.4; // … der ganze Abstand bis zur nächsten Zeile, im Verhältnis zur Schriftgröße
+const lineFont = (i) => (i === 0 ? "Helvetica-Bold" : "Helvetica");
+
+// Zeilen untereinander. sizes: gewünschte Schriftgrößen, width: Breite, in der umgebrochen wird (fehlt sie, zählt jede Zeile einmal).
+// Rückgabe { sizes, tops (Oberkante der Großbuchstaben je Zeile, ab 0), total (bis zur letzten Grundlinie), full (samt Unterlänge), readable }.
+function stackPlan(doc, lines, sizes, h, width) {
+  const small = Math.min(...sizes.slice(1)); // die übrigen Zeilen sind gleich groß
+  let now = sizes.map((s, i) => (i === 0 ? s : small));
+  const layout = () => {
+    let y = 0;
+    const tops = lines.map((line, i) => {
+      doc.font(lineFont(i)).fontSize(now[i]);
+      const row = doc.currentLineHeight(true);
+      const rows = width ? Math.max(1, Math.round(doc.heightOfString(line, { width }) / row)) : 1;
+      const top = y;
+      y += now[i] * CAP_HEIGHT + (rows - 1) * row + (i < lines.length - 1 ? now[i] * LINE_AFTER : 0);
+      return top;
+    });
+    return { sizes: now, tops, total: y, full: y + now[now.length - 1] * DESCENT, readable: now.every((s) => s >= TEXT_MIN_PT) };
+  };
+  let plan = layout();
+  const room = h * TEXT_FILL;
+  if (plan.full > room && lines.length > 1) {
+    const over = (plan.full - room) / (CAP_HEIGHT + LINE_AFTER);
+    now = [Math.max(Math.min(now[0], small * TEXT_LEAD), now[0] - over), ...now.slice(1)];
+    plan = layout();
+  }
+  for (let n = 0; n < 6 && plan.full > room; n++) {
+    const k = room / plan.full;
+    now = now.map((s) => s * k * 0.999);
+    plan = layout();
+  }
+  return plan;
+}
+
+// Alle Zeilen hintereinander: die erste groß, der Rest klein auf derselben Grundlinie.
+function inlinePlan(doc, lines, h) {
+  const parts = lines.map((line, i) => {
+    const size = i === 0 ? h * 0.62 : Math.max(h * 0.36, TEXT_MIN_PT);
+    return { line, size, font: lineFont(i), width: textWidthPt(doc, line, lineFont(i), size) };
+  });
+  const gap = parts[0].size * 0.6;
+  return { parts, gap, width: parts.reduce((sum, p) => sum + p.width, 0) + gap * (parts.length - 1) };
+}
+
 function renderTextCell(doc, x, y, w, h, lines, opts = {}) {
   const pad = Math.min(w, h) * 0.1;
   const availW = w - 2 * pad;
-  const sizes = lines.map((line, i) =>
-    fitFontSize(doc, line, availW, {
-      maxSize: i === 0 ? opts.maxSize || 20 : (opts.maxSize || 20) - 8,
-      minSize: 5,
-      font: i === 0 ? "Helvetica-Bold" : "Helvetica",
-    })
-  );
-  let totalH = 0;
-  const heights = lines.map((line, i) => {
-    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]);
-    const hh = doc.heightOfString(line, { width: availW });
-    totalH += hh + (i > 0 ? 2 : 0);
-    return hh;
-  });
-  let cy = y + (h - totalH) / 2;
-  const secondaryColor = opts.blackWhite ? "#000" : "#444";
+  const maxSize = opts.maxSize || 20;
+  const wanted = lines.map((line, i) => fitFontSize(doc, line, availW, { maxSize: i === 0 ? maxSize : maxSize - 8, minSize: TEXT_MIN_PT, font: lineFont(i) }));
+  const plan = stackPlan(doc, lines, wanted, h, availW);
+  const colorOf = (i) => (i === 0 || opts.blackWhite ? "#000" : "#444");
+  const inline = !plan.readable && lines.length > 1 ? inlinePlan(doc, lines, h) : null;
+  if (inline && inline.width <= availW + 1) {
+    let left = x + (w - inline.width) / 2;
+    const baseline = y + h / 2 + (inline.parts[0].size * CAP_HEIGHT) / 2;
+    inline.parts.forEach((p, i) => {
+      textOnBaseline(doc, p.line, left, baseline, { font: p.font, size: p.size, color: colorOf(i), width: p.width + 2, align: "left" });
+      left += p.width + inline.gap;
+    });
+    return;
+  }
+  // Mittig nach dem Auge (Großbuchstaben bis Grundlinie), aber so weit oben, dass die Unterlänge der letzten Zeile noch drauf ist.
+  const top = y + Math.min((h - plan.total) / 2, (h * (1 + TEXT_FILL)) / 2 - plan.full);
   lines.forEach((line, i) => {
-    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]).fillColor(i === 0 ? "#000" : secondaryColor);
-    doc.text(line, x + pad, cy, { width: availW, align: "center", lineBreak: false });
-    cy += heights[i] + 2;
+    textOnBaseline(doc, line, x + pad, top + plan.tops[i] + plan.sizes[i] * CAP_HEIGHT, { font: lineFont(i), size: plan.sizes[i], color: colorOf(i), width: availW });
   });
 }
 
 // Tape-length sizing for text-only cells (device/socket/shelf on a continuous band): based on the
-// widest line at the same fixed sizes renderTextCell would use for a generously-sized single-page
-// label, not on fitFontSize's shrink-to-fit (that's for when the length is already fixed).
+// widest line at the sizes renderTextCell will use there (at most 14/10 pt, less where the band is too
+// narrow for all lines), not on fitFontSize's shrink-to-fit (that's for when the length is already fixed).
 function measureTextLengthMm(doc, lines, tapeWidthMm) {
   const padMm = tapeWidthMm * 0.15;
-  let maxWidthPt = 0;
-  lines.forEach((line, i) => {
-    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(i === 0 ? 14 : 10);
-    maxWidthPt = Math.max(maxWidthPt, doc.widthOfString(line));
-  });
-  const textWidthMm = (maxWidthPt / 72) * 25.4;
-  return Math.max(textWidthMm + 2 * padMm, tapeWidthMm + 10);
+  const h = mmToPt(tapeWidthMm);
+  const plan = stackPlan(doc, lines, lines.map((_, i) => (i === 0 ? 14 : 10)), h);
+  const widthPt = plan.readable || lines.length === 1
+    ? Math.max(...lines.map((line, i) => textWidthPt(doc, line, lineFont(i), plan.sizes[i])))
+    : inlinePlan(doc, lines, h).width;
+  return Math.max((widthPt / 72) * 25.4 + 2 * padMm, tapeWidthMm + 10);
 }
 
 // --- Kabel-Etikett -----------------------------------------------------------
@@ -224,12 +289,6 @@ function cableFlagPlan(doc, label, tapeWidthMm) {
 // bekommt sie die ganze Bandhöhe. Der Inhalt wird einmal vermessen (cableNumberPlan) und dann in
 // Wickel- und Fahnen-Bauform gleich gezeichnet (drawCableNumber).
 const CABLE_STACK_MIN_MM = 15;
-const CAP_HEIGHT = 0.72; // Versalhöhe der Helvetica im Verhältnis zur Schriftgröße
-
-function textWidthPt(doc, text, font, size) {
-  doc.font(font).fontSize(size);
-  return doc.widthOfString(text);
-}
 
 function cableNumberPlan(doc, item, tapeWidthMm) {
   const hPt = mmToPt(tapeWidthMm);
@@ -253,21 +312,9 @@ function cableNumberPlan(doc, item, tapeWidthMm) {
 }
 
 // Zeichnet Nummer (und Text) in der Spanne [x, x + w], waagerecht und senkrecht mittig im Band der Höhe h.
-// Die Grundlinie wird selbst gesetzt, damit unterschiedlich große Schriften in einer Zeile auf einer Linie stehen.
 function drawCableNumber(doc, plan, item, x, y, w, h) {
   const text = item.label || "";
-  const black = "#000";
-  // yy ist die Grundlinie. PDFKit setzt Text von der Oberkante der Zeile aus und beginnt eine neue Seite,
-  // wenn die Zeile unten übersteht — bei einem 12-mm-Band mit großer Nummer wäre das schon die Zeilenhöhe
-  // unter der Grundlinie. Der untere Rand wird deshalb für diesen Aufruf aufgehoben (die Schrift selbst liegt im Band).
-  const base = (yy, size, font, str, xx, ww, align) => {
-    doc.font(font).fontSize(size).fillColor(black);
-    const top = yy - (doc._font.ascender / 1000) * size;
-    const saved = doc.page.margins.bottom;
-    doc.page.margins.bottom = -size * 2;
-    doc.text(str, xx, top, { width: ww, align, lineBreak: false });
-    doc.page.margins.bottom = saved;
-  };
+  const base = (baseline, size, font, str, left, width, align) => textOnBaseline(doc, str, left, baseline, { font, size, width, align });
   if (plan.mode === "only") {
     base(y + h / 2 + (plan.nrSize * CAP_HEIGHT) / 2, plan.nrSize, "Helvetica-Bold", item.nr, x, w, "center");
   } else if (plan.mode === "stacked") {
@@ -329,16 +376,11 @@ function renderCable(doc, x, y, w, h, item, opts = {}) {
     [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
       doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(foldLineColor).lineWidth(0.5).stroke().undash().restore();
     });
-    doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
-    doc.text(item.label, x + wrapLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
-    doc.text(item.label, x + wrapLenPt + flagLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
+    for (const left of [x + wrapLenPt, x + wrapLenPt + flagLenPt]) textNoBreak(doc, item.label, left, y + (h - fontSize) / 2, { size: fontSize, width: flagLenPt });
   } else {
     const { fontSize, segmentMm } = cableWrapPlan(doc, item.label, tapeWidthMm);
     const segmentPt = mmToPt(segmentMm);
-    doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
-    for (let cx = x; cx < x + w - 1; cx += segmentPt) {
-      doc.text(item.label, cx, y + (h - fontSize) / 2, { width: segmentPt, align: "center", lineBreak: false });
-    }
+    for (let cx = x; cx < x + w - 1; cx += segmentPt) textNoBreak(doc, item.label, cx, y + (h - fontSize) / 2, { size: fontSize, width: segmentPt });
   }
 }
 

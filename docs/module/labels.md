@@ -42,6 +42,8 @@ Rolle an, wie vor der Rollenverwaltung.
   drucken weiter ihren Text). Anfrage: `entries[].nr`, `cableCopies`, `cableOnlyNumber`. CSV kennt die Spalte „Nummer“/„Kabelnummer“/„Nr.“.
   Das Druckprotokoll nennt bei Kabeln mit Nummer nur „Nr. <Nummer>“. Kabel-Etiketten gibt es nur auf Endlosband, ZPL nur auf Einzeletiketten:
   beides zusammen lehnt der Server ab.
+- **Text-Etiketten auf schmalem Band** (Dose, Gerätename, Lagerplatz): die Zeilen werden so klein, dass sie zusammen auf die Bandbreite passen; unter 5 pt
+  stehen sie hintereinander in einer Zeile (`renderTextCell`). Jedes Etikett bleibt auf seiner einen Seite.
 - **Zeilenobergrenze**: Kabel und Netzwerkdosen bis 1000 Zeilen je Durchgang (zwei Stück je Kabel ergeben bis 2000 Etiketten), alle anderen Arten 200.
   Gemessen (lokal, Endlosband 12 mm): 1000 Kabel mit zwei Stück erzeugen als PDF in unter einer Sekunde (1,7 MB), die Auswahl- und Zeilenliste im Browser
   mit 1000 Zeilen baut sich in rund einer Sekunde auf. PNG ist nicht gemessen (Ghostscript fehlte); es läuft über dasselbe PDF mit Zeitlimit 60 s.
@@ -59,9 +61,9 @@ Rolle an, wie vor der Rollenverwaltung.
   was darüber liegt, wird gekürzt und in der Antwort als `truncated` gemeldet. In der Fläche: Kunde, Schrank („Alle Schränke“ oder einer), Suche, Alle/Keine
   (gelten für die sichtbaren Zeilen), bei Kabeln die Schalter „Nur mit Nummer“ (an, sobald es nummerierte gibt) und „Nur geplante“; beim Patchfeld genau eines.
   Kabel übernehmen Nummer, von, nach und stellen „Stück je Kabel“ auf 2. Die Adresse von doku nennt das gleich mit:
-  `?doku=<zentrale Kunden-ID>&art=kabel|dosen|patchfeld&schrank=3,7` (`schrank` leer = alle). Art, Kunde und Schränke sind dann gewählt, die Liste ist geladen und
+  `?doku=<zentrale Kunden-ID>&art=kabel|dosen|patchfeld&schrank=3,7` (`schrank` leer = alle, bei Kabeln `geplant=1` = nur geplante). Art, Kunde und Schränke sind dann gewählt, die Liste ist geladen und
   schon übernommen (Kabel mit Nummer, sonst alle; Dosen alle; Patchfeld das erste des Schranks); erzeugt wird erst mit dem Klick. Unbekannte Art, ungültige oder
-  unbekannte Schrank-Kennungen sind ein Hinweis, nichts bricht. Danach nimmt labels `doku`, `devices`, `art` und `schrank` aus der Adresse (`replaceState`), damit Neuladen
+  unbekannte Schrank-Kennungen sind ein Hinweis, nichts bricht. Danach nimmt labels `doku`, `devices`, `art`, `schrank` und `geplant` aus der Adresse (`replaceState`), damit Neuladen
   nichts überschreibt. Alte Verweise `?doku=…&devices=…` laufen weiter.
 - **„Aus Dokumentation übernehmen"** (Eintrag im Mehr-Menü der Eingabe): Geräte eines Kunden aus der IT-Dokumentation als Asset-Tag,
   Seriennummer-, Geräte- oder URL-Etikett übernehmen (`GET /api/doku/devices?customerId=`). Von

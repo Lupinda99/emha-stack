@@ -9,7 +9,7 @@ const path = require("node:path");
 const PDFDocument = require("pdfkit");
 const { buildCableEntries, buildTextEntries, buildEntries, displayValue, MAX_ENTRIES, MAX_ENTRIES_LONG, maxEntriesFor } = require("../lib/labelEntries");
 const { buildPatchPorts, MAX_PORTS, MAX_LABEL_LEN } = require("../lib/patchStrip");
-const { measureCableLengthMm, renderCable, renderTapePdf, fitPatchLabels, renderPatchStripPdf } = require("../lib/pdfRender");
+const { measureCableLengthMm, measureTapeLengthMm, measureTextLengthMm, renderQrCell, renderCable, renderTapePdf, renderTextCell, fitPatchLabels, renderPatchStripPdf } = require("../lib/pdfRender");
 const { getFormat } = require("../lib/formats");
 const { parseCsvRows } = require("../lib/csvImport");
 const { buildZplDocument } = require("../lib/zpl");
@@ -99,12 +99,47 @@ test("Kabel-Etikett mit Nummer: jede Bandbreite und beide Bauformen erzeugen gen
       { nr: "107", label: "PF1/7 -> SW1/7", layout: "wrap" },
       { nr: "107", label: "", layout: "wrap" },
       { nr: "12345678901234567890", label: "SW10/48 -> Büro Empfang Drucker", layout: "flag" },
-      // Zeile ohne Nummer (alter Weg): auf dem 3,5-mm-Band läuft sie schon vorher auf eine zweite Seite über — nicht Teil dieses Pakets.
-      ...(w >= 6 ? [{ label: "alt", layout: "wrap" }] : []),
+      { label: "PF1/7 -> SW1/7", layout: "wrap" },
+      { label: "PF1/7 -> SW1/7", layout: "flag" },
     ];
     const measure = new PDFDocument();
     const doc = renderTapePdf(format, items, (it) => measureCableLengthMm(measure, it, format.tapeWidth), (d, x, y, ww, hh, it) => renderCable(d, x, y, ww, hh, it));
     assert.equal(await pageCount(doc), items.length, `Band ${w} mm: eine Seite je Etikett, kein Überlauf auf eine Folgeseite`);
+  }
+});
+
+test("Dose, Gerät, Lagerplatz: ein bis drei Zeilen bleiben auf jedem Band und jedem Einzeletikett auf ihrer einen Seite und im Rand", async () => {
+  const cases = [["1.04"], ["srv-01", "10.10.0.3"], ["1.04", "Patchfeld: Patchfeld Büro 1. OG/7", "Raum: Büro 1. OG"]];
+  const boxes = [3.5, 6, 9, 12, 18, 24, 36, 62].map((w) => ({ kind: "tape", tapeWidth: w }));
+  for (const format of boxes) {
+    const measure = new PDFDocument();
+    const drawn = [];
+    const doc = renderTapePdf(format, cases, (it) => measureTextLengthMm(measure, it, format.tapeWidth), (d, x, y, ww, hh, it) => {
+      const text = d.text;
+      d.text = function (str, tx, ty, o) {
+        // Oberkante der Großbuchstaben und Unterlänge in der Zeile (Helvetica: beide im Verhältnis zur Schriftgröße).
+        drawn.push({ str, right: tx + this.widthOfString(str), top: ty, bottom: ty + this._fontSize * 0.92, w: ww, h: hh, size: this._fontSize });
+        return text.call(this, str, tx, ty, o);
+      };
+      renderTextCell(d, x, y, ww, hh, it);
+      d.text = text;
+    });
+    assert.equal(await pageCount(doc), cases.length, `Band ${format.tapeWidth} mm: eine Seite je Etikett`);
+    assert.equal(drawn.length, 6, "jede Zeile steht drauf");
+    for (const t of drawn) {
+      assert.ok(t.top >= -0.1 && t.bottom <= t.h + 0.1, `Band ${format.tapeWidth} mm: „${t.str}“ ragt nicht heraus (${JSON.stringify(t)})`);
+      assert.ok(t.right <= t.w + 1, `Band ${format.tapeWidth} mm: „${t.str}“ ist nicht zu breit (${JSON.stringify(t)})`);
+      assert.ok(t.size >= 4.9, `Band ${format.tapeWidth} mm: „${t.str}“ bleibt lesbar`);
+    }
+  }
+});
+
+test("Code-Etikett mit Titel und Zusatz: auch auf schmalem Band genau eine Seite je Etikett", async () => {
+  for (const tapeWidth of [3.5, 6, 9, 12, 24]) {
+    const measure = new PDFDocument();
+    const items = [{ title: "NB-MUSTER", subtitle: "INV-000123" }, { title: "NB-MUSTER" }];
+    const doc = renderTapePdf({ kind: "tape", tapeWidth }, items, (it) => measureTapeLengthMm(measure, it, tapeWidth), (d, x, y, w, h, it) => renderQrCell(d, x, y, w, h, it));
+    assert.equal(await pageCount(doc), items.length, `Band ${tapeWidth} mm`);
   }
 });
 
@@ -216,16 +251,20 @@ test("Adresse: art und schrank werden gelesen, alles andere ist ein Hinweis", ()
   assert.match(badRack.hints[0], /ungültig/);
   assert.equal(urlParser("?doku=c-1&art=kabel&schrank=abc").rackIds, null);
   assert.equal(urlParser("?art=kabel"), null, "ohne Kunden nichts");
+  // Aus der Planliste: nur die geplanten Kabel.
+  assert.equal(ok.planned, false);
+  assert.equal(urlParser("?doku=c-1&art=kabel&schrank=&geplant=1").planned, true);
+  assert.equal(urlParser("?doku=c-1&art=dosen&geplant=1").planned, false);
   const old = urlParser("?doku=c-1&devices=g1,r2");
   assert.deepEqual([old.type, old.deviceIds], [null, ["g1", "r2"]]);
 });
 
-test("Adresse: nach dem Übernehmen verschwinden doku, devices, art und schrank — customer bleibt", () => {
+test("Adresse: nach dem Übernehmen verschwinden doku, devices, art, schrank und geplant — customer bleibt", () => {
   const start = appJs.indexOf("function consumeDokuUrlParams");
   const fn = appJs.slice(start, appJs.indexOf("function populateDokuCustomerSelect"));
   let replaced = null;
   new Function("location", "history", `${fn}\nconsumeDokuUrlParams();`)(
-    { search: "?doku=c-1&art=kabel&schrank=3&customer=c-1&x=1", pathname: "/", hash: "#a" },
+    { search: "?doku=c-1&art=kabel&schrank=3&geplant=1&customer=c-1&x=1", pathname: "/", hash: "#a" },
     { replaceState: (_s, _t, url) => (replaced = url) }
   );
   assert.equal(replaced, "/?customer=c-1&x=1#a");
@@ -252,4 +291,12 @@ test("Oberfläche: Übernehmen aus doku — Schrank, Suche, Alle/Keine, nur mit 
   assert.ok(html.indexOf('id="doku-import-panel"') < html.indexOf('id="rows-wrap"'));
   assert.match(appJs, /type="radio" name="doku-panel"/);
   assert.match(appJs, /cableCopiesSelect\.value = "2"/);
+  // Vorgabe für Kabel und Patchfeld ist ein Band, das es gibt.
+  const tape = /const DEFAULT_TAPE = "([^"]+)"/.exec(appJs)[1];
+  assert.equal(getFormat(tape).kind, "tape");
+});
+
+test("Dose: „Patchfeld“ steht nur einmal da, wenn das Patchfeld schon so heißt", () => {
+  const out = buildTextEntries("socket", [{ doseNr: "1.04", patchport: "Patchfeld Büro/7", raum: "Büro" }, { doseNr: "1.05", patchport: "PF1/8" }]);
+  assert.deepEqual(out.map((e) => e.lines), [["1.04", "Patchfeld Büro/7", "Raum: Büro"], ["1.05", "Patchfeld: PF1/8"]]);
 });

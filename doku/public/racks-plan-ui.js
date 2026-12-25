@@ -129,7 +129,7 @@ function drawPlanList(rack, all) {
       intro: !total ? "" : meState.canWrite ? "Vor Ort abhaken, was eingebaut und gesteckt ist. Bis dahin zählt es nirgends als vorhanden." : "Was eingebaut und gesteckt werden soll.",
       actionsCls: "no-print",
       actions: `<a class="btn btn-ghost" href="#/schrank/${rack.id}">Zum Schrank</a>
-        ${plan.cables.length && rackLabelsHref("kabel", [rack.id]) ? `<a class="btn btn-ghost" href="${escapeHtml(rackLabelsHref("kabel", all ? [] : [rack.id]))}">Etiketten</a>` : ""}
+        ${plan.open.cables && rackLabelsHref("kabel", [rack.id]) ? `<a class="btn btn-ghost" href="${escapeHtml(rackLabelsHref("kabel", all ? [] : [rack.id], { planned: true }))}">Etiketten</a>` : ""}
         ${total ? `<button type="button" class="btn btn-secondary" id="plan-csv">CSV herunterladen</button><button type="button" class="btn btn-secondary" id="plan-print">Drucken</button>` : ""}`,
     })}
     ${total ? `<section class="card plan-section" aria-label="Fortschritt"><div class="swap-list-head">

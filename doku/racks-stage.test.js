@@ -441,5 +441,6 @@ test("Kopf und Schalter: freie Anschlüsse, Planung offen, „Geplant“ neben d
   assert.equal(ui.run("patchConnectOp(__ws.devices[0].ports[0].id, __ws.devices[1].ports[0].id).planned", { __ws: s.one }), true);
   ui.win.stack = { url: (app) => `https://${app}.test` };
   assert.equal(ui.run("rackLabelsHref('kabel', [1, 2])"), "https://labels.test/?doku=z+1&art=kabel&schrank=1%2C2");
+  assert.equal(ui.run("rackLabelsHref('kabel', [], { planned: true })"), "https://labels.test/?doku=z+1&art=kabel&schrank=&geplant=1");
   assert.equal(ui.run("patchUi.data.central_id = null; rackLabelsHref('kabel', [1])"), "");
 });

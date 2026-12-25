@@ -13,11 +13,11 @@ function patchNextNo() {
 }
 
 // Verweis in die App Etiketten mit den Kabeln, Dosen oder Patchfeldern dieser Schränke; leer, wenn der Kunde nicht im Kundenstamm steht
-// (die App kennt nur dessen Kennung). what = "kabel" | "dosen" | "patchfeld".
-function rackLabelsHref(what, rackIds) {
+// (die App kennt nur dessen Kennung). what = "kabel" | "dosen" | "patchfeld", planned = nur die geplanten Kabel.
+function rackLabelsHref(what, rackIds, { planned = false } = {}) {
   const central = patchUi.data && patchUi.data.central_id;
   if (!central || !window.stack || !window.stack.url) return "";
-  return `${window.stack.url("labels")}/?${new URLSearchParams({ doku: central, art: what, schrank: rackIds.join(",") })}`;
+  return `${window.stack.url("labels")}/?${new URLSearchParams({ doku: central, art: what, schrank: rackIds.join(","), ...(planned ? { geplant: "1" } : {}) })}`;
 }
 
 function openCableNumbersDialog(ctx) {

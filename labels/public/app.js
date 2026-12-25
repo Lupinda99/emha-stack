@@ -100,6 +100,7 @@ const TYPE_LABELS = Object.fromEntries(TYPE_GROUPS.flatMap((g) => Object.entries
 // Länge/Fahnen-Geometrie bzw. ein einziger fortlaufender Streifen) — auf einem Bogen oder
 // Einzeletikett fester Größe ergeben sie keinen Sinn.
 const TAPE_ONLY_TYPES = new Set(["cable", "patch"]);
+const DEFAULT_TAPE = "ptouch-12";
 
 // Nur diese Arten tragen überhaupt einen QR-Code/Barcode — Text-Etiketten (device/socket/shelf)
 // und Kabel/Patch haben kein Code-Feld, das man umschalten könnte.
@@ -793,6 +794,8 @@ function refilterFormatsForType() {
   const savedId = localStorage.getItem("labels_format");
   if (list.some((f) => f.id === previous)) formatSelect.value = previous;
   else if (savedId && list.some((f) => f.id === savedId)) formatSelect.value = savedId;
+  // Sonst stünde bei Kabel und Patchfeld das schmalste Band vorn (3,5 mm): gängig sind 12 mm.
+  else if (TAPE_ONLY_TYPES.has(labelType) && list.some((f) => f.id === DEFAULT_TAPE)) formatSelect.value = DEFAULT_TAPE;
   updateFormatUi();
 }
 
@@ -1246,7 +1249,7 @@ function normalizeDokuDeviceKey(value) {
 }
 
 // `?doku=<zentrale Kunden-ID>` plus entweder `devices=<Schlüssel,…>` (Geräte) oder `art=kabel|dosen|patchfeld`
-// und `schrank=<Kennung,…>` (leer = alle). Was nicht lesbar ist, kommt als Hinweistext mit zurück
+// und `schrank=<Kennung,…>` (leer = alle), bei Kabeln dazu `geplant=1` (nur die geplanten). Was nicht lesbar ist, kommt als Hinweistext mit zurück
 // (`hints`) statt still zu verschwinden; Kennungen sind positive ganze Zahlen, höchstens 50.
 function dokuParamsFromUrl() {
   try {
@@ -1273,20 +1276,20 @@ function dokuParamsFromUrl() {
       if (bad.length) hints.push(`Schrank-Angabe „${bad.slice(0, 3).join(", ").slice(0, 40)}“ in der Adresse ist ungültig und wird ignoriert.`);
       if (!rackIds.length) rackIds = null;
     }
-    return { centralId, deviceIds, type, rackIds, hints, fromUrl: true };
+    return { centralId, deviceIds, type, rackIds, planned: type === "cable" && params.get("geplant") === "1", hints, fromUrl: true };
   } catch {
     return null;
   }
 }
 
-// Nach dem Übernehmen der Adresse: doku, devices, art und schrank raus (replaceState, kein neuer
+// Nach dem Übernehmen der Adresse: doku, devices, art, schrank und geplant raus (replaceState, kein neuer
 // Verlaufseintrag), damit ein Neuladen die Auswahl nicht noch einmal über das Gewählte legt. `customer`
 // und alles andere bleibt. Dieselbe Idee wie shared/handoff.js consume(), das nur seine eigenen Felder kennt.
 function consumeDokuUrlParams() {
   try {
     const params = new URLSearchParams(location.search);
     let changed = false;
-    for (const key of ["doku", "devices", "art", "schrank"]) {
+    for (const key of ["doku", "devices", "art", "schrank", "geplant"]) {
       if (params.has(key)) {
         params.delete(key);
         changed = true;
@@ -1655,10 +1658,11 @@ async function loadDokuCabling(centralId, opts = {}) {
       if (unknown.length) opts.hints.push(`Schrank ${unknown.slice(0, 5).join(", ")} gibt es bei diesem Kunden nicht${ok.length ? "" : " — es werden alle Schränke gezeigt"}.`);
       if (ok.length) dokuRackFilter = new Set(ok);
     }
-    // „Nur mit Nummer“ ist von Anfang an an, sobald es nummerierte Kabel gibt (das ist, was man am Kabel sucht).
-    dokuOnlyNumbered.checked = dokuCabling.cables.some((c) => c.no);
-    dokuOnlyPlanned.checked = false;
+    // „Nur mit Nummer“ ist von Anfang an an, sobald in dieser Auswahl nummerierte Kabel sind (das ist, was man am Kabel sucht).
     dokuSearch.value = "";
+    dokuOnlyPlanned.checked = opts.planned === true;
+    dokuOnlyNumbered.checked = false;
+    dokuOnlyNumbered.checked = labelType === "cable" && dokuCablingVisible().some((r) => r.item.no);
     renderDokuRackSelect();
     renderDokuCablingRows();
     dokuDeviceList.classList.remove("hidden");
@@ -1678,7 +1682,7 @@ function applyDokuCablingToRows() {
     patchLabelsInput.value = panel.ports.map((p) => p.text).join("\n");
     patchCustomCheck.checked = true;
     updatePatchCustomUi();
-    formStatus.textContent = `Patchfeld ${panel.name}: ${panel.ports.length} Aufdrucke übernommen. Du kannst sie unten ändern.`;
+    formStatus.textContent = `„${panel.name}“: ${panel.ports.length} Aufdrucke übernommen, unten änderbar.`;
     return 1;
   }
   const max = maxRowsFor(labelType);
@@ -1806,12 +1810,16 @@ async function applyDokuUrlParams(override) {
     populateDokuCustomerSelect(params.centralId);
     dokuCustomerSelect.value = params.centralId;
     dokuImportPanel.classList.remove("hidden");
-    const ok = await loadDokuCabling(params.centralId, { rackIds: params.rackIds, hints });
+    const ok = await loadDokuCabling(params.centralId, { rackIds: params.rackIds, planned: params.planned, hints });
     if (ok) {
       const done = dokuCablingVisible().length > 0 ? applyDokuCablingToRows() : 0;
       if (done === 0) formStatus.textContent = `Keine ${DOKU_ART_WORDS[labelType][1]} bei dieser Auswahl — es wurde nichts übernommen.`;
-      else if (labelType !== "patch") hints.push("Die Auswahl unten kannst du ändern und erneut übernehmen.");
-      else hints.push("Ein anderes Patchfeld wählst du unten und übernimmst es erneut.");
+      else {
+        // Schon übernommen: das steht hier statt „ankreuzen und übernehmen“.
+        dokuImportStatus.textContent = labelType === "patch"
+          ? "Schon übernommen. Ein anderes Patchfeld: hier wählen und noch einmal übernehmen."
+          : `${done} ${DOKU_ART_WORDS[labelType][done === 1 ? 0 : 1]} schon übernommen. Andere Auswahl: hier ankreuzen und noch einmal übernehmen.`;
+      }
     }
     if (hints.length) dokuImportStatus.textContent = [dokuImportStatus.textContent, ...hints].filter(Boolean).join(" ");
     return;
