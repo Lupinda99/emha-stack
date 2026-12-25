@@ -23,12 +23,12 @@
 // denselben Port laufen also nacheinander, der zweite sieht den ersten.
 "use strict";
 
-const crypto = require("crypto");
 const trash = require("./trash");
 const cableLog = require("./lib/cable-log");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
-const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
+const { retrying } = require("./lib/deadlock");
+const undoTokens = require("./lib/undo-token");
 const rackModel = require("./public/racks-model");
 const P = require("./public/racks-patch");
 
@@ -63,27 +63,10 @@ async function resolveOutsideEnd(db, customerId, end) {
 }
 
 // --- Rückgängig-Nachweis --------------------------------------------------------------------------------------------
-const UNDO_KEY = crypto.randomBytes(32);
 const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const connState = (c) => crypto.createHash("sha256").update(JSON.stringify([...CONN_FIELDS, ...END_FIELDS].map((f) => (c[f] === undefined ? null : c[f])))).digest("base64url");
-const sign = (data) => crypto.createHmac("sha256", UNDO_KEY).update(data).digest("base64url");
-function undoToken(kind, conn, actor, session, more = {}) {
-  if (!session) return undefined;
-  const data = Buffer.from(JSON.stringify({ k: kind, c: conn.id, a: conn.port_a_id, b: conn.port_b_id, h: connState(conn), u: actor, s: session, ...more })).toString("base64url");
-  return `${data}.${sign(data)}`;
-}
-function readUndoToken(token) {
-  const [data, mac] = String(token || "").split(".");
-  if (!data || !mac) return null;
-  const want = Buffer.from(sign(data));
-  const got = Buffer.from(mac);
-  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
-  try {
-    return JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
-  } catch {
-    return null;
-  }
-}
+const connState = (c) => undoTokens.fingerprint([...CONN_FIELDS, ...END_FIELDS].map((f) => (c[f] === undefined ? null : c[f])));
+const undoToken = (kind, conn, actor, session, more = {}) =>
+  (session ? undoTokens.sign({ k: kind, c: conn.id, a: conn.port_a_id, b: conn.port_b_id, h: connState(conn), u: actor, s: session, ...more }) : undefined);
 
 module.exports = function registerRackPatchRoutes(app, deps) {
   const { pool, logAudit, currentUser } = deps;
@@ -112,7 +95,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       () => db.query(
         `SELECT d.id, d.name, d.type, d.rack_id, d.library_model, d.position_u, d.height_u, d.mount_side, d.shelf_id, d.shelf_x_mm,
                 d.width_mm, d.height_mm, d.depth_mm, d.port_count, d.sfp_port_count, d.power_port_count, d.poe, d.power_source,
-                d.planned, d.plan_hold, d.plan_note, d.plan_done_at, d.plan_done_by,
+                d.planned, d.plan_note, d.plan_done_at, d.plan_done_by,
                 (SELECT g.id FROM general_devices g WHERE g.customer_id = r.customer_id AND g.linked_device_id = d.id::text ORDER BY g.id LIMIT 1) AS inventory_id
            FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u, d.id`,
         [customerId]
@@ -124,7 +107,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       ),
       () => db.query(
         `SELECT c.id, c.port_a_id, c.port_b_id, c.purpose, c.cable_type, c.cable_color, c.length_cm, c.vlan, c.trunk, c.tagged_vlans, c.speed, c.note,
-                c.cable_no, c.planned, c.plan_hold, c.plan_done_at, c.plan_done_by,
+                c.cable_no, c.planned, c.plan_done_at, c.plan_done_by,
                 ${cableLog.END_COLUMNS("c")}
            FROM connections c JOIN ports p ON p.id = c.port_a_id JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
            ${cableLog.END_JOIN("c")}
@@ -254,7 +237,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
   // genau dieses Kabel zwischen diesen Anschlüssen ist. Holt es gerade jemand anders zurück (SKIP LOCKED), wird neu gesteckt. Rückgabe
   // { connection, notes } – notes: was dabei nicht wie vorher ist (die Nummer hat inzwischen ein anderes Kabel) – oder null.
   async function takeBack(client, customerId, o, actor, session) {
-    const t = o.token ? readUndoToken(o.token) : null;
+    const t = o.token ? undoTokens.read(o.token) : null;
     if (!t || t.k !== "cut" || t.u !== actor || !session || t.s !== session || t.a !== o.a || t.b !== o.b) return null;
     const { rows: bin } = await client.query(
       `SELECT record_id FROM record_trash WHERE id = $1 AND customer_id = $2 AND table_name = 'connections' AND record_id = $3
@@ -267,7 +250,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
 
   // Mehrere Schritte in einer Transaktion: alles oder nichts. Antwort { results, undo } – `undo` sind die Schritte, die
   // diese Änderung wieder aufheben (der Patch-Modus legt sie auf seinen Rückgängig-Stapel).
-  app.post("/api/customers/:id/patch", async (req, res) => {
+  app.post("/api/customers/:id/patch", retrying(async (req, res) => {
     const customerId = intOf(req.params.id);
     const name = customerId ? await customerName(customerId) : null;
     if (!name) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -381,7 +364,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           if (c.port_b_id) portOf(c.port_b_id);
           // Rückgängig (W3): nur mit gültigem Nachweis aus dieser Sitzung und nur, solange die Verbindung unverändert ist.
           if (o.token) {
-            const t = readUndoToken(o.token);
+            const t = undoTokens.read(o.token);
             const kind = o.op === "disconnect" ? "created" : "moved";
             if (!t || t.k !== kind || t.c !== c.id || t.u !== actor || !session || t.s !== session || (kind === "created" && c.created_by !== actor)) {
               problems.push(`${at}Rückgängig geht hier nicht mehr (andere Sitzung oder anderer Benutzer). Bitte neu laden.`);
@@ -392,6 +375,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
               return;
             }
             o.undoOk = true;
+            o.was = t.p;
           }
           if (o.op === "disconnect") {
             busy.delete(c.port_a_id);
@@ -489,12 +473,12 @@ module.exports = function registerRackPatchRoutes(app, deps) {
           const c = o.conn;
           const col = c.port_a_id === o.from ? "port_a_id" : "port_b_id";
           await client.query(`UPDATE connections SET ${col} = $1 WHERE id = $2`, [o.to, c.id]);
-          await rackPlan.followDevices(client, [c.id]);
+          await rackPlan.cableMoved(client, c.id, o.was);
           const { rows } = await client.query(`SELECT * FROM connections WHERE id = $1`, [c.id]);
           results.push({ op: "move", connection: rows[0] });
           await reserveAgain(o, [o.from]);
           const kept = await redeem(o.to);
-          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session), marks: kept.marks });
+          undo.unshift({ op: "move", id: c.id, from_port_id: o.to, to_port_id: o.from, undo_token: undoToken("moved", rows[0], actor, session, { p: rackPlan.stateOf(c) }), marks: kept.marks });
           const far = outside.get(c.id);
           // Ein Gerät außerhalb steht immer hinten, sein Anschluss im Schrank vorn.
           const [x, y] = o.keep ? [o.keep, o.to] : [o.to, null];
@@ -506,7 +490,6 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof PatchError) return res.status(err.status).json({ error: err.message, ...err.extra });
-      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -515,14 +498,14 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       await logAudit(pool, { customerId, customerName: name, entityType: "connection", entityName: a.entityName, action: a.action, detail: a.detail, actor });
     }
     res.json({ results, undo });
-  });
+  }));
 
   // --- Anschlüsse markieren ----------------------------------------------------------------------------------------
   //
   // PUT /api/devices/:id/port-marks  { port_ids: [id], mark: 'reserviert' | 'defekt' | '', note }
   // Setzt oder löst die Markierung mehrerer Anschlüsse eines Geräts in einem Schritt (ein Eintrag im Verlauf). Reservieren
   // geht nur an freien Anschlüssen; defekt kann auch einer sein, in dem noch ein Kabel steckt.
-  app.put("/api/devices/:id/port-marks", async (req, res) => {
+  app.put("/api/devices/:id/port-marks", retrying(async (req, res) => {
     const deviceId = intOf(req.params.id);
     const { rows: found } = deviceId
       ? await pool.query(
@@ -558,7 +541,6 @@ module.exports = function registerRackPatchRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof PatchError) return res.status(err.status).json({ error: err.message });
-      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -572,7 +554,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       });
     }
     res.json({ port_ids: ids, mark: fields.mark, mark_note: fields.note, changed: changed.length });
-  });
+  }));
 
   // --- Dosen und Strecken auf der Rückseite ------------------------------------------------------------------------
   //
@@ -580,7 +562,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
   //                                   clear: [port_id] }
   // Setzt bzw. ersetzt die Rückseite der genannten Patchfeld-Ports (Massenpflege „1–24 → Dose 2.01–2.24"); `clear`
   // nimmt sie ab. Eine Strecke zwischen zwei Patchfeldern schreibt beide Enden. Alles oder nichts.
-  app.put("/api/customers/:id/outlets", async (req, res) => {
+  app.put("/api/customers/:id/outlets", retrying(async (req, res) => {
     const customerId = intOf(req.params.id);
     const name = customerId ? await customerName(customerId) : null;
     if (!name) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -730,7 +712,6 @@ module.exports = function registerRackPatchRoutes(app, deps) {
         if (err.extra.needPermission) return requirePermission(req, res, err.extra.needPermission);
         return res.status(err.status).json({ error: err.message, ...err.extra });
       }
-      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -748,7 +729,7 @@ module.exports = function registerRackPatchRoutes(app, deps) {
       });
     }
     res.json({ ok: true, changed, removed: removed.length });
-  });
+  }));
 
   // Dosenliste als CSV (Semikolon, UTF-8 mit BOM für Excel): Dose, Raum/Ort, Standort, Patchfeld, Port, Schrank, Weg.
   app.get("/api/customers/:id/outlets.csv", async (req, res) => {
@@ -782,4 +763,4 @@ module.exports = function registerRackPatchRoutes(app, deps) {
 };
 
 // Nur für Tests ohne Datenbank (Rückgängig-Nachweis, Kennungen).
-module.exports._test = { undoToken, readUndoToken, connState, intOf };
+module.exports._test = { undoToken, readUndoToken: undoTokens.read, connState, intOf };

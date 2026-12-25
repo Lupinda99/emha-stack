@@ -1217,6 +1217,7 @@ app.use(scopes.errorHandler());
 // handler is by definition one no specific route already turned into its own clear German message,
 // so it's exactly the kind of internal/library detail (stack traces, SQL fragments, parser
 // internals) that shouldn't leak into an API response.
+app.use(require("./lib/deadlock").onDeadlock);
 app.use((err, req, res, next) => {
   // Ein unlesbarer JSON-Rumpf trägt den Rohtext in err.body — der kann Kennwörter enthalten (lokale
   // Benutzer, Abgleich Nr. 32). Ins Protokoll nur Art, Methode und Pfad.

@@ -42,7 +42,7 @@ const registerRackCheckRoutes = require("./rack-check-routes");
 const registerRackPlanRoutes = require("./rack-plan-routes");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
-const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
+const { isDeadlock, busy, retrying } = require("./lib/deadlock");
 // Abstand der nächsten Prüfung (2026-12-25): Prüfung des Werts und Text für den Verlauf.
 const rackCheckDue = require("./lib/rack-check-due");
 const checkText = require("./public/racks-check");
@@ -607,7 +607,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // as the customer-level delete, so it gets the same restriction (device delete stays open to
   // any staff member — losing one device is easy to redo by hand, losing a whole documented cabinet
   // is not).
-  app.delete("/api/racks/:id", async (req, res) => {
+  app.delete("/api/racks/:id", retrying(async (req, res) => {
     if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Schrank löschen." });
     const existing = await pool.query(
       `SELECT r.name, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
@@ -631,7 +631,7 @@ module.exports = function registerRackRoutes(app, deps) {
       actor: currentUser(req),
     });
     res.status(204).end();
-  });
+  }));
 
   app.get("/api/racks/:id/qrcode.svg", async (req, res) => {
     const rackRes = await pool.query(`SELECT id FROM racks WHERE id = $1`, [req.params.id]);
@@ -914,7 +914,7 @@ module.exports = function registerRackRoutes(app, deps) {
   }
   const devicePlaceText = (device, shelfRow) => (shelfRow ? rackShelf.placeText(device, shelfRow) : `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`);
 
-  app.post("/api/racks/:id/devices", async (req, res) => {
+  app.post("/api/racks/:id/devices", retrying(async (req, res) => {
     const rackCtx = await rackCustomerContext(req.params.id);
     if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
     let prep;
@@ -934,6 +934,7 @@ module.exports = function registerRackRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof DeviceError) return res.status(err.status).json({ error: err.message });
+      if (isDeadlock(err)) throw err;
       console.error("device create error", err);
       return res.status(500).json({ error: "Gerät konnte nicht angelegt werden" });
     } finally {
@@ -947,15 +948,15 @@ module.exports = function registerRackRoutes(app, deps) {
     if (shelf) await log(shelf.name, cableLog.inRack(rackCtx.rack_name, `${rackModel.SIDE_LABELS[shelf.mount_side]}, HE ${shelf.position_u} · Fachboden mit dem ersten Gerät angelegt`));
     await log(device.name, [devicePlaceText(device, prep.shelfRow), device.plan_note, prep.inventoryId ? "aus dem Inventar" : "", cableLog.inRack(rackCtx.rack_name)].filter(Boolean).join(" · "));
     res.status(201).json(shelf ? { device, shelf } : { device });
-  });
+  }));
 
   // Spec §5.1: bis Runde 3 waren nur Name, Position, Anleitung und Stromquelle änderbar — Typ,
   // Höhe und Portanzahl bedeuteten „Gerät löschen und neu anlegen", und damit waren Beschriftungen
   // und Verbindungen weg. Jetzt änderbar, aber jede Prüfung ist ein eigener, ablehnender Schritt
   // VOR dem ersten Schreibvorgang: erst Typ/Höhe/Position/Portgrenzen, dann die Überlappung, dann
   // die wegfallenden Ports — geschrieben wird erst, wenn nichts mehr dagegen spricht.
-  app.patch("/api/devices/:id", async (req, res) => {
-    const deviceRes = await pool.query(`SELECT * FROM devices WHERE id = $1`, [req.params.id]);
+  app.patch("/api/devices/:id", retrying(async (req, res) => {
+    const deviceRes = await pool.query(`SELECT *, xmin::text AS row_version FROM devices WHERE id = $1`, [req.params.id]);
     if (deviceRes.rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
     const device = deviceRes.rows[0];
 
@@ -1174,7 +1175,11 @@ module.exports = function registerRackRoutes(app, deps) {
           }
         }
       }
-      await rackPlan.lockDevices(client, { deviceIds: [device.id, shelfRow && shelfRow.id].filter(Boolean) }); // nach dem Schrank, vor den Anschlüssen
+      await rackPlan.lock(client, { deviceIds: [device.id, shelfRow && shelfRow.id].filter(Boolean) });
+      // Was nicht im Rumpf steht, kommt aus der Zeile von oben. Hat sie inzwischen jemand geändert (umbenannt, umgestellt, abgehakt), gälte
+      // sonst wieder der alte Stand: von vorn.
+      const { rows: now } = await client.query(`SELECT xmin::text AS row_version FROM devices WHERE id = $1`, [device.id]);
+      if (now.length && now[0].row_version !== device.row_version) throw busy();
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
                             sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,
@@ -1268,17 +1273,15 @@ module.exports = function registerRackRoutes(app, deps) {
       }
       // Auf einen geplanten Boden gestellt (oder von ihm herunter): das Gerät richtet sich danach.
       if ((updated.shelf_id || null) !== (device.shelf_id || null)) {
-        const moved = await rackPlan.followShelf(client, [device.id]);
-        if (moved.length) {
-          Object.assign(updated, planOf(moved[0]));
-          planLog.push(...(await rackPlan.logEntries(client, { devices: moved, cables: [] }, !moved[0].planned)));
-        }
+        const [moved] = await rackPlan.followShelf(client, [device.id], { moved: true });
+        if (moved && moved.planned !== updated.planned) planLog.push(...(await rackPlan.logEntries(client, { devices: [moved], cables: [] }, !moved.planned)));
+        if (moved) Object.assign(updated, planOf(moved));
       }
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
       if (err.portConflict) return res.status(409).json({ error: err.message, ports: [] });
-      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
+      if (isDeadlock(err)) throw err;
       console.error("device update error", err);
       return res.status(500).json({ error: "Gerät konnte nicht geändert werden" });
     } finally {
@@ -1302,9 +1305,9 @@ module.exports = function registerRackRoutes(app, deps) {
     }
     for (const entry of planLog) await logAudit(pool, { customerId: rackCtx.customer_id, customerName: rackCtx.customer_name, actor: currentUser(req), ...entry });
     res.json({ device: updated });
-  });
+  }));
 
-  app.delete("/api/devices/:id", async (req, res) => {
+  app.delete("/api/devices/:id", retrying(async (req, res) => {
     const deviceRes = await pool.query(`SELECT * FROM devices WHERE id = $1`, [req.params.id]);
     if (deviceRes.rows.length === 0) return res.status(204).end();
     const device = deviceRes.rows[0];
@@ -1329,6 +1332,7 @@ module.exports = function registerRackRoutes(app, deps) {
           devices: onShelf.length,
         });
       }
+      await rackPlan.lock(client, { deviceIds: [device.id] }); // alle auf einmal, sonst Gerät für Gerät und damit quer zu anderen
       for (const d of onShelf) {
         await trash.moveToTrash(client, {
           table: "devices", id: d.id, customerId: rackCtx.customer_id, actor: currentUser(req),
@@ -1368,7 +1372,7 @@ module.exports = function registerRackRoutes(app, deps) {
       actor: currentUser(req),
     });
     res.status(204).end();
-  });
+  }));
 
   // Ein Schrankgerät mit allem, was die Geräteakte zeigt (Paket T, 2026-09-24). Analog zu
   // GET /api/general-devices/:id/detail, aber schlanker: Schrankgeräte haben kein Passwortfeld
@@ -1634,7 +1638,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // Zwei Ports müssen zum selben KUNDEN gehören, nicht zum selben Schrank: ein Uplink vom
   // Serverraum in den Etagenverteiler ist der Normalfall, nicht die Ausnahme (Spec §5.3).
 
-  app.post("/api/connections", async (req, res) => {
+  app.post("/api/connections", retrying(async (req, res) => {
     const portAId = parseInt(req.body.port_a_id, 10);
     const portBId = parseInt(req.body.port_b_id, 10);
     if (!Number.isInteger(portAId) || !Number.isInteger(portBId) || portAId === portBId) {
@@ -1745,16 +1749,16 @@ module.exports = function registerRackRoutes(app, deps) {
       });
     }
     res.status(201).json({ connection: rows[0] });
-  });
+  }));
 
   // Eine Verbindung ändern (Stufe 1): bis hierher ließ sich eine Verbindung nur anlegen und trennen
   // — wer Zweck, Länge, VLAN oder Notiz nachtragen wollte, musste trennen und neu verbinden und
   // verlor dabei den Verlauf. Die Enden (Ports) sind bewusst NICHT änderbar: ein anderes Ende ist
   // eine andere Verbindung. Fehlende Felder bleiben, wie sie sind; geprüft wird vollständig, bevor
   // geschrieben wird.
-  app.patch("/api/connections/:id", async (req, res) => {
+  app.patch("/api/connections/:id", retrying(async (req, res) => {
     const { rows: found } = await pool.query(
-      `SELECT conn.*, pa.kind AS kind_a, pb.kind AS kind_b, r.customer_id, c.name AS customer_name
+      `SELECT conn.*, conn.xmin::text AS row_version, pa.kind AS kind_a, pb.kind AS kind_b, r.customer_id, c.name AS customer_name
          FROM connections conn
          JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id
          JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
@@ -1791,9 +1795,8 @@ module.exports = function registerRackRoutes(app, deps) {
         return res.status(err.status).json({ error: err.message });
       }
     }
-    // Die Nummer nur, wenn sie im Rumpf steht: sonst bliebe die von eben stehen, obwohl gerade jemand alle Kabel nummeriert hat.
-    const wantedNo = b.cable_no === undefined ? null : rackPatch.cableNoFrom(b.cable_no);
-    if (wantedNo && wantedNo.error) return res.status(400).json({ error: wantedNo.error });
+    const wantedNo = b.cable_no === undefined ? { value: before.cable_no } : rackPatch.cableNoFrom(b.cable_no);
+    if (wantedNo.error) return res.status(400).json({ error: wantedNo.error });
     const text = (key, max) => (b[key] === undefined ? before[key] : String(b[key] || "").trim().slice(0, max));
     const next = {
       purpose: extras.purpose,
@@ -1807,21 +1810,22 @@ module.exports = function registerRackRoutes(app, deps) {
       cable_color: colorRes.cable_color,
       end_name: end.end_name,
       end_room: end.end_room,
+      cable_no: wantedNo.value,
     };
 
     // Nummer und „nur geplant“ hängen an anderen Zeilen (Zähler des Kunden, Geräte an den Enden): alles in einer Transaktion, gesperrt in
-    // der üblichen Reihenfolge – Geräte (nur wenn sich „geplant“ ändert), Anschlüsse, Kunde.
+    // der üblichen Reihenfolge – Schränke und Geräte (nur wenn sich „geplant“ ändert), Anschlüsse, Kunde.
     let row;
     let planLog = [];
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      if (typeof b.planned === "boolean") await rackPlan.lockDevices(client, { cableIds: [before.id] });
+      if (typeof b.planned === "boolean") await rackPlan.lock(client, { cableIds: [before.id] });
       await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [[before.port_a_id, before.port_b_id]]);
-      const { rows: now } = await client.query(`SELECT cable_no FROM connections WHERE id = $1 FOR UPDATE`, [before.id]);
+      const { rows: now } = await client.query(`SELECT xmin::text AS row_version FROM connections WHERE id = $1 FOR UPDATE`, [before.id]);
       if (!now.length) throw new DeviceError(404, "Verbindung nicht gefunden");
-      before.cable_no = now[0].cable_no;
-      next.cable_no = wantedNo ? wantedNo.value : before.cable_no;
+      // Was nicht im Rumpf steht, kommt aus der Zeile von oben. Hat sie gerade jemand geändert (nummeriert, umgesteckt, abgehakt): von vorn.
+      if (now[0].row_version !== before.row_version) throw busy();
       if (next.cable_no !== before.cable_no) {
         const problem = await cableNumbers.changeProblem(client, before.customer_id, before.id, next.cable_no);
         if (problem) throw new DeviceError(409, problem);
@@ -1842,7 +1846,6 @@ module.exports = function registerRackRoutes(app, deps) {
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof DeviceError) return res.status(err.status).json({ error: err.message });
-      if (isDeadlock(err)) return res.status(409).json({ error: DEADLOCK_TEXT });
       throw err;
     } finally {
       client.release();
@@ -1862,9 +1865,9 @@ module.exports = function registerRackRoutes(app, deps) {
     }
     for (const entry of planLog) await logAudit(pool, { customerId: before.customer_id, customerName: before.customer_name, actor: currentUser(req), ...entry });
     res.json({ connection: row });
-  });
+  }));
 
-  app.delete("/api/connections/:id", async (req, res) => {
+  app.delete("/api/connections/:id", retrying(async (req, res) => {
     const ctxRes = await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.end_device_id, conn.end_name, conn.end_room, conn.cable_no, conn.planned, r.customer_id, c.name AS customer_name
        FROM connections conn
@@ -1895,7 +1898,7 @@ module.exports = function registerRackRoutes(app, deps) {
       });
     }
     res.status(204).end();
-  });
+  }));
 
   // Alle Kabel eines Kunden mit beiden Enden (Kabelliste, „Alles exportieren“).
   async function connectionsForCustomer(customerId) {

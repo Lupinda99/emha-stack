@@ -1238,7 +1238,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
     <p class="conn-peer">${escapeHtml(aFound.device.name)}, ${escapeHtml(RM.portDisplay(aFound.port, aFound.device))}
       →
       ${bFound ? `${escapeHtml(bFound.device.name)}, ${escapeHtml(RM.portDisplay(bFound.port, bFound.device))}` : escapeHtml(bText || "anderer Schrank")}</p>
-    ${reserved.map((hit) => `<p class="text-sm">! ${escapeHtml(`${hit.device.name}, ${RM.portDisplay(hit.port, hit.device)}: ${window.dokuRackPatch.markText(hit.port)}`)} — mit dem Verbinden ist die Reservierung eingelöst.</p>`).join("")}
+    ${reserved.map((hit) => `<p class="text-sm">! ${escapeHtml(`${hit.device.name}, ${RM.portDisplay(hit.port, hit.device)}: ${window.dokuRackPatch.markText(hit.port)}`)} — die Reservierung ist damit eingelöst.</p>`).join("")}
     <form id="conn-form">
       ${rackConnPurposeFieldsHtml("conn", null, { power: aPower })}
       ${aPower ? "" : rackConnNetFieldsHtml("conn", { cable_type: "Cat7" })}
@@ -1299,7 +1299,7 @@ function openCreateConnectionDialog(ws, aId, bId, bText) {
       } catch (err) {
         // Seit dem Öffnen der Seite hat jemand den Anschluss reserviert.
         if (!err.data || !err.data.needs_confirm) throw err;
-        if (!(await stackDialog.confirm(`${err.message} Mit dem Verbinden ist die Reservierung eingelöst.`, { title: "Trotzdem verbinden?", confirmLabel: "Verbinden", danger: false }))) return;
+        if (!(await stackDialog.confirm(`${err.message} Die Reservierung ist damit eingelöst.`, { title: "Trotzdem verbinden?", confirmLabel: "Verbinden", danger: false }))) return;
         await send(true);
       }
       markChanged();

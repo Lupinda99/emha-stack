@@ -531,7 +531,7 @@ async function patchUndo(ctx) {
     ctx.redraw();
     return;
   }
-  const res = last.ticked ? await rackPlanSave(last.ticked, false) : await patchRun(last.customerId, last.ops, { confirmed: true });
+  const res = last.ticked ? await rackPlanSave({ undo: last.ticked }) : await patchRun(last.customerId, last.ops, { confirmed: true });
   const lost = ((res && res.results) || []).flatMap((r) => r.notes || []); // kam nicht mit zurück, z. B. eine inzwischen vergebene Kabelnummer
   patchUi.status = res ? `Rückgängig gemacht: ${last.label}.${lost.length ? ` Nicht zurück: ${lost.join(", ")}.` : ""}` : `„${last.label}“ ließ sich nicht zurücknehmen (inzwischen geändert?).`;
   patchUi.pending = null;

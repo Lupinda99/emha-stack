@@ -396,7 +396,7 @@ const rackByPerson = (user) => (rackPerson(user) === "du" ? "von dir" : `von ${r
 
 function drawSwapList(swap, drift, fresh) {
   const planned = swap.status === "geplant";
-  // Ein nur geplantes Kabel zieht in der Doku mit um, umzustecken gibt es daran nichts.
+  // Ein nur geplantes Kabel zieht in der Doku mit um; umzustecken gibt es daran nichts, außer hinten liegt etwas auf.
   const steps = swap.moves.filter((m) => !m.planned);
   const waiting = swap.moves.length - steps.length;
   const total = steps.length;

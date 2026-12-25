@@ -823,12 +823,13 @@ Was erst noch kommt, trägst du als geplant ein und hakst es vor Ort ab: ein neu
 - **Planliste**: Der Link **Planung** unter dem Namen des Schranks (oder **Mehr › Planung: Liste zum Abhaken**) zeigt Geräte und Kabel mit
   Nummer, Anschlüssen, Länge und Farbe, am Handy zum Antippen. Darunter steht, welche **Kabel du mitnehmen** musst, gezählt nach Art, Länge
   und Farbe. Es gibt sie auch für alle Schränke des Kunden, als CSV und zum Drucken.
-- **Abhaken** macht aus Geplantem Vorhandenes, sofort für alle. Mit einem Kabel gilt auch das Gerät an seinem Ende als eingebaut. Nimmst du
-  den Haken wieder weg, ist es wieder geplant, bei einem Gerät samt seinen Kabeln; setzt du ihn erneut, stecken sie wieder wie zuvor. Im
-  Schrank geht dasselbe mit **Ist gesteckt** am Kabel und **Ist eingebaut** im Menü „⋯“ des Geräts, im Patch-Modus nimmt **Strg+Z** den
-  Haken zurück. Erledigtes bleibt 14 Tage in der Liste stehen.
+- **Abhaken** macht aus Geplantem Vorhandenes, sofort für alle. Mit einem Kabel gilt auch das Gerät an seinem Ende als eingebaut, seine
+  übrigen Kabel bleiben offen. Nimmst du den Haken am Gerät versehentlich weg, gelten auch seine Kabel als geplant; hakst du das Gerät
+  wieder ab, ist alles wie vorher. Im Schrank geht dasselbe mit **Ist gesteckt** am Kabel und **Ist eingebaut** im Menü „⋯“ des Geräts, im
+  Patch-Modus nimmt **Strg+Z** den Haken zurück. Erledigtes bleibt 14 Tage in der Liste stehen.
 - **Ein eingebautes Gerät** kannst du in „Gerät bearbeiten“ wieder auf **Nur planen** stellen, zum Beispiel wenn es vorübergehend ausgebaut
-  ist. So lange gelten auch seine Kabel als geplant.
+  ist. So lange stehen auch seine Kabel in der Planliste. Wieder eingebaut: Hakst du das Gerät ab, stecken alle Kabel wieder wie vorher;
+  gehst du Kabel für Kabel vor, hakst du jedes einzeln ab.
 - Ein gestecktes Kabel lässt sich nicht auf ein geplantes Gerät umstecken, erst muss das Gerät eingebaut sein. Beim
   [Tauschen](#geraet-tauschen) kannst du ein geplantes Gerät als neues wählen; es gilt danach als eingebaut.
 

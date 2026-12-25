@@ -88,7 +88,7 @@ async function openRackOutsideDialog(portId, ctx) {
   openDialog(`
     <h2>Gerät außerhalb anschließen</h2>
     <p class="conn-peer">${escapeHtml(P.portText(g, portId))} → Gerät, das nicht im Schrank hängt</p>
-    ${reserved ? `<p class="text-sm">! ${escapeHtml(P.markText(hit.port))} — mit dem Stecken ist die Reservierung eingelöst.</p>` : ""}
+    ${reserved ? `<p class="text-sm">! ${escapeHtml(P.markText(hit.port))} — die Reservierung ist damit eingelöst.</p>` : ""}
     <form id="oe-form" novalidate>
       ${rackOutsideFieldsHtml("oe", items, null)}
       ${rackConnPurposeFieldsHtml("oe", { purpose: "", cable_color: d.cable_color }, { power })}

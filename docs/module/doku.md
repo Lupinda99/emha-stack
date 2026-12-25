@@ -2797,14 +2797,19 @@ Migrationen `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connecti
   dürfen sie, dann kommt das alte Kabel ohne Nummer zurück (`settling`, die Antwort sagt es). Rückgängig des zuletzt gesteckten Kabels zählt
   zurück. Beim Ändern eines Kabels wird die Nummer nur geschrieben, wenn `cable_no` im Rumpf steht. Format, „die nächste“
   (BigInt, führende Nullen) und Reihenfolge beim Nummerieren stehen in `racks-patch.js`.
-- **Sperrreihenfolge** jetzt überall: Schrank → Geräte (nach Kennung, `rackPlan.lockDevices`) → Tausch → Anschlüsse → Kunde (`FOR NO KEY UPDATE`),
-  der Kunde immer zuletzt. Wer erst Anschlüsse sperrt und danach `markDone`/`markPlanned` ruft, braucht vorher `lockDevices`. Kommt es doch zu einer
-  gegenseitigen Sperre (`lib/deadlock.js`, 40P01), antworten die Schrank-Routen 409 statt 500.
+- **Sperrreihenfolge** jetzt überall: Schränke → Geräte → Anschlüsse (je nach Kennung) → Kunde (`FOR NO KEY UPDATE`), der Kunde immer zuletzt.
+  `rackPlan.lock({ deviceIds, cableIds })` sperrt alles, was ein Haken ändern kann, samt Fachböden, Nachbarn darauf und Gegenstellen; es gehört vor jede
+  andere Sperre von Anschlüssen. **Zusammenstöße** (`lib/deadlock.js`): gegenseitige Sperre (40P01) oder eine Zeile, die sich zwischen Lesen und
+  Sperren geändert hat (`xmin`, `busy()`) – `retrying(handler)` beginnt die Route von vorn, nach drei Versuchen kommt 409. Ein Handler darf deshalb vor
+  dem COMMIT nicht antworten und muss alles aus `req` neu lesen.
 - **Planung** (`lib/rack-plan.js`): Geplantes sind gewöhnliche Zeilen mit `planned`. Ein Kabel an einem geplanten Gerät ist immer geplant, ein Gerät auf
   einem geplanten Boden auch (`followDevices`, `followShelf`, `AT_PLANNED`). Wer den Zustand eines Geräts oder Kabels ändert, ruft danach diese
   Funktionen auf. Abhaken (`markDone`): ein Kabel nimmt die Geräte an beiden Enden samt ihrem Boden mit; Haken weg (`markPlanned`): ein Gerät nimmt
-  seine Kabel mit, ein Boden seine Geräte. Was dabei nur mitgeht, trägt `plan_hold` und behält seinen alten Haken: sobald das Gerät wieder steht, ist
-  es wieder gesteckt bzw. eingebaut. `plan_hold` ohne geplantes Gerät (Boden) darf es nie geben; das prüft auch der Zufallstest.
+  seine Kabel mit, ein Boden seine Geräte. Was dabei nur mitgeht, trägt `plan_hold` und behält seinen alten Haken: hakt man **genau das Gerät** wieder
+  ab, ist es wieder gesteckt bzw. eingebaut. Kam das Gerät nur als Voraussetzung eines Kabels mit, oder wurde das Kabel inzwischen umgesteckt
+  (`cableMoved`), ist es ab da gewöhnlich geplant. `plan_hold` ohne geplantes Gerät (Boden) darf es nie geben; das prüft auch der Zufallstest.
+  Rückgängig (`undo` in der Antwort, signiert über `lib/undo-token.js`; beim Tausch `device_swaps.undo.plan`) trägt mit `restore` genau den Stand davor
+  wieder ein und lehnt ab, wenn sich daran etwas geändert hat.
   Umstecken eines gesteckten Kabels auf ein geplantes Gerät gibt 409. Ein geplantes Gerät lässt sich nicht tauschen, ist aber als neues Gerät eines
   Tauschs erlaubt (es gilt danach als eingebaut, Zurücknehmen macht es wieder geplant).
 - **„Geplant zählt nicht“** ist eine Regel für jede Auswertung: Rechenmodule nehmen `racks-patch.js installed(graph)` bzw. `isPlanned`, SQL

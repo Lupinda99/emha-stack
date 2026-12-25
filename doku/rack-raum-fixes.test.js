@@ -198,12 +198,17 @@ test("Fachboden: sein Name steht in eigenem Durchgang über den Tischgeräten un
   assert.match(read("public", "styles.css"), /\.rr-shelf-name \{/);
 });
 
-test("Befund 8: Wiederherstellen meldet 23505 (Platz belegt) und 40P01 als 409, nicht als 500", async () => {
-  for (const [code, re] of [["23505", /inzwischen belegt/], ["40P01", /noch einmal versuchen/]]) {
+test("Befund 8: Wiederherstellen meldet 23505 (Platz belegt) und 40P01 als 409, nicht als 500; nach 40P01 beginnt es bis zu dreimal von vorn", async () => {
+  const { onDeadlock } = require("./lib/deadlock");
+  for (const [code, re, tries] of [["23505", /inzwischen belegt/, 1], ["40P01", /noch einmal versuchen/, 3]]) {
     const boom = Object.assign(new Error("db"), { code });
+    let n = 0;
     const client = {
       async query(sql) {
-        if (/^SELECT \* FROM record_trash/.test(sql)) throw boom;
+        if (/^SELECT \* FROM record_trash/.test(sql)) {
+          n++;
+          throw boom;
+        }
         return { rows: [] };
       },
       release() {},
@@ -211,8 +216,9 @@ test("Befund 8: Wiederherstellen meldet 23505 (Platz belegt) und 40P01 als 409, 
     const handlers = {};
     const app = { get() {}, put() {}, patch() {}, delete() {}, post: (p, h) => (handlers[p] = h) };
     trash.registerTrashRoutes(app, { pool: { async connect() { return client; }, async query() { return { rows: [] }; } }, logAudit: async () => {}, currentUser: () => "t" });
-    const out = await call(handlers["/api/trash/:id/restore"], { params: { id: "1" } });
-    assert.equal(out.status, 409, code);
+    const restore = handlers["/api/trash/:id/restore"];
+    const out = await call((req, res) => restore(req, res).catch((err) => onDeadlock(err, req, res, (e) => { throw e; })), { params: { id: "1" } });
+    assert.deepEqual([out.status, n], [409, tries], code);
     assert.match(out.body.error, re);
   }
 });

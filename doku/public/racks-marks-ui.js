@@ -113,7 +113,7 @@ function openPortMarkWindow(portId, ctx) {
   const P = window.dokuRackPatch;
   const reserved = P.markOf(hit.port) === "reserviert";
   const acts = [
-    ...(reserved ? [["cable", "Kabel stecken"]] : []),
+    ...(reserved ? [["cable", `Kabel ${patchVerb([{ port_a_id: portId, planned: patchUi.plan }])}`]] : []),
     ["edit", "Markierung ändern …"],
     ["clear", reserved ? "Aufheben" : "Wieder in Ordnung"],
   ];

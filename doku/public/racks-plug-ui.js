@@ -104,7 +104,7 @@ async function openOutletPlugDialog(ctx, { outletPortId = null } = {}) {
       const facts = [M.PURPOSE_LABELS[op.purpose || "daten"], P.colorLabel(op.cable_color), op.cable_type, window.dokuRackCables.lengthText(op.length_cm)].filter(Boolean).join(" · ");
       const held = P.markText(g.ports.get(chosen.portId).port);
       preview.innerHTML = `<p class="op-way"><strong>Weg:</strong> <span class="patch-path-text">${escapeHtml(D.plannedPath(g, chosen.outlet, toId))}</span><br><span class="muted text-sm">Kabel: ${escapeHtml(facts)} (aus „Nächstes Kabel“)</span></p>
-        ${held ? `<p class="text-sm">! ${escapeHtml(`${P.hopPortText(g, chosen.portId)} ist ${held}`)}${/^reserviert/.test(held) ? " — mit dem Stecken ist die Reservierung eingelöst." : ""}</p>` : ""}`;
+        ${held ? `<p class="text-sm">! ${escapeHtml(`${P.hopPortText(g, chosen.portId)} ist ${held}`)}${/^reserviert/.test(held) ? " — die Reservierung ist damit eingelöst." : ""}</p>` : ""}`;
       if (/^defekt/.test(held)) go.disabled = true;
     }
   };

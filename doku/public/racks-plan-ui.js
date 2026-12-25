@@ -97,11 +97,11 @@ function rackPlanMoved(before, after) {
 
 // --- Abhaken --------------------------------------------------------------------------------------------------------------
 
-// Haken setzen (`done`) oder zurücknehmen. Rückgabe: was sich geändert hat (und unter `now` der Stand des Angetippten), oder null, wenn es
-// nicht ging.
-async function rackPlanSave({ devices = [], cables = [] }, done) {
+// { devices, cables, done }: Haken setzen oder wegnehmen; { undo }: ein Abhaken zurücknehmen (rack-plan-routes.js). Rückgabe: was sich geändert
+// hat (und unter `now` der Stand des Angetippten), oder null, wenn es nicht ging.
+async function rackPlanSave(body) {
   try {
-    return await api(`/api/customers/${patchUi.customerId}/plan/done`, { method: "POST", body: JSON.stringify({ devices, cables, done }) });
+    return await api(`/api/customers/${patchUi.customerId}/plan/done`, { method: "POST", body: JSON.stringify(body) });
   } catch (err) {
     stackDialog.error(err.message);
     return null;
@@ -110,18 +110,14 @@ async function rackPlanSave({ devices = [], cables = [] }, done) {
 
 // Aus der Schrankansicht: abhaken, sagen, was sich damit geändert hat, neu laden. „Rückgängig“ nimmt den Haken wieder weg (patchUndo).
 async function rackPlanTick(what, ctx) {
-  const g = patchUi.graph; // Stand davor
-  const res = await rackPlanSave(what, true);
+  const g = patchUi.graph;
+  const res = await rackPlanSave({ ...what, done: true });
   if (!res) return;
   const names = res.devices.map((d) => `„${g.devices.get(d.id)?.name || "Gerät"}“`);
   const cable = res.cables.length === 1 && g.conns.get(res.cables[0].id);
   const cables = cable ? `${patchPortText(cable.port_a_id)} ↔ ${patchPortText(cable.port_b_id)}` : res.cables.length ? `${res.cables.length} Kabel` : "";
   const text = [cables && `Gesteckt: ${cables}.`, names.length && `Eingebaut: ${names.join(", ")}.`].filter(Boolean).join(" ");
-  if (text) {
-    // Was nur seines Geräts wegen als geplant galt (plan_hold), folgt dem Gerät auch zurück von selbst.
-    const own = (list, before) => list.map((x) => x.id).filter((id) => !before.get(id)?.plan_hold);
-    patchUi.undo.push({ label: `Haken bei ${cables || names.join(", ")}`, customerId: patchUi.customerId, ticked: { devices: own(res.devices, g.devices), cables: own(res.cables, g.conns) } });
-  }
+  if (res.undo) patchUi.undo.push({ label: `Haken bei ${cables || names.join(", ")}`, customerId: patchUi.customerId, ticked: res.undo });
   if (patchUi.on) patchUi.status = text ? `${text} Strg+Z nimmt es zurück.` : "Das war schon eingetragen.";
   else stackDialog.notice(text || "Das war schon eingetragen.");
   await ctx.reload();
@@ -234,7 +230,7 @@ function drawPlanList(rack, all) {
     planList.busy.set(step, done);
     planList.at = step;
     box.disabled = true;
-    const res = await rackPlanSave(own, done);
+    const res = await rackPlanSave({ ...own, done });
     if (turn !== routeTurn) return;
     planList.busy.delete(step);
     if (res) {

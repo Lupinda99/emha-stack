@@ -46,6 +46,7 @@ async function rackDb() {
       return rows[0] ? rows[0].id : null;
     },
   });
+  app.use(require("../lib/deadlock").onDeadlock);
   const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
 

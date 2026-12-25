@@ -56,6 +56,7 @@ const { alive } = require("./lib/alive-customer");
 const cableLog = require("./lib/cable-log");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
+const { retrying } = require("./lib/deadlock");
 const rackModel = require("./public/racks-model");
 const rackPatch = require("./public/racks-patch");
 const rackShelf = require("./public/racks-shelf");
@@ -459,7 +460,7 @@ const CHILDREN = {
         await restoreSequence(client, "devices");
         await restoreSequence(client, "ports");
       }
-      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx);
+      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx, children.outlets);
       skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap, ctx)));
       // Beide nennen Anschlüsse mit ihrer Kennung; die ist fast immer dieselbe geblieben, sonst zählt die neue.
       const portNow = (pid) => portMap.get(Number(pid)) ?? Number(pid);
@@ -496,14 +497,13 @@ const CHILDREN = {
       const { recordId, customerId } = ctx;
       const portMap = (ctx.portMap = new Map());
       // Der Fachboden ist inzwischen nur noch geplant: das Gerät darauf gilt es dann auch, und unten seine Kabel.
-      await rackPlan.lockDevices(client, { deviceIds: [recordId] });
       await rackPlan.followShelf(client, [recordId]);
       for (const p of children.ports || []) {
         const newId = await insertKeepingId(client, "ports", { ...p, device_id: recordId });
         portMap.set(Number(p.id), newId);
       }
       if ((children.ports || []).length) await restoreSequence(client, "ports");
-      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx);
+      const skipped = await restoreConnections(client, children.connections || [], portMap, ctx, children.outlets);
       skipped.push(...(await restoreOutlets(client, children.outlets || [], portMap, ctx)));
       if ((children.swaps || []).length) {
         const rackId = (await client.query(`SELECT rack_id FROM devices WHERE id = $1`, [recordId])).rows[0].rack_id;
@@ -607,13 +607,13 @@ async function keepInTrash(client, table, row, { customerId, deletedBy }, displa
 // Verbindungen zurück, soweit beide Ports existieren, frei und nicht für etwas anderes reserviert sind. Ports aus portMap sind die
 // eben wiederhergestellten; alle anderen (Gegenstelle in einem anderen Schrank) müssen noch da sein. Was nicht geht, bleibt im
 // Papierkorb und wird genannt — ein Port, der inzwischen neu gesteckt ist, wird nicht still umgesteckt.
-async function restoreConnections(client, connections, portMap, ctx) {
+async function restoreConnections(client, connections, portMap, ctx, outlets = []) {
   const skipped = [];
   const back = [];
   const portNow = (id) => (id == null ? null : portMap.get(Number(id)) ?? Number(id));
   // Erst alle Anschlüsse sperren, dann nachsehen und nummerieren (Anschlüsse vor Kunde, wie beim Stecken): sonst steckt gleichzeitig
-  // jemand ein zweites Kabel in einen, der gerade wieder belegt wird.
-  const ends = [...new Set(connections.flatMap((c) => [portNow(c.port_a_id), portNow(c.port_b_id)]).filter((id) => id !== null))];
+  // jemand ein zweites Kabel in einen, der gerade wieder belegt wird. Die der Dosen und Strecken gleich mit, sie kommen als Nächstes.
+  const ends = [...connections.flatMap((c) => [c.port_a_id, c.port_b_id]), ...outlets.flatMap((o) => [o.port_id, o.peer_port_id])].map(portNow).filter((id) => id !== null);
   if (ends.length) await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [ends]);
   const settle = cableNumbers.settling(client, ctx.customerId);
   for (const c of connections) {
@@ -976,6 +976,10 @@ async function preflight(client, table, row, { ignoreDevices = [], swapBack = fa
 // ist, TrashConflictError (→ 409) wenn die id inzwischen neu vergeben wurde oder ein Pflichtziel
 // (Standort, Schrank, Port) fehlt.
 async function restoreFromTrash(client, trashId, { ignoreDevices = [], swapBack = false } = {}) {
+  // Gerät im Schrank: wie beim Einbauen zuerst den Schrank sperren. Sonst nimmt gleichzeitig jemand seinen Platz oder seinen Fachboden weg.
+  await client.query(
+    `SELECT id FROM racks WHERE id = (SELECT (payload #>> '{row,rack_id}')::int FROM record_trash WHERE id = $1 AND table_name = 'devices') FOR UPDATE`, [trashId]
+  );
   const { rows } = await client.query(`SELECT * FROM record_trash WHERE id = $1 FOR UPDATE`, [trashId]);
   if (rows.length === 0) throw new TrashNotFoundError("Papierkorb-Eintrag nicht gefunden");
   const trashRow = rows[0];
@@ -1272,7 +1276,7 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
     );
   });
 
-  app.post("/api/trash/:id/restore", async (req, res) => {
+  app.post("/api/trash/:id/restore", retrying(async (req, res) => {
     const client = await pool.connect();
     let result;
     try {
@@ -1283,10 +1287,10 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof TrashNotFoundError) return res.status(404).json({ error: err.message });
       if (err instanceof TrashConflictError) return res.status(409).json({ error: err.message });
-      // Eindeutigkeit beim COMMIT (z. B. Schrankplatz im Raum, während der Ausrollphase auch mit altem Stand) und Deadlock:
-      // als Konflikt melden, nichts ist halb wiederhergestellt (ROLLBACK oben).
+      // Eindeutigkeit beim COMMIT (z. B. Schrankplatz im Raum, während der Ausrollphase auch mit altem Stand): als Konflikt melden,
+      // nichts ist halb wiederhergestellt (ROLLBACK oben).
       if (err && err.code === "23505") return res.status(409).json({ error: "Der Platz oder Name ist inzwischen belegt. Bitte die Ansicht neu laden und noch einmal versuchen." });
-      if (err && err.code === "40P01") return res.status(409).json({ error: "Gerade hat jemand anderes am selben Datensatz gearbeitet. Bitte noch einmal versuchen." });
+      if (err && err.code === "23503") return res.status(409).json({ error: "Wozu dieser Eintrag gehört, wurde gerade gelöscht. Bitte die Ansicht neu laden." });
       throw err;
     } finally {
       client.release();
@@ -1315,7 +1319,7 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
       record_id: result.record_id,
       ...(result.skipped.length > 0 ? { skipped: result.skipped } : {}),
     });
-  });
+  }));
 }
 
 module.exports = {

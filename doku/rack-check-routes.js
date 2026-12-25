@@ -22,7 +22,6 @@ const cableLog = require("./lib/cable-log");
 const C = require("./public/racks-check");
 const checkDue = require("./lib/rack-check-due");
 const assets = require("./assets");
-const { isDeadlock, DEADLOCK_TEXT } = require("./lib/deadlock");
 
 const KEEP = 5; // abgeschlossene Prüfungen je Schrank, die aufgehoben werden
 const intOf = (v) => {
@@ -47,8 +46,7 @@ module.exports = function registerRackCheckRoutes(app, { pool, logAudit, current
       return out;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      if (isDeadlock(err)) res.status(409).json({ error: DEADLOCK_TEXT });
-      else if (err instanceof CheckError) res.status(err.status).json({ error: err.message });
+      if (err instanceof CheckError) res.status(err.status).json({ error: err.message });
       else throw err;
       return null;
     } finally {

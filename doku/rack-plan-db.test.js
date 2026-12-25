@@ -28,6 +28,9 @@ if (!enabled) {
   const setCounter = (value) => k.pool.query(`UPDATE customers SET cable_no_next = $2 WHERE id = $1`, [k.kunde, value]);
   const numbers = (body, customer = k.kunde) => k.json("PUT", `/api/customers/${customer}/cable-numbers`, body);
   const tick = (body) => k.json("POST", `/api/customers/${k.kunde}/plan/done`, body);
+  // Planungsstand von Geräten und Kabeln, zum Vergleichen: [geplant, gehalten, wann, wer].
+  const stateOf = async (table, id) => (({ planned, plan_hold, plan_done_at, plan_done_by }) => [planned, plan_hold, plan_done_at && +plan_done_at, plan_done_by])(await k.one(`SELECT * FROM ${table} WHERE id = $1`, [id]));
+  const states = async (devices, cables) => [...(await Promise.all(devices.map((id) => stateOf("devices", id)))), ...(await Promise.all(cables.map((id) => stateOf("connections", id))))];
   const last = () => k.audits[k.audits.length - 1];
   // Eigener Schrank je Test: Patchfeld (HE 1) und Switch (HE 2), je 24 Anschlüsse.
   async function pair(name) {
@@ -243,7 +246,7 @@ if (!enabled) {
     const [ticked, open] = [(await plug(await s.at(s.pf, 1), await s.at(neu, 1))).conn.id, (await plug(await s.at(s.pf, 2), await s.at(neu, 2))).conn.id];
     await ok(tick({ cables: [ticked], done: true }));
     const never = (await plug(await s.at(s.pf, 3), await s.at(neu, 3))).conn.id; // gleich gesteckt, nie geplant
-    const state = async () => Promise.all([neu, ...[ticked, open, never]].map(async (id, i) => (({ planned, plan_done_at, plan_done_by }) => [planned, plan_done_at && +plan_done_at, plan_done_by])(await (i ? conn : device)(id))));
+    const state = () => states([neu], [ticked, open, never]);
     const before = await state();
     assert.deepEqual(before.map(([planned]) => planned), [false, false, true, false]);
     const off = await ok(tick({ devices: [neu], done: false }));
@@ -252,14 +255,76 @@ if (!enabled) {
     const on = await ok(tick({ devices: [neu], done: true }));
     assert.deepEqual(on.cables.map((c) => c.id).sort(), [ticked, never].sort());
     assert.deepEqual((await state()).slice(1), before.slice(1), "auch wer und wann, und das noch offene bleibt offen");
-    // Ein Kabel abhaken setzt das Gerät mit ein – und damit auch die übrigen, die nur seinetwegen als geplant galten.
+    // Vor Ort Kabel für Kabel: das erste setzt das Gerät voraus, sagt aber nichts über die übrigen – sie bleiben einzeln abzuhaken.
     await ok(tick({ devices: [neu], done: false }));
-    assert.deepEqual((await ok(tick({ cables: [open], done: true }))).cables.map((c) => c.id).sort(), [ticked, open, never].sort());
-    // An ein vorhandenes Gerät umgesteckt, steckt ein solches Kabel wieder.
-    await ok(tick({ devices: [neu], done: false }));
-    const moved = await ok(patch([{ op: "move", id: never, from_port_id: await s.at(neu, 3), to_port_id: await s.at(s.sw, 3) }]));
-    assert.equal(moved.results[0].connection.planned, false);
-    assert.equal((await ok(patch(moved.undo))).results[0].connection.planned, true, "Rückgängig bringt es an das geplante Gerät zurück");
+    const held = await state();
+    const first = await ok(tick({ cables: [ticked], done: true }));
+    assert.deepEqual([first.devices.map((d) => d.id), first.cables.map((c) => c.id)], [[neu], [ticked]]);
+    assert.deepEqual((await state()).map(([planned, hold]) => [planned, hold]), [[false, false], [false, false], [true, false], [true, false]]);
+    const second = await ok(tick({ cables: [never], done: true }));
+    assert.deepEqual(second.cables.map((c) => c.id), [never]);
+    // Am Gerät steckt inzwischen noch ein Kabel: der erste Haken samt Gerät lässt sich so nicht mehr zurücknehmen, der Reihe nach schon.
+    assert.equal((await tick({ undo: first.undo })).status, 409);
+    await ok(tick({ undo: second.undo }));
+    await ok(tick({ undo: first.undo }));
+    assert.deepEqual(await state(), held, "genau der Stand davor");
+  });
+
+  test("Haken zurücknehmen (Strg+Z): alles ist genau wie davor, auch wer und wann; geändert, fremd und zweimal geht nicht", async () => {
+    const s = await pair("P2c");
+    const neu = await k.addDevice(s.rack, { name: "Neu P2c", type: "switch", position_u: 4, height_u: 1, port_count: 8, planned: true });
+    const ids = [];
+    for (const i of [1, 2]) ids.push((await plug(await s.at(s.pf, i), await s.at(neu, i))).conn.id);
+    await ok(k.json("POST", `/api/customers/${k.kunde}/plan/done`, { cables: [ids[0]], done: true }, { "x-user": "anna" }));
+    ids.push((await plug(await s.at(s.pf, 3), await s.at(neu, 3))).conn.id); // gleich gesteckt, nie geplant
+    const state = () => states([neu], ids);
+    // Von einem gewöhnlichen Stand, und noch einmal, während alles nur des Geräts wegen als geplant gilt.
+    for (const round of ["eingebaut", "zurückgeplant"]) {
+      if (round === "zurückgeplant") await ok(tick({ devices: [neu], done: false }));
+      const before = await state();
+      const done = await ok(tick({ cables: [ids[1]], done: true }));
+      assert.equal((await k.json("POST", `/api/customers/${k.kunde}/plan/done`, { undo: done.undo }, { "x-user": "bert" })).status, 409, "nur wer abgehakt hat");
+      k.audits.length = 0;
+      const back = await ok(tick({ undo: done.undo }));
+      assert.deepEqual(await state(), before, round);
+      assert.deepEqual([...new Set(k.audits.map((x) => x.action))], ["planned"]);
+      assert.equal(k.audits.length, done.devices.length + done.cables.length, "nur was wieder geplant ist, steht im Verlauf");
+      assert.ok(back.cables.some((c) => c.id === ids[1]));
+      assert.equal((await tick({ undo: done.undo })).status, 409, "ein zweites Mal ist es nicht mehr der Stand nach dem Haken");
+    }
+    // Danach das Gerät auf „Nur planen“: das Rückgängig von eben sagt, dass es nicht mehr geht, statt still nichts zu tun.
+    const done = await ok(tick({ devices: [neu], done: true }));
+    await ok(k.json("PATCH", `/api/devices/${neu}`, { planned: true }));
+    const late = await tick({ undo: done.undo });
+    assert.equal(late.status, 409);
+    assert.match(late.body.error, /inzwischen etwas geändert/);
+    assert.equal((await tick({ undo: "kaputt" })).status, 409);
+    assert.equal((await tick({ cables: [ids[1]], done: false })).body.undo, undefined);
+  });
+
+  test("Umstecken eines Kabels, dessen Gerät zurückgeplant ist: am vorhandenen steckt es, am geplanten braucht es einen eigenen Haken; Strg+Z", async () => {
+    const s = await pair("P2d");
+    const neu = await k.addDevice(s.rack, { name: "Neu P2d", type: "switch", position_u: 4, height_u: 1, port_count: 8, planned: true });
+    const c = (await plug(await s.at(s.pf, 1), await s.at(s.sw, 1), { planned: true })).conn.id;
+    await ok(tick({ cables: [c], done: true }));
+    const plugged = await stateOf("connections", c);
+    await ok(k.json("PATCH", `/api/devices/${s.sw}`, { planned: true }));
+    const held = await stateOf("connections", c);
+    assert.deepEqual([held.slice(0, 2), held.slice(2)], [[true, true], plugged.slice(2)]);
+    const move = async (from, to) => ok(patch([{ op: "move", id: c, from_port_id: from, to_port_id: to }]));
+    // An ein anderes geplantes Gerät: dort hat es noch nie gesteckt.
+    const away = await move(await s.at(s.sw, 1), await s.at(neu, 1));
+    assert.deepEqual((await stateOf("connections", c)).slice(0, 2), [true, false]);
+    await ok(tick({ devices: [neu], done: true }));
+    assert.equal((await conn(c)).planned, true, "NEU ist eingebaut, das Kabel muss erst jemand stecken");
+    await ok(patch(away.undo));
+    assert.deepEqual(await stateOf("connections", c), held, "zurückgenommen: wieder nur seines Geräts wegen geplant");
+    // An ein vorhandenes: ein Kabel, das es gibt, steckt dort jetzt.
+    const real = await move(await s.at(s.sw, 1), await s.at(neu, 2));
+    assert.deepEqual(await stateOf("connections", c), plugged);
+    await ok(patch(real.undo));
+    await ok(k.json("PATCH", `/api/devices/${s.sw}`, { planned: false }));
+    assert.deepEqual(await stateOf("connections", c), plugged, "am alten Platz wieder wie vorher");
   });
 
   test("Fachboden: Gerät auf einem geplanten Boden ist geplant, eingebaut wird der Boden mit; Haken weg nimmt beide", async () => {
@@ -288,7 +353,13 @@ if (!enabled) {
     const both = async () => [(await device(box)).planned, (await conn(c)).planned];
     const onShelf = await ok(k.json("PATCH", `/api/devices/${box}`, { shelf_id: shelf.id, shelf_x_mm: 100, width_mm: 100, height_mm: 40 }));
     assert.deepEqual([onShelf.device.planned, ...(await both())], [true, true, true]);
+    // Der Boden steht – die Box muss trotzdem erst jemand daraufstellen.
+    await ok(tick({ devices: [shelf.id], done: true }));
+    assert.deepEqual(await both(), [true, true]);
+    await ok(tick({ devices: [box], done: true }));
+    assert.deepEqual(await both(), [false, false]);
     await ok(k.json("PATCH", `/api/devices/${box}`, { shelf_id: null, position_u: 8 }));
+    await ok(tick({ devices: [shelf.id], done: false }));
     assert.deepEqual(await both(), [false, false]);
     // Gelöscht, solange der Boden stand; zurückgeholt, als er nur noch geplant war.
     await ok(tick({ devices: [shelf.id], done: true }));
@@ -368,8 +439,79 @@ if (!enabled) {
       at = (await conn(m)).port_b_id;
       return [patch([{ op: "move", id: m, from_port_id: at, to_port_id: at === sw[11] ? nx[11] : sw[11] }]), k.json("PATCH", `/api/devices/${neu}`, { planned: true }), tick({ devices: [neu], done: true })];
     });
-    const wrong = await k.all(`SELECT c.id FROM connections c JOIN ports p ON p.id IN (c.port_a_id, c.port_b_id) JOIN devices d ON d.id = p.device_id WHERE d.planned AND NOT c.planned`);
-    assert.deepEqual(wrong, [], "kein gestecktes Kabel an einem geplanten Gerät");
+    await consistent();
+  });
+
+  // Nirgends ein gestecktes Kabel an einem geplanten Gerät oder ein eingebautes Gerät auf einem geplanten Boden, und plan_hold nur, wo noch
+  // etwas Geplantes ist, an dem es hängt.
+  async function consistent() {
+    const wrong = await k.all(`
+      SELECT 'Kabel ' || c.id AS what FROM connections c
+       WHERE c.plan_hold AND NOT c.planned OR (NOT c.planned OR c.plan_hold) AND (NOT c.planned) = EXISTS (SELECT 1 FROM ports p JOIN devices d ON d.id = p.device_id WHERE p.id IN (c.port_a_id, c.port_b_id) AND d.planned)
+      UNION ALL SELECT 'Gerät ' || d.id FROM devices d LEFT JOIN devices s ON s.id = d.shelf_id
+       WHERE d.plan_hold AND NOT d.planned OR (NOT d.planned OR d.plan_hold) AND (NOT d.planned) = COALESCE(s.planned, false)`);
+    assert.deepEqual(wrong, []);
+  }
+
+  test("Gleichzeitig am Fachboden und beim Umstecken: Umbenennen, Einbauen, Löschen und Haken kommen alle durch, der Stand passt", async () => {
+    const s = await pair("G3");
+    const two = await k.addDevice(s.rack, { name: "Zwei G3", type: "switch", position_u: 4, height_u: 1, port_count: 24, planned: true });
+    const one = await k.addDevice(s.rack, { name: "Eins G3", type: "switch", position_u: 5, height_u: 1, port_count: 24, planned: true });
+    const made = await ok(k.json("POST", `/api/racks/${s.rack}/devices`, {
+      name: "Box G3", type: "router", port_count: 4, width_mm: 60, height_mm: 30, depth_mm: 60, shelf_x_mm: 0, planned: true, new_shelf: { name: "Boden G3", position_u: 7 },
+    }));
+    const [boden, box] = [made.shelf.id, made.device.id];
+    const small = (name, x) => k.json("POST", `/api/racks/${s.rack}/devices`, { name, type: "router", port_count: 2, width_mm: 60, height_mm: 30, depth_mm: 60, shelf_id: boden, shelf_x_mm: x });
+    const other = (await ok(small("Zweite G3", 100))).device.id;
+    const all = async (work) => {
+      const out = await race(8, work);
+      assert.deepEqual([...new Set(out.map((r) => r.status))].filter((x) => x > 299 && x !== 404), [], JSON.stringify(out.find((r) => r.status > 299)));
+      await consistent();
+    };
+    // Zwei haken zwei Geräte desselben Bodens ab; der Boden wird dabei zurückgeplant.
+    await all(() => [tick({ devices: [box], done: true }), tick({ devices: [other], done: true }), tick({ devices: [boden], done: false })]);
+    // Umbenennen und Umstellen im selben Moment: keines überschreibt das andere mit dem Stand von vorher.
+    await all(async (i) => {
+      const up = (await device(box)).shelf_id ? { shelf_id: null, position_u: 10 } : { shelf_id: boden, shelf_x_mm: 0 };
+      const answers = await Promise.all([k.json("PATCH", `/api/devices/${box}`, up), k.json("PATCH", `/api/devices/${box}`, { name: `Box ${i}` }), tick({ devices: [boden], done: i % 2 === 0 })]);
+      const now = await device(box);
+      assert.deepEqual([now.name, now.shelf_id], [`Box ${i}`, up.shelf_id]);
+      return answers;
+    });
+    // Ein Gerät kommt auf den Boden, während er zurückgeplant wird; danach Boden samt allem löschen und zurückholen.
+    await all(async (i) => {
+      const [neu, off] = await Promise.all([small(`Neu ${i}`, 200), tick({ devices: [boden], done: i % 2 === 0 })]);
+      return [k.json("DELETE", `/api/devices/${neu.body.device.id}`), Promise.resolve(off)];
+    });
+    // Ein geplantes Kabel wird umgesteckt, während es jemand abhakt.
+    const pf = await s.at(s.pf, 20);
+    const c = (await plug(pf, await s.at(one, 1), { planned: true })).conn.id;
+    await all(async () => {
+      const from = (await conn(c)).port_b_id;
+      const to = from === (await s.at(one, 1)) ? await s.at(two, 1) : await s.at(one, 1);
+      await ok(tick({ devices: [one, two], done: false }));
+      await k.pool.query(`UPDATE devices SET planned = true, plan_hold = false WHERE id = ANY($1::int[])`, [[one, two]]);
+      await k.pool.query(`UPDATE connections SET planned = true, plan_hold = false WHERE id = $1`, [c]);
+      return [patch([{ op: "move", id: c, from_port_id: from, to_port_id: to }]), tick({ cables: [c], done: true })];
+    });
+  });
+
+  test("Gleichzeitig: Patchfeld samt Strecken zurückholen, während am Gegenstück jemand verbindet und der Kunde nummeriert", async () => {
+    const s = await pair("G4");
+    const far = await k.addDevice(s.rack, { name: "PF2 G4", type: "patchpanel", position_u: 3, height_u: 1, port_count: 24 });
+    const [near, there, sw] = await Promise.all([s.pf, far, s.sw].map(async (d) => Promise.all(Array.from({ length: 24 }, (_, i) => s.at(d, i + 1)))));
+    await ok(k.json("PUT", `/api/customers/${k.kunde}/outlets`, { items: near.map((p, i) => ({ port_id: p, peer_port_id: there[i] })) }));
+    for (let i = 0; i < 16; i++) await plug(near[i], sw[i], { cable_no: `G4-${i + 1}` });
+    await setCounter("G4-101");
+    await race(6, async (round) => {
+      await k.pool.query(`DELETE FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [there]);
+      await k.json("DELETE", `/api/devices/${s.pf}`);
+      const back = k.restore("devices", s.pf).then(() => ({ status: 200 }));
+      const later = (ms) => new Promise((r) => setTimeout(r, ms)); // das Zurückholen soll schon laufen
+      return [back, ...there.slice(18).map((p, i) => later(5 + 3 * round + 6 * i).then(() => k.json("POST", "/api/connections", { port_a_id: p, port_b_id: sw[18 + i] })))];
+    });
+    assert.equal((await k.all(`SELECT 1 FROM patch_outlets WHERE port_id = ANY($1::int[])`, [near])).length, 24);
+    await setCounter(null);
   });
 
   test("Gleichzeitig: Gerät zurückholen, während jemand an den freien Anschlüssen steckt – nie zwei Kabel an einem Anschluss", async () => {
@@ -426,8 +568,39 @@ if (!enabled) {
     assert.equal((await device(shelf.id)).planned, false);
     await ok(k.json("POST", `/api/device-swaps/${onShelf.swap_id}/undo`, {}));
     assert.deepEqual([(await device(shelf.id)).planned, (await conn(c)).planned], [true, false]);
+    // Auf dem Boden stand schon eine Box, der Haken am Boden war versehentlich weg: nach Tausch und Zurücknehmen ist auch das wie zuvor.
+    const box = (await ok(k.json("POST", `/api/racks/${s.rack}/devices`, { name: "Box P7", type: "router", port_count: 2, width_mm: 60, height_mm: 30, depth_mm: 60, shelf_id: shelf.id, shelf_x_mm: 300 }))).device.id;
+    const cb = (await plug(await s.at(s.pf, 5), await s.at(box, 1))).conn.id;
+    await ok(tick({ cables: [cb], done: true }));
+    await ok(tick({ devices: [shelf.id], done: false }));
+    const before = await states([shelf.id, box], [c, cb]);
+    const again = await ok(k.json("POST", `/api/devices/${s.sw}/swap`, { target: { name: "Klein P7", type: "switch", port_count: 8, shelf_id: shelf.id, shelf_x_mm: 100, width_mm: 100, height_mm: 40 }, moves: [{ port_id: await s.at(s.sw, 1), to: 1 }] }));
+    assert.deepEqual((await states([shelf.id, box], [cb])).map(([planned, hold]) => [planned, hold]), [[false, false], [true, false], [true, true]], "der Boden steht, die Box muss erst jemand abhaken");
+    // Was inzwischen auf den Boden kam, gilt mit ihm wieder als geplant.
+    const late = (await ok(k.json("POST", `/api/racks/${s.rack}/devices`, { name: "Spät P7", type: "router", port_count: 2, width_mm: 60, height_mm: 30, depth_mm: 60, shelf_id: shelf.id, shelf_x_mm: 380 }))).device.id;
+    const cl = (await plug(await s.at(s.pf, 6), await s.at(late, 1))).conn.id;
+    assert.deepEqual((await states([late], [cl])).map(([planned]) => planned), [false, false]);
+    await ok(k.json("POST", `/api/device-swaps/${again.swap_id}/undo`, {}));
+    assert.deepEqual(await states([shelf.id, box], [c, cb]), before);
+    assert.deepEqual((await states([late], [cl])).map(([planned, hold]) => [planned, hold]), [[true, true], [true, true]]);
     const no = await k.json("POST", `/api/devices/${neu}/swap`, { target: { name: "Z", type: "switch", position_u: 8, height_u: 1 }, moves: [] });
     assert.equal(no.status, 400);
     assert.match(no.body.error, /ist nur geplant und lässt sich nicht tauschen/);
+  });
+
+  test("Umsteckliste: ein geplantes Kabel ist kein Schritt – außer hinten liegt eine Dose auf; Schrank und Liste zählen gleich", async () => {
+    const s = await pair("P7b");
+    await ok(k.json("PUT", `/api/customers/${k.kunde}/outlets`, { items: [{ port_id: await s.at(s.pf, 2), label: "7b.2" }] }));
+    for (const [nr, planned] of [[1, false], [2, true], [3, true]]) await plug(await s.at(s.pf, nr), await s.at(s.sw, nr), { planned });
+    const moves = await Promise.all([1, 2, 3].map(async (nr) => ({ port_id: await s.at(s.pf, nr), to: nr })));
+    const { swap_id: id } = await ok(k.json("POST", `/api/devices/${s.pf}/swap`, { plan: true, target: { name: "PF neu P7b", type: "patchpanel", position_u: 6, height_u: 1, port_count: 24 }, moves }));
+    const steps = (await ok(k.json("GET", `/api/device-swaps/${id}`))).swap.moves;
+    assert.deepEqual(steps.map((m) => [m.to, !!m.planned, m.rear]), [[1, false, ""], [2, false, "Dose 7b.2"], [3, true, ""]]);
+    const count = async () => (({ steps: n, steps_done: done }) => [done, n])((await ok(k.json("GET", `/api/racks/${s.rack}`))).swaps.find((x) => x.id === id));
+    assert.deepEqual(await count(), [0, 2]);
+    await ok(k.json("PATCH", `/api/device-swaps/${id}/steps`, { port_ids: moves.slice(0, 2).map((m) => m.port_id), done: true }));
+    assert.deepEqual(await count(), [2, 2]);
+    await ok(k.json("POST", `/api/device-swaps/${id}/finish`, { confirm: true }));
+    assert.deepEqual(await count(), [2, 2]);
   });
 }
