@@ -38,10 +38,14 @@
   const categoryOf = (type, text) => (type === "server" && /\bnas(?![a-z])|synology|diskstation|qnap/i.test(text || "") ? "nas" : CATEGORY_OF_TYPE[type] || "");
   const OWN_VENDOR = "eigene";
   const KIND_RANK = { inventory: 0, mounted: 1, template: 2, library: 3, manual: 4 };
+  // Der Modellkatalog kennt keine Maße. Für einen Platz auf dem Fachboden braucht es welche: übliche Größe eines kleinen Switches, als
+  // Schätzung gekennzeichnet (racks-quickadd-ui.js) und im Dialog änderbar. Dieselbe Vorgabe wie racks-3d-layout.js deskBox.
+  const DESK_GUESS = { w: 200, h: 40, guess: true };
 
   // Einträge für die Trefferliste. Inventargeräte zuerst (das sind die echten Geräte des Kunden),
   // dann Vorlagen, dann — wenn `sources.library` übergeben wird — die Modelle der Bibliothek (nur die,
-  // zu denen es noch keine Vorlage gibt); innerhalb: Name beginnt mit dem Suchwort vor „enthält", dann
+  // zu denen es noch keine Vorlage gibt), zuletzt `sources.catalog` (Treffer des Modellkatalogs,
+  // racks-catalog-ui.js) in der Reihenfolge des Servers; innerhalb: Name beginnt mit dem Suchwort vor „enthält", dann
   // alphabetisch. `filter`: { category, vendor } (Art und Hersteller; Hersteller „eigene" = alles,
   // was nicht aus der Bibliothek kommt).
   function candidates(sources, query, limit = 30, filter = {}) {
@@ -102,7 +106,7 @@
         sub: ["Vorlage", TYPE_WORDS[t.type] || t.type, heOf(t.height_u || 1), t.power_w != null ? `${t.power_w} W` : ""].filter(Boolean).join(" · "),
       });
     }
-    for (const m of (LIB && src.library) || []) {
+    for (const m of LIB ? [...(src.library || []), ...(src.catalog || [])] : []) {
       if (adopted.has(m.id)) continue;
       const counts = LIB.modelCounts(m);
       items.push({
@@ -122,11 +126,13 @@
         category: m.category,
         vendor: m.vendor,
         mount: m.mount || "rack",
-        dims: m.dims || null,
+        dims: m.dims || (m.catalog && m.mount !== "rack" ? DESK_GUESS : null),
+        catalog: m.catalog ? m : null,
         lage: m.lage || "",
         // Suche auch nach Artikelnummer und Baureihe („JL682A", „DS224+", „CP1500").
         search: LIB.searchText(m),
-        sub: ["Bibliothek", m.vendor, LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : "",
+        // Beim Katalog steht der Hersteller schon im Namen; dafür zeigt die Zeile die Artikelnummer, nach der gesucht wurde.
+        sub: [...(m.catalog ? ["Katalog", ...m.article] : ["Bibliothek", m.vendor]), LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : "",
           LIB.lageText(m)].filter(Boolean).join(" · "),
       });
     }
@@ -144,12 +150,14 @@
       .filter((it) => !wantCategory || it.category === wantCategory)
       .filter((it) => !wantVendor || (wantVendor === OWN_VENDOR ? it.vendor === "" : it.vendor === wantVendor))
       .filter((it) => {
+        if (it.catalog) return LIB.catalogMatches(it.catalog, query);
         if (!tokens.length) return true;
         const hay = `${it.name} ${it.sub} ${TYPE_WORDS[it.type] || ""} ${it.search || ""}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       })
       .map((it) => ({ it, r: rank(it) }))
-      .sort((a, b) => a.r - b.r || KIND_RANK[a.it.kind] - KIND_RANK[b.it.kind] || a.it.name.localeCompare(b.it.name, "de"))
+      .sort((a, b) => !!a.it.catalog - !!b.it.catalog
+        || (a.it.catalog ? 0 : a.r - b.r || KIND_RANK[a.it.kind] - KIND_RANK[b.it.kind] || a.it.name.localeCompare(b.it.name, "de")))
       .slice(0, limit)
       .map((x) => x.it);
   }

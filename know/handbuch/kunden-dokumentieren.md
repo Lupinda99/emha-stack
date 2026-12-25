@@ -378,7 +378,7 @@ Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist. Liegt in der
 
 Fahre über eine freie Höheneinheit oder gehe mit der Tabulatortaste hinein (Pfeiltasten wechseln die
 Höheneinheit) und wähle sie mit Klick oder Enter. Per Tastatur kommst du mit **Tab** zuerst auf die Sprungmarke „Zu den freien Höheneinheiten springen“ (sie erscheint erst bei Fokus; davor steht nur „Zum Hauptinhalt“), **Enter** setzt den Fokus in die Spalte der freien Höheneinheiten. Die Spalte ist **ein einziger Tab-Stopp**: Pfeil hoch und runter wechseln die Höheneinheit, **Enter** öffnet das Schnell-Hinzufügen, **Tab** verlässt die Spalte wieder. Ein frisch angelegter Schrank öffnet leer mit dem Hinweis „Freie HE anklicken …“ und dem Fokus auf der ersten freien Höheneinheit. Im Dialog suchst du in den Geräten des Kunden, die noch in keinem Schrank stehen, in den
-Gerätevorlagen und in der Modellbibliothek. Die Vorschau sagt sofort, ob das Gerät
+Gerätevorlagen, in der Modellbibliothek und im Modellkatalog (siehe „Modellkatalog“). Die Vorschau sagt sofort, ob das Gerät
 an dieser Stelle passt („✓ Passt: HE 3–4, vorn.“) oder woran es scheitert („✕ Passt nicht: …“).
 Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft. Verdeckt ein Filter alle Treffer (ein NAS steht
 nicht unter „Server“), sucht **In allen Arten und Herstellern suchen** ohne Filter weiter.
@@ -445,6 +445,25 @@ Instant On 1930 und 1960, **HPE/HP** OfficeConnect 1820 und 1810, **CyberPower**
   Höhe und Portanzahl gezeichnet, in demselben Raster wie die allgemeinen Modelle. Anzahl und
   Beschriftung stimmen, die genaue Lage der Buchsen ist nicht belegt. Das ist kein Fehler, nur ein
   Hinweis ohne Warnzeichen.
+
+### Modellkatalog: rund 3500 weitere Geräte
+
+Steht ein Gerät nicht in der Bibliothek, kennt es vielleicht der **Modellkatalog**: Switches, Firewalls, Router, Server, NAS, USV,
+Steckdosenleisten, Patchfelder und Telefonanlagen von gut 90 Herstellern (Cisco, Ubiquiti, Fortinet, LANCOM, Sophos, MikroTik, Dell,
+Zyxel, Netgear, APC …). Accesspoints, Kameras und Telefone fehlen, sie gehören nicht in den Schrank.
+
+- **Finden**: Einfach Modell- oder Artikelnummer tippen („USW-Pro-48“, „C9200L-24P“, „FG-60F“), auch ohne Striche. Die Treffer aus dem
+  Katalog stehen hinter deinen Geräten, Vorlagen und den Modellen der Bibliothek und beginnen mit „Katalog“. Wählst du nur einen
+  **Hersteller**, siehst du seine Modelle auch ohne Suchwort.
+- **Wo**: beim Einbauen über eine freie Höheneinheit, beim Tauschen und unter **Aus Bibliothek …** direkt in der Suche. In den Dialogen
+  „Gerät hinzufügen“ und „Gerät bearbeiten“ öffnest du **Nicht dabei? Im Modellkatalog suchen** unter der Auswahl.
+- **Was stimmt, was nicht**: Anzahl, Art und Namen der Anschlüsse kommen aus einer freien Sammlung, die viele Leute gemeinsam pflegen.
+  Ein kurzer Blick aufs Gerät lohnt sich trotzdem. Wo eine Buchse sitzt, weiß die Sammlung nicht: Die Zeichnung ist **schematisch**,
+  also nach Anzahl und Reihenfolge aufgeteilt. Verwaltungsanschluss und Konsole stehen hinter den Netzwerkanschlüssen, auch wenn sie am
+  Gerät woanders sitzen.
+- **Was fehlt**: Tiefe und Maße kennt der Katalog nicht. Für ein Tischgerät trägt doku eine übliche Größe ein und sagt das dazu; miss
+  nach, wenn es auf dem Fachboden eng wird. Bei Servern, deren Netzwerkkarten Einschübe sind, ist nur die Fernwartung dabei: Die
+  Zahl der Netzwerkanschlüsse trägst du am Gerät nach.
 
 ## Fachböden und Tischgeräte
 

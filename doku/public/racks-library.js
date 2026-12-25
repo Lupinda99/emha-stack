@@ -15,6 +15,9 @@
 //      Ersatzraster aus der Portanzahl. 2D (Stufe 2) und 3D (Stufe 3) benutzen dieselbe Funktion.
 //   3. Anbindung: toTemplateFields (Vorlage/Gerät aus einem Modell), candidates-Suche, Prüfung der
 //      Modellkennung für den Server (modelIdFrom).
+//   4. Modellkatalog (2026-12-25): einige Tausend weitere Geräte liegen nur auf dem Server (lib/rack-catalog.js). Sie sehen aus wie die
+//      allgemeinen Modelle, ihre Gruppen tragen aber Namen (names) und Aufdruck (marks). Der Browser kennt die, die in einer Antwort
+//      vorkamen (addModels, angemeldet in app.js api()); in Node holt findModel sie selbst.
 //
 // Datenmodell (Migration 202612191400_schrank_bibliothek.sql): devices.library_model und
 // device_templates.library_model = Kennung eines Modells (TEXT, optional). Die Spalten des Geräts
@@ -39,6 +42,7 @@
   const HALF_WIDTH_MM = 241.3;
   const U_MM = 44.45;
   const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  const CATALOG_ID = /^nb-/;
 
   // Art (Filter im Schnell-Hinzufügen) und der zugehörige Gerätetyp der App (server.js DEVICE_TYPES).
   const CATEGORIES = [
@@ -64,6 +68,10 @@
     c14: [22, 16], // Netzteil-Eingang (Kaltgerät)
     c13: [20, 15], // Dose einer IEC-Leiste
     schuko: [38, 38],
+    c19: [24, 18],
+    c20: [26, 19],
+    dc: [9, 9],
+    "usb-a": [13, 6], "usb-b": [9, 8], "usb-c": [9, 5], db9: [19, 9], rj11: [11, 10], coax: [9, 9],
   };
   const KIND_SHAPE = { rj45: "rj45", sfp: "sfp", power: "c14" };
   // Zählende Arten (Portanzahlen am Gerät) und „extra" = Sonderanschlüsse der Herstellermodelle (DSL, TAE,
@@ -235,10 +243,12 @@
     // Datenbank nummeriert und benannt, nicht nach der Seite, auf der sie jetzt stehen.
     return out.sort((a, b) => (a.it.ix || 0) - (b.it.ix || 0));
   }
+  // Gruppen eines Katalogmodells mit Namen je Buchse. Allgemeine Modelle haben keine.
+  const namedGroups = (m, kind) => ((m && m.ports) || []).filter((g) => g.kind === kind && g.names);
   // Sonderanschlüsse eines Modells (werden beim Einbau als Ports mit eigener Art und Namen angelegt).
   function extraPorts(m) {
     const panel = m && (m.panel || m.desk);
-    if (!panel) return [];
+    if (!panel) return namedGroups(m, "extra").flatMap((g) => g.names.map((label) => ({ kind: g.extraKind, label })));
     return panelPorts(panel).filter((x) => !CORE_KINDS.includes(x.it.k)).map((x) => ({ kind: x.it.k, label: x.it.n }));
   }
   // Namen der zählenden Ports eines Modells (je Art in Nummernreihenfolge) — „LAN 1", „WAN" … Reine
@@ -246,14 +256,27 @@
   function coreNames(m) {
     const panel = m && (m.panel || m.desk);
     const out = { rj45: [], sfp: [], power: [] };
-    if (!panel) return out;
+    if (!panel) {
+      for (const kind of CORE_KINDS) out[kind] = namedGroups(m, kind).flatMap((g) => g.names);
+      return out;
+    }
     for (const x of panelPorts(panel)) if (CORE_KINDS.includes(x.it.k)) out[x.it.k].push(/^\d+$/.test(x.it.n) ? "" : x.it.n);
     return out;
   }
 
   // --- Zugriff und Suche ---------------------------------------------------------------------
   function findModel(id) {
-    return id ? BY_ID.get(String(id)) || null : null;
+    if (!id) return null;
+    const key = String(id);
+    // Erst beim Aufruf holen: der Katalog lädt dieses Modul selbst.
+    return BY_ID.get(key) || (NODE && CATALOG_ID.test(key) ? require("../lib/rack-catalog.js").find(key) : null);
+  }
+
+  // Katalogmodelle anmelden, die der Server mitgeschickt hat. In Auswahl und Filtern der eingebauten Modelle erscheinen sie nicht.
+  function addModels(models) {
+    for (const m of Array.isArray(models) ? models : []) {
+      if (m && CATALOG_ID.test(m.id) && ID_PATTERN.test(m.id) && Array.isArray(m.ports) && !BY_ID.has(m.id)) BY_ID.set(m.id, m);
+    }
   }
 
   function categoryLabel(id) {
@@ -307,6 +330,16 @@
       .map((x) => x.m);
   }
 
+  // Passt ein Katalogmodell zu Suchwort und Filter? Dieselbe Regel wie auf dem Server (lib/rack-catalog.js search): jedes Wort kommt vor,
+  // Modell- und Artikelnummer auch ohne Striche. So bleiben beim Weitertippen nur Treffer stehen, die noch stimmen.
+  const flat = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  function catalogMatches(m, query, { category = "", vendor = "" } = {}) {
+    if ((category && m.category !== category) || (vendor && m.vendor !== vendor)) return false;
+    const hay = searchText(m);
+    const tight = flat(`${m.name} ${(m.article || []).join(" ")}`);
+    return String(query || "").toLowerCase().split(/\s+/).filter(Boolean).every((t) => hay.includes(t) || (flat(t).length > 2 && tight.includes(flat(t))));
+  }
+
   function vendors(models = OFFERED) {
     return [...new Set(models.map((m) => m.vendor))].sort((a, b) => a.localeCompare(b, "de"));
   }
@@ -324,7 +357,7 @@
     const raw = body.library_model;
     if (raw === null || (typeof raw === "string" && raw.trim() === "")) return { value: null };
     const id = String(raw).trim();
-    if (!ID_PATTERN.test(id) || !BY_ID.has(id)) return { error: "Unbekanntes Bibliotheksmodell." };
+    if (!ID_PATTERN.test(id) || !findModel(id)) return { error: "Unbekanntes Bibliotheksmodell." };
     return { value: id };
   }
 
@@ -374,6 +407,10 @@
     }
     return slots;
   }
+  // Katalogmodell auf einem Fachboden: Maße kennt nur das Gerät, das Raster richtet sich danach. Vorgabe wie in racks-3d-layout.js deskBox.
+  function deskFace(m, device) {
+    return m && m.catalog && device && device.shelf_id ? { widthMm: device.width_mm || 200, heightMm: device.height_mm || 40 } : null;
+  }
   function modelSlots(m, device, asBuilt) {
     const panel = panelFor(m, device, asBuilt);
     if (panel) {
@@ -381,13 +418,19 @@
       if (!slotCache.has(key)) slotCache.set(key, panelSlots(panel));
       return slotCache.get(key);
     }
-    if (slotCache.has(m.id)) return slotCache.get(m.id);
-    const dims = faceDims(m.height_u, m.width);
+    const desk = deskFace(m, device);
+    const key = desk ? `${m.id}:${desk.widthMm}x${desk.heightMm}` : m.id;
+    if (slotCache.has(key)) return slotCache.get(key);
+    const dims = desk || faceDims(m.height_u, m.width);
+    const groups = desk ? F.grid(m.ports, { category: m.category, w: desk.widthMm, h: desk.heightMm, shapes: SHAPE_MM, desk: true }).groups : m.ports;
     const slots = { rj45: [], sfp: [], power: [], extra: [] };
-    m.ports.forEach((g, gi) => {
-      for (const c of cellsOf(g, dims)) slots[g.kind].push({ ...c, face: g.face, shape: g.shape, group: gi, groupLabel: g.label });
+    groups.forEach((g, gi) => {
+      cellsOf(g, dims).forEach((c, i) => slots[g.kind].push({
+        ...c, face: g.face, shape: g.shape, group: gi, groupLabel: g.label,
+        ...(g.names ? { name: g.names[i], short: g.marks[i], extraKind: g.extraKind } : {}),
+      }));
     });
-    slotCache.set(m.id, slots);
+    slotCache.set(key, slots);
     return slots;
   }
 
@@ -474,7 +517,7 @@
       if (KINDS.every((k) => byKind[k].length <= ms[k].length)) {
         slots = ms;
         panel = panelFor(m, device, asBuilt);
-        dims = panel ? { widthMm: panel.front.w, heightMm: panel.front.h } : faceDims(m.height_u, m.width);
+        dims = panel ? { widthMm: panel.front.w, heightMm: panel.front.h } : deskFace(m, device) || faceDims(m.height_u, m.width);
       }
     }
     if (!slots) {
@@ -489,12 +532,12 @@
     }
 
     // Ohne Herstellerzeichnung: eigene Front nach der Art des Geräts, die Ports auf ihren Plätzen darauf.
-    const generic = !asBuilt && !panel && !(device && device.shelf_id);
+    const generic = !asBuilt && !panel && (!(device && device.shelf_id) || (source === "library" && !!deskFace(m, device)));
     if (panel) tone = m.tone || "dark";
     else if (generic) {
       // Nur so viele Buchsen, wie das Gerät hat: ein 12er-Feld mit sechs belegten Plätzen zeigt sechs.
       const used = Object.fromEntries(KINDS.map((k) => [k, slots[k].slice(0, byKind[k].length)]));
-      const own = ownFront(device, source === "library" ? m : null, used, dims);
+      const own = ownFront(device, source === "library" ? m : null, used, dims, source === "library" && !!deskFace(m, device));
       if (own) ({ panel, slots, tone, look } = own);
     }
 
@@ -523,13 +566,13 @@
 
   // Eigene Fronten je Aussehen, Größe und Belegung: die Ansicht fragt bei jedem Zeichnen, gebaut wird einmal.
   const ownFronts = new Map();
-  function ownFront(device, m, slots, dims) {
+  function ownFront(device, m, slots, dims, desk) {
     const pdu = !m && device.type === "other" && !slots.rj45.length && !slots.sfp.length && slots.power.length > 0;
     const look = pdu ? "pdu" : F.lookFor(m, device.type);
     if (!look) return null;
     const heightU = Math.max(1, Math.round(dims.heightMm / U_MM));
-    const key = [m ? m.id : "", look, heightU, dims.widthMm, ...KINDS.map((k) => slots[k].length)].join("|");
-    if (!ownFronts.has(key)) ownFronts.set(key, { ...F.build({ look, heightU, widthMm: dims.widthMm, slots }), look, tone: ["pdu", "blank"].includes(look) ? "light" : "dark" });
+    const key = [m ? m.id : "", look, desk ? `${dims.heightMm} mm` : heightU, dims.widthMm, ...KINDS.map((k) => slots[k].length)].join("|");
+    if (!ownFronts.has(key)) ownFronts.set(key, { ...F.build({ look, heightU, widthMm: dims.widthMm, slots, deskHeightMm: desk ? dims.heightMm : null }), look, tone: ["pdu", "blank"].includes(look) ? "light" : "dark" });
     return ownFronts.get(key);
   }
 
@@ -552,9 +595,10 @@
   // ein Buchstabe für LAN/USB/SFP/Power mit Nummer („L1“, „U2“, „S9“, „P1“) oder ein gängiges Wort („WAN“, „DSL“, „USB“).
   // Alles andere („RS23“, „F1“, „RJ11“, „NETZ“, „CRIT“ …) bleibt leer: das Kästchen zeigt dann nur die Buchse, der volle Name
   // steht im Tooltip und in der Kabelliste (Befund 2026-12-20; Datenprüfung in racks-chip-labels.test.js).
-  const CHIP_WORDS = new Set(["USB", "DC", "AC", "WAN", "DSL", "LAN", "HDMI", "SFP", "LTE", "TAE", "ISDN", "SAT"]);
+  const CHIP_WORDS = new Set(["USB", "DC", "AC", "WAN", "DSL", "LAN", "HDMI", "SFP", "LTE", "TAE", "ISDN", "SAT", "MGMT", "DMZ", "HA", "ILO", "IDRAC", "IPMI", "BMC"]);
   // Reine Portnummern („1“ … „52“, Switches und Patchfelder) gehören dazu: ohne sie zeigt ein Switch nur Buchsen ohne Nummer.
-  const CHIP_PATTERN = /^(?:[ALUSP]\d{1,2}|\d{1,3})$/;
+  // „X0“, „A“ und „WAN1“ stehen so auf Firewalls (Modellkatalog).
+  const CHIP_PATTERN = /^(?:[ALUSPX]\d{1,2}|[A-Z]|(?:WAN|ETH|DMZ|HA)\d{1,2}|\d{1,3})$/;
   function chipLabel(short) {
     const s = String(short || "").trim();
     const up = s.toUpperCase();
@@ -572,7 +616,7 @@
   const api = {
     chipLabel, CHIP_WORDS, groupNote,
     MODELS, OFFERED, CATEGORIES, SHAPE_MM, VENDOR, ID_PATTERN, RACK_WIDTH_MM, HALF_WIDTH_MM, U_MM, KINDS, CORE_KINDS, EXTRA_BASE, LAGE_TEXT,
-    findModel, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, vendors, categoriesUsed,
+    findModel, addModels, categoryLabel, modelCounts, toTemplateFields, sizeText, searchText, searchModels, catalogMatches, vendors, categoriesUsed,
     modelIdFrom, faceDims, portPositions, builtPositions, portsOnRackFace, portRackFace,
     lageText, lageSchematic, canStandOnShelf, canMountInRack, isShelfModel, panelFor, extraPorts, coreNames,
   };

@@ -2816,3 +2816,33 @@ Migration `202612251930_schrank_kabelnummern_planung.sql` (additiv): `connection
 - **Export**: „Räume und Schränke.pdf“ und Kabelliste.csv im Gesamtexport, Raum, Nummer und „geplant“ im Schrank-PDF.
 - **Hochkant auf dem Tablet** (`rackSideTight`): neben mehreren Schränken beginnt die Kabelübersicht eingeklappt, mit eigener Vorliebe im Browser.
 - Tests: `rack-plan-db.test.js`, `racks-plan.test.js`, `lib/cabling-labels.test.js`, dazu Ergänzungen in `racks-patch`, `racks-stage`, `racks-bulk`.
+
+## Schrank: Modellkatalog (2026-12-25)
+
+Rund 3500 Schrankgeräte von gut 90 Herstellern zusätzlich zu den eingebauten Modellen. Quelle ist die Gerätesammlung der NetBox-Gemeinschaft
+(`github.com/netbox-community/devicetype-library`, CC0 1.0). Übernommen sind nur Angaben, keine Bilder (deren Rechte sind ungeklärt).
+
+- **Datei**: `lib/racks-catalog.json` (rund 490 KB, eine Zeile je Modell, Kopf mit Quelle, Lizenz und Stand der Sammlung), erzeugt von
+  `scripts/build-racks-catalog.js`, nie von Hand ändern. Zeile und Zeichen erklärt `lib/rack-catalog.js`. Kennung `nb-<slug der Sammlung>`.
+- **Umwandler**: Tabelle `VENDORS` ordnet je Hersteller die Modellnamen einer Art zu; was keine Regel trifft, fällt weg. Namen der Anschlüsse
+  werden gekürzt wie am Gerät („GigabitEthernet1/0/7“ → 7, „wan1“ → „WAN 1“), die Verwaltung steht hinter den übrigen, SFP bis OSFP
+  zählen als SFP. `WRONG` nennt Einträge, deren Angaben dem Gerät widersprechen. Weggelassen sind auch Leisten und USV mit fremden Steckern,
+  senkrechte Leisten, leere Gehäuse und Modelle, die es schon mit echter Zeichnung gibt (`racks-vendors.js`).
+- **Server**: `lib/rack-catalog.js` lädt die Datei beim ersten Gebrauch (rund 10 ms, 5 MB Speicher). `find(id)` baut ein Modell in der Gestalt der
+  Bibliothek, `rackLibrary.findModel` fragt dort nach – Prüfung, Einbau, Tausch, Verlauf und PDF brauchen deshalb keinen Sonderfall.
+  `GET /api/rack-models?q=&art=&hersteller=&limit=` sucht (`rack-catalog-routes.js`); ohne Angaben kommen Umfang, Hersteller und Arten.
+- **Browser**: kennt nur, was in einer Antwort vorkam. Die Middleware `withModels` legt jeder Antwort der Pfade in `WITH_MODELS` die benutzten
+  Modelle als `rack_models` bei (eine Liste trägt sie am ersten Eintrag), `api()` in `public/app.js` meldet sie bei `dokuRackLibrary.addModels`
+  an. Neue Route mit Geräten: Pfad in `WITH_MODELS` ergänzen; steht das Modell unter einem neuen Schlüssel, auch `KEYS` in `lib/rack-catalog.js`.
+- **Zeichnung**: `racks-fronts.js` `grid` verteilt die Buchsen nach Zahl und Reihenfolge, `build` holt das Netzwerk nach vorn wie bei allen Geräten.
+  Auf dem Fachboden richtet sich das Raster nach Breite und Höhe am Gerät.
+- **Oberfläche**: `public/racks-catalog-ui.js`: `createRackCatalogSearch` (fragt nach einer Pause, verwirft überholte Antworten),
+  `rackCatalogNoteHtml` (Zeile unter den Treffern), `rackCatalogPickHtml`/`wireRackCatalogPick` (Suche unter einer Auswahlliste).
+- **Erneuern** (von Hand, etwa einmal im Jahr oder wenn ein Gerät fehlt): Sammlung in einen eigenen leeren Ordner holen
+  (`git clone --depth 1 --filter=blob:none --sparse <adresse> && git sparse-checkout set device-types`), `js-yaml` in einem zweiten Ordner
+  außerhalb des Repos installieren (`npm install --ignore-scripts js-yaml@4`), dann
+  `NODE_PATH=<ordner>/node_modules node scripts/build-racks-catalog.js <sammlung> --bericht <datei>`. Der Bericht nennt Zahlen je Hersteller und Art
+  und jeden weggelassenen Eintrag mit Grund. Kennungen bleiben gültig: Was die Sammlung nicht mehr führt, behält seine Zeile mit dem
+  Zeichen `x` und wird nur nicht mehr angeboten. Neuer Hersteller: Zeile in `VENDORS`. `--check` vergleicht nur.
+- Tests: `racks-catalog-build.test.js` (Regeln an kleinen Beispielen), `racks-catalog.test.js` (jede Zeile der Datei: Kennung, Namen, keine Überlappung;
+  Stichprobe bekannter Geräte, Suche, Route, Browser-Attrappe), `racks-catalog-db.test.js` (einbauen, zuordnen, tauschen, Vorlage, Papierkorb).

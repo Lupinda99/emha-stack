@@ -48,11 +48,12 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       <div class="field">
         <label for="qa-search">Vorlage, Inventargerät oder neuer Name</label>
         <input id="qa-search" type="search" autocomplete="off" placeholder="z.B. Switch" aria-describedby="qa-search-hint" aria-controls="qa-results">
-        <span class="hint" id="qa-search-hint">Sucht in den Inventargeräten dieses Kunden, die noch in keinem Schrank stecken, in den Gerätevorlagen und in der Modellbibliothek. Enter nimmt den ersten Treffer.</span>
+        <span class="hint" id="qa-search-hint">Sucht in den Inventargeräten dieses Kunden, die noch in keinem Schrank stecken, in den Gerätevorlagen, in der Modellbibliothek und im Modellkatalog. Enter nimmt den ersten Treffer.</span>
       </div>
       ${loadError ? `<p class="field-error">Vorlagen und Inventar konnten nicht geladen werden: ${escapeHtml(loadError)} Ein neues Gerät lässt sich trotzdem anlegen.</p>` : ""}
       ${rackLibraryFilterHtml("qa-f", { withOwn: true })}
       <div id="qa-results" class="list rack-qa-results" aria-label="Treffer"></div>
+      <p class="hint" id="qa-more" role="status" aria-live="polite"></p>
       <fieldset id="qa-choice" class="fieldset-plain" hidden>
         <legend id="qa-choice-legend">Auswahl</legend>
         <div class="form-grid">
@@ -70,6 +71,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
               .map((same) => [same ? `Wie das alte: ${TYPE_LABELS[swap.device.type] || swap.device.type}` : "Weitere", L.OFFERED.filter((m) => (m.type === swap.device.type) === same)])
               .filter(([, list]) => list.length)
               .map(([label, list]) => `<optgroup label="${escapeHtml(label)}">${list.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>`).join("")}</select>
+            ${rackCatalogPickHtml("qa")}
           </div>
           ${[["rj45", "Ports (RJ45)", 512, "port_count"], ["sfp", "SFP-Ports", 64, "sfp_port_count"], ["power", "Stromanschlüsse", 96, "power_port_count"]]
             .map(([k, label, max, field]) => `<div class="field qa-swap-ports" hidden><label for="qa-n-${k}">${label}</label><input id="qa-n-${k}" type="number" min="0" max="${max}" step="1" data-count="${field}" value="${swap.device[field] || 0}"></div>`).join("")}
@@ -135,14 +137,23 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   const preview = document.getElementById("qa-preview");
   const windowEl = document.getElementById("qa-window");
   const submit = document.getElementById("qa-submit");
+  const more = document.getElementById("qa-more");
   let hits = [];
+  // Modellkatalog: seine Treffer kommen beim Tippen nach und stehen hinter allem Eigenen (racks-catalog-ui.js).
+  const catalog = createRackCatalogSearch(renderHits);
+  let searching = false;
+  let enterWaits = false;
 
   function renderHits() {
+    if (!results.isConnected) return;
     const q = search.value.trim();
     const filter = rackLibraryFilterValue("qa-f");
-    hits = Q.candidates(sources, q, 60, filter);
+    const found = catalog.ask({ q, ...filter });
+    searching = found.state === "loading";
+    const focused = results.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+    hits = Q.candidates({ ...sources, catalog: found.models }, q, 60, filter);
     // Verdeckt der Filter, was gesucht wird (ein NAS steht nicht unter „Server“), steht das da – ein Klick sucht überall.
-    const hidden = q && !hits.length && (filter.category || filter.vendor) ? Q.candidates(sources, q, 60).length : 0;
+    const hidden = q && !hits.length && !searching && (filter.category || filter.vendor) ? Q.candidates(sources, q, 60).length + found.elsewhere : 0;
     // Ein eigener Name ist immer möglich — als letzter Treffer, damit Enter zuerst Vorhandenes nimmt.
     if (q && !hits.some((h) => h.name.toLowerCase() === q.toLowerCase())) hits.push(Q.manualCandidate(q));
     const wider = hidden ? `<button type="button" class="list-row rack-qa-hit" data-wider>
@@ -152,13 +163,27 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     results.innerHTML = hits.length
       ? wider + hits
           .map(
-            (h, i) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.key === h.key ? " is-selected" : ""}" data-hit="${i}" aria-pressed="${chosen && chosen.key === h.key ? "true" : "false"}">
+            (h, i) => `<button type="button" class="list-row rack-qa-hit${chosen && chosen.key === h.key ? " is-selected" : ""}" data-hit="${i}" data-key="${escapeHtml(h.key)}" aria-pressed="${chosen && chosen.key === h.key ? "true" : "false"}">
               <span class="name">${escapeHtml(h.name)}</span>
               <span class="meta">${escapeHtml(h.sub)}</span>
             </button>`
           )
           .join("")
-      : `<p class="muted">Nichts gefunden — Filter lockern oder einen Namen für ein neues Gerät tippen.</p>`;
+      : searching ? "" : `<p class="muted">Nichts gefunden — Filter lockern oder einen Namen für ein neues Gerät tippen.</p>`;
+    more.innerHTML = rackCatalogNoteHtml(found, filter);
+    // Die Katalogtreffer zeichnen die Liste neu: wer schon mit den Pfeiltasten darin war, bleibt auf seinem Treffer.
+    const again = focused && [...results.querySelectorAll("[data-key]")].find((el) => el.dataset.key === focused);
+    if (again) again.focus();
+    if (enterWaits && !searching) {
+      enterWaits = false;
+      if (found.state === "done") takeFirst();
+    }
+  }
+
+  function takeFirst() {
+    if (!hits[0]) return;
+    choose(hits[0]);
+    nameInput.focus();
   }
 
   // Beim Tausch ohne Bibliotheksmodell (Inventar, freier Name): so viele Anschlüsse wie am alten Gerät, änderbar.
@@ -189,8 +214,11 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
       return updatePreview();
     }
     document.getElementById("qa-choice-legend").textContent = `Auswahl: ${hit.sub}`;
-    // Ein Ersatzgerät heißt meist wie das alte; ein Gerät aus dem Inventar bringt seinen Namen mit.
-    nameInput.value = swap && (hit.kind === "library" || hit.kind === "template") ? swap.device.name : hit.name;
+    // Ein Ersatzgerät heißt meist wie das alte; ein Gerät aus dem Inventar bringt seinen Namen mit. Heißt das alte nur wie sein Modell,
+    // gilt der Name des neuen.
+    const oldModel = swap ? L.findModel(swap.device.library_model) : null;
+    const keepName = swap && (hit.kind === "library" || hit.kind === "template") && !(oldModel && oldModel.name === swap.device.name);
+    nameInput.value = keepName ? swap.device.name : hit.name;
     typeSelect.value = hit.type;
     heightInput.value = (ownPorts(hit) && swap.device.height_u) || hit.height_u || 1;
     if (ownPorts(hit)) {
@@ -203,7 +231,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     if (swap && window.dokuRackShelf.isDesk(swap.device)) {
       const old = window.dokuRackShelf.deskDims(swap.device);
       xInput.value = swap.device.shelf_x_mm ?? "";
-      if (!hit.dims) {
+      if (!hit.dims || hit.dims.guess) {
         wInput.value = Math.round(old.w) || "";
         hInput.value = Math.round(old.h) || "";
       }
@@ -279,7 +307,8 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     }
     if (c.place !== "rack") {
       const dp = Q.deskPreviewAt({ ...chosen, name: nameInput.value || chosen.name, width_mm: num(wInput), height_mm: num(hInput) }, { devices, rackHeight: rack.height_u, rackDepth: rack.depth_mm, side: c.side, shelf: c.shelf, positionU: c.positionU, x: c.x });
-      preview.textContent = `${dp.fits ? "✓" : "✕"} ${dp.message}`;
+      const guessed = chosen.dims && chosen.dims.guess && num(wInput) === chosen.dims.w && num(hInput) === chosen.dims.h;
+      preview.textContent = `${dp.fits ? "✓" : "✕"} ${dp.message}${guessed ? " Breite und Höhe sind geschätzt, der Katalog kennt sie nicht." : ""}`;
       preview.className = `rack-qa-preview st-text ${dp.fits ? "st-ok" : "st-crit"}`;
       submit.disabled = !dp.fits || !nameInput.value.trim();
       windowEl.innerHTML = "";
@@ -313,15 +342,18 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     const btn = ev.target.closest("[data-hit]");
     if (btn) choose(hits[Number(btn.dataset.hit)]);
   });
-  search.addEventListener("input", renderHits);
+  search.addEventListener("input", () => {
+    enterWaits = false;
+    renderHits();
+  });
+  more.addEventListener("click", (ev) => ev.target.closest("[data-catalog-retry]") && catalog.retry());
   ["qa-f-cat", "qa-f-vendor"].forEach((id) => document.getElementById(id).addEventListener("change", renderHits));
   search.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
       ev.preventDefault();
-      if (hits[0]) {
-        choose(hits[0]);
-        nameInput.focus();
-      }
+      // Nichts Eigenes gefunden und der Katalog sucht noch: seine Antwort abwarten, sonst nähme Enter den nackten Namen.
+      if (searching && (!hits[0] || hits[0].kind === "manual")) enterWaits = true;
+      else takeFirst();
     } else if (ev.key === "ArrowDown") {
       const first = results.querySelector("[data-hit]");
       if (first) {
@@ -346,6 +378,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
     updatePreview();
   }));
   wireRackPlanDeviceFields("qa");
+  if (swap) wireRackCatalogPick("qa", document.getElementById("qa-model"));
   document.getElementById("qa-cancel").addEventListener("click", closeDialog);
   document.getElementById("qa-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -382,4 +415,8 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone, shelfI
   renderHits();
   updatePreview();
   search.focus();
+  loadRackCatalogInfo().then((info) => {
+    rackCatalogFillFilter("qa-f", info);
+    renderHits();
+  }, () => {});
 }

@@ -7,6 +7,8 @@
 //   build({ look, heightU, widthMm, slots })  Platte und Portplätze eines Geräts ohne Herstellerzeichnung
 //   portsInFront(m, panel)                    Platte eines Herstellermodells, dessen Netzwerkanschlüsse hinten sitzen: dieselbe
 //                                             Zeichnung mit den Anschlüssen auf der Vorderseite
+//   grid(groups, { category, w, h, … })       Raster für Modelle, von denen nur Zahl und Namen der Anschlüsse bekannt sind (Modellkatalog,
+//                                             lib/rack-catalog.js): Reihen, Abstand und Seite je Gruppe
 //
 // Zweck ist die Verwaltung, nicht das Foto: Wo steckt was, und welche Nummer hat der Anschluss. Deshalb steht die Nummer groß in
 // der Buchse, und niemand muss für den Netzwerkstecker einer Firewall auf die Rückseite wechseln. Strom bleibt hinten.
@@ -35,6 +37,67 @@
     return m ? LOOK_OF_CATEGORY[m.category] || null : LOOK_OF_TYPE[type] || "other";
   }
 
+  // --- Raster nach Zahl der Anschlüsse ---------------------------------------------------------------------------------------
+
+  const GROUP_GAP = 9; // Luft zwischen zwei Gruppen
+  const PDU_SWITCH = 46; // rechts sitzt der Schalter der Leiste
+  // Kleinster Platz einer Sonderbuchse: USB und Konsole sind flach, sollen sich aber treffen lassen, ohne den Nachbarn zu erwischen.
+  const EXTRA_CELL = { w: 15, h: 16 };
+  const ROWS_FROM = 12; // mehr gleiche Buchsen stehen in zwei Reihen
+  const PER_ROW = 24; // Patchfeld: so viele nebeneinander
+  const INLET = ["c14", "c20", "dc"];
+
+  // Auf welcher Seite sitzen die Buchsen am gebauten Gerät? Server, NAS und USV haben alles hinten, eine Leiste alles auf der Einbauseite,
+  // sonst Netzwerk vorn und Strom hinten. Die Schrankansicht holt das Netzwerk danach nach vorn (build).
+  function builtFace(g, category) {
+    if (category === "pdu") return "front";
+    if (["server", "nas", "usv"].includes(category)) return "rear";
+    return g.kind === "power" ? "rear" : "front";
+  }
+
+  // groups: [{ kind, shape, count, … }] in der Reihenfolge der Nummern. w/h: Fläche in mm, shapes: Buchsenmaße (racks-library.js SHAPE_MM),
+  // desk: Tischgerät ohne Winkel. So wenige Reihen wie nötig; reicht die Breite auch dann nicht, rücken die Buchsen zusammen.
+  // Rückgabe { groups (mit face, rows, x0, yc, px, py, order), scale } – scale < 1: so weit mussten sie zusammenrücken.
+  function grid(groups, { category, w, h, shapes, desk = false }) {
+    const margin = desk ? 6 : EDGE;
+    const inside = h - (desk ? 6 : 8);
+    const out = groups.map((g) => ({ ...g, face: builtFace(g, category), yc: 0.5, order: category === "patchpanel" || g.kind === "power" ? "row" : "column" }));
+    let scale = 1;
+    for (const face of ["front", "rear"]) {
+      const list = out.filter((g) => g.face === face);
+      if (!list.length) continue;
+      const avail = w - margin - (category === "pdu" && !desk ? PDU_SWITCH : margin);
+      const cells = list.map((g) => {
+        const [sw, sh] = shapes[g.shape] || shapes.rj45;
+        const [cw, ch] = g.kind === "extra" ? [Math.max(sw + 2, EXTRA_CELL.w), Math.max(sh + 3, EXTRA_CELL.h)] : [sw + 1.8, sh + 3];
+        return { cw, ch, most: Math.max(1, Math.floor((inside + 3) / ch)) };
+      });
+      const most = Math.max(...cells.map((c) => c.most));
+      const crowded = Math.max(0, ...list.filter((g) => DATA.includes(g.kind)).map((g) => g.count));
+      let rows = category === "patchpanel" ? Math.ceil(crowded / PER_ROW) : crowded > ROWS_FROM ? 2 : 1;
+      const colsOf = (g, i) => Math.ceil(g.count / Math.min(rows, cells[i].most, g.count));
+      const width = () => list.reduce((sum, g, i) => sum + colsOf(g, i) * cells[i].cw, 0);
+      const room = avail - GROUP_GAP * (list.length - 1);
+      while (width() > room && rows < most) rows++;
+      const k = Math.min(1, room / width());
+      scale = Math.min(scale, k);
+      let x = margin;
+      list.forEach((g, i) => {
+        const cols = colsOf(g, i);
+        const step = cells[i].cw * k;
+        // Netzteile hinten rechts, wie bei den allgemeinen Geräten.
+        if (face === "rear" && INLET.includes(g.shape) && i === list.length - 1) x = Math.max(x, w - margin - cols * step);
+        // Vier SFP neben 48 Buchsen: zwei Reihen brauchen nicht mehr Breite als drei und sehen aus wie am Gerät.
+        g.rows = Math.ceil(g.count / cols);
+        g.x0 = r4(x / w);
+        g.px = r4(step / w);
+        if (g.rows > 1) g.py = r4(cells[i].ch / h);
+        x += cols * step + GROUP_GAP;
+      });
+    }
+    return { groups: out, scale };
+  }
+
   // --- Bausteine ---------------------------------------------------------------------------------------------------------
 
   // Grundplatte: Blech über die ganze Breite, Winkel mit Schrauben, darunter die Kante zum Gehäuse.
@@ -43,6 +106,11 @@
     for (const x of [EAR, w - EAR]) items.push({ t: "ln", x: r2(x - 0.3), y: 1, w: 0.6, h: r2(h - 2) });
     for (const x of [EAR / 2, w - EAR / 2]) for (const y of [8, h - 8]) items.push({ t: "scr", x: r2(x), y: r2(y), r: 3 });
     return items;
+  }
+
+  // Gehäuse eines Tischgeräts: keine Winkel, keine Schrauben; über den Buchsen eines hohen Geräts (NAS, Tower-USV) Luftschlitze.
+  function housing(w, h) {
+    return [{ t: "body", x: 0.3, y: 0.3, w: r2(w - 0.6), h: r2(h - 0.6), r: 2.5, own: 1 }, ...(h > 80 ? slits(8, w - 6, 8, h * 0.3) : [])];
   }
 
   function socket(s, x, y, w, h) {
@@ -86,8 +154,8 @@
   }
 
   // --- Aussehen je Art -----------------------------------------------------------------------------------------------------
-  // Jede Funktion bekommt { w, h, u, data, items } und legt ihre Teile in items; Rückgabe: Plätze der Datenanschlüsse, wenn die
-  // Art sie selbst setzt (sonst bleiben sie, wo das Raster sie hat).
+  // Jede Funktion bekommt { w, h, u, data, inFront, items } und legt ihre Teile in items; Rückgabe: Plätze der Datenanschlüsse, wenn die
+  // Art sie selbst setzt (sonst bleiben sie, wo das Raster sie hat). inFront: alles, was vorn steht, auch Konsole und USB.
   const LOOKS = {
     server({ w, h, u, data, items }) {
       const row = portRow(data, w, h);
@@ -115,8 +183,8 @@
       if (u > 1) return void items.push({ t: "brush", x: EDGE, y: r2(h * 0.24), w: r2(w - 2 * EDGE), h: r2(h * 0.52) });
       for (let i = 0; i < 5; i++) items.push({ t: "ring", x: r2(52 + i * 88), y: 8, w: 27, h: r2(h - 16) });
     },
-    appliance({ w, h, data, items }) {
-      const right = Math.max(EDGE, ...data.map((s) => s.x * w + 14));
+    appliance({ w, h, inFront, items }) {
+      const right = Math.max(EDGE, ...inFront.map((s) => s.x * w + 14));
       items.push(...slits(Math.max(right + 24, w * 0.7), w - EAR - 10, 11, h - 11));
     },
     other(o) {
@@ -134,15 +202,17 @@
 
   // Platte eines Geräts ohne Herstellerzeichnung. slots: Plätze je Art aus der Bibliothek (Anteile der Fläche, face front/rear).
   // Rückgabe { panel: { front, rear }, slots } — slots mit den endgültigen Plätzen, in unveränderter Reihenfolge.
-  function build({ look, heightU, widthMm, slots }) {
+  // deskHeightMm: Tischgerät auf einem Fachboden, so hoch wie eingetragen und ohne Winkel.
+  function build({ look, heightU, widthMm, slots, deskHeightMm = null }) {
     const w = widthMm;
     const u = Math.max(1, heightU || 1);
-    const h = r2(u * U_MM);
+    const h = r2(deskHeightMm || u * U_MM);
     const all = Object.entries(slots).flatMap(([key, list]) => list.map((s) => ({ ...s, kind: DATA.includes(key) || key === "power" ? key : s.extraKind || "extra", slot: s })));
     const data = all.filter((s) => DATA.includes(s.kind));
-    const front = plate(w, h);
-    const rear = plate(w, h);
-    const own = LOOKS[look] ? LOOKS[look]({ w, h, u, data, items: front }) : undefined;
+    const inFront = all.filter((s) => DATA.includes(s.kind) || s.face === "front");
+    const front = deskHeightMm ? housing(w, h) : plate(w, h);
+    const rear = deskHeightMm ? housing(w, h) : plate(w, h);
+    const own = LOOKS[look] && !deskHeightMm ? LOOKS[look]({ w, h, u, data, inFront, items: front }) : undefined;
     const spotOf = new Map((own || []).map((p) => [p.s, p]));
     const moved = new Map();
     for (const s of all) {
@@ -232,7 +302,7 @@
     return cache.get(panel);
   }
 
-  const api = { lookFor, build, portsInFront, LOOK_OF_CATEGORY, LOOK_OF_TYPE };
+  const api = { lookFor, build, grid, portsInFront, LOOK_OF_CATEGORY, LOOK_OF_TYPE };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackFronts = api;
 })(typeof window !== "undefined" ? window : globalThis);

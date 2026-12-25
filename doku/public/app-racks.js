@@ -932,6 +932,8 @@ async function openEditDeviceDialog(device, rack) {
       );
       if (!ok) return;
     }
+    // Wird ein Gerät zur USV, fallen seine Netzwerkports weg. War es schon eine, bleibt ihr Netzwerkanschluss: die Felder sind nur ausgeblendet.
+    const portless = PORTLESS_TYPES.includes(fd.get("type")) && fd.get("type") !== device.type;
     try {
       await api(`/api/devices/${device.id}`, {
         method: "PATCH",
@@ -940,8 +942,8 @@ async function openEditDeviceDialog(device, rack) {
           type: fd.get("type"),
           height_u: fd.get("height_u"),
           position_u: fd.get("position_u"),
-          port_count: PORTLESS_TYPES.includes(fd.get("type")) ? 0 : fd.get("port_count"),
-          sfp_port_count: PORTLESS_TYPES.includes(fd.get("type")) ? 0 : fd.get("sfp_port_count"),
+          port_count: portless ? 0 : fd.get("port_count"),
+          sfp_port_count: portless ? 0 : fd.get("sfp_port_count"),
           poe: fd.get("poe") === "on",
           know_url: fd.get("know_url"),
           power_source: fd.get("power_source"),
@@ -1311,6 +1313,7 @@ function openAddDeviceDialog(rack, devices, templates) {
         <optgroup label="Bibliothek (generische Modelle)">${window.dokuRackLibrary.OFFERED.filter((m) => !templates.some((t) => t.library_model === m.id))
           .map((m) => `<option value="lib:${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>
       </select>
+      ${rackCatalogPickHtml("d")}
       <label for="d-name">Name</label>
       <input id="d-name" name="name" type="text" required autofocus placeholder="z.B. Switch Rack 1">
       <label for="d-type">Typ</label>
@@ -1376,6 +1379,7 @@ function openAddDeviceDialog(rack, devices, templates) {
 
   // Gewähltes Bibliotheksmodell (aus einer Vorlage mit Modell oder direkt aus der Bibliothek): wird
   // mit dem Gerät gespeichert und bestimmt die Lage der Ports in der Ansicht.
+  wireRackCatalogPick("d", document.getElementById("d-template"), "lib:");
   let libraryModel = "";
   document.getElementById("d-template").addEventListener("change", (ev) => {
     const LIB = window.dokuRackLibrary;
@@ -1404,7 +1408,8 @@ function openAddDeviceDialog(rack, devices, templates) {
   document.getElementById("device-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
-    const portless = PORTLESS_TYPES.includes(typeSelect.value);
+    // Eine USV aus der Bibliothek bringt ihren Netzwerkanschluss mit, auch wenn die Felder dafür ausgeblendet sind.
+    const portless = PORTLESS_TYPES.includes(typeSelect.value) && !libraryModel;
     try {
       await api(`/api/racks/${rack.id}/devices`, {
         method: "POST",

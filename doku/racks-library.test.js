@@ -371,7 +371,7 @@ test("Ladeprobe: racks-library-ui.js läuft in einer Browser-Attrappe und liefer
   });
   win.window = win;
   Object.assign(ctx, { window: win });
-  for (const f of ["public/racks-model.js", "public/racks-fronts.js", "public/racks-library.js", "public/racks-quickadd.js", "public/racks-library-ui.js"]) {
+  for (const f of ["public/racks-model.js", "public/racks-fronts.js", "public/racks-library.js", "public/racks-quickadd.js", "public/racks-library-ui.js", "public/racks-catalog-ui.js"]) {
     // Die Module hängen sich an window; bei dieser Attrappe ist root = window.
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace("typeof window !== \"undefined\" ? window : globalThis", "window"), ctx, { filename: f });
   }

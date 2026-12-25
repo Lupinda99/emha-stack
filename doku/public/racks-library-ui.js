@@ -19,7 +19,7 @@ function rackLibraryFilterHtml(p, { withOwn = false } = {}) {
     </div>
     <div class="field">
       <label for="${p}-vendor">Hersteller</label>
-      <select id="${p}-vendor">
+      <select id="${p}-vendor" data-search>
         <option value="">Alle Hersteller</option>
         ${L.vendors().map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("")}
         ${withOwn ? `<option value="${window.dokuRackQuickAdd.OWN_VENDOR}">Eigene (Vorlagen, Inventar)</option>` : ""}
@@ -41,7 +41,7 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   openDialog(
     `
     <h2>Vorlage aus der Bibliothek</h2>
-    <p class="muted">Generische Geräte und Herstellermodelle mit Maßen, Leistung und Lage der Anschlüsse. Suche auch nach Modell- oder Artikelnummer. Die Vorlage lässt sich beim Einbau anpassen.</p>
+    <p class="muted">Generische Geräte und Herstellermodelle mit Maßen, Leistung und Lage der Anschlüsse, dazu der Modellkatalog mit weiteren Geräten. Suche auch nach Modell- oder Artikelnummer. Die Vorlage lässt sich beim Einbau anpassen.</p>
     <div class="field">
       <label for="lib-search">Suche</label>
       <input id="lib-search" type="search" autocomplete="off" placeholder="z.B. Switch 48 PoE" aria-controls="lib-results">
@@ -49,6 +49,7 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
     ${rackLibraryFilterHtml("lib")}
     <p class="hint" id="lib-count" role="status" aria-live="polite"></p>
     <div id="lib-results" class="list rack-qa-results rack-lib-results" aria-label="Modelle"></div>
+    <p class="hint" id="lib-more" role="status" aria-live="polite"></p>
     <div id="lib-error" class="form-error field-error"></div>
     <div class="actions"><button type="button" class="btn btn-primary" id="lib-done">Fertig</button></div>
   `,
@@ -57,11 +58,18 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   const search = document.getElementById("lib-search");
   const results = document.getElementById("lib-results");
   const count = document.getElementById("lib-count");
-  let shown = [];
+  const more = document.getElementById("lib-more");
+  const catalog = createRackCatalogSearch(render);
 
   function render() {
-    shown = L.searchModels(search.value, rackLibraryFilterValue("lib"));
-    count.textContent = `${shown.length} von ${L.OFFERED.length} Modellen`;
+    if (!results.isConnected) return;
+    const filter = rackLibraryFilterValue("lib");
+    const own = L.searchModels(search.value, filter);
+    const found = catalog.ask({ q: search.value, ...filter });
+    const fromCatalog = found.models.filter((m) => L.catalogMatches(m, search.value, filter));
+    const shown = [...own, ...fromCatalog];
+    count.textContent = `${own.length} von ${L.OFFERED.length} Modellen${fromCatalog.length ? `, dazu ${fromCatalog.length} aus dem Katalog` : ""}`;
+    more.innerHTML = rackCatalogNoteHtml(found, filter);
     results.innerHTML = shown.length
       ? shown
           .map((m) => {
@@ -69,20 +77,20 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
             return `<div class="list-row">
               <div>
                 <div class="name">${escapeHtml(m.name)}</div>
-                <div class="meta">${escapeHtml([m.vendor, L.categoryLabel(m.category), L.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : ""].filter(Boolean).join(" · "))}</div>
+                <div class="meta">${escapeHtml([m.vendor, L.categoryLabel(m.category), L.sizeText(m), m.catalog ? m.article[0] : "", m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : ""].filter(Boolean).join(" · "))}</div>
                 ${rackLibraryModelNoteHtml(m)}
               </div>
               <div class="actions">${
                 have
                   ? `<span class="st-text st-ok">✓ Vorlage vorhanden</span>`
                   : meState.canWrite
-                  ? `<button type="button" class="btn btn-secondary btn-sm" data-lib-add="${m.id}" aria-label="${escapeHtml(`${m.name} als Vorlage anlegen`)}">Als Vorlage anlegen</button>`
+                  ? `<button type="button" class="btn btn-secondary btn-sm" data-lib-add="${escapeHtml(m.id)}" aria-label="${escapeHtml(`${m.name} als Vorlage anlegen`)}">Als Vorlage anlegen</button>`
                   : ""
               }</div>
             </div>`;
           })
           .join("")
-      : `<p class="muted">Kein Modell gefunden — Suche oder Filter lockern.</p>`;
+      : found.state === "loading" ? "" : `<p class="muted">Kein Modell gefunden — Suche oder Filter lockern.</p>`;
   }
 
   results.addEventListener("click", async (ev) => {
@@ -102,8 +110,13 @@ function openRackLibraryPicker(templates, { onChange } = {}) {
   });
   search.addEventListener("input", render);
   ["lib-cat", "lib-vendor"].forEach((id) => document.getElementById(id).addEventListener("change", render));
+  more.addEventListener("click", (ev) => ev.target.closest("[data-catalog-retry]") && catalog.retry());
   document.getElementById("lib-done").addEventListener("click", closeDialog);
   render();
+  loadRackCatalogInfo().then((info) => {
+    rackCatalogFillFilter("lib", info);
+    render();
+  }, () => {});
   search.focus();
 }
 
@@ -124,6 +137,7 @@ function wireRackLibraryModelField(p) {
   const sel = document.getElementById(`${p}-model`);
   const note = document.getElementById(`${p}-model-note`);
   if (!sel || !note) return;
+  wireRackCatalogPick(p, sel);
   sel.addEventListener("change", () => {
     note.innerHTML = rackLibraryModelNoteHtml(window.dokuRackLibrary.findModel(sel.value));
   });
@@ -147,7 +161,9 @@ function rackLibraryModelFieldHtml(p, device) {
       ${current && !known ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (nicht mehr in der Bibliothek)</option>` : ""}
       ${same.length ? `<optgroup label="Passend zum Typ">${same.map(opt).join("")}</optgroup>` : ""}
       ${other.length ? `<optgroup label="Weitere">${other.map(opt).join("")}</optgroup>` : ""}
+      ${known && known.catalog ? rackCatalogOptionHtml(known) : ""}
     </select>
+    ${rackCatalogPickHtml(p)}
     <span class="hint" id="${p}-model-hint">Bestimmt, wo die Ports an der Gerätefront und -rückseite sitzen. Höhe und Tiefe bleiben, wie sie oben stehen. Hat das Modell weniger Anschlüsse, fallen die überzähligen weg, sofern sie frei sind (kein Kabel, keine Dose); sonst bleibt das Modell, wie es war. Ports ohne Platz im Modell bekommen ein gleichmäßiges Raster.</span>
     <div id="${p}-model-note" role="status" aria-live="polite">${rackLibraryModelNoteHtml(known)}</div>`;
 }
