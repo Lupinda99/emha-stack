@@ -174,6 +174,9 @@ test("Nicht mehr geführte Modelle: nicht mehr angeboten, für eingebaute Gerät
 test("Server mit gesteckten Netzwerkkarten: der Hinweis sagt, dass Anschlüsse fehlen", () => {
   assert.match(C.search("PowerEdge R740", { category: "server" }).models.find((m) => m.name.endsWith("R740")).hinweis, /Netzwerkkarten sind .* Einschübe/);
   assert.doesNotMatch(C.search("PowerEdge R640").models[0].hinweis, /Einschübe/);
+  // PoE-Switch: die Angabe der Sammlung ist oft der Höchstwert.
+  assert.match(C.search("USW-Pro-24-PoE").models[0].hinweis, /Höchstwert samt PoE/);
+  assert.doesNotMatch(C.search("CRS326-24G-2S+RM").models[0].hinweis, /PoE/);
 });
 
 test("Mitliefern: jede Antwort trägt die Modelle, die darin vorkommen – einmal, auch verschachtelt und in Listen", () => {

@@ -19,6 +19,7 @@ const rackFronts = require("../public/racks-fronts");
 const FILE = path.join(__dirname, "racks-catalog.json");
 const SOURCE = "NetBox-Sammlung (CC0)";
 const HINT = "von Freiwilligen zusammengetragen, bitte am Gerät gegenprüfen";
+const POE_WATTS = "die Leistung kann der Höchstwert samt PoE sein"; // sonst wundert sich, wer die Stromsumme des Schranks liest
 const NO_NIC = "Netzwerkkarten sind bei diesem Gerät Einschübe und fehlen hier: Anzahl der Anschlüsse am Gerät ergänzen";
 
 // --- Zeile → Modell ---------------------------------------------------------------------------------------------------------
@@ -86,9 +87,10 @@ function modelOf(row) {
   const [id, vendor, name, article, category, heightU, rj45, sfp, , , signs = "", watts = null] = row;
   // „|iDRAC“ ohne etwas davor: nur die Fernwartung ist fest eingebaut.
   const bare = category === "server" && rj45.startsWith("|") && !sfp;
+  const poe = signs.includes("p");
   return {
-    id, vendor, category, name: `${vendor} ${name}`, type: TYPE_OF.get(category), height_u: heightU || 1, width: "full", depth_mm: null, power_w: watts, poe: signs.includes("p"),
-    ports: layoutOf(row).groups, note: "", mount: !heightU ? "desk" : signs.includes("t") ? "both" : "rack", lage: "schematisch", quelle: SOURCE, hinweis: bare ? NO_NIC : HINT,
+    id, vendor, category, name: `${vendor} ${name}`, type: TYPE_OF.get(category), height_u: heightU || 1, width: "full", depth_mm: null, power_w: watts, poe,
+    ports: layoutOf(row).groups, note: "", mount: !heightU ? "desk" : signs.includes("t") ? "both" : "rack", lage: "schematisch", quelle: SOURCE, hinweis: [bare ? NO_NIC : HINT, poe && watts >= 100 ? POE_WATTS : ""].filter(Boolean).join("; "),
     article: article ? [article] : [], panel: null, desk: null, catalog: true,
   };
 }
