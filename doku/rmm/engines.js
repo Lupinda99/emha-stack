@@ -340,6 +340,8 @@ module.exports = function register(app, deps) {
       expiringCredentials: (days) => expiringCredentialRows(days, null),
       // Garantieende der Geräte (Paket P17 fristen).
       expiringWarranties: (days) => require("../lib/warranty").expiringWarranties(pool, { days }),
+      // Prüfung der Schränke vor Ort (Migration 202612251800).
+      expiringRackChecks: (days) => require("../lib/rack-check-due").expiringRackChecks(pool, { days }),
     },
     notify: require("@emha/stack-core/stack-mail").notify,
     baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),

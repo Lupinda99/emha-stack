@@ -72,12 +72,14 @@ function germanDate(iso) {
 // im Papierkorb bereits weg. Die Zeilen werden hier auf das Nötigste reduziert.
 // Vierte Quelle (Paket P17 fristen): Garantieende der Geräte, optional — ohne die Abhängigkeit
 // bleibt der Digest, wie er war. Nur Gerätename und Datum, nie Seriennummer oder IP.
-async function collect({ expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, now = Date.now() }) {
-  const [assetItems, licenseRows, credentialRows, warrantyRows] = await Promise.all([
+async function collect({ expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, expiringRackChecks, now = Date.now() }) {
+  const [assetItems, licenseRows, credentialRows, warrantyRows, rackCheckRows] = await Promise.all([
     expiringAssets({ days: WINDOW_DAYS }),
     expiringLicenses(WINDOW_DAYS),
     expiringCredentials(WINDOW_DAYS),
     typeof expiringWarranties === "function" ? expiringWarranties(WINDOW_DAYS) : [],
+    // Fünfte Quelle (Schrankprüfung vor Ort, lib/rack-check-due.js), ebenfalls optional. Überfällige bleiben in der Liste, bis geprüft ist.
+    typeof expiringRackChecks === "function" ? expiringRackChecks(WINDOW_DAYS) : [],
   ]);
   const items = [];
   for (const a of assetItems || []) {
@@ -91,6 +93,9 @@ async function collect({ expiringAssets, expiringLicenses, expiringCredentials, 
   }
   for (const w of warrantyRows || []) {
     items.push({ customerId: w.customer_id, customer: w.customer_name, kind: "warranty", label: `Garantie „${w.name || "ohne Name"}“`, date: w.warranty_until });
+  }
+  for (const r of rackCheckRows || []) {
+    items.push({ customerId: r.customer_id, customer: r.customer_name, kind: "rackcheck", label: `Schrankprüfung „${r.name || "ohne Name"}“`, date: r.due });
   }
   return items
     .map((i) => ({ ...i, daysLeft: daysUntil(i.date, now) }))

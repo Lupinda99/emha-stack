@@ -110,6 +110,8 @@ module.exports = function register(app, deps) {
       // Garantieende der Geräte (Paket P17 fristen): Attention ab 30 Tagen vor Ablauf. Erst beim Request
       // ausgewertet (pool, TDZ).
       expiringWarranties: (days, customerId) => require("../lib/warranty").expiringWarranties(deps.pool, { days, customerId }),
+      // Prüfung der Schränke vor Ort (Migration 202612251800): Attention ab 30 Tagen vor Fälligkeit, überfällig bleibt stehen.
+      expiringRackChecks: (days, customerId) => require("../lib/rack-check-due").expiringRackChecks(deps.pool, { days, customerId }),
       // GET /api/internal/deadlines (Paket P17 fristen): dieselbe Zusammenstellung wie GET /api/ablauf,
       // nur aktive Kunden (Papierkorb und inaktive fallen weg, wie im Erinnerungstakt).
       collectAblauf: (opts) => assetsRoutes.collectAblaufItems(deps.pool, {

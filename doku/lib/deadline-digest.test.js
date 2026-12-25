@@ -172,3 +172,33 @@ test("Garantie jenseits von 30 Tagen fällt aus dem Digest", async () => {
   });
   assert.ok(!items.some((i) => i.kind === "warranty"));
 });
+
+// --- Schrankprüfung vor Ort (2026-12-25) -----------------------------------------------------
+
+test("Schrankprüfung erscheint im Digest mit Schrankname und Datum; überfällig bleibt in der Liste, jenseits von 30 Tagen nicht", async () => {
+  const calls = [];
+  const d = deps();
+  d.expiringRackChecks = async (days) => {
+    assert.equal(days, 30);
+    return [
+      { id: 4, name: "Verteiler EG", customer_id: 2, customer_name: "Bäckerei Muster", due: "2026-10-16" },
+      { id: 5, name: "Verteiler alt", customer_id: 2, customer_name: "Bäckerei Muster", due: "2026-03-01" },
+      { id: 6, name: "Verteiler fern", customer_id: 2, customer_name: "Bäckerei Muster", due: "2027-03-01" },
+    ];
+  };
+  const j = D.createDigestJob({
+    collectDeps: d,
+    notify: async (payload) => { calls.push(payload); return { ok: true, sent: 1, skipped: [] }; },
+    baseUrl: "https://doku.example", brandName: "Beispiel IT", log: { error: () => {} },
+  });
+  await j.runOnce({ now: MONDAY_0630 });
+  const text = calls[0].text;
+  assert.match(text, /Schrankprüfung „Verteiler EG“ — 16\.10\.2026 \(in 18 Tagen\)/);
+  assert.match(text, /Schrankprüfung „Verteiler alt“ — 01\.03\.2026 \(seit \d+ Tagen überfällig\)/, "keine Untergrenze wie bei der Garantie");
+  assert.ok(!text.includes("Verteiler fern"));
+});
+
+test("Ohne Quelle für Schrankprüfungen bleibt der Digest unverändert (Abhängigkeit ist optional)", async () => {
+  const items = await D.collect({ ...deps(), now: MONDAY_0630 });
+  assert.ok(!items.some((i) => i.kind === "rackcheck"));
+});

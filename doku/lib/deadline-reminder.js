@@ -10,6 +10,8 @@
 //   'warranty'         Garantieende eines Geräts (general_devices.warranty_until, lib/warranty.js,
 //                      Paket P17 fristen) — Vorgabe 90/30 Tage statt 60/30/7: eine Garantie
 //                      verlängert man nicht in der Woche vor Ablauf, sondern früh und mit Angebot.
+//   'rackcheck'        nächste Prüfung eines Schranks vor Ort (racks.check_months, lib/rack-check-due.js) —
+//                      Vorgabe 30/7 Tage; überfällig bleibt sie stehen, bis geprüft ist.
 //   'asset:<type_id>'  alle Assets EINES Asset-Typs — ein SSL-Zertifikat braucht eine andere
 //                      Reaktionszeit als ein Wartungsvertrag, deshalb je Typ statt nur "asset".
 //                      Ein neu angelegter Typ ohne eigene Zeile läuft automatisch mit
@@ -38,8 +40,8 @@ const audience = require("./notify-audience");
 
 const DEFAULT_STAGES = [60, 30, 7];
 // Abweichende Vorgaben je Fristart (ohne Zeile in doku_reminder_settings bzw. nach „Zurücksetzen“).
-// Migration 064 legt für 'warranty' zusätzlich eine Zeile mit denselben Werten an.
-const DEFAULT_STAGES_BY_FRISTART = { warranty: [90, 30] };
+// Migration 064 legt für 'warranty' zusätzlich eine Zeile mit denselben Werten an, Migration 202612251800 für 'rackcheck'.
+const DEFAULT_STAGES_BY_FRISTART = { warranty: [90, 30], rackcheck: [30, 7] };
 const STAGE_MIN = 1;
 const STAGE_MAX = 365;
 const MAX_STAGES = 6;
@@ -156,6 +158,7 @@ function typeLabel(kind, typeName) {
   if (kind === "credential") return "Zugang";
   if (kind === "m365") return "Microsoft 365";
   if (kind === "warranty") return "Garantie";
+  if (kind === "rackcheck") return "Schrankprüfung";
   return typeName || "Asset";
 }
 
@@ -178,7 +181,7 @@ function buildReminderMail(events, { baseUrl, brandName } = {}) {
     lines.push("", c.name);
     for (const e of c.events.slice().sort((a, b) => a.item.daysLeft - b.item.daysLeft)) {
       const label = `${typeLabel(e.kind, e.item.typeName)} „${e.item.title}“${e.item.field ? `: ${e.item.field}` : ""}`;
-      lines.push(`- ${label} — Vorlauf ${e.stage} Tage, Ablauf ${germanDate(e.item.date)} (${whenWord(e.item.daysLeft)})`);
+      lines.push(`- ${label} — Vorlauf ${e.stage} Tage, ${e.kind === "rackcheck" ? "fällig" : "Ablauf"} ${germanDate(e.item.date)} (${whenWord(e.item.daysLeft)})`);
     }
     if (baseUrl) lines.push(`  Ansehen: ${baseUrl}/#/ablauf?kunde=${id}`);
   }

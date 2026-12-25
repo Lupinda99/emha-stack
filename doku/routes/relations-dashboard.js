@@ -151,7 +151,7 @@ module.exports = function register(app, deps) {
        FROM general_devices WHERE customer_id = $1 GROUP BY 1 ORDER BY n DESC, 1`,
         [customerId]
       ),
-      // „Läuft ab“ und die Zeile „Abläufe“: alle Fristen des Kunden (Assets, Lizenzen, Zugänge, Microsoft 365, Garantien), dieselbe
+      // „Läuft ab“ und die Zeile „Abläufe“: alle Fristen des Kunden (Assets, Lizenzen, Zugänge, Microsoft 365, Garantien, Prüfung der Schränke vor Ort), dieselbe
       // Zusammenstellung wie die Seite #/fristen, auf die „Alle n“ führt.
       assetsRoutes.collectAblaufItems(pool, { days: 90, customerId, expiringLicenses: expiringLicenseRows, expiringCredentials: expiringCredentialRows }),
       // „Letzte Änderungen": ohne rmm.view keine RMM-Einträge (Befehle, Alarme, Agenten …) — dieselbe Regel wie

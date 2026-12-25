@@ -750,6 +750,8 @@ async function buildDeadlines(pool, { customerCentralId = null, days = 90, domai
     const customer = attentionCustomer(index, item.customerId);
     const url = item.kind === "warranty"
       ? deepLinkDevice(domain, index, item.customerId, item.id)
+      : item.kind === "rackcheck"
+      ? deepLink(domain, index, item.customerId, `/schrank/${item.id}`)
       : deepLink(domain, index, item.customerId, item.kind === "credential" ? "/zugangsdaten" : "/ablauf");
     items.push({ kind: item.kind, title: deadlineTitle(item), due: date, daysLeft, url, severity: deadlineSeverity(daysLeft), customer });
   }
@@ -788,7 +790,7 @@ function ownerFields(actor) {
 // jemand später ergänzt — auch aus einem der von außen hereingereichten Pakete —, bleibt damit zu, bis
 // bewusst entschieden ist, dass ihn jeder sehen darf (Test in console-api.test.js zählt beide Seiten).
 const ATTENTION_PERM = "rmm.view";
-const ATTENTION_WITHOUT_RMM = /^doku:(license|warranty|asset|credentials-rotation):/;
+const ATTENTION_WITHOUT_RMM = /^doku:(license|warranty|rackcheck|asset|credentials-rotation):/;
 function markAttentionPerms(items) {
   return items.map((item) => (ATTENTION_WITHOUT_RMM.test(String(item.id)) ? item : { ...item, perm: ATTENTION_PERM }));
 }
@@ -834,11 +836,11 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, expiringRackChecks, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
-  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows, warrantyRows, meshUnsynced] = await Promise.all([
+  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows, warrantyRows, rackCheckRows, meshUnsynced] = await Promise.all([
     pool.query(
       `SELECT a.id, a.hostname, a.customer_id, ${OFFLINE_CONTACT_SQL("a")} AS last_contact
          FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -887,6 +889,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     typeof expiringLicenses === "function" ? expiringLicenses(30, null) : Promise.resolve([]),
     // Garantieende der Geräte (Paket P17 fristen): optional, ein Ausfall der Quelle kippt die Queue nicht.
     typeof expiringWarranties === "function" ? Promise.resolve(expiringWarranties(30, null)).catch(() => []) : Promise.resolve([]),
+    // Prüfung der Schränke vor Ort (Migration 202612251800): ebenfalls optional.
+    typeof expiringRackChecks === "function" ? Promise.resolve(expiringRackChecks(30, null)).catch(() => []) : Promise.resolve([]),
     // Fernsteuerungs-Rechte, die MeshCentral nicht abgleichen kann, weil es den Knoten nicht kennt
     // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
     // Migration 068 noch nicht da) kippt die Queue nicht.
@@ -996,6 +1000,29 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       action: { label: "Gerät öffnen", url: deepLinkDevice(domain, index, w.customer_id, w.id) },
       kind: "frist",
       dueAt: dueDate(w.warranty_until),
+    });
+  }
+
+  // Prüfung vor Ort (lib/rack-check-due.js): ab 30 Tagen vor Fälligkeit, und überfällig bleibt sie in der Queue, bis geprüft ist
+  // (anders als die Garantie ist sie noch zu erledigen). Nur Schrankname und Datum.
+  for (const r of rackCheckRows || []) {
+    const daysLeft = daysUntilIso(r.due);
+    if (daysLeft === null) continue;
+    const url = deepLink(domain, index, r.customer_id, `/schrank/${r.id}`);
+    items.push({
+      id: `doku:rackcheck:${r.id}`,
+      severity: expirySeverity(daysLeft),
+      module: "doku",
+      customer: attentionCustomer(index, r.customer_id),
+      object: { type: "Schrankprüfung", label: r.name || "Schrank", url },
+      problem: daysLeft < 0 ? `Prüfung vor Ort überfällig seit ${germanDay(r.due)}` : `Prüfung vor Ort fällig am ${germanDay(r.due)}`,
+      since: null,
+      impact: null,
+      owner: null,
+      ownerName: null,
+      action: { label: "Schrank öffnen", url },
+      kind: "frist",
+      dueAt: dueDate(r.due),
     });
   }
 
@@ -1586,7 +1613,7 @@ async function buildReconcile(pool) {
 // kundenübergreifende Abgleich (/reconcile) ist für Beschränkte leer. null (kein Benutzer, z. B. der
 // Monatsbericht von tickets) = ungefiltert wie bisher; verantwortlich ist die aufrufende Route.
 // `/audit-export` (settings, zentrales Protokoll für Admins) nennt nie einen Benutzer.
-function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention, scopeFor = null }) {
+function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, expiringRackChecks, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention, scopeFor = null }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1630,7 +1657,7 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, expiringRackChecks, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention })
         .then((data) => res.json({ ...data, items: keepInScope(scope, data.items, (it) => it.customer && it.customer.id) }))
         .catch(next);
     }

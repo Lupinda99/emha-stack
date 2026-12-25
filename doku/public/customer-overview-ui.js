@@ -185,7 +185,7 @@ function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, sugge
   const expiringSoon = expiring.licensesSoon || 0;
   rows.push(["Lizenzen", `${link(`#/kunden/${id}/it-doku?tab=licenses`, counts.licenses)}${expiringSoon > 0
     ? ` <span class="st-text st-warn"><span aria-hidden="true">!</span> ${expiringSoon} laufen bald ab</span>` : note(counts.licenses > 0 ? "keine laufen bald ab" : "")}`]);
-  // Abläufe: alle Fristen zusammen (Lizenzen, Assets, Zugänge, Garantien, Microsoft 365). Die Zahl ist die ganze Aussage; der Zusatz sagt in
+  // Abläufe: alle Fristen zusammen (Lizenzen, Assets, Zugänge, Garantien, Schrankprüfungen, Microsoft 365). Die Zahl ist die ganze Aussage; der Zusatz sagt in
   // Worten, ob etwas schon überfällig ist — nie nur über die Farbe.
   const e = expiring;
   const runState = e.overdue > 0

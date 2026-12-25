@@ -42,6 +42,9 @@ const registerRackCheckRoutes = require("./rack-check-routes");
 const registerRackPlanRoutes = require("./rack-plan-routes");
 const cableNumbers = require("./lib/cable-numbers");
 const rackPlan = require("./lib/rack-plan");
+// Abstand der nächsten Prüfung (2026-12-25): Prüfung des Werts und Text für den Verlauf.
+const rackCheckDue = require("./lib/rack-check-due");
+const checkText = require("./public/racks-check");
 // Fachböden und Tischgeräte (2026-12-20): Platz auf dem Boden (Breite, Höhe, Tiefe, keine Überlappung) —
 // dieselben Regeln prüft die Oberfläche für Vorschau und Ziehen.
 const rackShelf = require("./public/racks-shelf");
@@ -418,7 +421,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // rack+devices+ports+connections shape either way, only the caller differs in what it does with it.
   async function getRackFullData(rackId) {
     const rackRes = await pool.query(
-      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.customer_id, r.location_id, r.room_id, r.room_row, r.room_pos,
+      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.customer_id, r.location_id, r.room_id, r.room_row, r.room_pos, r.check_months,
               c.name AS customer_name
        FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [rackId]
@@ -503,7 +506,7 @@ module.exports = function registerRackRoutes(app, deps) {
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige HE-Höhe" });
     const before = await pool.query(
-      `SELECT r.name, r.customer_id, r.location_id, r.depth_mm, c.name AS customer_name,
+      `SELECT r.name, r.customer_id, r.location_id, r.depth_mm, r.check_months, c.name AS customer_name,
               (SELECT max(position_u + height_u - 1) FROM devices WHERE rack_id = r.id) AS max_bottom
        FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [req.params.id]
@@ -517,6 +520,13 @@ module.exports = function registerRackRoutes(app, deps) {
     // ablehnender Schritt (siehe depthChangeProblem) und läuft unten unter der Schranksperre.
     const depth = rackModel.rackDepthFrom(req.body, before.rows[0].depth_mm);
     if (depth.error) return res.status(400).json({ error: depth.error });
+    // Abstand der Prüfung vor Ort (Migration 202612251800): fehlt das Feld im Rumpf, bleibt der Wert; leer = keine Erinnerung.
+    let checkMonths = before.rows[0].check_months;
+    if (req.body.check_months !== undefined) {
+      const months = rackCheckDue.parseMonths(req.body.check_months);
+      if (months.error) return res.status(400).json({ error: months.error });
+      checkMonths = months.value;
+    }
     let locationId = before.rows[0].location_id;
     if (req.body.location_id !== undefined) {
       const wanted = parseInt(req.body.location_id, 10) || null;
@@ -555,9 +565,9 @@ module.exports = function registerRackRoutes(app, deps) {
         }
       }
       const { rows } = await client.query(
-        `UPDATE racks SET name = $1, height_u = $2, location_id = $3, depth_mm = $4 WHERE id = $5
-         RETURNING id, name, height_u, depth_mm, customer_id, location_id`,
-        [name, heightU, locationId, depth.value, req.params.id]
+        `UPDATE racks SET name = $1, height_u = $2, location_id = $3, depth_mm = $4, check_months = $6 WHERE id = $5
+         RETURNING id, name, height_u, depth_mm, customer_id, location_id, check_months`,
+        [name, heightU, locationId, depth.value, req.params.id, checkMonths]
       );
       await client.query("COMMIT");
       rack = rows[0];
@@ -571,6 +581,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const detailParts = [];
     if (before.rows[0].name !== name) detailParts.push(`Umbenannt von "${before.rows[0].name}"`);
     if ((before.rows[0].depth_mm || null) !== (depth.value || null)) detailParts.push(`Tiefe: ${depth.value ? depth.value + " mm" : "ohne Angabe"}`);
+    if ((before.rows[0].check_months || null) !== (checkMonths || null)) detailParts.push(`Prüfung vor Ort: ${checkText.intervalText(checkMonths)}`);
     await logAudit(pool, {
       customerId: rack.customer_id,
       customerName: before.rows[0].customer_name,

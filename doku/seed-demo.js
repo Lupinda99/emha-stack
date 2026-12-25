@@ -1161,6 +1161,7 @@ function dryRunReport(customers) {
   lines.push(raumDemoLine());
   lines.push(patchDemoLine());
   lines.push(schrankZustandDemoLine());
+  lines.push(schrankPruefAbstandDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -1639,6 +1640,7 @@ async function run() {
     await runRaumDemo(pool);
     await runPatchDemo(pool);
     await runSchrankZustandDemo(pool);
+    await runSchrankPruefAbstandDemo(pool);
   } finally {
     await pool.end();
   }
@@ -2035,6 +2037,25 @@ async function runSchrankZustandDemo(pool) {
   } finally {
     client.release();
   }
+}
+
+// Erinnerung an die nächste Prüfung vor Ort (Migration 202612251800): derselbe Demo-Schrank bekommt einen Abstand von 12 Monaten. Die Prüfung
+// aus runSchrankZustandDemo bleibt die letzte, der Termin liegt also gut ein Jahr nach ihr und taucht unter „Fristen“ erst später auf.
+const DEMO_PRUEF_MONATE = 12;
+function schrankPruefAbstandDemoLine() {
+  return `Im selben Schrank: Prüfung vor Ort alle ${DEMO_PRUEF_MONATE} Monate (Fristart "Schrankprüfung"; setzt nur einen Schrank ohne Abstand).`;
+}
+
+async function runSchrankPruefAbstandDemo(pool) {
+  const done = await pool.query(
+    `UPDATE racks SET check_months = $4 WHERE check_months IS NULL AND id = (
+       SELECT r.id FROM racks r JOIN customers c ON c.id = r.customer_id
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL AND r.name = $2
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $3 AND a.entity_type = 'customer' AND a.action = 'created')
+        ORDER BY r.id LIMIT 1)`,
+    [MUSTERBAU.name, DEMO_SCHRANK.name, ACTOR, DEMO_PRUEF_MONATE]
+  );
+  console.log(done.rowCount ? `Schrank-Prüfabstand: "${DEMO_SCHRANK.name}" wird alle ${DEMO_PRUEF_MONATE} Monate vor Ort geprüft.` : "Schrank-Prüfabstand: gibt es schon oder der Demo-Schrank fehlt (unverändert).");
 }
 
 // Portnummern eines Demo-Schrankgeräts mit Art (wie die Route sie anlegt).
